@@ -260,10 +260,11 @@ export function WorkspacePageRail({
                     onSelectPage("settings");
                     setHelpOpen(false);
                   }}
-                  className="sapbot-press k3-row-hover flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-xs text-[var(--k3-text-secondary)]"
+                  className="sapbot-press k3-row-hover flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs text-[var(--k3-text-secondary)]"
                 >
-                  <span>{t("What's New in v0.2", "Fitur Baru v0.2")}</span>
-                  <span className="text-[10px] text-emerald-400">{t("Complete", "Lengkap")}</span>
+                  <span className="min-w-0 flex-1 truncate">
+                    {t("Settings & Guide", "Pengaturan & Panduan")}
+                  </span>
                 </button>
                 <button
                   type="button"
@@ -303,7 +304,7 @@ export function WorkspacePageRail({
         >
           <Server className="h-4 w-4" />
           <span className="sapbot-live-ring pointer-events-none absolute -right-0.5 -bottom-0.5 h-2.5 w-2.5 rounded-full bg-emerald-400/50" />
-          <span className="absolute -right-0.5 -bottom-0.5 h-2.5 w-2.5 rounded-full border-2 border-[#070a10] bg-emerald-400" />
+          <span className="absolute -right-0.5 -bottom-0.5 h-2.5 w-2.5 rounded-full border-2 border-[var(--k3-bg-pane)] bg-emerald-400" />
         </button>
       </div>
     </nav>

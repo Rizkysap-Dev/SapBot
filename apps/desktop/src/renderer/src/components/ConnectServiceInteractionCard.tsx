@@ -273,14 +273,14 @@ export function ConnectServiceInteractionCard({
     };
 
     return (
-      <div className="k3-elevated rounded-2xl border border-cyan-500/40 p-4 text-xs shadow-sm">
+      <div className="k3-surface rounded-2xl border-l-2 border-l-[#3B9EFF] p-4 text-xs">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2 font-semibold text-cyan-200">
-            <Plug className="h-4 w-4 shrink-0 text-cyan-400" />
-            <span>{item.title}</span>
+          <div className="flex min-w-0 items-center gap-2 font-semibold text-[var(--k3-text-primary)]">
+            <Plug className="h-4 w-4 shrink-0 text-[#3B9EFF]" />
+            <span className="truncate">{item.title}</span>
           </div>
           {item.serverName && (
-            <span className="rounded-full bg-cyan-500/15 px-2.5 py-0.5 font-mono text-[10px] font-medium text-cyan-300">
+            <span className="k3-badge-live max-w-[160px] truncate rounded-full px-2.5 py-0.5 font-mono text-[10px] font-medium">
               {item.serverName}
             </span>
           )}
@@ -484,23 +484,20 @@ export function ConnectServiceInteractionCard({
         e.preventDefault();
         void handleConnectorOAuthSubmit();
       }}
-      className="k3-elevated rounded-2xl border border-indigo-500/40 p-4 text-xs shadow-sm"
+      className="k3-surface rounded-2xl border-l-2 border-l-[#5E6AD2] p-4 text-xs"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2 font-semibold text-indigo-200">
-          <Link2 className="h-4 w-4 shrink-0 text-indigo-400" />
-          <span>{item.title}</span>
+        <div className="flex min-w-0 items-center gap-2 font-semibold text-[var(--k3-text-primary)]">
+          <Link2 className="h-4 w-4 shrink-0 text-[var(--k3-status-accent)]" />
+          <span className="truncate">{item.title}</span>
         </div>
-        <span className="rounded-full bg-indigo-500/15 px-2.5 py-0.5 text-[10px] font-semibold text-indigo-300">
-          OAuth 2.0
-        </span>
       </div>
       {item.description && (
         <p className="mt-1.5 leading-relaxed text-[var(--k3-text-secondary)]">{item.description}</p>
       )}
 
       {showAppConfig && (
-        <div className="k3-surface mt-3 space-y-2 rounded-xl p-3">
+        <div className="mt-3 space-y-2 border-t border-[var(--k3-border-subtle)] pt-3">
           <div>
             <label
               htmlFor={`oauth-client-id-${item.id}`}
@@ -539,7 +536,11 @@ export function ConnectServiceInteractionCard({
               />
               <button
                 type="button"
-                tabIndex={-1}
+                aria-label={
+                  showClientSecret
+                    ? t("Hide OAuth client secret", "Sembunyikan Client Secret OAuth")
+                    : t("Show OAuth client secret", "Tampilkan Client Secret OAuth")
+                }
                 onClick={() => setShowClientSecret((v) => !v)}
                 className="absolute right-2.5 text-[var(--k3-text-tertiary)] hover:text-[var(--k3-text-primary)]"
               >
@@ -570,8 +571,8 @@ export function ConnectServiceInteractionCard({
       )}
 
       {activeConnectorFlow?.status === "pending" && (
-        <div className="k3-surface mt-3 space-y-2 rounded-xl p-3">
-          <div className="text-[11px] font-medium text-indigo-200">
+        <div className="mt-3 space-y-2 border-t border-[var(--k3-border-subtle)] pt-3">
+          <div className="text-[11px] font-medium text-[var(--k3-text-primary)]">
             {t(
               "Finish signing in using your browser, or paste the callback URL / code below:",
               "Selesaikan login di browser Anda, atau tempel URL callback / kode di bawah ini:",
@@ -580,8 +581,20 @@ export function ConnectServiceInteractionCard({
           <div className="flex flex-wrap gap-2">
             <input
               type="text"
+              aria-label={t(
+                "OAuth callback URL or authorization code",
+                "URL callback atau kode otorisasi OAuth",
+              )}
               value={manualCallbackUrl}
               onChange={(e) => setManualCallbackUrl(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+                  e.preventDefault();
+                  if (manualCallbackUrl.trim()) {
+                    void handleManualConnectorCallback();
+                  }
+                }
+              }}
               placeholder="http://127.0.0.1:.../oauth/callback?code=...&state=..."
               className="k3-input min-w-0 flex-1 rounded-lg px-2.5 py-1.5 font-mono text-xs"
             />
@@ -589,7 +602,7 @@ export function ConnectServiceInteractionCard({
               type="button"
               disabled={!manualCallbackUrl.trim()}
               onClick={() => void handleManualConnectorCallback()}
-              className="rounded-lg bg-emerald-500 px-3 py-1.5 font-semibold text-[#090A0C] hover:bg-emerald-400 disabled:opacity-50"
+              className="sapbot-linear-cta rounded-lg px-3 py-1.5 font-semibold disabled:opacity-50"
             >
               {t("Complete", "Selesaikan")}
             </button>
@@ -630,7 +643,7 @@ export function ConnectServiceInteractionCard({
           <button
             type="submit"
             disabled={combinedBusy}
-            className="sapbot-press inline-flex items-center gap-1.5 rounded-full bg-indigo-500 px-4 py-1.5 font-semibold text-white transition hover:bg-indigo-400 disabled:opacity-50"
+            className="sapbot-linear-cta sapbot-press inline-flex items-center gap-1.5 rounded-full px-4 py-1.5 font-semibold transition disabled:opacity-50"
           >
             <ExternalLink className="h-3.5 w-3.5" />
             {busy

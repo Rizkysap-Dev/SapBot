@@ -12,6 +12,7 @@ import {
   ArrowUp,
   Bookmark,
   Bot,
+  Check,
   Edit3,
   FileText,
   GitBranch,
@@ -903,9 +904,10 @@ export const ChatComposer = forwardRef<ChatComposerHandle, ChatComposerProps>(fu
                 <button
                   type="button"
                   onClick={onToggleDictation}
-                  className="shrink-0 rounded-full bg-[#2CE58B] px-3.5 py-1 text-[11px] font-semibold text-[#05060A] transition hover:brightness-110"
+                  className="sapbot-linear-cta inline-flex shrink-0 items-center gap-1 rounded-full px-3.5 py-1 text-[11px] font-semibold transition"
                 >
-                  {t("✓ Use Text", "✓ Pakai Teks")}
+                  <Check className="h-3.5 w-3.5" />
+                  <span>{t("Use Text", "Pakai Teks")}</span>
                 </button>
               ) : null}
             </div>
@@ -924,11 +926,13 @@ export const ChatComposer = forwardRef<ChatComposerHandle, ChatComposerProps>(fu
           </motion.div>
         ) : (
           /* Composer Input Box — Pill Composer (99px rounded matte bar, zero black frame, zero glass) */
-          <div className="sapbot-matte-pill relative flex items-end gap-2 rounded-[26px] border px-3 py-2 shadow-lg shadow-black/15 focus-within:border-zinc-500">
+          <div className="sapbot-matte-pill relative flex items-end gap-2 rounded-[26px] border px-3 py-2 shadow-lg shadow-black/15 focus-within:border-[#3b82f6] focus-within:ring-2 focus-within:ring-[#3b82f6]/20">
             <div ref={plusMenuRef} className="relative shrink-0">
               <button
                 type="button"
                 onClick={() => setPlusMenuOpen((v) => !v)}
+                aria-expanded={plusMenuOpen}
+                aria-haspopup="menu"
                 aria-label={t("Attach or insert prompt", "Lampirkan atau sisipkan prompt")}
                 title={t(
                   "Attach files or open prompt templates (/)",
@@ -1093,7 +1097,7 @@ export const ChatComposer = forwardRef<ChatComposerHandle, ChatComposerProps>(fu
                     `Jendela konteks: ${pct}%${contextLabel ? ` (${contextLabel})` : ""}`,
                   )}
                   aria-label={t(`Context ${pct}%`, `Konteks ${pct}%`)}
-                  className="k3-row-hover flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[var(--k3-text-tertiary)] select-none"
+                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[var(--k3-text-tertiary)] select-none"
                 >
                   <svg className="h-[18px] w-[18px] -rotate-90" viewBox="0 0 20 20" aria-hidden="true">
                     <circle
@@ -1203,7 +1207,7 @@ export const ChatComposer = forwardRef<ChatComposerHandle, ChatComposerProps>(fu
                   ? "border-rose-400/50 bg-rose-500/20 text-rose-300"
                   : transcribing
                     ? "cursor-wait border-amber-400/40 bg-amber-500/15 text-amber-300"
-                    : "border-cyan-400/30 bg-gradient-to-br from-cyan-500/20 via-emerald-400/15 to-indigo-500/25 text-cyan-200 hover:border-cyan-400/60 hover:text-white"
+                    : "k3-cta-secondary text-[var(--k3-text-secondary)] hover:text-[var(--k3-text-primary)]"
               }`}
             >
               {dictating ? (
@@ -1250,7 +1254,7 @@ export const ChatComposer = forwardRef<ChatComposerHandle, ChatComposerProps>(fu
                       className={`sapbot-press inline-flex h-8 items-center gap-1 rounded-full px-3.5 text-xs font-semibold transition ${
                         canSend
                           ? "sapbot-linear-cta"
-                          : "k3-elevated cursor-not-allowed text-[var(--k3-text-tertiary)] opacity-75"
+                          : "border border-[var(--k3-border-subtle)] bg-[var(--k3-bg-surface)] cursor-not-allowed text-[var(--k3-text-tertiary)] opacity-75"
                       }`}
                     >
                       <ArrowUp className="h-3.5 w-3.5" />
@@ -1297,18 +1301,17 @@ export const ChatComposer = forwardRef<ChatComposerHandle, ChatComposerProps>(fu
                 >
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-2">
-                      <span className="k3-elevated rounded px-1.5 py-0.5 font-mono text-[11px] font-semibold text-[var(--k3-text-primary)]">
+                      <span className="rounded border border-[var(--k3-border-subtle)] bg-[var(--k3-bg-sidebar)] px-1.5 py-0.5 font-mono text-[11px] font-semibold text-[var(--k3-text-primary)]">
                         /{tpl.command}
                       </span>
-                      <span className="font-semibold text-[var(--k3-text-primary)]">{tpl.title}</span>
-                      <span className="k3-elevated rounded px-1.5 py-0.5 text-[10px] text-[var(--k3-text-tertiary)]">
-                        {tpl.category}
+                      <span className="truncate font-semibold text-[var(--k3-text-primary)]">
+                        {tpl.title}
                       </span>
                     </div>
                     {tpl.description && (
                       <div className="mt-1 text-[11px] text-[var(--k3-text-tertiary)]">{tpl.description}</div>
                     )}
-                    <pre className="k3-elevated mt-1.5 whitespace-pre-wrap rounded p-2 font-mono text-[11px] text-[var(--k3-text-secondary)]">
+                    <pre className="mt-1.5 whitespace-pre-wrap rounded border border-[var(--k3-border-subtle)] bg-[var(--k3-bg-sidebar)] p-2 font-mono text-[11px] text-[var(--k3-text-secondary)]">
                       {tpl.content}
                     </pre>
                   </div>
@@ -1356,7 +1359,13 @@ export const ChatComposer = forwardRef<ChatComposerHandle, ChatComposerProps>(fu
               ))}
             </div>
 
-            <div className="k3-surface rounded-xl p-4 space-y-2.5">
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (!savingTpl) void handleSaveTemplate();
+              }}
+              className="k3-surface rounded-xl p-4 space-y-2.5"
+            >
               <div className="flex items-center justify-between">
                 <span className="font-semibold text-[var(--k3-text-primary)]">
                   {editingTplId
@@ -1433,9 +1442,8 @@ export const ChatComposer = forwardRef<ChatComposerHandle, ChatComposerProps>(fu
                 />
               </div>
               <button
-                type="button"
+                type="submit"
                 disabled={savingTpl}
-                onClick={() => void handleSaveTemplate()}
                 className="sapbot-linear-cta sapbot-press inline-flex items-center gap-1 rounded-lg px-3 py-1.5 font-semibold transition disabled:opacity-50"
               >
                 <Plus className="h-3.5 w-3.5" />
@@ -1445,7 +1453,7 @@ export const ChatComposer = forwardRef<ChatComposerHandle, ChatComposerProps>(fu
                     ? t("Update Template", "Perbarui Templat")
                     : t("Save Template", "Simpan Templat")}
               </button>
-            </div>
+            </form>
           </div>
         </div>
       </MotionDialog>

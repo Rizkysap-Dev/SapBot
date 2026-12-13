@@ -532,7 +532,7 @@ export function ProviderModelPicker({
         panelClassName="w-full max-w-3xl"
         ariaLabel={t("Select AI Provider & Model", "Pilih Penyedia & Model AI")}
       >
-        <div className="sapbot-matte-panel relative z-10 flex h-[560px] w-full flex-col overflow-hidden rounded-[14px] border border-[var(--k3-border-strong)] bg-[var(--k3-bg-elevated)] shadow-2xl">
+        <div className="sapbot-matte-panel relative z-10 flex h-[min(560px,88vh)] w-full flex-col overflow-hidden rounded-[14px] border border-[var(--k3-border-strong)] bg-[var(--k3-bg-elevated)] shadow-2xl">
           {/* Top Bar */}
           <div className="flex items-center justify-between border-b border-[var(--k3-border-subtle)] bg-[var(--k3-bg-pane)] px-4 py-3">
             <div className="flex items-center gap-2.5">

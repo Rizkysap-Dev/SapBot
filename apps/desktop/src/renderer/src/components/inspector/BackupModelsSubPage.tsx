@@ -8,7 +8,8 @@ import {
 } from "@sapbot/contracts";
 import { ArrowDown, ArrowUp, CheckCircle2, Plus, Trash2 } from "lucide-react";
 import { useState } from "react";
-import { useI18n } from "../../i18n";
+import { useI18n } from "../../i18n.js";
+import { K3Switch } from "../K3Primitives.js";
 
 export interface BackupModelsSubPageProps {
   agent: Agent;
@@ -27,7 +28,7 @@ export function BackupModelsSubPage({
 }: BackupModelsSubPageProps) {
   const { t } = useI18n();
   const [confirmClearBackups, setConfirmClearBackups] = useState(false);
-  const [backupProvider, setBackupProvider] = useState<string>("codex");
+  const [backupProvider, setBackupProvider] = useState<string>(() => providers[0]?.id ?? "codex");
   const [backupModel, setBackupModel] = useState("gpt-5.4");
   const [customBackupModel, setCustomBackupModel] = useState("");
 
@@ -35,18 +36,18 @@ export function BackupModelsSubPage({
     <div className="space-y-4">
       <div className="sapbot-matte-card rounded-2xl border p-3.5 space-y-3.5">
         <div className="rounded-xl border border-emerald-500/20 bg-emerald-500/10 p-2.5">
-          <div className="flex items-center justify-between">
-            <span className="text-[10px] font-bold tracking-wider text-emerald-300 uppercase">
+          <div className="flex items-center justify-between gap-2">
+            <span className="shrink-0 text-[10px] font-bold tracking-wider text-emerald-300 uppercase">
               {t("Primary Model", "Model Utama")}
             </span>
-            <span className="rounded bg-emerald-500/20 px-1.5 py-0.5 text-[10px] font-medium text-emerald-300">
+            <span className="min-w-0 truncate rounded bg-emerald-500/20 px-1.5 py-0.5 text-[10px] font-medium text-emerald-300">
               {getProviderDescriptor(agent.providerId)?.displayName ??
                 providers.find((p) => p.id === agent.providerId)?.displayName ??
                 agent.providerId}
             </span>
           </div>
-          <div className="mt-1 flex items-center justify-between">
-            <span className="text-xs font-semibold text-white">
+          <div className="mt-1 flex items-center justify-between gap-2">
+            <span className="min-w-0 flex-1 truncate text-xs font-semibold text-[var(--k3-text-primary)]">
               {(() => {
                 const primaryProv = providers.find((p) => p.id === agent.providerId);
                 return formatModelDisplayName(
@@ -57,12 +58,17 @@ export function BackupModelsSubPage({
                 );
               })()}
             </span>
-            <span className="font-mono text-[10px] text-emerald-300/80">{agent.model}</span>
+            <span
+              title={agent.model}
+              className="max-w-[116px] shrink-0 truncate font-mono text-[10px] text-emerald-300 opacity-85"
+            >
+              {agent.model}
+            </span>
           </div>
         </div>
 
-        <div className="k3-surface flex items-center justify-between rounded-xl px-3 py-2.5">
-          <div>
+        <div className="k3-surface flex items-center justify-between gap-2.5 rounded-xl px-3 py-2.5">
+          <div className="min-w-0 flex-1">
             <div className="text-xs font-semibold text-[var(--k3-text-primary)]">
               {t("Switch automatically", "Beralih otomatis")}
             </div>
@@ -75,17 +81,15 @@ export function BackupModelsSubPage({
                 : t("Keep list saved without automatic failover", "Simpan daftar tanpa peralihan otomatis")}
             </div>
           </div>
-          <input
-            type="checkbox"
-            aria-label={t("Switch automatically", "Beralih otomatis")}
+          <K3Switch
             checked={agent.backupModelsAutomatic !== false}
-            onChange={(e) =>
+            ariaLabel={t("Switch automatically", "Beralih otomatis")}
+            onChange={(checked) =>
               void onUpdateAgent({
                 id: agent.id,
-                backupModelsAutomatic: e.target.checked,
+                backupModelsAutomatic: checked,
               })
             }
-            className="h-4 w-4 accent-emerald-500"
           />
         </div>
 
@@ -158,24 +162,26 @@ export function BackupModelsSubPage({
                 >
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-1.5">
-                      <span className="k3-elevated rounded px-1.5 py-0.5 font-mono text-[10px] font-bold text-[var(--k3-text-primary)]">
+                      <span className="k3-elevated shrink-0 rounded px-1.5 py-0.5 font-mono text-[10px] font-bold text-[var(--k3-text-primary)]">
                         #{i + 1}
                       </span>
-                      <span className="truncate font-semibold text-[var(--k3-text-primary)]">
+                      <span className="min-w-0 flex-1 truncate font-semibold text-[var(--k3-text-primary)]">
                         {friendlyName}
                       </span>
                       {provStatus?.available ? (
                         <CheckCircle2 className="h-3 w-3 shrink-0 text-emerald-400" />
                       ) : (
-                        <span className="rounded bg-amber-500/15 px-1 py-0.5 text-[9px] text-amber-300">
+                        <span className="shrink-0 rounded bg-amber-500/15 px-1 py-0.5 text-[9px] text-amber-300">
                           {t("Setup", "Atur")}
                         </span>
                       )}
                     </div>
-                    <div className="mt-0.5 flex items-center gap-1.5 text-[10px] text-[var(--k3-text-tertiary)]">
-                      <span>{provDesc?.displayName ?? bm.providerId}</span>
-                      <span>•</span>
-                      <span className="truncate font-mono text-[var(--k3-text-tertiary)]">{bm.model}</span>
+                    <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-[10px] text-[var(--k3-text-tertiary)]">
+                      <span className="shrink-0">{provDesc?.displayName ?? bm.providerId}</span>
+                      <span className="shrink-0">•</span>
+                      <span className="min-w-0 flex-1 truncate font-mono text-[var(--k3-text-tertiary)]">
+                        {bm.model}
+                      </span>
                     </div>
                   </div>
 
@@ -307,7 +313,7 @@ export function BackupModelsSubPage({
                   setCustomBackupModel("");
                   onFlashSave(t("Backup added", "Cadangan ditambahkan"));
                 }}
-                className="inline-flex shrink-0 items-center gap-1 rounded-xl bg-emerald-500 px-3 py-1.5 text-xs font-semibold text-[#090A0C] hover:bg-emerald-400"
+                className="k3-cta-primary inline-flex shrink-0 items-center gap-1 rounded-xl px-3 py-1.5 text-xs font-semibold"
               >
                 <Plus className="h-3.5 w-3.5" />
                 {t("Add", "Tambah")}

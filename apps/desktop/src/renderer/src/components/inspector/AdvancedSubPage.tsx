@@ -118,8 +118,8 @@ export function AdvancedSubPage({
           </button>
         </div>
 
-        <div className="flex items-center justify-between border-t border-[var(--k3-border-subtle)] pt-2.5">
-          <div>
+        <label className="flex cursor-pointer items-start justify-between gap-2.5 border-t border-[var(--k3-border-subtle)] pt-2.5">
+          <div className="min-w-0 flex-1">
             <div className="font-semibold text-[var(--k3-text-primary)]">
               {t("Allow agent to start new chat", "Izinkan agen memulai obrolan baru")}
             </div>
@@ -135,12 +135,12 @@ export function AdvancedSubPage({
             aria-label={t("Allow agent to start new chat", "Izinkan agen memulai obrolan baru")}
             checked={agent.allowNewChat}
             onChange={(e) => void onUpdateAgent({ id: agent.id, allowNewChat: e.target.checked })}
-            className="h-4 w-4 accent-emerald-500"
+            className="mt-0.5 shrink-0"
           />
-        </div>
+        </label>
 
-        <div className="flex items-center justify-between border-t border-[var(--k3-border-subtle)] pt-2.5">
-          <div>
+        <label className="flex cursor-pointer items-start justify-between gap-2.5 border-t border-[var(--k3-border-subtle)] pt-2.5">
+          <div className="min-w-0 flex-1">
             <div className="font-semibold text-[var(--k3-text-primary)]">
               {t("Quick acknowledgement", "Konfirmasi cepat")}
             </div>
@@ -153,9 +153,9 @@ export function AdvancedSubPage({
             aria-label={t("Quick acknowledgement", "Konfirmasi cepat")}
             checked={agent.quickAcknowledgement}
             onChange={(e) => void onUpdateAgent({ id: agent.id, quickAcknowledgement: e.target.checked })}
-            className="h-4 w-4 accent-emerald-500"
+            className="mt-0.5 shrink-0"
           />
-        </div>
+        </label>
 
         <div className="space-y-2 border-t border-[var(--k3-border-subtle)] pt-3">
           <button
@@ -170,12 +170,12 @@ export function AdvancedSubPage({
                 );
               });
             }}
-            className="k3-cta-secondary w-full rounded-xl py-2 font-semibold"
+            className="k3-cta-secondary w-full rounded-xl px-3 py-2 font-semibold"
           >
             {t("Start a new chat thread", "Mulai utas obrolan baru")}
           </button>
           {confirmClearChat ? (
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
                 onClick={() => {
@@ -191,9 +191,9 @@ export function AdvancedSubPage({
                       );
                     });
                 }}
-                className="sapbot-solid-accent flex-1 rounded-xl border border-rose-500 bg-rose-600 py-2 text-xs font-semibold text-white hover:bg-rose-500"
+                className="sapbot-solid-accent flex-1 rounded-xl border border-rose-500 bg-rose-600 px-3 py-2 text-xs font-semibold text-white hover:bg-rose-500"
               >
-                {t("Confirm Delete History", "Konfirmasi Hapus Riwayat")}
+                {t("Confirm Delete", "Konfirmasi Hapus")}
               </button>
               <button
                 type="button"
@@ -207,7 +207,7 @@ export function AdvancedSubPage({
             <button
               type="button"
               onClick={() => setConfirmClearChat(true)}
-              className="w-full rounded-xl border border-rose-500/40 bg-rose-500/15 py-2 font-semibold text-rose-300 hover:bg-rose-500/25"
+              className="k3-cta-danger w-full rounded-xl px-3 py-2 font-semibold"
             >
               {t("Delete chat history", "Hapus riwayat obrolan")}
             </button>
@@ -215,7 +215,7 @@ export function AdvancedSubPage({
           <button
             type="button"
             onClick={onOpenManageProviders}
-            className="k3-cta-secondary w-full rounded-xl py-2"
+            className="k3-cta-secondary w-full rounded-xl px-3 py-2"
           >
             {t("Manage computer providers...", "Kelola penyedia komputer...")}
           </button>
@@ -230,10 +230,10 @@ export function AdvancedSubPage({
                 setConfirmDeleteAgent(false);
                 void onDeleteAgent(agent.id);
               }}
-              className={`w-full rounded-xl border py-2 font-semibold transition ${
+              className={`w-full truncate rounded-xl border px-3 py-2 font-semibold transition ${
                 confirmDeleteAgent
                   ? "sapbot-solid-accent border-rose-500 bg-rose-600 text-white hover:bg-rose-500"
-                  : "border-rose-500/40 bg-rose-950/40 text-rose-300 hover:bg-rose-900/50"
+                  : "k3-cta-danger"
               }`}
             >
               {confirmDeleteAgent

@@ -17,6 +17,7 @@ import type { MarketplaceAppEntry } from "../../../data/marketplace-catalog";
 import { useI18n } from "../../../i18n";
 import { runMcpBrowserOAuthFlow } from "../../../utils/mcp-oauth-browser";
 import { BrandIcon } from "../../BrandIcon.js";
+import { K3Checkbox } from "../../K3Primitives.js";
 import { MotionDialog } from "../../MotionPrimitives.js";
 import {
   formatArgsString,
@@ -886,15 +887,12 @@ export function McpConfigModal({
                 </div>
               )}
 
-              <label className="flex items-center gap-2 pt-1 text-[11px] text-[color:var(--k3-text-secondary)]">
-                <input
-                  type="checkbox"
-                  checked={enabled}
-                  onChange={(e) => setEnabled(e.target.checked)}
-                  className="rounded border-[color:var(--k3-border-strong)] bg-[var(--k3-bg-sidebar)]"
-                />
-                <span>{t("Enable & probe immediately on save", "Aktifkan & uji koneksi saat disimpan")}</span>
-              </label>
+              <K3Checkbox
+                checked={enabled}
+                onChange={setEnabled}
+                label={t("Enable & probe immediately on save", "Aktifkan & uji koneksi saat disimpan")}
+                className="pt-1 text-[11px] text-[color:var(--k3-text-secondary)]"
+              />
             </div>
           ) : null}
         </div>

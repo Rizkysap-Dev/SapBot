@@ -24,6 +24,7 @@ import type React from "react";
 import { useMemo, useState } from "react";
 import { useI18n } from "../i18n";
 import { BotAvatar } from "./BotAvatar.js";
+import { K3Checkbox } from "./K3Primitives.js";
 import { RoutineImpactPreviewPanel } from "./RoutineImpactPreviewPanel.js";
 import { K3SegmentControl, K3StatusDot } from "./ui/HorizonPrimitives";
 
@@ -508,20 +509,15 @@ export function RoutineCalendarBoard({
                   {t("Save", "Simpan")}
                 </button>
               </div>
-              <label className="flex cursor-pointer items-center gap-2 text-[11px] text-[var(--k3-text-secondary)]">
-                <input
-                  type="checkbox"
-                  checked={startPaused}
-                  onChange={(e) => setStartPaused(e.target.checked)}
-                  className="accent-[#2CE58B]"
-                />
-                <span>
-                  {t(
-                    "Create staged inactive until impact preview is approved",
-                    "Buat nonaktif bertahap hingga pratinjau dampak disetujui",
-                  )}
-                </span>
-              </label>
+              <K3Checkbox
+                checked={startPaused}
+                onChange={setStartPaused}
+                label={t(
+                  "Create staged inactive until impact preview is approved",
+                  "Buat nonaktif bertahap hingga pratinjau dampak disetujui",
+                )}
+                className="text-[11px] text-[var(--k3-text-secondary)]"
+              />
             </div>
           ) : null}
 
@@ -570,7 +566,7 @@ export function RoutineCalendarBoard({
 
           {/* 7-Day Week Grid / Month Grid / Day Timeline */}
           {mode === "week" ? (
-            <div className="grid grid-cols-2 gap-2 md:grid-cols-7">
+            <div className="grid grid-cols-2 gap-2 md:grid-cols-4 xl:grid-cols-7">
               {visibleDays.map((day) => {
                 const isToday = isSameCalendarDay(day, today);
                 const key = `${day.getFullYear()}-${String(day.getMonth() + 1).padStart(2, "0")}-${String(day.getDate()).padStart(2, "0")}`;
@@ -669,111 +665,146 @@ export function RoutineCalendarBoard({
               })}
             </div>
           ) : mode === "month" ? (
-            <div className="grid grid-cols-7 gap-1.5">
-              {visibleDays.map((day) => {
-                const isToday = isSameCalendarDay(day, today);
-                const inMonth = day.getMonth() === anchorDate.getMonth();
-                const slots = computeSlotsForDay(uniqueRoutines, day);
-                const key = `${day.getFullYear()}-${String(day.getMonth() + 1).padStart(2, "0")}-${String(day.getDate()).padStart(2, "0")}`;
-                return (
-                  <button
-                    key={key}
-                    type="button"
-                    onClick={() => {
-                      setAnchorDate(day);
-                      setMode("day");
-                    }}
-                    className={`min-h-[78px] rounded-[10px] border p-2 text-left transition ${
-                      isToday
-                        ? "border-[#5E6AD2]/60 bg-[#5E6AD2]/10"
-                        : "border-[var(--k3-border-subtle)] bg-[var(--k3-bg-surface)] hover:border-[var(--k3-border-strong)]"
-                    } ${!inMonth ? "opacity-45" : ""}`}
-                  >
-                    <div className="font-mono text-[11px] font-semibold text-[var(--k3-text-primary)]">
-                      {day.getDate()}
-                    </div>
-                    <div className="mt-1 space-y-0.5">
-                      {slots.slice(0, 2).map((s) => (
-                        <div
-                          key={s.routine.id}
-                          className="truncate font-mono text-[9.5px] text-[var(--k3-text-secondary)]"
-                        >
-                          • {s.timeLabel} {s.routine.name}
-                        </div>
-                      ))}
-                      {slots.length > 2 ? (
-                        <div className="text-[9.5px] font-semibold text-[var(--k3-text-primary)]">
-                          +{slots.length - 2}
-                        </div>
-                      ) : null}
-                    </div>
-                  </button>
-                );
-              })}
+            <div className="space-y-1.5">
+              <div className="grid grid-cols-7 gap-1.5 px-1 text-center font-mono text-[10px] font-semibold uppercase tracking-wider text-[var(--k3-text-tertiary)]">
+                {[
+                  t("Mon", "Sen"),
+                  t("Tue", "Sel"),
+                  t("Wed", "Rab"),
+                  t("Thu", "Kam"),
+                  t("Fri", "Jum"),
+                  t("Sat", "Sab"),
+                  t("Sun", "Min"),
+                ].map((wd) => (
+                  <span key={wd}>{wd}</span>
+                ))}
+              </div>
+              <div className="grid grid-cols-7 gap-1.5">
+                {visibleDays.map((day) => {
+                  const isToday = isSameCalendarDay(day, today);
+                  const inMonth = day.getMonth() === anchorDate.getMonth();
+                  const slots = computeSlotsForDay(uniqueRoutines, day);
+                  const key = `${day.getFullYear()}-${String(day.getMonth() + 1).padStart(2, "0")}-${String(day.getDate()).padStart(2, "0")}`;
+                  return (
+                    <button
+                      key={key}
+                      type="button"
+                      onClick={() => {
+                        setAnchorDate(day);
+                        setMode("day");
+                      }}
+                      className={`min-h-[78px] rounded-[10px] border p-2 text-left transition ${
+                        isToday
+                          ? "border-[#5E6AD2]/60 bg-[#5E6AD2]/10"
+                          : "border-[var(--k3-border-subtle)] bg-[var(--k3-bg-surface)] hover:border-[var(--k3-border-strong)]"
+                      } ${!inMonth ? "opacity-45" : ""}`}
+                    >
+                      <div className="font-mono text-[11px] font-semibold text-[var(--k3-text-primary)]">
+                        {day.getDate()}
+                      </div>
+                      <div className="mt-1 space-y-0.5">
+                        {slots.slice(0, 2).map((s) => (
+                          <div
+                            key={s.routine.id}
+                            className="truncate font-mono text-[9.5px] text-[var(--k3-text-secondary)]"
+                          >
+                            • {s.timeLabel} {s.routine.name}
+                          </div>
+                        ))}
+                        {slots.length > 2 ? (
+                          <div className="text-[9.5px] font-semibold text-[var(--k3-text-primary)]">
+                            +{slots.length - 2}
+                          </div>
+                        ) : null}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           ) : (
-            <div className="k3-surface divide-y divide-[var(--k3-border-subtle)] overflow-hidden">
-              {computeSlotsForDay(uniqueRoutines, anchorDate).map((slot) => {
-                const agent = agents.find((a) => a.id === slot.routine.agentId);
+            (() => {
+              const daySlots = computeSlotsForDay(uniqueRoutines, anchorDate);
+              if (daySlots.length === 0) {
                 return (
-                  <div
-                    key={slot.routine.id}
-                    className="k3-row-hover flex items-center justify-between gap-3 px-3.5 py-3 text-xs"
-                  >
-                    <div className="flex min-w-0 items-center gap-3">
-                      <span className="rounded-[7px] border border-[var(--k3-border-subtle)] bg-[var(--k3-bg-pane)] px-2 py-1 font-mono text-xs font-semibold text-[var(--k3-text-primary)]">
-                        {slot.timeLabel}
-                      </span>
-                      {agent ? (
-                        <BotAvatar
-                          accent={agent.accent}
-                          shape={agent.avatarShape}
-                          color={agent.chatColor}
-                          size={24}
-                        />
-                      ) : null}
-                      <div className="min-w-0">
-                        <div className="truncate font-semibold text-[var(--k3-text-primary)]">
-                          {slot.routine.name}
-                        </div>
-                        <div className="truncate text-[11px] text-[var(--k3-text-secondary)]">
-                          {slot.routine.prompt}
-                        </div>
-                      </div>
-                    </div>
-                    <div className="flex shrink-0 items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => void requestToggleRoutine(slot.routine)}
-                        className="k3-cta-secondary px-2 py-1 text-[11px]"
-                      >
-                        {slot.routine.enabled ? t("Pause", "Jeda") : t("Resume", "Lanjut")}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={async () => {
-                          try {
-                            await window.sapbot.runRoutineNow(slot.routine.id);
-                            await onRefreshData();
-                            onFlash(t(`Triggered ${slot.routine.name}`, `Menjalankan ${slot.routine.name}`));
-                          } catch (err) {
-                            onFlash(
-                              err instanceof Error
-                                ? err.message
-                                : t("Failed to run routine.", "Gagal menjalankan rutinitas."),
-                            );
-                          }
-                        }}
-                        className="k3-cta-primary inline-flex items-center gap-1 px-2.5 py-1 text-[11px] transition"
-                      >
-                        <Play className="h-3 w-3" />
-                        {t("Run", "Jalankan")}
-                      </button>
-                    </div>
+                  <div className="k3-surface flex flex-col items-center justify-center gap-2 px-4 py-10 text-center text-xs text-[var(--k3-text-tertiary)]">
+                    <CalendarClock className="h-7 w-7 opacity-60" />
+                    <span>
+                      {t(
+                        "No routines scheduled for this day.",
+                        "Belum ada rutinitas terjadwal pada hari ini.",
+                      )}
+                    </span>
                   </div>
                 );
-              })}
-            </div>
+              }
+              return (
+                <div className="k3-surface divide-y divide-[var(--k3-border-subtle)] overflow-hidden">
+                  {daySlots.map((slot) => {
+                    const agent = agents.find((a) => a.id === slot.routine.agentId);
+                    return (
+                      <div
+                        key={slot.routine.id}
+                        className="k3-row-hover flex items-center justify-between gap-3 px-3.5 py-3 text-xs"
+                      >
+                        <div className="flex min-w-0 items-center gap-3">
+                          <span className="rounded-[7px] border border-[var(--k3-border-subtle)] bg-[var(--k3-bg-pane)] px-2 py-1 font-mono text-xs font-semibold text-[var(--k3-text-primary)]">
+                            {slot.timeLabel}
+                          </span>
+                          {agent ? (
+                            <BotAvatar
+                              accent={agent.accent}
+                              shape={agent.avatarShape}
+                              color={agent.chatColor}
+                              size={24}
+                            />
+                          ) : null}
+                          <div className="min-w-0">
+                            <div className="truncate font-semibold text-[var(--k3-text-primary)]">
+                              {slot.routine.name}
+                            </div>
+                            <div className="truncate text-[11px] text-[var(--k3-text-secondary)]">
+                              {slot.routine.prompt}
+                            </div>
+                          </div>
+                        </div>
+                        <div className="flex shrink-0 items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => void requestToggleRoutine(slot.routine)}
+                            className="k3-cta-secondary px-2 py-1 text-[11px]"
+                          >
+                            {slot.routine.enabled ? t("Pause", "Jeda") : t("Resume", "Lanjut")}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              try {
+                                await window.sapbot.runRoutineNow(slot.routine.id);
+                                await onRefreshData();
+                                onFlash(
+                                  t(`Triggered ${slot.routine.name}`, `Menjalankan ${slot.routine.name}`),
+                                );
+                              } catch (err) {
+                                onFlash(
+                                  err instanceof Error
+                                    ? err.message
+                                    : t("Failed to run routine.", "Gagal menjalankan rutinitas."),
+                                );
+                              }
+                            }}
+                            className="k3-cta-primary inline-flex items-center gap-1 px-2.5 py-1 text-[11px] transition"
+                          >
+                            <Play className="h-3 w-3" />
+                            {t("Run", "Jalankan")}
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              );
+            })()
           )}
 
           {/* Selected Slot Quick Action Strip */}

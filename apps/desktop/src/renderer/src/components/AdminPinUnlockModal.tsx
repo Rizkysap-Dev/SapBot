@@ -3,6 +3,7 @@ import { type FormEvent, useEffect, useRef, useState } from "react";
 import type { BiometricAdminPinStatus } from "../../../shared/desktop-api.js";
 import { useI18n } from "../i18n.js";
 import { BiometricAdminPinControl } from "./BiometricAdminPinControl.js";
+import { K3Checkbox } from "./K3Primitives.js";
 import { MotionDialog } from "./MotionPrimitives.js";
 import { PasswordInput } from "./PasswordInput.js";
 
@@ -132,15 +133,12 @@ export function AdminPinUnlockModal({ request, onResolve }: AdminPinUnlockModalP
             </div>
 
             {biometricStatus?.supported ? (
-              <label className="flex cursor-pointer items-center gap-2 text-[11px] text-[var(--k3-text-secondary)]">
-                <input
-                  type="checkbox"
-                  checked={saveBiometric}
-                  onChange={(e) => setSaveBiometric(e.target.checked)}
-                  className="rounded border-[var(--k3-border-strong)] bg-[var(--k3-bg-surface)] accent-[#5E6AD2]"
-                />
-                <span>
-                  {biometricStatus.touchIdAvailable
+              <K3Checkbox
+                checked={saveBiometric}
+                onChange={setSaveBiometric}
+                className="text-[11px] text-[var(--k3-text-secondary)]"
+                label={
+                  biometricStatus.touchIdAvailable
                     ? t(
                         "Save PIN in Mac Keychain (unlock with Touch ID or Mac password)",
                         "Simpan PIN di Keychain Mac (buka pakai Touch ID / Password Mac)",
@@ -148,24 +146,19 @@ export function AdminPinUnlockModal({ request, onResolve }: AdminPinUnlockModalP
                     : t(
                         "Save PIN in Mac Keychain (unlock with Mac login password)",
                         "Simpan PIN di Keychain Mac (buka pakai Password Login Mac)",
-                      )}
-                </span>
-              </label>
+                      )
+                }
+              />
             ) : (
-              <label className="flex cursor-pointer items-center gap-2 text-[11px] text-[var(--k3-text-secondary)]">
-                <input
-                  type="checkbox"
-                  checked={saveToProfile}
-                  onChange={(e) => setSaveToProfile(e.target.checked)}
-                  className="rounded border-[var(--k3-border-strong)] bg-[var(--k3-bg-surface)] accent-[#5E6AD2]"
-                />
-                <span>
-                  {t(
-                    "Remember PIN in this device's encrypted storage for this server profile",
-                    "Simpan PIN di penyimpanan terenkripsi perangkat ini untuk profil server ini",
-                  )}
-                </span>
-              </label>
+              <K3Checkbox
+                checked={saveToProfile}
+                onChange={setSaveToProfile}
+                className="text-[11px] text-[var(--k3-text-secondary)]"
+                label={t(
+                  "Remember PIN in this device's encrypted storage for this server profile",
+                  "Simpan PIN di penyimpanan terenkripsi perangkat ini untuk profil server ini",
+                )}
+              />
             )}
 
             {validationError ? <p className="text-xs text-[#E5484D]">{validationError}</p> : null}

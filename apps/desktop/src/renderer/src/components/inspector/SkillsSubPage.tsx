@@ -48,14 +48,14 @@ export function SkillsSubPage({ skills, agentId, allAgents = [], onReloadSkills 
           }}
           className="k3-surface k3-row-hover w-full rounded-xl p-3 text-left transition hover:border-amber-500/40"
         >
-          <div className="flex items-center justify-between">
-            <span className="flex items-center gap-1.5 text-xs font-semibold text-[var(--k3-text-primary)]">
-              <BookOpen className="h-3.5 w-3.5 text-emerald-400" />
-              {skill.name}
+          <div className="flex items-center justify-between gap-2">
+            <span className="flex min-w-0 flex-1 items-center gap-1.5 text-xs font-semibold text-[var(--k3-text-primary)]">
+              <BookOpen className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
+              <span className="truncate">{skill.name}</span>
             </span>
-            <div className="flex items-center gap-1.5">
+            <div className="flex shrink-0 items-center gap-1.5">
               <Pencil className="h-3 w-3 text-[var(--k3-text-tertiary)]" />
-              <span className="k3-elevated rounded-full px-2 py-0.5 text-[10px] uppercase text-[var(--k3-text-tertiary)]">
+              <span className="rounded-full border border-[var(--k3-border-subtle)] bg-[var(--k3-bg-elevated)] px-2 py-0.5 text-[10px] uppercase text-[var(--k3-text-tertiary)]">
                 {skill.scope}
               </span>
             </div>

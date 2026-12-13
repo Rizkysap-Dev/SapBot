@@ -247,7 +247,7 @@ export function OAuthConnectorCard({
         </div>
       )}
 
-      <div className="k3-elevated flex flex-wrap items-center justify-between gap-2 rounded-xl px-3 py-2 text-[11px]">
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--k3-border-subtle)] bg-[var(--k3-bg-sidebar)] px-3 py-2 text-[11px]">
         <div className="min-w-0 flex-1">
           <span className="text-[var(--k3-text-tertiary)]">{t("Redirect URI:", "URI Pengalihan:")} </span>
           <code className="break-all font-mono text-[10.5px] text-[var(--k3-text-primary)]">
@@ -268,7 +268,13 @@ export function OAuthConnectorCard({
       </div>
 
       {showConfig && (
-        <div className="k3-elevated space-y-2 rounded-xl p-3">
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (!busy) void handleSave();
+          }}
+          className="space-y-2 rounded-xl border border-[var(--k3-border-subtle)] bg-[var(--k3-bg-sidebar)] p-3"
+        >
           {clientIdPreview && (
             <div className="text-[11px] text-[var(--k3-text-tertiary)]">
               {t("Saved Client ID:", "Client ID Tersimpan:")}{" "}
@@ -282,6 +288,7 @@ export function OAuthConnectorCard({
               value={clientId}
               onChange={(e) => setClientId(e.target.value)}
               placeholder="OAuth Client ID"
+              aria-label="OAuth Client ID"
               className="k3-input w-full rounded-lg px-2.5 py-1.5 font-mono text-xs"
             />
             <PasswordInput
@@ -292,6 +299,7 @@ export function OAuthConnectorCard({
                   ? t("Client Secret (leave blank to keep)", "Client Secret (kosongkan jika tetap)")
                   : "OAuth Client Secret"
               }
+              aria-label="OAuth Client Secret"
               className="k3-input w-full rounded-lg px-2.5 py-1.5 font-mono text-xs"
             />
           </div>
@@ -304,18 +312,18 @@ export function OAuthConnectorCard({
                 `Optional custom redirect URI (default: ${defaultRedirectUri})`,
                 `URI redirect kustom opsional (bawaan: ${defaultRedirectUri})`,
               )}
+              aria-label={t("Custom Redirect URI", "URI Redirect Kustom")}
               className="k3-input min-w-0 flex-1 rounded-lg px-2.5 py-1.5 font-mono text-xs"
             />
             <button
-              type="button"
+              type="submit"
               disabled={busy}
-              onClick={() => void handleSave()}
               className="k3-cta-primary shrink-0 rounded-lg px-3 py-1.5 text-xs font-semibold disabled:opacity-50"
             >
               {t("Save Config", "Simpan Konfigurasi")}
             </button>
           </div>
-        </div>
+        </form>
       )}
 
       {configured && (
@@ -365,23 +373,29 @@ export function OAuthConnectorCard({
               {t("Cancel", "Batal")}
             </button>
           </div>
-          <div className="flex gap-2">
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (!busy && manualCallback.trim()) void handleManualComplete();
+            }}
+            className="flex gap-2"
+          >
             <input
               type="text"
               value={manualCallback}
               onChange={(e) => setManualCallback(e.target.value)}
               placeholder="http://127.0.0.1:.../oauth/callback?code=..."
+              aria-label={t("OAuth callback URL or code", "URL callback OAuth atau kode")}
               className="k3-input min-w-0 flex-1 rounded-lg px-2.5 py-1 font-mono text-xs"
             />
             <button
-              type="button"
+              type="submit"
               disabled={busy || !manualCallback.trim()}
-              onClick={() => void handleManualComplete()}
               className="rounded-lg border border-emerald-500/40 bg-emerald-500/20 px-3 py-1 font-semibold text-emerald-200 hover:bg-emerald-500/30 disabled:opacity-50"
             >
               {t("Complete", "Selesaikan")}
             </button>
-          </div>
+          </form>
         </div>
       )}
 
@@ -392,7 +406,7 @@ export function OAuthConnectorCard({
               {t("Token expires:", "Token kedaluwarsa:")} {new Date(expiresAt).toLocaleString()}
             </span>
           )}
-          <span className="truncate">
+          <span className="min-w-0 max-w-full truncate">
             {t("Scopes:", "Cakupan:")} {scopes.slice(0, 4).join(", ")}
             {scopes.length > 4 ? ` (+${scopes.length - 4})` : ""}
           </span>

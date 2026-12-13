@@ -435,7 +435,7 @@ export function WindowPagesView({
               <span>{t("Agents", "Agen")}</span>
             </button>
             <div>
-              <h1 className="text-xl font-bold capitalize text-white">
+              <h1 className="text-xl font-bold capitalize text-[var(--k3-text-primary)]">
                 {page === "command-center"
                   ? t("Command Center", "Pusat Komando")
                   : page === "routines"
@@ -543,7 +543,7 @@ export function WindowPagesView({
         {page === "tasks" ? (
           <div className="space-y-6">
             <div className="k3-pane rounded-2xl p-5">
-              <div className="mb-3 flex items-center gap-2 text-sm font-semibold text-white">
+              <div className="mb-3 flex items-center gap-2 text-sm font-semibold text-[var(--k3-text-primary)]">
                 <ListChecks className="h-4 w-4 text-emerald-400" />
                 <span>{t("Quick Task Dispatcher", "Pengirim Tugas Cepat")}</span>
               </div>
@@ -606,7 +606,7 @@ export function WindowPagesView({
                   <div key={agent.id} className="k3-surface flex flex-col justify-between rounded-2xl p-4">
                     <div>
                       <div className="flex items-center justify-between">
-                        <span className="text-sm font-bold text-white">{agent.name}</span>
+                        <span className="text-sm font-bold text-[var(--k3-text-primary)]">{agent.name}</span>
                         <span
                           className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
                             agent.status === "running"
@@ -628,7 +628,7 @@ export function WindowPagesView({
                         {q.map((item) => (
                           <div
                             key={item.id}
-                            className="k3-surface rounded-lg p-2 text-xs text-[color:var(--k3-text-secondary)]"
+                            className="rounded-lg border border-[var(--k3-border-subtle)] bg-[var(--k3-bg-sidebar)] p-2 text-xs text-[color:var(--k3-text-secondary)]"
                           >
                             {item.prompt}
                           </div>
@@ -655,7 +655,7 @@ export function WindowPagesView({
             {taskLeases.length > 0 ? (
               <div className="k3-pane rounded-2xl p-5 space-y-3">
                 <div className="flex items-center justify-between">
-                  <div className="text-sm font-semibold text-white">
+                  <div className="text-sm font-semibold text-[var(--k3-text-primary)]">
                     {t("Active & Recent Task Leases", "Task Lease Aktif & Terbaru")}
                   </div>
                   <span className="font-mono text-xs text-[color:var(--k3-text-secondary)]">
@@ -755,7 +755,7 @@ export function WindowPagesView({
             <div className="k3-pane rounded-2xl p-5">
               <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
                 <div>
-                  <h2 className="text-sm font-semibold text-white">
+                  <h2 className="text-sm font-semibold text-[var(--k3-text-primary)]">
                     {t("LLM Usage, Tokens & Estimated Cost", "Penggunaan LLM, Token & Estimasi Biaya")}
                   </h2>
                   <p className="text-xs text-[color:var(--k3-text-secondary)]">
@@ -845,7 +845,7 @@ export function WindowPagesView({
                   <div className="text-[11px] text-[color:var(--k3-text-secondary)]">
                     {t("Total Tokens", "Total Token")}
                   </div>
-                  <div className="mt-1 text-xl font-bold text-white">
+                  <div className="mt-1 text-xl font-bold text-[var(--k3-text-primary)]">
                     {(usageSummary?.totalTokens ?? 0).toLocaleString()}
                   </div>
                   <div className="mt-0.5 text-[10px] text-sky-400">
@@ -868,7 +868,9 @@ export function WindowPagesView({
                   <div className="text-[11px] text-[color:var(--k3-text-secondary)]">
                     {t("Completed Turns", "Giliran Selesai")}
                   </div>
-                  <div className="mt-1 text-xl font-bold text-white">{usageSummary?.totalTurns ?? 0}</div>
+                  <div className="mt-1 text-xl font-bold text-[var(--k3-text-primary)]">
+                    {usageSummary?.totalTurns ?? 0}
+                  </div>
                   <div className="mt-0.5 text-[10px] text-[color:var(--k3-text-tertiary)]">
                     {usageSummary?.byProvider.length ?? 0} {t("providers used", "penyedia digunakan")}
                   </div>
@@ -877,7 +879,9 @@ export function WindowPagesView({
                   <div className="text-[11px] text-[color:var(--k3-text-secondary)]">
                     {t("Active Agents", "Agen Aktif")}
                   </div>
-                  <div className="mt-1 text-xl font-bold text-white">{usageSummary?.byAgent.length ?? 0}</div>
+                  <div className="mt-1 text-xl font-bold text-[var(--k3-text-primary)]">
+                    {usageSummary?.byAgent.length ?? 0}
+                  </div>
                   <div className="mt-0.5 text-[10px] text-[color:var(--k3-text-tertiary)]">
                     {agents.length} {t("total on host", "total di host")}
                   </div>
@@ -1174,7 +1178,9 @@ export function WindowPagesView({
                     <Cpu className="h-4 w-4 text-emerald-400" />
                     <span>{t("CPU Load", "Beban CPU")}</span>
                   </div>
-                  <div className="mt-2 text-lg font-bold text-white">{metrics.cpuModel}</div>
+                  <div className="mt-2 text-lg font-bold text-[var(--k3-text-primary)]">
+                    {metrics.cpuModel}
+                  </div>
                   <div className="mt-1 text-xs text-emerald-400">
                     {metrics.cpuCores} {t("Cores", "Inti")} · {t("1m Avg:", "Rata2 1m:")} {metrics.loadAvg1m}
                   </div>
@@ -1184,7 +1190,7 @@ export function WindowPagesView({
                     <Activity className="h-4 w-4 text-sky-400" />
                     <span>{t("System Memory", "Memori Sistem")}</span>
                   </div>
-                  <div className="mt-2 text-lg font-bold text-white">
+                  <div className="mt-2 text-lg font-bold text-[var(--k3-text-primary)]">
                     {metrics.usedMemoryPercent}% {t("Used", "Terpakai")}
                   </div>
                   <div className="mt-1 text-xs text-sky-400">
@@ -1196,7 +1202,7 @@ export function WindowPagesView({
                     <HardDrive className="h-4 w-4 text-violet-400" />
                     <span>{t("Workspace Disk", "Disk Ruang Kerja")}</span>
                   </div>
-                  <div className="mt-2 text-lg font-bold text-white">
+                  <div className="mt-2 text-lg font-bold text-[var(--k3-text-primary)]">
                     {((metrics.workspaceDiskBytes ?? 0) / 1024).toFixed(1)} KB
                   </div>
                   <div className="mt-1 text-xs text-violet-400">
@@ -1208,7 +1214,7 @@ export function WindowPagesView({
                     <ChartArea className="h-4 w-4 text-amber-400" />
                     <span>{t("Host Uptime", "Waktu Aktif Host")}</span>
                   </div>
-                  <div className="mt-2 text-lg font-bold text-white">
+                  <div className="mt-2 text-lg font-bold text-[var(--k3-text-primary)]">
                     {metrics.uptimeHours} {t("hours", "jam")}
                   </div>
                   <div className="mt-1 text-xs text-amber-400">
@@ -1221,7 +1227,7 @@ export function WindowPagesView({
             <div className="k3-pane rounded-2xl p-5">
               <div className="mb-3 flex items-center justify-between">
                 <div>
-                  <div className="text-sm font-semibold text-white">
+                  <div className="text-sm font-semibold text-[var(--k3-text-primary)]">
                     {t("Skills Breakdown", "Rincian Skill")}
                   </div>
                   <div className="text-xs text-[color:var(--k3-text-secondary)]">
@@ -1264,7 +1270,7 @@ export function WindowPagesView({
             </div>
 
             <div className="k3-pane rounded-2xl p-5">
-              <div className="mb-3 text-sm font-semibold text-white">
+              <div className="mb-3 text-sm font-semibold text-[var(--k3-text-primary)]">
                 {t("Provider Status & Rate Limits", "Status Penyedia & Batas Laju")}
               </div>
               <div className="grid grid-cols-2 gap-3 md:grid-cols-3">
@@ -1597,7 +1603,7 @@ export function WindowPagesView({
             </div>
 
             <div className="k3-pane rounded-2xl p-5">
-              <div className="mb-3 flex items-center gap-2 text-sm font-semibold text-white">
+              <div className="mb-3 flex items-center gap-2 text-sm font-semibold text-[var(--k3-text-primary)]">
                 <Database className="h-4 w-4 text-sky-400" />
                 <span>{t("Shared Tables (Key-Value Store)", "Tabel Bersama (Penyimpanan Kunci-Nilai)")}</span>
               </div>
@@ -1667,7 +1673,9 @@ export function WindowPagesView({
                         <span className="k3-elevated rounded px-1.5 py-0.5 font-mono text-[10px] text-sky-400">
                           {item.namespace}
                         </span>
-                        <span className="ml-2 font-mono font-semibold text-white">{item.key}</span>
+                        <span className="ml-2 font-mono font-semibold text-[var(--k3-text-primary)]">
+                          {item.key}
+                        </span>
                         <span className="ml-2 text-[color:var(--k3-text-secondary)]">= {item.value}</span>
                       </div>
                       {confirmDeleteKvKey === fullKey ? (

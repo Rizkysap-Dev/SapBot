@@ -15,14 +15,14 @@ export function FilesTab({ agentName, files, onOpenFullManager, onOpenEntry }: F
 
   return (
     <div className="space-y-3">
-      <div className="flex items-center justify-between px-0.5">
-        <span className="text-[11px] font-medium text-[var(--k3-text-tertiary)]">
+      <div className="flex items-center justify-between gap-2 px-0.5">
+        <span className="min-w-0 flex-1 truncate text-[11px] font-medium text-[var(--k3-text-tertiary)]">
           {t(`Files in ${agentName} Workspace`, `Berkas di Ruang Kerja ${agentName}`)}
         </span>
         <button
           type="button"
           onClick={onOpenFullManager}
-          className="text-[11px] font-medium text-[var(--k3-text-secondary)] hover:text-[var(--k3-text-primary)] hover:underline"
+          className="shrink-0 text-[11px] font-medium text-[var(--k3-text-secondary)] hover:text-[var(--k3-text-primary)] hover:underline"
         >
           {t("Full Manager", "Manajer Penuh")} ›
         </button>

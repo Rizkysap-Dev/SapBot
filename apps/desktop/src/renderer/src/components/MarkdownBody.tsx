@@ -121,10 +121,10 @@ export const MarkdownBody = memo(function MarkdownBody({
             <button
               type="button"
               onClick={() => onOpenWorkspaceFile(relPath)}
-              className="k3-cta-secondary mx-0.5 inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-xs font-medium"
+              className="k3-cta-secondary mx-0.5 inline-flex max-w-full min-w-0 items-center gap-1 rounded-md px-1.5 py-0.5 text-xs font-medium"
             >
               <FileText className="h-3 w-3 shrink-0" />
-              <span>{children}</span>
+              <span className="truncate">{children}</span>
             </button>
           );
         }

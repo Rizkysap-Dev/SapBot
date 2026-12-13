@@ -2,6 +2,7 @@ import type { MessageBlock } from "@sapbot/contracts";
 import { Check, CheckSquare, Code2, Copy, Eye, Maximize2, Minimize2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useI18n } from "../i18n.js";
+import { useActiveIsLight } from "./MarkdownCodeBlock.js";
 
 interface HtmlBlockCardProps {
   block: MessageBlock;
@@ -9,6 +10,7 @@ interface HtmlBlockCardProps {
 
 export function HtmlBlockCard({ block }: HtmlBlockCardProps) {
   const { t } = useI18n();
+  const isLight = useActiveIsLight();
   const [showCode, setShowCode] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -26,7 +28,7 @@ export function HtmlBlockCard({ block }: HtmlBlockCardProps) {
         <div className="flex items-center gap-1.5 font-semibold text-emerald-300">
           <CheckSquare className="h-3.5 w-3.5" />
           <span>{block.title}</span>
-          <span className="k3-elevated rounded px-1.5 py-0.5 font-mono text-[10px] text-[var(--k3-text-tertiary)]">
+          <span className="rounded border border-[var(--k3-border-subtle)] bg-[var(--k3-bg-sidebar)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--k3-text-tertiary)]">
             {block.kind}
           </span>
         </div>
@@ -42,7 +44,7 @@ export function HtmlBlockCard({ block }: HtmlBlockCardProps) {
     ? /<head[\s>]/i.test(rawHtml)
       ? rawHtml.replace(/<head(\s[^>]*)?>/i, (m) => `${m}${iframeCspMeta}`)
       : rawHtml.replace(/<html(\s[^>]*)?>/i, (m) => `${m}<head>${iframeCspMeta}</head>`)
-    : `<!doctype html><html><head><meta charset="utf-8" />${iframeCspMeta}<style>html,body{margin:0;padding:12px;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;background:#0f172a;color:#e2e8f0;line-height:1.5;}</style></head><body>${rawHtml}</body></html>`;
+    : `<!doctype html><html><head><meta charset="utf-8" />${iframeCspMeta}<style>html,body{margin:0;padding:12px;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;background:${isLight ? "#ffffff" : "#0e0f12"};color:${isLight ? "#111827" : "#f4f4f5"};line-height:1.5;}</style></head><body>${rawHtml}</body></html>`;
 
   const heightPx = expanded ? Math.max(460, block.height) : block.height;
 
@@ -59,13 +61,14 @@ export function HtmlBlockCard({ block }: HtmlBlockCardProps) {
 
   return (
     <div className="k3-surface overflow-hidden rounded-xl">
-      <div className="k3-elevated flex items-center justify-between border-b border-[var(--k3-border-subtle)] px-3 py-1.5 text-[11px]">
-        <span className="font-semibold text-[var(--k3-text-primary)]">
+      <div className="flex items-center justify-between gap-2 border-b border-[var(--k3-border-subtle)] bg-[var(--k3-bg-elevated)] px-3 py-1.5 text-[11px]">
+        <span className="min-w-0 truncate font-semibold text-[var(--k3-text-primary)]">
           {block.title || t("Interactive HTML Output", "Keluaran HTML Interaktif")}
         </span>
-        <div className="flex items-center gap-1.5">
+        <div className="flex shrink-0 items-center gap-1.5">
           <button
             type="button"
+            aria-pressed={showCode}
             onClick={() => setShowCode((v) => !v)}
             className="k3-cta-secondary inline-flex items-center gap-1 rounded px-2 py-0.5"
           >
@@ -74,6 +77,7 @@ export function HtmlBlockCard({ block }: HtmlBlockCardProps) {
           </button>
           <button
             type="button"
+            aria-pressed={expanded}
             onClick={() => setExpanded((v) => !v)}
             className="k3-cta-secondary inline-flex items-center gap-1 rounded px-2 py-0.5"
           >

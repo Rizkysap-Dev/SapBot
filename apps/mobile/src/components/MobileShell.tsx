@@ -263,8 +263,7 @@ export function HorizonShell({
                   </View>
                 ) : null}
               </View>
-            ) : null}
-            {estopStatus?.engaged && !hideDock ? (
+            ) : estopStatus?.engaged && !hideDock ? (
               <Pressable
                 accessibilityRole="button"
                 onPress={() => router.push("/settings")}
@@ -285,8 +284,7 @@ export function HorizonShell({
                 </Text>
                 <MobileIcon name="chevron-right" size={14} color={palette.danger} />
               </Pressable>
-            ) : null}
-            {showPendingBanner && firstPending ? (
+            ) : showPendingBanner && firstPending ? (
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel={strings.pendingApprovalA11y}

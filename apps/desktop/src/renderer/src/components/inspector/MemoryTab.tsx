@@ -1,5 +1,5 @@
 import type { MemoryItem } from "@sapbot/contracts";
-import { ChevronRight, Plus, Trash2 } from "lucide-react";
+import { ChevronRight, Plus, Trash2, X } from "lucide-react";
 import { type FormEvent, useState } from "react";
 import { useI18n } from "../../i18n";
 
@@ -49,7 +49,7 @@ export function MemoryTab({
           type="submit"
           aria-label={t("Save memory", "Simpan memori")}
           style={{ backgroundColor: resolvedColor }}
-          className="sapbot-solid-accent rounded-xl px-3 py-2 text-xs font-semibold text-white transition hover:brightness-110"
+          className="sapbot-solid-accent shrink-0 rounded-xl px-3 py-2 text-xs font-semibold text-white transition hover:brightness-110"
         >
           <Plus className="h-3.5 w-3.5" />
         </button>
@@ -134,9 +134,9 @@ export function MemoryTab({
                     type="button"
                     aria-label={t("Cancel delete", "Batal hapus")}
                     onClick={() => setConfirmDeleteMemoryId(null)}
-                    className="rounded px-1 py-0.5 text-[10px] text-[var(--k3-text-tertiary)] hover:bg-[var(--k3-bg-elevated)] hover:text-[var(--k3-text-primary)]"
+                    className="inline-flex items-center justify-center rounded p-1 text-[var(--k3-text-tertiary)] hover:bg-[var(--k3-bg-elevated)] hover:text-[var(--k3-text-primary)]"
                   >
-                    ✕
+                    <X className="h-3 w-3" />
                   </button>
                 </div>
               ) : (
@@ -145,7 +145,7 @@ export function MemoryTab({
                   aria-label={t("Delete memory", "Hapus memori")}
                   onClick={() => setConfirmDeleteMemoryId(mem.id)}
                   title={t("Delete memory", "Hapus memori")}
-                  className="shrink-0 rounded p-0.5 text-[var(--k3-text-tertiary)] opacity-0 transition hover:text-rose-400 group-hover:opacity-100 group-focus-within:opacity-100 focus:opacity-100"
+                  className="shrink-0 rounded p-0.5 text-[var(--k3-text-tertiary)] opacity-65 transition hover:text-rose-400 hover:opacity-100"
                 >
                   <Trash2 className="h-3 w-3" />
                 </button>
@@ -158,10 +158,12 @@ export function MemoryTab({
       <button
         type="button"
         onClick={onOpenMemoriesSubPage}
-        className="k3-surface k3-row-hover flex w-full items-center justify-between rounded-xl px-3 py-2 text-xs text-[var(--k3-text-secondary)]"
+        className="k3-surface k3-row-hover flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-xs text-[var(--k3-text-secondary)]"
       >
-        <span>{t("Open full Memory & Notes manager", "Buka manajer Memori & Catatan lengkap")}</span>
-        <ChevronRight className="h-3.5 w-3.5" />
+        <span className="min-w-0 flex-1 truncate text-left">
+          {t("Open full Memory & Notes manager", "Buka manajer Memori & Catatan lengkap")}
+        </span>
+        <ChevronRight className="h-3.5 w-3.5 shrink-0" />
       </button>
     </div>
   );

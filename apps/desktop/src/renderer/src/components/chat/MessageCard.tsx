@@ -20,6 +20,7 @@ import {
   Pin,
   Quote,
   RotateCcw,
+  SmilePlus,
   Trash2,
   Volume2,
   X,
@@ -229,7 +230,7 @@ export function StepsDrawerCard({
               <pre
                 className={`ml-3.5 max-h-36 overflow-y-auto whitespace-pre-wrap break-words rounded-lg border px-2.5 py-1.5 font-mono text-[10.5px] leading-relaxed [overflow-wrap:anywhere] ${
                   tool.status === "error"
-                    ? "border-rose-500/30 bg-rose-950/20 text-rose-300"
+                    ? "border-rose-500/30 bg-rose-950/30 text-rose-300"
                     : "border-[color:var(--k3-border-subtle)] bg-[var(--k3-bg-sidebar)] text-[color:var(--k3-text-secondary)]"
                 }`}
               >
@@ -328,6 +329,7 @@ export function MessageCard({
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [confirmUndoCheckpoint, setConfirmUndoCheckpoint] = useState(false);
   const [showCheckpointFiles, setShowCheckpointFiles] = useState(false);
+  const [reactionsOpen, setReactionsOpen] = useState(false);
   const userStepsOverrideRef = useRef(false);
   const prevStatusRef = useRef(message.status);
   const prevDefaultExpandRef = useRef(defaultExpandSteps);
@@ -388,31 +390,44 @@ export function MessageCard({
   // Render hover toolbar in an out-of-flow floating pill so showing/hiding it never shifts messages.
   const actionFooter = (
     <div
-      style={{
-        backgroundColor: "var(--sapbot-surface, #141518)",
-        borderColor: "var(--sapbot-border, #24252B)",
-      }}
-      className={`flex flex-wrap items-center gap-1.5 rounded-full border text-[11px] shadow-lg shadow-black/25 ${
+      className={`k3-elevated flex w-max flex-nowrap items-center gap-1 rounded-full border text-[11px] ${
         compactActions ? "px-2 py-0.5" : "px-2.5 py-1"
       }`}
     >
-      <div className="flex flex-wrap items-center gap-0.5">
-        {QUICK_REACTIONS.map((emoji) => (
-          <button
-            type="button"
-            key={emoji}
-            aria-label={t(`React with ${emoji}`, `Beri reaksi ${emoji}`)}
-            onClick={() => onReact(message.id, emoji)}
-            className="k3-row-hover rounded-full px-1.5 py-0.5 text-[11px] opacity-80 transition hover:opacity-100"
-          >
-            {emoji}
-          </button>
-        ))}
+      <div className="relative flex items-center">
+        <button
+          type="button"
+          onClick={() => setReactionsOpen((prev) => !prev)}
+          aria-expanded={reactionsOpen}
+          aria-label={t("Add reaction", "Beri reaksi")}
+          title={t("Add reaction", "Beri reaksi")}
+          className="k3-row-hover inline-flex items-center justify-center rounded-full p-1 text-[color:var(--k3-text-secondary)] transition hover:text-[color:var(--k3-text-primary)]"
+        >
+          <SmilePlus className="h-3.5 w-3.5" />
+        </button>
+        {reactionsOpen && (
+          <div className="k3-elevated absolute bottom-full left-0 mb-1.5 flex items-center gap-0.5 rounded-full px-1.5 py-0.5">
+            {QUICK_REACTIONS.map((emoji) => (
+              <button
+                type="button"
+                key={emoji}
+                aria-label={t(`React with ${emoji}`, `Beri reaksi ${emoji}`)}
+                onClick={() => {
+                  setReactionsOpen(false);
+                  onReact(message.id, emoji);
+                }}
+                className="k3-row-hover rounded-full px-1.5 py-0.5 text-[11px] opacity-85 transition hover:opacity-100"
+              >
+                {emoji}
+              </button>
+            ))}
+          </div>
+        )}
       </div>
 
-      <span className="k3-hairline h-3.5 w-px" aria-hidden="true" />
+      <span className="k3-hairline h-3.5 w-px shrink-0" aria-hidden="true" />
 
-      <div className="flex flex-wrap items-center gap-1 text-[color:var(--k3-text-secondary)]">
+      <div className="flex flex-nowrap items-center gap-1 text-[color:var(--k3-text-secondary)]">
         {message.content && (
           <>
             <button
@@ -548,7 +563,7 @@ export function MessageCard({
                   alt={att.name}
                   className="max-h-56 max-w-[280px] object-contain"
                 />
-                <span className="absolute right-1.5 bottom-1.5 rounded border border-[color:var(--k3-border-subtle)] bg-[var(--k3-bg-elevated)] px-1.5 py-0.5 text-[10px] text-[color:var(--k3-text-primary)] opacity-85 group-hover/media:opacity-100">
+                <span className="pointer-events-none absolute right-1.5 bottom-1.5 rounded border border-[color:var(--k3-border-subtle)] bg-[var(--k3-bg-elevated)] px-1.5 py-0.5 text-[10px] text-[color:var(--k3-text-primary)] opacity-0 transition-opacity group-hover/media:opacity-100 group-focus-visible/media:opacity-100">
                   {isSvgAttachment(att) ? "SVG" : att.name}
                 </span>
               </button>
@@ -556,15 +571,12 @@ export function MessageCard({
           }
           if (isVideoAttachment(att)) {
             return (
-              <div
-                key={att.id}
-                className="w-full max-w-md overflow-hidden rounded-xl border border-[color:var(--k3-border-subtle)] bg-black"
-              >
+              <div key={att.id} className="k3-surface w-full max-w-md overflow-hidden rounded-xl">
                 <video
                   controls
                   preload="metadata"
                   src={mediaUrlForAttachment(att)}
-                  className="max-h-64 w-full"
+                  className="max-h-64 w-full bg-black"
                 >
                   <track kind="captions" />
                 </video>
@@ -597,16 +609,16 @@ export function MessageCard({
               }
               title={t(`Preview ${att.name}`, `Pratinjau ${att.name}`)}
               aria-label={t(`Preview ${att.name}`, `Pratinjau ${att.name}`)}
-              className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] transition hover:brightness-110 ${
+              className={`inline-flex min-w-0 max-w-[220px] items-center gap-1.5 rounded-md px-2 py-0.5 text-[11px] transition ${
                 isUserSolid
                   ? isDarkBotHex(userColor)
-                    ? "bg-black/20 text-white"
-                    : "bg-black/10 text-[#090A0C]"
+                    ? "bg-black/20 text-white hover:bg-black/30"
+                    : "bg-black/10 text-[#090A0C] hover:bg-black/15"
                   : "k3-surface k3-row-hover text-[color:var(--k3-text-primary)]"
               }`}
             >
-              <Paperclip className="h-3 w-3" />
-              {att.name}
+              <Paperclip className="h-3 w-3 shrink-0" />
+              <span className="truncate">{att.name}</span>
             </button>
           );
         })}
@@ -656,7 +668,7 @@ export function MessageCard({
             {renderAttachmentGallery(message.attachments, isSolidUser)}
           </div>
           {reactionBadges}
-          <div className="pointer-events-none absolute top-full right-0 z-30 max-w-full pt-1.5 opacity-0 transition-opacity duration-150 group-hover/msg:pointer-events-auto group-hover/msg:opacity-100 group-focus-within/msg:pointer-events-auto group-focus-within/msg:opacity-100">
+          <div className="pointer-events-none absolute top-full right-0 z-30 pt-1.5 opacity-0 transition-opacity duration-150 group-hover/msg:pointer-events-auto group-hover/msg:opacity-100 group-focus-within/msg:pointer-events-auto group-focus-within/msg:opacity-100">
             {actionFooter}
           </div>
         </div>
@@ -802,7 +814,7 @@ export function MessageCard({
                     type="button"
                     onClick={() => onRetry(message)}
                     title={t("Retry previous prompt", "Coba kirim ulang prompt sebelumnya")}
-                    className="inline-flex shrink-0 items-center gap-1 rounded-md border border-emerald-400/30 bg-emerald-500/15 px-2 py-0.5 text-[10.5px] font-medium text-emerald-100 transition hover:bg-emerald-500/30"
+                    className="k3-badge-safe inline-flex shrink-0 items-center gap-1 rounded-md px-2 py-0.5 text-[10.5px] font-medium transition hover:opacity-85"
                   >
                     <RotateCcw className="h-3 w-3" />
                     <span>{t("Retry", "Coba Lagi")}</span>
@@ -813,7 +825,7 @@ export function MessageCard({
                     type="button"
                     onClick={onClearAgentError}
                     title={t("Clear agent attention status", "Hapus status butuh perhatian")}
-                    className="inline-flex shrink-0 items-center gap-1 rounded-md border border-rose-400/30 bg-rose-500/15 px-2 py-0.5 text-[10.5px] font-medium text-rose-100 transition hover:bg-rose-500/30"
+                    className="k3-badge-danger inline-flex shrink-0 items-center gap-1 rounded-md px-2 py-0.5 text-[10.5px] font-medium transition hover:opacity-85"
                   >
                     <X className="h-3 w-3" />
                     <span>{t("Dismiss", "Bersihkan")}</span>
@@ -834,6 +846,7 @@ export function MessageCard({
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <button
                   type="button"
+                  aria-expanded={showCheckpointFiles}
                   onClick={() => setShowCheckpointFiles((v) => !v)}
                   className="inline-flex items-center gap-1.5 font-medium text-[color:var(--k3-text-primary)] hover:opacity-80"
                 >
@@ -871,7 +884,7 @@ export function MessageCard({
                             setConfirmUndoCheckpoint(false);
                             void onRestoreCheckpoint(checkpoint);
                           }}
-                          className="inline-flex items-center gap-1 rounded-md border border-amber-400/40 bg-amber-500/20 px-2 py-0.5 text-[10.5px] font-semibold text-amber-100 transition hover:bg-amber-500/35 disabled:opacity-50"
+                          className="k3-badge-warn inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[10.5px] font-semibold transition hover:opacity-85 disabled:opacity-50"
                         >
                           <RotateCcw className="h-3 w-3" />
                           <span>
@@ -938,7 +951,7 @@ export function MessageCard({
           {reactionBadges}
         </div>
 
-        <div className="pointer-events-none absolute top-full left-0 z-30 max-w-full pt-1.5 opacity-0 transition-opacity duration-150 group-hover/msg:pointer-events-auto group-hover/msg:opacity-100 group-focus-within/msg:pointer-events-auto group-focus-within/msg:opacity-100">
+        <div className="pointer-events-none absolute top-full left-0 z-30 pt-1.5 opacity-0 transition-opacity duration-150 group-hover/msg:pointer-events-auto group-hover/msg:opacity-100 group-focus-within/msg:pointer-events-auto group-focus-within/msg:opacity-100">
           {actionFooter}
         </div>
       </div>

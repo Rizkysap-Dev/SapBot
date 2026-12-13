@@ -1471,7 +1471,7 @@ export function ChannelWorkspaceView({
     { label: string; icon: React.ComponentType<{ className?: string }> }
   > = {
     anggota: { label: t("Team", "Tim"), icon: Users },
-    antrean: { label: t("Queue", "Antre"), icon: ListChecks },
+    antrean: { label: t("Queue", "Antrean"), icon: ListChecks },
     berkas: { label: t("Files", "Berkas"), icon: FileText },
     memori: { label: t("Memory", "Memori"), icon: Brain },
     browser: { label: t("Browser", "Peramban"), icon: Globe },
@@ -1560,21 +1560,23 @@ export function ChannelWorkspaceView({
         {/* Channel Header */}
         <header className="app-drag-region flex h-13 shrink-0 items-center justify-between gap-3 border-b border-[color:var(--k3-border-subtle)] px-5">
           <div className="flex min-w-0 flex-1 items-center gap-2 text-xs font-medium text-[color:var(--k3-text-secondary)]">
-            <span className="truncate">{t("Collaboration Channel", "Kanal Kolaborasi")}</span>
+            <span className="hidden truncate xl:inline">
+              {t("Collaboration Channel", "Kanal Kolaborasi")}
+            </span>
             {ownerAgent && (
               <span
                 title={t(
                   `Channel Lead: ${ownerAgent.name} (handles messages without @mention)`,
                   `Ketua Kanal: ${ownerAgent.name} (menangani pesan tanpa @sebut)`,
                 )}
-                className="app-no-drag inline-flex shrink-0 items-center gap-1 rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[10.5px] font-medium text-amber-300"
+                className="app-no-drag inline-flex min-w-0 max-w-[132px] shrink-0 items-center gap-1 rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[10.5px] font-medium text-amber-300"
               >
-                <Crown className="h-2.5 w-2.5" />
-                <span className="max-w-28 truncate">{ownerAgent.name}</span>
+                <Crown className="h-2.5 w-2.5 shrink-0" />
+                <span className="truncate">{ownerAgent.name}</span>
               </span>
             )}
             {channel.status !== "active" && (
-              <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-semibold text-amber-300 uppercase">
+              <span className="shrink-0 rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-semibold text-amber-300 uppercase">
                 {channel.status === "paused" ? t("Paused", "Dijeda") : t("Archived", "Diarsipkan")}
               </span>
             )}
@@ -1703,7 +1705,7 @@ export function ChannelWorkspaceView({
             )}
           </div>
 
-          <div className="app-no-drag flex flex-1 items-center justify-end gap-1.5">
+          <div className="app-no-drag flex min-w-0 flex-1 items-center justify-end gap-1.5">
             <button
               type="button"
               onClick={() => setEditChannelOpen((v) => !v)}
@@ -1747,7 +1749,7 @@ export function ChannelWorkspaceView({
               type="button"
               onClick={() => setPanelOpen((v) => !v)}
               aria-pressed={panelOpen}
-              className={`rounded-full border px-3.5 py-1 text-xs font-medium transition ${
+              className={`h-8 shrink-0 rounded-full border px-3.5 text-xs font-medium transition ${
                 panelOpen ? "sapbot-active-chip" : "k3-cta-secondary"
               }`}
             >
@@ -1941,11 +1943,10 @@ export function ChannelWorkspaceView({
                 aria-label={t("Mention or summon agent", "Sebut atau panggil agen")}
                 className="k3-elevated absolute bottom-full left-0 z-40 mb-2.5 w-80 overflow-hidden rounded-2xl p-1.5 shadow-2xl"
               >
-                <div className="flex items-center justify-between border-b border-[color:var(--k3-border-subtle)] px-2.5 py-1 text-[10px] font-semibold tracking-wider text-[color:var(--k3-text-secondary)] uppercase">
-                  <span>{t("Mention agent", "Sebut agen")}</span>
-                  <span>{t("Summon agent (@)", "Panggil agen (@)")}</span>
-                  <span className="font-mono text-[9.5px] text-[color:var(--k3-text-tertiary)]">
-                    {t("↑↓ Navigate • ↵ Select", "↑↓ Navigasi • ↵ Pilih")}
+                <div className="flex items-center justify-between gap-2 border-b border-[color:var(--k3-border-subtle)] px-2.5 py-1.5 text-[10px] font-semibold tracking-wider text-[color:var(--k3-text-secondary)] uppercase">
+                  <span className="truncate">{t("Summon agent (@)", "Panggil agen (@)")}</span>
+                  <span className="shrink-0 font-mono text-[9.5px] text-[color:var(--k3-text-tertiary)]">
+                    {t("↑↓ Navigate • ↵ Select", "↑↓ Pilih • ↵")}
                   </span>
                 </div>
                 <div className="max-h-60 divide-y divide-[color:var(--k3-border-subtle)] overflow-y-auto">
@@ -2585,108 +2586,156 @@ export function ChannelWorkspaceView({
                       {memberAgents.map((a) => {
                         const isLead = a.id === channel.ownerAgentId;
                         const agentLiveProc = activeProcesses.find((p) => p.agentId === a.id);
+                        const rawTool = agentLiveProc?.toolName?.replace(/^mcp__[^_]+__/, "").trim() || "";
+                        const liveStatusLabel = agentLiveProc
+                          ? agentLiveProc.stage === "queued"
+                            ? t("Queued in turn", "Mengantre giliran")
+                            : agentLiveProc.stage === "tool"
+                              ? rawTool || t("Running tool", "Menjalankan alat")
+                              : t("Thinking...", "Berpikir...")
+                          : null;
+                        const idleLabel =
+                          a.status === "running"
+                            ? t("Active", "Aktif")
+                            : a.status === "error"
+                              ? t("Error", "Gagal")
+                              : t("Ready", "Siaga");
+                        const roleLine = `${a.role || a.providerId}${
+                          a.parentAgentId
+                            ? ` · ↑ ${agents.find((m) => m.id === a.parentAgentId)?.name ?? t("Manager", "Atasan")}`
+                            : ""
+                        } · ${idleLabel}`;
+
                         return (
                           <div
                             key={a.id}
-                            className="k3-surface group flex items-center justify-between gap-2 rounded-xl px-3 py-2"
+                            className={`k3-surface group flex items-start gap-2.5 rounded-xl px-3 py-2.5 ${
+                              agentLiveProc?.stage === "tool" ? "border-amber-500/35" : ""
+                            }`}
                           >
-                            <div className="flex min-w-0 items-center gap-2.5">
-                              <BotAvatar
-                                accent={a.accent}
-                                shape={a.avatarShape}
-                                color={a.chatColor}
-                                size={30}
-                                running={Boolean(agentLiveProc && agentLiveProc.stage !== "queued")}
-                              />
-                              <div className="min-w-0">
-                                <div className="flex items-center gap-1.5">
-                                  <span className="truncate text-xs font-semibold text-[color:var(--k3-text-primary)]">
-                                    {a.name}
-                                  </span>
-                                  {isLead && (
+                            <BotAvatar
+                              accent={a.accent}
+                              shape={a.avatarShape}
+                              color={a.chatColor}
+                              size={28}
+                              running={Boolean(agentLiveProc && agentLiveProc.stage !== "queued")}
+                            />
+                            <div className="min-w-0 flex-1 space-y-0.5">
+                              {/* Baris 1: Nama Agen (lebar penuh) + Lencana Ketua / Titik Status + Aksi Hover Tanpa Sita Ruang */}
+                              <div className="flex min-w-0 items-center justify-between gap-1.5">
+                                <span
+                                  title={a.name}
+                                  className="min-w-0 flex-1 truncate text-xs font-semibold text-[color:var(--k3-text-primary)]"
+                                >
+                                  {a.name}
+                                </span>
+
+                                <div className="flex shrink-0 items-center gap-1">
+                                  {isLead ? (
                                     <span className="inline-flex shrink-0 items-center gap-0.5 rounded-full border border-amber-500/35 bg-amber-500/15 px-1.5 py-0.5 text-[9.5px] font-semibold text-amber-300">
                                       <Crown className="h-2.5 w-2.5" />
                                       {t("Lead", "Ketua")}
                                     </span>
+                                  ) : (
+                                    <span
+                                      aria-hidden="true"
+                                      className={`h-2 w-2 shrink-0 rounded-full group-hover:hidden group-focus-within:hidden ${
+                                        agentLiveProc
+                                          ? agentLiveProc.stage === "tool"
+                                            ? "bg-amber-400 animate-pulse"
+                                            : "bg-sky-400 animate-pulse"
+                                          : a.status === "error"
+                                            ? "bg-rose-400"
+                                            : "bg-[#2CE58B]"
+                                      }`}
+                                    />
                                   )}
-                                </div>
-                                <div className="truncate text-[10.5px] text-[color:var(--k3-text-secondary)]">
-                                  {a.role || a.providerId}
-                                  {a.parentAgentId
-                                    ? ` · ↑ ${agents.find((m) => m.id === a.parentAgentId)?.name ?? t("Manager", "Atasan")}`
-                                    : ""}
+
+                                  {confirmRemoveMemberId === a.id ? (
+                                    <div className="flex items-center gap-1 rounded border border-rose-500/40 bg-rose-950/50 px-1.5 py-0.5 text-[10px]">
+                                      <button
+                                        type="button"
+                                        onClick={() => void toggleMember(a.id)}
+                                        className="font-semibold text-rose-300 hover:text-rose-200"
+                                      >
+                                        {t("Remove", "Keluarkan")}
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => setConfirmRemoveMemberId(null)}
+                                        aria-label={t("Cancel remove member", "Batal keluarkan anggota")}
+                                        className="text-[color:var(--k3-text-secondary)] hover:text-[color:var(--k3-text-primary)]"
+                                      >
+                                        <X className="h-3 w-3" />
+                                      </button>
+                                    </div>
+                                  ) : (
+                                    <div className="hidden items-center gap-0.5 group-hover:flex group-focus-within:flex">
+                                      {!isLead && (
+                                        <button
+                                          type="button"
+                                          onClick={() => void handleChangeOwner(a.id)}
+                                          title={t("Set as Channel Lead", "Jadikan Ketua Kanal")}
+                                          aria-label={t(
+                                            `Set ${a.name} as Channel Lead`,
+                                            `Jadikan ${a.name} Ketua Kanal`,
+                                          )}
+                                          className="rounded px-1.5 py-0.5 text-[10px] font-medium text-[color:var(--k3-text-secondary)] transition hover:bg-amber-500/15 hover:text-amber-400"
+                                        >
+                                          {t("Lead", "Ketua")}
+                                        </button>
+                                      )}
+                                      <button
+                                        type="button"
+                                        onClick={() => setConfirmRemoveMemberId(a.id)}
+                                        title={t("Remove from channel", "Keluarkan dari kanal")}
+                                        aria-label={t(
+                                          `Remove ${a.name} from channel`,
+                                          `Keluarkan ${a.name} dari kanal`,
+                                        )}
+                                        className="rounded p-0.5 text-[color:var(--k3-text-tertiary)] transition hover:text-rose-400"
+                                      >
+                                        <X className="h-3 w-3" />
+                                      </button>
+                                    </div>
+                                  )}
                                 </div>
                               </div>
-                            </div>
-                            <div className="flex shrink-0 items-center gap-1.5">
-                              {!isLead && (
-                                <button
-                                  type="button"
-                                  onClick={() => void handleChangeOwner(a.id)}
-                                  title={t("Set as Channel Lead", "Jadikan Ketua Kanal")}
-                                  aria-label={t(
-                                    `Set ${a.name} as Channel Lead`,
-                                    `Jadikan ${a.name} Ketua Kanal`,
-                                  )}
-                                  className="rounded px-1.5 py-0.5 text-[10px] font-medium text-[color:var(--k3-text-secondary)] opacity-0 transition hover:bg-amber-500/15 hover:text-amber-400 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100"
+
+                              {/* Baris 2: Peran atau Aktivitas Tool Live (Terklip Penuh di Baris Sendiri, Anti-Tabrakan) */}
+                              {liveStatusLabel ? (
+                                <div
+                                  title={agentLiveProc?.toolName || liveStatusLabel}
+                                  className={`flex min-w-0 items-center gap-1.5 text-[10.5px] font-medium ${
+                                    agentLiveProc?.stage === "tool"
+                                      ? "text-amber-300"
+                                      : agentLiveProc?.stage === "queued"
+                                        ? "text-[color:var(--k3-text-secondary)]"
+                                        : "text-emerald-400"
+                                  }`}
                                 >
-                                  {t("Set Lead", "Ketua")}
-                                </button>
-                              )}
-                              <span
-                                className={`text-[10.5px] font-medium ${
-                                  agentLiveProc?.stage === "tool"
-                                    ? "text-amber-300"
-                                    : agentLiveProc?.stage === "queued"
-                                      ? "text-[color:var(--k3-text-secondary)]"
-                                      : !agentLiveProc && a.status === "error"
-                                        ? "text-rose-400"
-                                        : "text-[#14C16F]"
-                                }`}
-                              >
-                                {agentLiveProc
-                                  ? agentLiveProc.stage === "queued"
-                                    ? t("Queued", "Antre")
-                                    : agentLiveProc.stage === "tool"
-                                      ? agentLiveProc.toolName || t("Tool", "Alat")
-                                      : t("Thinking", "Berpikir")
-                                  : a.status === "running"
-                                    ? t("Active", "Aktif")
-                                    : a.status === "error"
-                                      ? t("Error", "Gagal")
-                                      : t("Ready", "Siaga")}
-                              </span>
-                              {confirmRemoveMemberId === a.id ? (
-                                <div className="flex items-center gap-1 rounded border border-rose-500/40 bg-rose-950/50 px-1.5 py-0.5 text-[10px]">
-                                  <button
-                                    type="button"
-                                    onClick={() => void toggleMember(a.id)}
-                                    className="font-semibold text-rose-300 hover:text-rose-200"
-                                  >
-                                    {t("Remove", "Keluarkan")}
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => setConfirmRemoveMemberId(null)}
-                                    aria-label={t("Cancel remove member", "Batal keluarkan anggota")}
-                                    className="text-[color:var(--k3-text-secondary)] hover:text-[color:var(--k3-text-primary)]"
-                                  >
-                                    <X className="h-3 w-3" />
-                                  </button>
+                                  <span
+                                    className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                                      agentLiveProc?.stage === "tool"
+                                        ? "bg-amber-400"
+                                        : agentLiveProc?.stage === "queued"
+                                          ? "bg-[color:var(--k3-text-tertiary)]"
+                                          : "bg-emerald-400"
+                                    }`}
+                                  />
+                                  <span className="min-w-0 flex-1 truncate">{liveStatusLabel}</span>
                                 </div>
                               ) : (
-                                <button
-                                  type="button"
-                                  onClick={() => setConfirmRemoveMemberId(a.id)}
-                                  title={t("Remove from channel", "Keluarkan dari kanal")}
-                                  aria-label={t(
-                                    `Remove ${a.name} from channel`,
-                                    `Keluarkan ${a.name} dari kanal`,
-                                  )}
-                                  className="rounded p-0.5 text-[color:var(--k3-text-tertiary)] opacity-0 transition hover:text-rose-400 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100"
+                                <div
+                                  title={roleLine}
+                                  className={`truncate text-[10.5px] ${
+                                    a.status === "error"
+                                      ? "text-rose-400"
+                                      : "text-[color:var(--k3-text-secondary)]"
+                                  }`}
                                 >
-                                  <X className="h-3 w-3" />
-                                </button>
+                                  {roleLine}
+                                </div>
                               )}
                             </div>
                           </div>

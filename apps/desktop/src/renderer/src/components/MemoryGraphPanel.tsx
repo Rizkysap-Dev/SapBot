@@ -20,6 +20,7 @@ import {
 import type React from "react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useI18n } from "../i18n";
+import { K3Checkbox } from "./K3Primitives.js";
 
 interface MemoryGraphPanelProps {
   agents: Agent[];
@@ -148,10 +149,10 @@ function layoutGraphNodes(nodes: MemoryGraphNode[], edges: MemoryGraphEdge[]): M
 }
 
 const NODE_COLORS: Record<MemoryGraphNode["kind"], { fill: string; stroke: string; text: string }> = {
-  agent: { fill: "#10b981", stroke: "#6ee7b7", text: "text-emerald-300" },
-  memory: { fill: "#6366f1", stroke: "#a5b4fc", text: "text-indigo-300" },
-  channel: { fill: "#06b6d4", stroke: "#67e8f9", text: "text-cyan-300" },
-  skill: { fill: "#f59e0b", stroke: "#fcd34d", text: "text-amber-300" },
+  agent: { fill: "#2CE58B", stroke: "#6ee7b7", text: "text-emerald-300" },
+  memory: { fill: "#5E6AD2", stroke: "#a5b4fc", text: "text-indigo-300" },
+  channel: { fill: "#29E0D4", stroke: "#67e8f9", text: "text-cyan-300" },
+  skill: { fill: "#FF9829", stroke: "#fcd34d", text: "text-amber-300" },
 };
 
 export function MemoryGraphPanel({ agents }: MemoryGraphPanelProps): React.JSX.Element {
@@ -283,15 +284,14 @@ export function MemoryGraphPanel({ agents }: MemoryGraphPanelProps): React.JSX.E
             <option value="shared-global">shared-global</option>
           </select>
 
-          <label className="k3-surface inline-flex cursor-pointer items-center gap-1.5 px-2.5 py-1.5 text-xs text-[var(--k3-text-secondary)]">
-            <input
-              type="checkbox"
+          <div className="k3-surface flex items-center px-2.5 py-1.5">
+            <K3Checkbox
               checked={includeTagLinks}
-              onChange={(e) => setIncludeTagLinks(e.target.checked)}
-              className="accent-[#2CE58B]"
+              onChange={setIncludeTagLinks}
+              label={t("Tag Cross-Links", "Tautan Tag")}
+              className="text-xs text-[var(--k3-text-secondary)]"
             />
-            <span>{t("Tag Cross-Links", "Tautan Tag")}</span>
-          </label>
+          </div>
         </div>
 
         <div className="flex items-center gap-2">
@@ -502,7 +502,7 @@ export function MemoryGraphPanel({ agents }: MemoryGraphPanelProps): React.JSX.E
                         transform: "translate(-50%, -50%)",
                         opacity: dimmed ? 0.22 : 1,
                       }}
-                      className="group absolute flex flex-col items-center focus:outline-none"
+                      className="group absolute flex flex-col items-center rounded-lg p-0.5 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#3b82f6]"
                     >
                       <span
                         style={{

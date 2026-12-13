@@ -33,7 +33,6 @@ export const PasswordInput = forwardRef<HTMLInputElement, PasswordInputProps>(fu
           onClick={() => setVisible((prev) => !prev)}
           aria-label={visible ? t("Hide secret", "Sembunyikan sandi") : t("Show secret", "Lihat sandi")}
           title={visible ? t("Hide", "Sembunyikan") : t("Show", "Lihat")}
-          tabIndex={-1}
           className="absolute right-2 inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-md text-[var(--k3-text-tertiary)] transition hover:bg-[var(--k3-bg-elevated)] hover:text-[var(--k3-text-primary)] disabled:cursor-not-allowed disabled:opacity-40"
         >
           {visible ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}

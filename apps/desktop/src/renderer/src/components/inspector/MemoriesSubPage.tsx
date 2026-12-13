@@ -153,18 +153,74 @@ export function MemoriesSubPage({
         {(memorySearchHits ?? memories).map((mem) => (
           <div
             key={mem.id}
-            className="k3-surface group relative space-y-2 rounded-xl p-3 text-xs text-[var(--k3-text-primary)]"
+            className="k3-surface group space-y-2 rounded-xl p-3 text-xs text-[var(--k3-text-primary)]"
           >
-            <div className="flex flex-wrap items-center gap-1 pr-14">
-              <span className="k3-elevated rounded-md px-1.5 py-0.5 text-[9.5px] font-medium text-[var(--k3-text-secondary)]">
-                {scopeBadgeLabel(mem)}
-              </span>
-              {mem.needsReview && (
-                <span className="inline-flex items-center gap-1 rounded-md border border-amber-500/40 bg-amber-500/15 px-1.5 py-0.5 text-[9.5px] font-semibold text-amber-200">
-                  <ShieldAlert className="h-2.5 w-2.5" />
-                  {t("Needs Review", "Perlu Tinjauan")}
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1">
+                <span className="k3-elevated rounded-md px-1.5 py-0.5 text-[9.5px] font-medium text-[var(--k3-text-secondary)]">
+                  {scopeBadgeLabel(mem)}
                 </span>
-              )}
+                {mem.needsReview && (
+                  <span className="inline-flex items-center gap-1 rounded-md border border-amber-500/40 bg-amber-500/15 px-1.5 py-0.5 text-[9.5px] font-semibold text-amber-200">
+                    <ShieldAlert className="h-2.5 w-2.5" />
+                    {t("Needs Review", "Perlu Tinjauan")}
+                  </span>
+                )}
+              </div>
+
+              <div className="flex shrink-0 items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => void openShareDrawer(mem)}
+                  aria-label={t("Access & share", "Akses & bagikan")}
+                  title={t("Access & share", "Akses & bagikan")}
+                  className="rounded p-1 text-[var(--k3-text-tertiary)] opacity-75 transition hover:bg-[var(--k3-bg-elevated)] hover:text-sky-300 hover:opacity-100"
+                >
+                  <Share2 className="h-3.5 w-3.5" />
+                </button>
+                {confirmDeleteMemoryId === mem.id ? (
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        setConfirmDeleteMemoryId(null);
+                        onSetError(null);
+                        try {
+                          await window.sapbot.deleteMemory(mem.id);
+                          await onReloadMemories();
+                          onFlashSave(t("Memory deleted", "Memori dihapus"));
+                        } catch (err) {
+                          onSetError(
+                            err instanceof Error
+                              ? err.message
+                              : t("Failed to delete memory", "Gagal menghapus memori"),
+                          );
+                        }
+                      }}
+                      className="rounded-md bg-rose-600 px-2 py-0.5 text-[10px] font-semibold text-white hover:bg-rose-500"
+                    >
+                      {t("Confirm Delete", "Hapus")}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDeleteMemoryId(null)}
+                      className="k3-cta-secondary rounded-md px-2 py-0.5 text-[10px]"
+                    >
+                      {t("Cancel", "Batal")}
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmDeleteMemoryId(mem.id)}
+                    aria-label={t("Delete memory", "Hapus memori")}
+                    title={t("Delete memory", "Hapus memori")}
+                    className="rounded p-1 text-[var(--k3-text-tertiary)] opacity-65 transition hover:bg-rose-500/10 hover:text-rose-400 hover:opacity-100"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                )}
+              </div>
             </div>
             <p className="break-words whitespace-pre-wrap leading-relaxed">{mem.content}</p>
             {mem.tags.length > 0 && (
@@ -182,8 +238,8 @@ export function MemoriesSubPage({
 
             {sharingMemoryId === mem.id && (
               <div className="k3-elevated space-y-2 rounded-xl p-2.5 text-[11px]">
-                <div className="flex items-center justify-between">
-                  <span className="font-semibold text-[var(--k3-text-primary)]">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="min-w-0 flex-1 truncate font-semibold text-[var(--k3-text-primary)]">
                     {t("Access Preview & Share Controls", "Pratinjau Akses & Bagi Memori")}
                   </span>
                   <button
@@ -334,60 +390,6 @@ export function MemoriesSubPage({
                 </div>
               </div>
             )}
-
-            <div className="absolute top-2.5 right-2.5 flex items-center gap-1">
-              <button
-                type="button"
-                onClick={() => void openShareDrawer(mem)}
-                aria-label={t("Access & share", "Akses & bagikan")}
-                title={t("Access & share", "Akses & bagikan")}
-                className="rounded p-1 text-[var(--k3-text-tertiary)] opacity-75 transition hover:bg-[var(--k3-bg-elevated)] hover:text-sky-300 hover:opacity-100"
-              >
-                <Share2 className="h-3.5 w-3.5" />
-              </button>
-              {confirmDeleteMemoryId === mem.id ? (
-                <div className="flex items-center gap-1">
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      setConfirmDeleteMemoryId(null);
-                      onSetError(null);
-                      try {
-                        await window.sapbot.deleteMemory(mem.id);
-                        await onReloadMemories();
-                        onFlashSave(t("Memory deleted", "Memori dihapus"));
-                      } catch (err) {
-                        onSetError(
-                          err instanceof Error
-                            ? err.message
-                            : t("Failed to delete memory", "Gagal menghapus memori"),
-                        );
-                      }
-                    }}
-                    className="rounded-md bg-rose-600 px-2 py-0.5 text-[10px] font-semibold text-white hover:bg-rose-500"
-                  >
-                    {t("Confirm Delete", "Hapus")}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setConfirmDeleteMemoryId(null)}
-                    className="k3-cta-secondary rounded-md px-2 py-0.5 text-[10px]"
-                  >
-                    {t("Cancel", "Batal")}
-                  </button>
-                </div>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => setConfirmDeleteMemoryId(mem.id)}
-                  aria-label={t("Delete memory", "Hapus memori")}
-                  title={t("Delete memory", "Hapus memori")}
-                  className="rounded p-1 text-[var(--k3-text-tertiary)] opacity-0 transition group-hover:opacity-100 group-focus-within:opacity-100 focus:opacity-100 hover:bg-rose-500/10 hover:text-rose-400"
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                </button>
-              )}
-            </div>
           </div>
         ))}
       </div>

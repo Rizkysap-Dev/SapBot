@@ -250,7 +250,7 @@ export function NotificationsTab({
             >
               <option value="off">{t("Off", "Mati")}</option>
               <option value="classic">{t("Classic Tone", "Nada Klasik")}</option>
-              <option value="default">{t("Cuelume Default", "Bawaan Cuelume")}</option>
+              <option value="default">{t("SapBot Default", "Bawaan SapBot")}</option>
               <option value="mech">{t("Mechanical Key", "Tombol Mekanis")}</option>
               <option value="bubble">{t("Soft Bubble", "Gelembung Halus")}</option>
               <option value="press">{t("Tactile Press", "Tekan Taktil")}</option>
@@ -303,7 +303,7 @@ export function NotificationsTab({
               }}
               className="k3-input px-2.5 py-1.5 text-xs"
             >
-              <option value="default">{t("Cuelume Default", "Bawaan Cuelume")}</option>
+              <option value="default">{t("SapBot Default", "Bawaan SapBot")}</option>
               <option value="mech">{t("Mechanical Key", "Tombol Mekanis")}</option>
               <option value="bubble">{t("Soft Bubble", "Gelembung Halus")}</option>
               <option value="press">{t("Tactile Press", "Tekan Taktil")}</option>

@@ -38,6 +38,7 @@ import {
 } from "../../../shared/pairing-diagnostics.js";
 import { useI18n } from "../i18n";
 import { isDarwinPlatform } from "../utils/platform-labels.js";
+import { K3Checkbox } from "./K3Primitives.js";
 import { MotionDialog } from "./MotionPrimitives.js";
 import { PasswordInput } from "./PasswordInput.js";
 import { K3SegmentControl, K3StatusDot } from "./ui/HorizonPrimitives";
@@ -1059,6 +1060,7 @@ export function ServerSwitcherModal({
                           <span className="max-w-[260px] truncate">{folder}</span>
                           <button
                             type="button"
+                            aria-label={t(`Remove folder ${folder}`, `Hapus folder ${folder}`)}
                             onClick={() => void handleRemoveScopedFolder(folder)}
                             className="text-[var(--k3-text-tertiary)] hover:text-[#E5484D]"
                           >
@@ -1069,8 +1071,19 @@ export function ServerSwitcherModal({
                     </div>
                     <div className="flex gap-1.5">
                       <input
+                        aria-label={t("Scoped Mac folder path", "Jalur folder Mac terlingkup")}
                         value={newScopedFolderInput}
                         onChange={(e) => setNewScopedFolderInput(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (
+                            e.key === "Enter" &&
+                            !e.nativeEvent.isComposing &&
+                            newScopedFolderInput.trim()
+                          ) {
+                            e.preventDefault();
+                            void handleAddScopedFolder(newScopedFolderInput);
+                          }
+                        }}
                         placeholder="~/Projects"
                         className="k3-input flex-1 px-2.5 py-1 font-mono text-xs"
                       />
@@ -1102,6 +1115,7 @@ export function ServerSwitcherModal({
                       )}
                     </p>
                     <select
+                      aria-label={t("External Bridge / Webhook Guardrail", "Proteksi Trigger Eksternal")}
                       value={macNodeConfig.externalPolicy}
                       onChange={(e) =>
                         void handleUpdateMacNode({
@@ -1119,40 +1133,25 @@ export function ServerSwitcherModal({
                     </select>
                   </div>
 
-                  <div className="space-y-1.5 rounded-[10px] border border-[var(--k3-border-subtle)] bg-[var(--k3-bg-pane)] p-2.5 text-[11px] text-[var(--k3-text-primary)]">
-                    <label className="flex items-center justify-between gap-2">
-                      <span>
-                        {t("Relay Monitor Mac to Phone (HP ⇄ VPS ⇄ Mac)", "Relay Monitor Mac ke HP")}
-                      </span>
-                      <input
-                        type="checkbox"
-                        checked={macNodeConfig.allowRemoteDesktopRelay}
-                        onChange={(e) =>
-                          void handleUpdateMacNode({ allowRemoteDesktopRelay: e.target.checked })
-                        }
-                        className="accent-[#5E6AD2]"
-                      />
-                    </label>
-                    <label className="flex items-center justify-between gap-2">
-                      <span>{t("Allow Mac Computer Use (GUI/Screen)", "Izinkan Computer Use Mac")}</span>
-                      <input
-                        type="checkbox"
-                        checked={macNodeConfig.allowComputerUse}
-                        onChange={(e) => void handleUpdateMacNode({ allowComputerUse: e.target.checked })}
-                        className="accent-[#5E6AD2]"
-                      />
-                    </label>
-                    <label className="flex items-center justify-between gap-2">
-                      <span>
-                        {t("Allow Apple Apps (Notes/Calendar/Reminders)", "Izinkan Aplikasi Apple")}
-                      </span>
-                      <input
-                        type="checkbox"
-                        checked={macNodeConfig.allowAppleAutomation}
-                        onChange={(e) => void handleUpdateMacNode({ allowAppleAutomation: e.target.checked })}
-                        className="accent-[#5E6AD2]"
-                      />
-                    </label>
+                  <div className="space-y-2 rounded-[10px] border border-[var(--k3-border-subtle)] bg-[var(--k3-bg-pane)] p-2.5 text-[11px] text-[var(--k3-text-primary)]">
+                    <K3Checkbox
+                      checked={macNodeConfig.allowRemoteDesktopRelay}
+                      onChange={(checked) => void handleUpdateMacNode({ allowRemoteDesktopRelay: checked })}
+                      label={t("Relay Monitor Mac to Phone (HP ⇄ VPS ⇄ Mac)", "Relay Monitor Mac ke HP")}
+                      className="w-full justify-between flex-row-reverse text-[11px]"
+                    />
+                    <K3Checkbox
+                      checked={macNodeConfig.allowComputerUse}
+                      onChange={(checked) => void handleUpdateMacNode({ allowComputerUse: checked })}
+                      label={t("Allow Mac Computer Use (GUI/Screen)", "Izinkan Computer Use Mac")}
+                      className="w-full justify-between flex-row-reverse text-[11px]"
+                    />
+                    <K3Checkbox
+                      checked={macNodeConfig.allowAppleAutomation}
+                      onChange={(checked) => void handleUpdateMacNode({ allowAppleAutomation: checked })}
+                      label={t("Allow Apple Apps (Notes/Calendar/Reminders)", "Izinkan Aplikasi Apple")}
+                      className="w-full justify-between flex-row-reverse text-[11px]"
+                    />
                   </div>
                 </div>
 

@@ -56,7 +56,7 @@ function InteractiveSvgChart({
 
   const axisColor = isLight ? "#64748b" : "#94a3b8";
   const gridColor = isLight ? "rgba(15, 23, 42, 0.09)" : "rgba(148, 163, 184, 0.14)";
-  const bgStroke = isLight ? "#ffffff" : "#090d16";
+  const bgStroke = isLight ? "#ffffff" : "var(--k3-bg-surface)";
 
   if (spec.type === "pie" || spec.type === "donut") {
     const primary = spec.series[0];
@@ -105,7 +105,9 @@ function InteractiveSvgChart({
                 stroke={bgStroke}
                 strokeWidth={2}
                 opacity={hoveredIdx === null || hoveredIdx === slice.idx ? 1 : 0.45}
-                className="transition-opacity duration-150"
+                onPointerEnter={() => setHoveredIdx(slice.idx)}
+                onPointerLeave={() => setHoveredIdx(null)}
+                className="cursor-pointer transition-opacity duration-150"
               />
             ) : null,
           )}
@@ -237,7 +239,19 @@ function InteractiveSvgChart({
             const slotStart = margin.left + idx * slotW + (slotW - innerW) / 2;
             const isActive = hoveredIdx === idx;
             return (
-              <g key={`bar-${label}-${idx}`}>
+              <g
+                key={`bar-${label}-${idx}`}
+                onPointerEnter={() => setHoveredIdx(idx)}
+                onPointerLeave={() => setHoveredIdx(null)}
+                className="cursor-pointer"
+              >
+                <rect
+                  x={margin.left + idx * slotW}
+                  y={margin.top}
+                  width={Math.max(1, slotW)}
+                  height={plotH}
+                  fill="transparent"
+                />
                 {spec.series.map((s, sIdx) => {
                   const val = s.values[idx] ?? 0;
                   const valY = yToPx(val);
@@ -297,6 +311,9 @@ function InteractiveSvgChart({
                       fill={s.color}
                       stroke={bgStroke}
                       strokeWidth={1.5}
+                      onPointerEnter={() => setHoveredIdx(pt.idx)}
+                      onPointerLeave={() => setHoveredIdx(null)}
+                      className="cursor-pointer"
                     />
                   );
                 })}
@@ -377,13 +394,13 @@ export function MarkdownChartBlock({ code }: { code: string }) {
   const parseError = parsed && !parsed.ok ? parsed.error : null;
 
   return (
-    <div className="k3-surface not-prose my-3 overflow-hidden rounded-xl">
-      <div className="k3-elevated flex items-center justify-between border-b border-[var(--k3-border-subtle)] px-3 py-1.5 text-[11px]">
-        <span className="inline-flex items-center gap-1.5 font-mono font-medium uppercase tracking-wide text-[var(--k3-text-secondary)]">
-          <BarChart3 className="h-3.5 w-3.5 text-emerald-400" />
-          {spec?.title ? spec.title : `chart · ${spec?.type ?? "spec"}`}
+    <div className="k3-surface overflow-hidden rounded-xl">
+      <div className="flex items-center justify-between gap-2 border-b border-[var(--k3-border-subtle)] bg-[var(--k3-bg-elevated)] px-3 py-1.5 text-[11px]">
+        <span className="inline-flex min-w-0 flex-1 items-center gap-1.5 font-mono font-medium uppercase tracking-wide text-[var(--k3-text-secondary)]">
+          <BarChart3 className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
+          <span className="truncate">{spec?.title ? spec.title : `chart · ${spec?.type ?? "spec"}`}</span>
         </span>
-        <div className="flex items-center gap-1.5">
+        <div className="flex shrink-0 items-center gap-1.5">
           {spec && !showSource && (
             <button
               type="button"

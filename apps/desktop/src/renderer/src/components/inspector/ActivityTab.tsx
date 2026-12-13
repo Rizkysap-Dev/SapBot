@@ -6,7 +6,7 @@ import {
   type SharedKvItem,
   type UsageSummary,
 } from "@sapbot/contracts";
-import { ChevronRight, Clock } from "lucide-react";
+import { ChevronRight, Clock, Globe } from "lucide-react";
 import { useState } from "react";
 import { useI18n } from "../../i18n";
 import { formatCompactTokens, formatUsdShort } from "../../utils/account-format";
@@ -66,36 +66,26 @@ export function ActivityTab({
       <button
         type="button"
         onClick={() => onOpenPage("browser")}
-        className="sapbot-preview-gradient block w-full overflow-hidden rounded-2xl border p-3 text-left transition hover:brightness-105"
+        className="k3-surface k3-row-hover flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2.5 text-left transition"
       >
-        <div className="mb-2.5 flex items-center justify-between gap-2">
-          <div className="flex min-w-0 items-center gap-1.5">
-            <span className="h-2 w-2 shrink-0 rounded-full bg-[#14C16F]" />
-            <span className="truncate text-[11px] font-semibold text-[color:var(--k3-text-primary)]">
-              {browserActive
-                ? t("Live · WebView", "Langsung · WebView")
-                : t("Live · Browser", "Langsung · Browser")}
-            </span>
-          </div>
-          <span className="truncate font-mono text-[10.5px] text-[color:var(--k3-text-secondary)]">
-            {activePreviewHost}
+        <div className="flex min-w-0 flex-1 items-center gap-2">
+          <Globe className="h-3.5 w-3.5 shrink-0 text-[color:var(--k3-text-secondary)]" />
+          <span
+            className={`h-2 w-2 shrink-0 rounded-full ${
+              browserActive ? "bg-[#2CE58B]" : "bg-[color:var(--k3-text-tertiary)]"
+            }`}
+          />
+          <span className="truncate text-xs font-medium text-[color:var(--k3-text-primary)]">
+            {browserActive
+              ? t("Embedded Browser · Active", "Peramban Tersemat · Aktif")
+              : t("Embedded Browser", "Peramban Tersemat")}
           </span>
         </div>
-
-        <div className="grid grid-cols-12 gap-2">
-          <div className="col-span-7 space-y-1.5 rounded-xl border border-[#E2E8F0] bg-white p-2.5 shadow-sm">
-            <div className="h-2 w-14 rounded-full bg-[#27272A]" />
-            <div className="h-1.5 w-full rounded-full bg-[#E2E8F0]" />
-            <div className="h-1.5 w-4/5 rounded-full bg-[#E2E8F0]" />
-          </div>
-          <div
-            style={{ backgroundColor: "#161B26" }}
-            className="k3-surface col-span-5 space-y-1.5 rounded-xl p-2.5"
-          >
-            <div className="h-1.5 w-10 rounded-full bg-[#14C16F]" />
-            <div className="h-1.5 w-full rounded-full bg-[#334155]" />
-            <div className="h-1.5 w-3/4 rounded-full bg-[#334155]" />
-          </div>
+        <div className="flex shrink-0 items-center gap-1.5">
+          <span className="max-w-[96px] truncate font-mono text-[10.5px] text-[color:var(--k3-text-tertiary)]">
+            {browserActive ? activePreviewHost : t("Ready", "Siaga")}
+          </span>
+          <ChevronRight className="h-3.5 w-3.5 text-[color:var(--k3-text-tertiary)]" />
         </div>
       </button>
 
@@ -288,13 +278,13 @@ export function ActivityTab({
           <button
             type="button"
             onClick={() => onOpenPage("skills")}
-            className="k3-row-hover flex w-full items-center justify-between border-b border-[var(--k3-border-subtle)] px-3 py-2.5 text-xs"
+            className="k3-row-hover flex w-full items-center justify-between gap-2 border-b border-[var(--k3-border-subtle)] px-3 py-2.5 text-xs"
           >
-            <span className="flex items-center gap-2 text-[var(--k3-text-primary)]">
-              <span className="h-1.5 w-1.5 rounded-full bg-zinc-400" />
-              {t("MCP Servers & SKILL.md", "Server MCP & SKILL.md")}
+            <span className="flex min-w-0 flex-1 items-center gap-2 text-[var(--k3-text-primary)]">
+              <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-zinc-400" />
+              <span className="truncate">{t("MCP Servers & SKILL.md", "Server MCP & SKILL.md")}</span>
             </span>
-            <span className="flex items-center gap-1 text-[11px] text-[var(--k3-text-tertiary)]">
+            <span className="flex shrink-0 items-center gap-1 text-[11px] text-[var(--k3-text-tertiary)]">
               {t(`${skillsCount} active`, `${skillsCount} aktif`)}
               <ChevronRight className="h-3.5 w-3.5" />
             </span>
@@ -302,13 +292,13 @@ export function ActivityTab({
           <button
             type="button"
             onClick={() => onOpenPage("shared")}
-            className="k3-row-hover flex w-full items-center justify-between border-b border-[var(--k3-border-subtle)] px-3 py-2.5 text-xs"
+            className="k3-row-hover flex w-full items-center justify-between gap-2 border-b border-[var(--k3-border-subtle)] px-3 py-2.5 text-xs"
           >
-            <span className="flex items-center gap-2 text-[var(--k3-text-primary)]">
-              <span className="h-1.5 w-1.5 rounded-full bg-[#14C16F]" />
-              {t("Mailbox & Shared KV", "Kotak Surat & KV Bersama")}
+            <span className="flex min-w-0 flex-1 items-center gap-2 text-[var(--k3-text-primary)]">
+              <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#14C16F]" />
+              <span className="truncate">{t("Mailbox & Shared KV", "Kotak Surat & KV Bersama")}</span>
             </span>
-            <span className="flex items-center gap-1 text-[11px] text-[var(--k3-text-tertiary)]">
+            <span className="flex shrink-0 items-center gap-1 text-[11px] text-[var(--k3-text-tertiary)]">
               {mailboxCount + sharedKv.length}
               <ChevronRight className="h-3.5 w-3.5" />
             </span>
@@ -325,13 +315,13 @@ export function ActivityTab({
               );
               onOpenPage("data-tables");
             }}
-            className="k3-row-hover flex w-full items-center justify-between px-3 py-2.5 text-xs"
+            className="k3-row-hover flex w-full items-center justify-between gap-2 px-3 py-2.5 text-xs"
           >
-            <span className="flex items-center gap-2 text-[var(--k3-text-primary)]">
-              <span className="h-1.5 w-1.5 rounded-full bg-[#8F59F9]" />
-              {t("Shared SQLite Tables", "Tabel SQLite Bersama")}
+            <span className="flex min-w-0 flex-1 items-center gap-2 text-[var(--k3-text-primary)]">
+              <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#8F59F9]" />
+              <span className="truncate">{t("Shared SQLite Tables", "Tabel SQLite Bersama")}</span>
             </span>
-            <span className="flex items-center gap-1 text-[11px] text-[var(--k3-text-tertiary)]">
+            <span className="flex shrink-0 items-center gap-1 text-[11px] text-[var(--k3-text-tertiary)]">
               {dataTablesCount}
               <ChevronRight className="h-3.5 w-3.5" />
             </span>
@@ -355,15 +345,20 @@ export function ActivityTab({
           onClick={() => onOpenTab("mesin")}
           className="k3-surface k3-row-hover w-full space-y-2 rounded-xl p-3 text-left"
         >
-          <div className="flex items-center justify-between text-xs">
-            <span className="text-[var(--k3-text-tertiary)]">Provider</span>
-            <span className="font-semibold text-[var(--k3-text-primary)]">
+          <div className="flex items-center justify-between gap-2 text-xs">
+            <span className="shrink-0 text-[var(--k3-text-tertiary)]">Provider</span>
+            <span className="min-w-0 truncate font-semibold text-[var(--k3-text-primary)]">
               {providerDesc?.displayName ?? agent.providerId}
             </span>
           </div>
-          <div className="flex items-center justify-between border-t border-[var(--k3-border-subtle)] pt-2 text-xs">
-            <span className="text-[var(--k3-text-tertiary)]">{t("Primary Model", "Model Utama")}</span>
-            <span className="k3-elevated rounded-md px-2 py-0.5 font-mono text-[10.5px] text-[var(--k3-text-primary)]">
+          <div className="flex items-center justify-between gap-2 border-t border-[var(--k3-border-subtle)] pt-2 text-xs">
+            <span className="shrink-0 text-[var(--k3-text-tertiary)]">
+              {t("Primary Model", "Model Utama")}
+            </span>
+            <span
+              title={agent.model || providerDesc?.defaultModel || "auto"}
+              className="min-w-0 max-w-[126px] truncate rounded-md border border-[var(--k3-border-subtle)] bg-[var(--k3-bg-elevated)] px-2 py-0.5 font-mono text-[10.5px] text-[var(--k3-text-primary)]"
+            >
               {agent.model || providerDesc?.defaultModel || "auto"}
             </span>
           </div>

@@ -43,15 +43,15 @@ export function StorageSection({
       >
         <div className="space-y-3 p-4 text-xs">
           {metrics ? (
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-              <div className="k3-surface rounded-xl p-3">
+            <div className="grid grid-cols-1 divide-y divide-[var(--k3-border-subtle)] overflow-hidden rounded-xl border border-[var(--k3-border-subtle)] bg-[var(--k3-bg-surface)] sm:grid-cols-3 sm:divide-x sm:divide-y-0">
+              <div className="p-3">
                 <div className="k3-eyebrow">{t("Processor", "Prosesor")}</div>
                 <div className="mt-1 font-semibold text-[var(--k3-text-primary)]">{metrics.cpuModel}</div>
                 <div className="text-[11px] text-emerald-400">
                   {metrics.cpuCores} {t("cores", "inti")} · {t("Load", "Beban")} {metrics.loadAvg1m}
                 </div>
               </div>
-              <div className="k3-surface rounded-xl p-3">
+              <div className="p-3">
                 <div className="k3-eyebrow">{t("Memory (RAM)", "Memori (RAM)")}</div>
                 <div className="mt-1 font-semibold text-[var(--k3-text-primary)]">
                   {metrics.usedMemoryPercent}% {t("used of", "terpakai dari")} {metrics.totalMemoryGb} GB
@@ -60,7 +60,7 @@ export function StorageSection({
                   {metrics.freeMemoryGb} GB {t("free", "tersedia")}
                 </div>
               </div>
-              <div className="k3-surface rounded-xl p-3">
+              <div className="p-3">
                 <div className="k3-eyebrow">{t("Workspace Files", "Berkas Ruang Kerja")}</div>
                 <div className="mt-1 font-semibold text-[var(--k3-text-primary)]">
                   {(metrics.workspaceDiskBytes / 1024).toFixed(1)} KB

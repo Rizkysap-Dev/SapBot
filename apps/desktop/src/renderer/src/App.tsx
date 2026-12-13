@@ -36,6 +36,7 @@ import {
   Bell,
   CalendarClock,
   ChartArea,
+  ChevronDown,
   ChevronRight,
   Copy,
   Crosshair,
@@ -43,6 +44,7 @@ import {
   FileText,
   FolderOpen,
   GitBranch,
+  LayoutGrid,
   ListChecks,
   MessageSquare,
   Monitor,
@@ -52,6 +54,7 @@ import {
   Radar,
   Search,
   Settings,
+  ShieldCheck,
   Sparkles,
   Store,
   Sun,
@@ -60,6 +63,7 @@ import {
   Volume2,
   Waypoints,
   X,
+  Zap,
 } from "lucide-react";
 import { motion } from "motion/react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -74,7 +78,7 @@ import type { ChatComposerHandle, ReplyQuoteTarget } from "./components/ChatComp
 import { ChatWorkspaceView } from "./components/chat/ChatWorkspaceView.js";
 import { FirstRunFlow } from "./components/FirstRunFlow.js";
 import { GovernanceDraftReviewModal } from "./components/GovernanceDraftReviewModal.js";
-import { K3Tooltip } from "./components/K3Primitives.js";
+import { K3Switch, K3Tooltip } from "./components/K3Primitives.js";
 import {
   MotionDialog,
   SAPBOT_FAST_SPRING,
@@ -87,6 +91,7 @@ import { RightInspector } from "./components/RightInspector.js";
 import { SapBotMark } from "./components/SapBotMark.js";
 import { ServerSwitcherModal } from "./components/ServerSwitcherModal.js";
 import { SettingsPage } from "./components/SettingsPage.js";
+import { TurboWarningModal } from "./components/TurboWarningModal.js";
 import { WindowPagesView } from "./components/WindowPagesView.js";
 import type { RailPageId } from "./components/WorkspacePageRail.js";
 import { WorkspaceSidebar } from "./components/WorkspaceSidebar.js";
@@ -115,9 +120,9 @@ const LOGO_COLOR_HEX: Record<PersonalSettings["logoColor"], string> = {
 
 export function App() {
   const [activePage, setActivePage] = useState<RailPageId>("agents");
-  const [settingsInitialServerSection, setSettingsInitialServerSection] = useState<"general" | "transfer">(
-    "general",
-  );
+  const [settingsInitialServerSection, setSettingsInitialServerSection] = useState<
+    "general" | "transfer" | "agents"
+  >("general");
   const [agents, setAgents] = useState<Agent[]>([]);
   const [selectedAgentId, setSelectedAgentId] = useState<string | null>(null);
   const [channels, setChannels] = useState<Channel[]>([]);
@@ -193,6 +198,11 @@ export function App() {
   const [pairModalOpen, setPairModalOpen] = useState(false);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const notificationsPopoverRef = useRef<HTMLDivElement | null>(null);
+  const [turboPopoverOpen, setTurboPopoverOpen] = useState(false);
+  const [turboWarningModalOpen, setTurboWarningModalOpen] = useState(false);
+  const turboPopoverRef = useRef<HTMLDivElement | null>(null);
+  const [dockMoreOpen, setDockMoreOpen] = useState(false);
+  const dockMoreRef = useRef<HTMLDivElement | null>(null);
   const [serverSwitcherOpen, setServerSwitcherOpen] = useState(false);
   const reloadForServerSwitchRef = useRef<() => Promise<void>>(async () => {});
   const {
@@ -304,6 +314,8 @@ export function App() {
         setAllPinsOpen(false);
         setHeaderMenuOpen(false);
         setNotificationsOpen(false);
+        setTurboPopoverOpen(false);
+        setDockMoreOpen(false);
         setConfirmClearThread(false);
       }
     };
@@ -312,16 +324,22 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    if (!notificationsOpen) return;
+    if (!notificationsOpen && !turboPopoverOpen && !dockMoreOpen) return;
     const onPointerDown = (e: MouseEvent) => {
       const target = e.target as Node | null;
       if (notificationsPopoverRef.current && target && !notificationsPopoverRef.current.contains(target)) {
         setNotificationsOpen(false);
       }
+      if (turboPopoverRef.current && target && !turboPopoverRef.current.contains(target)) {
+        setTurboPopoverOpen(false);
+      }
+      if (dockMoreRef.current && target && !dockMoreRef.current.contains(target)) {
+        setDockMoreOpen(false);
+      }
     };
     window.addEventListener("mousedown", onPointerDown);
     return () => window.removeEventListener("mousedown", onPointerDown);
-  }, [notificationsOpen]);
+  }, [notificationsOpen, turboPopoverOpen, dockMoreOpen]);
 
   useEffect(() => {
     const unsubscribeHud = window.sapbot.onHudFocusAgent((agentId) => {
@@ -2167,7 +2185,7 @@ export function App() {
               </span>
             </div>
 
-            <nav className="app-no-drag flex items-center gap-5 text-xs font-medium">
+            <nav className="app-no-drag no-scrollbar flex min-w-0 items-center gap-3 overflow-x-auto text-xs font-medium xl:gap-5">
               <button
                 type="button"
                 aria-current={activePage === "agents" && !selectedChannel ? "page" : undefined}
@@ -2175,7 +2193,7 @@ export function App() {
                   setSelectedChannelId(null);
                   setActivePage("agents");
                 }}
-                className={`inline-flex items-center gap-1.5 transition ${
+                className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap transition ${
                   activePage === "agents" && !selectedChannel
                     ? "font-semibold text-[color:var(--k3-text-primary)]"
                     : "text-[color:var(--k3-text-secondary)] hover:text-[color:var(--k3-text-primary)]"
@@ -2190,7 +2208,7 @@ export function App() {
                 type="button"
                 aria-current={activePage === "agents" && selectedChannel ? "page" : undefined}
                 onClick={handleOpenTeamChannels}
-                className={`inline-flex items-center gap-1.5 transition ${
+                className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap transition ${
                   activePage === "agents" && selectedChannel
                     ? "font-semibold text-[color:var(--k3-text-primary)]"
                     : "text-[color:var(--k3-text-secondary)] hover:text-[color:var(--k3-text-primary)]"
@@ -2205,7 +2223,7 @@ export function App() {
                 type="button"
                 aria-current={activePage === "command-center" ? "page" : undefined}
                 onClick={() => setActivePage(activePage === "command-center" ? "agents" : "command-center")}
-                className={`inline-flex items-center gap-1.5 transition ${
+                className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap transition ${
                   activePage === "command-center"
                     ? "font-semibold text-[color:var(--k3-text-primary)]"
                     : "text-[color:var(--k3-text-secondary)] hover:text-[color:var(--k3-text-primary)]"
@@ -2220,7 +2238,7 @@ export function App() {
                 type="button"
                 aria-current={activePage === "usage" ? "page" : undefined}
                 onClick={() => setActivePage(activePage === "usage" ? "agents" : "usage")}
-                className={`inline-flex items-center gap-1.5 transition ${
+                className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap transition ${
                   activePage === "usage"
                     ? "font-semibold text-[color:var(--k3-text-primary)]"
                     : "text-[color:var(--k3-text-secondary)] hover:text-[color:var(--k3-text-primary)]"
@@ -2235,7 +2253,7 @@ export function App() {
                 type="button"
                 aria-current={activePage === "remote-desktop" ? "page" : undefined}
                 onClick={() => setActivePage(activePage === "remote-desktop" ? "agents" : "remote-desktop")}
-                className={`inline-flex items-center gap-1.5 transition ${
+                className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap transition ${
                   activePage === "remote-desktop"
                     ? "font-semibold text-[color:var(--k3-text-primary)]"
                     : "text-[color:var(--k3-text-secondary)] hover:text-[color:var(--k3-text-primary)]"
@@ -2250,7 +2268,147 @@ export function App() {
               </button>
             </nav>
 
-            <div className="app-no-drag flex items-center gap-2">
+            <div className="app-no-drag flex shrink-0 items-center gap-2">
+              {(() => {
+                const perAgentTurboCount = agents.filter((a) => a.permissionMode === "turbo").length;
+                const globalTurboOn = Boolean(serverSettings.globalTurboModeEnabled);
+                return (
+                  <div ref={turboPopoverRef} className="relative">
+                    <button
+                      type="button"
+                      onClick={() => setTurboPopoverOpen((prev) => !prev)}
+                      aria-expanded={turboPopoverOpen}
+                      aria-haspopup="dialog"
+                      title={
+                        globalTurboOn
+                          ? t(
+                              "Global Turbo Mode Active (click to manage)",
+                              "Mode Turbo Global Aktif (klik untuk atur)",
+                            )
+                          : perAgentTurboCount > 0
+                            ? t(
+                                `Turbo active on ${perAgentTurboCount} agent(s)`,
+                                `Turbo aktif di ${perAgentTurboCount} agen`,
+                              )
+                            : t("Turbo Execution Mode", "Mode Eksekusi Turbo")
+                      }
+                      className={`flex h-8 items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 text-[11px] font-semibold transition ${
+                        globalTurboOn
+                          ? "border-amber-500/45 bg-amber-500/15 text-amber-300 hover:bg-amber-500/25"
+                          : perAgentTurboCount > 0
+                            ? "border-amber-500/30 bg-amber-500/10 text-amber-300 hover:bg-amber-500/20"
+                            : "k3-cta-secondary text-[color:var(--k3-text-secondary)] hover:text-[color:var(--k3-text-primary)]"
+                      }`}
+                    >
+                      <Zap
+                        className={`h-3 w-3 shrink-0 ${
+                          globalTurboOn || perAgentTurboCount > 0
+                            ? "text-[var(--k3-status-warn)]"
+                            : "text-[color:var(--k3-text-tertiary)]"
+                        }`}
+                      />
+                      <span>
+                        {globalTurboOn
+                          ? t("Turbo Global", "Turbo Global")
+                          : perAgentTurboCount > 0
+                            ? `Turbo · ${perAgentTurboCount}`
+                            : "Turbo"}
+                      </span>
+                      <ChevronDown
+                        className={`h-3 w-3 opacity-75 transition-transform ${turboPopoverOpen ? "rotate-180" : ""}`}
+                      />
+                    </button>
+
+                    {turboPopoverOpen && (
+                      <div
+                        role="dialog"
+                        aria-label={t("Turbo Mode Controls", "Kontrol Mode Turbo")}
+                        className="k3-elevated absolute right-0 top-10 z-50 w-76 rounded-2xl p-3.5 shadow-2xl"
+                      >
+                        <div className="mb-2 flex items-center justify-between gap-2">
+                          <span className="text-xs font-semibold text-[color:var(--k3-text-primary)]">
+                            {t("Execution Mode", "Mode Eksekusi")}
+                          </span>
+                          <span
+                            className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                              globalTurboOn
+                                ? "k3-badge-warn"
+                                : perAgentTurboCount > 0
+                                  ? "k3-badge-live"
+                                  : "bg-[var(--k3-bg-surface)] text-[var(--k3-text-tertiary)]"
+                            }`}
+                          >
+                            {globalTurboOn
+                              ? t("Global On", "Global Aktif")
+                              : perAgentTurboCount > 0
+                                ? t(`${perAgentTurboCount} Per-Agent`, `${perAgentTurboCount} Per-Agen`)
+                                : t("Standard", "Standar")}
+                          </span>
+                        </div>
+                        <p className="mb-3 text-[11px] leading-relaxed text-[color:var(--k3-text-secondary)]">
+                          {t(
+                            "Run shell and external actions without approval popups.",
+                            "Jalankan shell dan aksi luar tanpa popup konfirmasi berulang.",
+                          )}
+                        </p>
+
+                        <div className="k3-surface flex items-center justify-between gap-3 rounded-xl px-3 py-2.5">
+                          <div className="min-w-0 flex-1">
+                            <div className="text-xs font-semibold text-[color:var(--k3-text-primary)]">
+                              {t("Global Turbo Mode", "Mode Turbo Global")}
+                            </div>
+                            <div className="text-[10.5px] text-[color:var(--k3-text-secondary)]">
+                              {t("Applies to all Owner turns", "Berlaku ke seluruh giliran Owner")}
+                            </div>
+                          </div>
+                          <K3Switch
+                            checked={globalTurboOn}
+                            activeColor="#FF9829"
+                            ariaLabel={t("Toggle Global Turbo Mode", "Ubah Mode Turbo Global")}
+                            onChange={(checked) => {
+                              if (checked) {
+                                setTurboPopoverOpen(false);
+                                setTurboWarningModalOpen(true);
+                              } else {
+                                void handleUpdateServer({ globalTurboModeEnabled: false });
+                              }
+                            }}
+                          />
+                        </div>
+
+                        {perAgentTurboCount > 0 && (
+                          <div className="mt-2 rounded-xl border border-[var(--k3-border-subtle)] bg-[var(--k3-bg-sidebar)] px-3 py-2 text-[10.5px] text-[var(--k3-text-secondary)]">
+                            {t(
+                              `${perAgentTurboCount} agent(s) have per-agent Turbo enabled (marked with a subtle bolt in the sidebar).`,
+                              `${perAgentTurboCount} agen memakai mode Turbo per-agen (ditandai ikon petir halus di sidebar).`,
+                            )}
+                          </div>
+                        )}
+
+                        <div className="mt-2.5 flex items-center justify-between gap-2 rounded-lg border border-emerald-500/25 bg-emerald-500/10 px-2.5 py-1.5 text-[10.5px] text-emerald-300">
+                          <span className="inline-flex items-center gap-1.5">
+                            <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
+                            <span>
+                              {t("Hard blocks & ESTOP stay locked", "Larangan mutlak & ESTOP terkunci")}
+                            </span>
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setTurboPopoverOpen(false);
+                              setSettingsInitialServerSection("agents");
+                              setActivePage("server-settings");
+                            }}
+                            className="shrink-0 font-semibold underline underline-offset-2 hover:opacity-85"
+                          >
+                            {t("Defaults", "Atur")}
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
               <button
                 type="button"
                 onClick={() => {
@@ -2490,26 +2648,6 @@ export function App() {
                 className="shrink-0 rounded-lg border border-rose-400/60 bg-rose-500/25 px-2.5 py-1 text-[11px] font-semibold text-white transition hover:bg-rose-500/40"
               >
                 {t("Resume", "Lanjutkan")}
-              </button>
-            </div>
-          )}
-
-          {!estopStatus?.engaged && serverSettings.globalTurboModeEnabled && (
-            <div className="flex items-center justify-between gap-3 rounded-2xl border border-amber-500/40 bg-amber-950/35 px-4 py-2 text-xs text-amber-100">
-              <span>
-                {t(
-                  "⚡ Global Turbo Mode is ACTIVE — all Owner turns execute dangerous and external actions without prompts (hard blocks & ESTOP remain enforced).",
-                  "⚡ Mode Turbo Global AKTIF — seluruh giliran Owner menjalankan shell & aksi luar tanpa popup konfirmasi (larangan mutlak & ESTOP tetap terkunci).",
-                )}
-              </span>
-              <button
-                type="button"
-                onClick={() => {
-                  void handleUpdateServer({ globalTurboModeEnabled: false });
-                }}
-                className="shrink-0 rounded-lg border border-amber-400/50 bg-amber-500/20 px-2.5 py-1 text-[11px] font-semibold text-amber-200 transition hover:bg-amber-500/35"
-              >
-                {t("Turn Off Global Turbo", "Matikan Turbo Global")}
               </button>
             </div>
           )}
@@ -2924,13 +3062,6 @@ export function App() {
                   onClick: () => setActivePage("command-center"),
                 },
                 {
-                  id: "usage",
-                  label: t("Usage & Telemetry", "Usage & Telemetri"),
-                  icon: ChartArea,
-                  active: activePage === "usage",
-                  onClick: () => setActivePage("usage"),
-                },
-                {
                   id: "tasks",
                   label: t("Tasks & Queue", "Tugas & Antrean"),
                   icon: ListChecks,
@@ -2945,32 +3076,11 @@ export function App() {
                   onClick: () => setActivePage("routines"),
                 },
                 {
-                  id: "workflows",
-                  label: t("Visual DAG", "Alur Kerja DAG"),
-                  icon: Waypoints,
-                  active: activePage === "workflows",
-                  onClick: () => setActivePage("workflows"),
-                },
-                {
-                  id: "library",
-                  label: t("Library & SQLite", "Pustaka & SQLite"),
-                  icon: FolderOpen,
-                  active: activePage === "library",
-                  onClick: () => setActivePage("library"),
-                },
-                {
                   id: "remote-desktop",
                   label: t("Remote Screen", "Layar VPS"),
                   icon: Monitor,
                   active: activePage === "remote-desktop",
                   onClick: () => setActivePage("remote-desktop"),
-                },
-                {
-                  id: "marketplace",
-                  label: t("Marketplace & Hub", "Marketplace & Hub"),
-                  icon: Store,
-                  active: activePage === "marketplace",
-                  onClick: () => setActivePage("marketplace"),
                 },
               ] as const
             ).map((btn) => {
@@ -3008,6 +3118,115 @@ export function App() {
                 </K3Tooltip>
               );
             })}
+
+            {/* Streamlined Overflow Menu for Secondary Pages & Quick Tools */}
+            <div ref={dockMoreRef} className="relative">
+              <K3Tooltip content={t("More Pages & Tools", "Halaman & Alat Lainnya")} side="top">
+                <button
+                  type="button"
+                  onClick={() => setDockMoreOpen((prev) => !prev)}
+                  aria-label={t("More Pages & Tools", "Halaman & Alat Lainnya")}
+                  aria-expanded={dockMoreOpen}
+                  aria-haspopup="menu"
+                  className={`sapbot-press relative flex h-9 w-9 items-center justify-center rounded-full border transition ${
+                    activePage === "usage" ||
+                    activePage === "workflows" ||
+                    activePage === "library" ||
+                    activePage === "marketplace"
+                      ? effectiveAppearance === "light"
+                        ? "sapbot-solid-accent border-[#111216] bg-[#111216] text-white"
+                        : "border-white bg-[#F4F5F7] text-[#090A0C]"
+                      : "k3-cta-secondary text-[color:var(--k3-text-secondary)]"
+                  }`}
+                >
+                  <LayoutGrid className="h-4 w-4" />
+                </button>
+              </K3Tooltip>
+
+              {dockMoreOpen && (
+                <div
+                  role="menu"
+                  aria-label={t("More Pages & Tools", "Halaman & Alat Lainnya")}
+                  className="k3-elevated absolute bottom-12 left-1/2 z-50 w-56 -translate-x-1/2 rounded-2xl p-1.5 shadow-2xl"
+                >
+                  {(
+                    [
+                      {
+                        id: "usage" as const,
+                        label: t("Usage & Telemetry", "Usage & Telemetri"),
+                        icon: ChartArea,
+                      },
+                      {
+                        id: "workflows" as const,
+                        label: t("Visual DAG", "Alur Kerja DAG"),
+                        icon: Waypoints,
+                      },
+                      {
+                        id: "library" as const,
+                        label: t("Library & SQLite", "Pustaka & SQLite"),
+                        icon: FolderOpen,
+                      },
+                      {
+                        id: "marketplace" as const,
+                        label: t("Marketplace & Hub", "Marketplace & Hub"),
+                        icon: Store,
+                      },
+                    ] as const
+                  ).map((item) => {
+                    const ItemIcon = item.icon;
+                    const active = activePage === item.id;
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setDockMoreOpen(false);
+                          setActivePage(item.id);
+                        }}
+                        className={`flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-xs transition ${
+                          active
+                            ? "sapbot-active-row font-semibold"
+                            : "k3-row-hover text-[color:var(--k3-text-secondary)] hover:text-[color:var(--k3-text-primary)]"
+                        }`}
+                      >
+                        <ItemIcon className="h-3.5 w-3.5 shrink-0" />
+                        <span className="min-w-0 flex-1 truncate">{item.label}</span>
+                      </button>
+                    );
+                  })}
+                  <div className="my-1 border-t border-[var(--k3-border-subtle)]" />
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setDockMoreOpen(false);
+                      void handleCaptureAreaToComposer();
+                    }}
+                    className="k3-row-hover flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-xs text-[color:var(--k3-text-secondary)] hover:text-[color:var(--k3-text-primary)]"
+                  >
+                    <Crosshair className="h-3.5 w-3.5 shrink-0" />
+                    <span className="min-w-0 flex-1 truncate">
+                      {t("Capture Area (Vision OCR)", "Tangkap Area (Vision OCR)")}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setDockMoreOpen(false);
+                      void window.sapbot.spotlightShow("ui", "meeting");
+                    }}
+                    className="k3-row-hover flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-xs text-[color:var(--k3-text-secondary)] hover:text-[color:var(--k3-text-primary)]"
+                  >
+                    <FileText className="h-3.5 w-3.5 shrink-0" />
+                    <span className="min-w-0 flex-1 truncate">
+                      {t("Record Meeting Notes", "Rekam Catatan Rapat")}
+                    </span>
+                  </button>
+                </div>
+              )}
+            </div>
           </div>
 
           <div className="flex min-w-0 flex-1 items-center justify-end gap-2">
@@ -3019,29 +3238,6 @@ export function App() {
                 className="k3-cta-secondary sapbot-press flex h-8 w-8 items-center justify-center rounded-full text-[color:var(--k3-text-secondary)] transition hover:text-sky-400"
               >
                 <Sparkles className="h-3.5 w-3.5" />
-              </button>
-            </K3Tooltip>
-            <K3Tooltip
-              content={t("Capture Window / Area (Vision OCR)", "Tangkap Jendela / Area (Vision OCR)")}
-              side="top"
-            >
-              <button
-                type="button"
-                onClick={() => void handleCaptureAreaToComposer()}
-                aria-label={t("Capture Area OCR", "Tangkap Area OCR")}
-                className="k3-cta-secondary sapbot-press flex h-8 w-8 items-center justify-center rounded-full text-[color:var(--k3-text-secondary)] transition hover:text-emerald-400"
-              >
-                <Crosshair className="h-3.5 w-3.5" />
-              </button>
-            </K3Tooltip>
-            <K3Tooltip content={t("Record Meeting Notes", "Rekam Catatan Rapat")} side="top">
-              <button
-                type="button"
-                onClick={() => void window.sapbot.spotlightShow("ui", "meeting")}
-                aria-label={t("Record Meeting Notes", "Rekam Catatan Rapat")}
-                className="k3-cta-secondary sapbot-press flex h-8 w-8 items-center justify-center rounded-full text-[color:var(--k3-text-secondary)] transition hover:text-amber-400"
-              >
-                <FileText className="h-3.5 w-3.5" />
               </button>
             </K3Tooltip>
             <K3Tooltip
@@ -3135,6 +3331,19 @@ export function App() {
             </button>
           </div>
         </nav>
+
+        <TurboWarningModal
+          open={turboWarningModalOpen}
+          scope="global"
+          onCancel={() => setTurboWarningModalOpen(false)}
+          onConfirm={() => {
+            setTurboWarningModalOpen(false);
+            void handleUpdateServer({
+              globalTurboModeEnabled: true,
+              globalTurboAcknowledgedAt: new Date().toISOString(),
+            });
+          }}
+        />
 
         <AgentModal
           open={agentModalOpen}

@@ -25,7 +25,7 @@ export function FoldersSubPage({
     <div className="space-y-4">
       <div className="k3-surface rounded-2xl p-3.5 space-y-3">
         <div className="flex items-center justify-between gap-2">
-          <div>
+          <div className="min-w-0 flex-1">
             <div className="text-xs font-semibold text-[var(--k3-text-primary)]">
               {t("Additional Allowed Folders", "Folder Tambahan yang Diizinkan")}
             </div>
@@ -108,7 +108,7 @@ export function FoldersSubPage({
               value={excludeFolderDraft}
               onChange={(e) => setExcludeFolderDraft(e.target.value)}
               placeholder={t("e.g. node_modules or .env", "mis. node_modules atau .env")}
-              className="k3-input flex-1 rounded-xl px-2.5 py-1.5 font-mono text-xs"
+              className="k3-input min-w-0 flex-1 rounded-xl px-2.5 py-1.5 font-mono text-xs"
             />
             <button
               type="button"
@@ -123,7 +123,7 @@ export function FoldersSubPage({
                 }
                 setExcludeFolderDraft("");
               }}
-              className="k3-cta-secondary rounded-xl px-3 py-1.5 text-xs font-semibold"
+              className="k3-cta-secondary shrink-0 rounded-xl px-3 py-1.5 text-xs font-semibold"
             >
               {t("Exclude", "Kecualikan")}
             </button>

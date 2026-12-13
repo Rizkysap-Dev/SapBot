@@ -1157,13 +1157,23 @@ export default function AgentChatScreen() {
                       style={{
                         borderRadius: 6,
                         borderWidth: 1,
-                        borderColor: "rgba(245,158,11,0.5)",
-                        backgroundColor: "rgba(245,158,11,0.18)",
+                        borderColor:
+                          palette.mode === "light" ? "rgba(180,83,9,0.45)" : "rgba(245,158,11,0.5)",
+                        backgroundColor:
+                          palette.mode === "light" ? "rgba(245,158,11,0.14)" : "rgba(245,158,11,0.18)",
                         paddingHorizontal: 5,
                         paddingVertical: 1,
                       }}
                     >
-                      <Text style={{ color: "#FBBF24", fontSize: 9.5, fontWeight: "800" }}>TURBO</Text>
+                      <Text
+                        style={{
+                          color: palette.mode === "light" ? "#92400E" : "#FBBF24",
+                          fontSize: 9.5,
+                          fontWeight: "800",
+                        }}
+                      >
+                        TURBO
+                      </Text>
                     </View>
                   ) : null}
                 </View>

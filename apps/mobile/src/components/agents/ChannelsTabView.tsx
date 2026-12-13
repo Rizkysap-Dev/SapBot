@@ -223,7 +223,9 @@ export function ChannelsTabView({
               >
                 <MobileChannelCluster colors={memberColors} size={32} />
                 <View style={shared.flexOne}>
-                  <Text style={shared.cardTitle}>{item.name}</Text>
+                  <Text style={shared.cardTitle} numberOfLines={1}>
+                    {item.name}
+                  </Text>
                   <Text style={shared.cardSub} numberOfLines={1}>
                     {t("hubActiveBotsCount", { count: item.memberAgentIds.length })}
                     {item.topic ? ` · ${item.topic}` : ""}
@@ -257,7 +259,9 @@ export function ChannelsTabView({
                     ) : visibleMessages.length > 0 ? (
                       visibleMessages.map((msg) => (
                         <View key={msg.id} style={styles.channelMsgRow}>
-                          <Text style={styles.channelMsgSender}>{msg.senderName}</Text>
+                          <Text style={styles.channelMsgSender} numberOfLines={1}>
+                            {msg.senderName}
+                          </Text>
                           {msg.content.trim().length > 0 ? (
                             <MobileMarkdown
                               content={msg.content}
@@ -610,7 +614,7 @@ function createStyles(palette: HorizonPalette) {
       gap: 10,
     },
     previewTitle: { color: palette.text, fontSize: 13, fontWeight: "700", flex: 1 },
-    previewActions: { flexDirection: "row", alignItems: "center", gap: 6 },
+    previewActions: { flexDirection: "row", alignItems: "center", gap: 6, flexShrink: 0 },
     previewBtn: {
       borderRadius: 99,
       borderWidth: 1,
@@ -622,7 +626,7 @@ function createStyles(palette: HorizonPalette) {
     previewBtnText: { color: palette.text, fontSize: 11, fontWeight: "600" },
     previewLoadingBox: { paddingVertical: 24, alignItems: "center", gap: 8 },
     previewMeta: { color: palette.textMuted, fontSize: 11.5 },
-    previewError: { color: "#F87171", fontSize: 12 },
+    previewError: { color: palette.danger, fontSize: 12 },
     previewBinaryBox: {
       borderRadius: 10,
       borderWidth: 1,

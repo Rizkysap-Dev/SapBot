@@ -280,7 +280,7 @@ export function ResizableInspectorFrame({
                   <div
                     key={tab.id}
                     data-inspector-tab={tab.id}
-                    className={`group inline-flex max-w-[118px] shrink-0 items-center gap-1 rounded-lg border px-1.5 py-1 text-[10.5px] font-medium transition ${
+                    className={`group inline-flex min-w-0 max-w-[108px] shrink items-center gap-1 rounded-lg border px-1.5 py-1 text-[10.5px] font-medium transition ${
                       active
                         ? "sapbot-active-chip font-medium"
                         : "border-transparent text-[var(--k3-text-tertiary)] hover:bg-[var(--k3-bg-elevated)] hover:text-[var(--k3-text-primary)]"
@@ -289,7 +289,7 @@ export function ResizableInspectorFrame({
                     <button
                       type="button"
                       onClick={() => onSelectTab(tab.id)}
-                      className="flex min-w-0 items-center gap-1.5 text-left"
+                      className="flex min-w-0 items-center gap-1 text-left"
                     >
                       {Icon ? <Icon className="h-3 w-3 shrink-0 opacity-85" /> : null}
                       <span className="truncate">{tab.label}</span>
@@ -303,7 +303,11 @@ export function ResizableInspectorFrame({
                         }}
                         aria-label={`Close ${tab.label}`}
                         title={`Close ${tab.label}`}
-                        className="ml-0.5 rounded p-0.5 text-[var(--k3-text-tertiary)] opacity-65 transition hover:bg-[var(--k3-bg-elevated)] hover:text-[var(--k3-text-primary)] group-hover:opacity-100 group-focus-within:opacity-100"
+                        className={`ml-0.5 shrink-0 rounded p-0.5 text-[var(--k3-text-tertiary)] transition hover:bg-[var(--k3-bg-elevated)] hover:text-[var(--k3-text-primary)] ${
+                          active
+                            ? "opacity-75 group-hover:opacity-100"
+                            : "hidden group-hover:inline-flex group-focus-within:inline-flex"
+                        }`}
                       >
                         <X className="h-2.5 w-2.5" />
                       </button>
@@ -367,7 +371,10 @@ export function ResizableInspectorFrame({
         {/* Right Utility Buttons: Save toast, Expand/Restore Width (262 <-> 580), Collapse Rail, Close */}
         <div className="flex shrink-0 items-center gap-1">
           {saveToast ? (
-            <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-medium text-emerald-300">
+            <span
+              title={saveToast}
+              className="max-w-[96px] truncate whitespace-nowrap rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-medium text-emerald-300"
+            >
               {saveToast}
             </span>
           ) : null}

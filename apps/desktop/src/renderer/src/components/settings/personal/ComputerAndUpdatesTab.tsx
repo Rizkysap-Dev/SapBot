@@ -442,7 +442,17 @@ export function UpdatesTab({
                 {t("Installed Desktop App version:", "Versi Aplikasi Desktop terpasang:")} SapBot v
                 {appInfo?.version ?? "0.6.2"}
               </div>
-              <div className="text-[11px] text-emerald-400">
+              <div
+                className={`text-[11px] ${
+                  updateCheckResult?.status === "unavailable"
+                    ? "text-[#FF9829]"
+                    : updateCheckResult?.status === "update-available"
+                      ? "text-[#3B9EFF]"
+                      : updateCheckResult
+                        ? "text-[#2CE58B]"
+                        : "text-[var(--k3-text-secondary)]"
+                }`}
+              >
                 {updateCheckResult
                   ? updateCheckResult.status === "update-available"
                     ? t(
@@ -456,7 +466,7 @@ export function UpdatesTab({
                           `Up to date (v${updateCheckResult.latestVersion ?? appInfo?.version ?? "0.6.2"})`,
                           `Sudah versi terbaru (v${updateCheckResult.latestVersion ?? appInfo?.version ?? "0.6.2"})`,
                         )
-                  : t("100% Local-First Clean-Room Build", "100% Lokal-Utama & Build Bersih")}
+                  : t("Local-First Desktop Host", "Host Desktop Lokal-Utama")}
               </div>
             </div>
             <button
@@ -530,7 +540,17 @@ export function UpdatesTab({
                   {remoteState?.activeProfile?.name ?? remoteState?.activeServerId} (v
                   {remoteState?.descriptor?.version ?? appInfo?.version ?? "0.6.2"})
                 </div>
-                <div className="text-[11px] text-emerald-400">
+                <div
+                  className={`text-[11px] ${
+                    vpsUpdateCheckResult?.status === "unavailable"
+                      ? "text-[#FF9829]"
+                      : vpsUpdateCheckResult?.status === "update-available"
+                        ? "text-[#3B9EFF]"
+                        : vpsUpdateCheckResult
+                          ? "text-[#2CE58B]"
+                          : "text-[var(--k3-text-secondary)]"
+                  }`}
+                >
                   {vpsUpdateCheckResult
                     ? vpsUpdateCheckResult.status === "update-available"
                       ? t(

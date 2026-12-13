@@ -2,6 +2,7 @@ import type { Agent, SkillStudioDetail, TestSkillStudioResult } from "@sapbot/co
 import {
   AlertTriangle,
   ArchiveRestore,
+  Check,
   History,
   Pin,
   PinOff,
@@ -327,9 +328,22 @@ export function SkillStudioModal({
                         : "text-[#E5484D]"
                 }`}
               >
-                {detail.effectivenessRate !== null
-                  ? `${detail.effectivenessRate}% (${detail.successCount}✓ / ${detail.failCount}✕)`
-                  : t("No tracked turns yet", "Belum ada hasil tercatat")}
+                {detail.effectivenessRate !== null ? (
+                  <span className="inline-flex items-center gap-1">
+                    <span>{detail.effectivenessRate}%</span>
+                    <span className="inline-flex items-center gap-0.5 text-[#2CE58B]">
+                      ({detail.successCount}
+                      <Check className="h-3 w-3" />
+                    </span>
+                    <span className="text-[var(--k3-text-tertiary)]">/</span>
+                    <span className="inline-flex items-center gap-0.5 text-[#E5484D]">
+                      {detail.failCount}
+                      <X className="h-3 w-3" />)
+                    </span>
+                  </span>
+                ) : (
+                  t("No tracked turns yet", "Belum ada hasil tercatat")
+                )}
               </strong>
             </span>
             <span className="text-[var(--k3-border-strong)]">·</span>

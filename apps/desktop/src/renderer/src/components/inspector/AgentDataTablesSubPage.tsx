@@ -25,14 +25,14 @@ export function AgentDataTablesSubPage({
 
   return (
     <div className="flex flex-1 flex-col gap-3 overflow-y-auto text-xs">
-      <div className="flex items-center justify-between">
-        <span className="text-[11px] font-semibold text-[var(--k3-text-secondary)]">
+      <div className="flex items-center justify-between gap-2">
+        <span className="min-w-0 flex-1 truncate text-[11px] font-semibold text-[var(--k3-text-secondary)]">
           {t("Tables in agent-data.db", "Tabel di agent-data.db")} ({dataTables.length})
         </span>
         <button
           type="button"
           onClick={() => void onLoadDataTables()}
-          className="k3-cta-secondary rounded-lg px-2.5 py-1 text-[10px]"
+          className="k3-cta-secondary shrink-0 rounded-lg px-2.5 py-1 text-[10px]"
         >
           {t("Refresh", "Segarkan")}
         </button>
@@ -74,10 +74,10 @@ export function AgentDataTablesSubPage({
                     className="min-w-0 flex-1 text-left"
                   >
                     <div className="flex items-center gap-1.5 font-mono font-semibold text-[var(--k3-text-primary)]">
-                      <Database className="h-3.5 w-3.5 text-emerald-400" />
+                      <Database className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
                       <span className="truncate">{tbl.name}</span>
                     </div>
-                    <div className="mt-0.5 text-[10px] text-[var(--k3-text-tertiary)]">
+                    <div className="mt-0.5 truncate text-[10px] text-[var(--k3-text-tertiary)]">
                       {tbl.rowCount} {t("rows", "baris")} ·{" "}
                       {tbl.columns.join(", ") || t("no columns", "tanpa kolom")}
                     </div>
@@ -156,11 +156,11 @@ export function AgentDataTablesSubPage({
               setTableError(err instanceof Error ? err.message : t("Query error", "Galat kueri"));
             }
           }}
-          className="k3-cta-primary w-full rounded-lg py-1.5 font-semibold disabled:opacity-40"
+          className="k3-cta-primary w-full rounded-lg px-3 py-1.5 font-semibold disabled:opacity-40"
         >
           {t("Run SELECT Query", "Jalankan Kueri SELECT")}
         </button>
-        {tableError && <div className="text-[11px] text-rose-400">{tableError}</div>}
+        {tableError && <div className="break-words text-[11px] text-rose-400">{tableError}</div>}
         {tableResult && (
           <div className="k3-elevated max-h-60 overflow-auto rounded-lg p-2">
             <div className="mb-1 text-[10px] text-[var(--k3-text-tertiary)]">
@@ -170,7 +170,7 @@ export function AgentDataTablesSubPage({
               <thead>
                 <tr className="border-b border-[var(--k3-border-subtle)] text-left text-[var(--k3-text-primary)]">
                   {tableResult.columns.map((col) => (
-                    <th key={col} className="pr-2 pb-1 font-semibold">
+                    <th key={col} className="max-w-36 truncate pr-2 pb-1 font-semibold">
                       {col}
                     </th>
                   ))}

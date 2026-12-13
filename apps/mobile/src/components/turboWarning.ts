@@ -1,4 +1,4 @@
-import { Alert } from "react-native";
+import { Alert, Platform } from "react-native";
 
 /**
  * Displays the mandatory 4-risk Turbo Mode warning confirmation via native Alert
@@ -47,6 +47,13 @@ export function confirmTurboModeEnable(options: {
       settled = true;
       resolve(value);
     };
+    if (Platform.OS === "web") {
+      const confirmFn = (globalThis as { confirm?: (msg: string) => boolean }).confirm;
+      if (typeof confirmFn === "function") {
+        done(confirmFn(`${title}\n\n${message}`));
+        return;
+      }
+    }
     Alert.alert(
       title,
       message,

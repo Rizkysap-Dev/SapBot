@@ -64,7 +64,7 @@ export function RemoteFolderPickerModal({
       panelClassName="w-full max-w-lg"
       ariaLabel={title ?? t("Choose Folder on VPS Host", "Pilih Folder di Host VPS")}
     >
-      <div className="k3-pane w-full overflow-hidden shadow-2xl">
+      <div className="k3-pane flex max-h-[88vh] w-full flex-col overflow-hidden shadow-2xl">
         <div className="flex items-center justify-between border-b border-[var(--k3-border-subtle)] px-5 py-4">
           <div className="flex items-center gap-2.5">
             <span className="k3-surface inline-flex h-8 w-8 items-center justify-center text-[#5E6AD2]">
@@ -92,7 +92,7 @@ export function RemoteFolderPickerModal({
           </button>
         </div>
 
-        <div className="space-y-3 p-5">
+        <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-5">
           <div className="flex items-center gap-2">
             <button
               type="button"

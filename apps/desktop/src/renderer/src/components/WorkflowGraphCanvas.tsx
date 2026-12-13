@@ -356,6 +356,7 @@ export function WorkflowGraphCanvas({
         setConnectFromNodeId(null);
         dirtyRef.current = false;
         loadedWorkflowIdRef.current = "new";
+        requestAnimationFrame(() => fitGraphToViewport(starter.nodes));
         return;
       }
       const found = workflows.find((w) => w.id === wfId);
@@ -914,8 +915,13 @@ export function WorkflowGraphCanvas({
                 const y1 = from.y + NODE_HEIGHT / 2;
                 const x2 = to.x;
                 const y2 = to.y + NODE_HEIGHT / 2;
-                const dx = Math.max(40, Math.abs(x2 - x1) * 0.5);
-                const d = `M ${x1} ${y1} C ${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}`;
+                const isSelfLoop = from.id === to.id;
+                const isBackward = !isSelfLoop && x2 < x1 - 12;
+                const d = isSelfLoop
+                  ? `M ${x1} ${y1} C ${x1 + 56} ${y1 - 84}, ${x2 - 56} ${y2 - 84}, ${x2} ${y2}`
+                  : isBackward
+                    ? `M ${x1} ${y1} C ${x1 + 60} ${Math.min(y1, y2) - 88}, ${x2 - 60} ${Math.min(y1, y2) - 88}, ${x2} ${y2}`
+                    : `M ${x1} ${y1} C ${x1 + Math.max(40, Math.abs(x2 - x1) * 0.5)} ${y1}, ${x2 - Math.max(40, Math.abs(x2 - x1) * 0.5)} ${y2}, ${x2} ${y2}`;
                 const fromStatus = stepStatusMap.get(from.id);
                 const toStatus = stepStatusMap.get(to.id);
                 const isFlowing =
@@ -949,8 +955,13 @@ export function WorkflowGraphCanvas({
               const from = nodes.find((n) => n.id === edge.fromNodeId);
               const to = nodes.find((n) => n.id === edge.toNodeId);
               if (!from || !to) return null;
+              const isSelfLoop = from.id === to.id;
+              const isBackward = !isSelfLoop && to.x < from.x + NODE_WIDTH - 12;
               const mx = Math.round((from.x + NODE_WIDTH + to.x) / 2);
-              const my = Math.round((from.y + to.y + NODE_HEIGHT) / 2);
+              const my =
+                isSelfLoop || isBackward
+                  ? Math.round(Math.min(from.y, to.y) + NODE_HEIGHT / 2 - 64)
+                  : Math.round((from.y + to.y + NODE_HEIGHT) / 2);
               return (
                 <button
                   key={`badge-${edge.id}`}
@@ -960,9 +971,10 @@ export function WorkflowGraphCanvas({
                     dirtyRef.current = true;
                     setEdges((prev) => prev.filter((e) => e.id !== edge.id));
                   }}
+                  aria-label={t(`Remove ${edge.branch} edge`, `Hapus sisi ${edge.branch}`)}
                   title={t("Click to remove edge", "Klik untuk menghapus sisi")}
-                  style={{ left: mx - 18, top: my - 10 }}
-                  className="pointer-events-auto absolute z-10 rounded-full border border-[var(--k3-border-strong)] bg-[var(--k3-bg-pane)] px-1.5 py-0.5 font-mono text-[9px] text-[var(--k3-text-secondary)] hover:border-[#E5484D] hover:text-[#E5484D]"
+                  style={{ left: mx, top: my }}
+                  className="pointer-events-auto absolute z-10 -translate-x-1/2 -translate-y-1/2 rounded-full border border-[var(--k3-border-strong)] bg-[var(--k3-bg-pane)] px-1.5 py-0.5 font-mono text-[9px] text-[var(--k3-text-secondary)] hover:border-[#E5484D] hover:text-[#E5484D]"
                 >
                   {edge.branch} ×
                 </button>
@@ -977,8 +989,13 @@ export function WorkflowGraphCanvas({
               const status = stepStatusMap.get(node.id);
               const assignedAgent = node.agentId ? agents.find((a) => a.id === node.agentId) : null;
               return (
-                <div
+                <button
                   key={node.id}
+                  type="button"
+                  aria-pressed={isSelected}
+                  onClick={(ev) => {
+                    if (ev.detail === 0) handleNodeClick(node.id);
+                  }}
                   onPointerDown={(ev) => {
                     ev.stopPropagation();
                     const container = canvasRef.current;
@@ -1004,7 +1021,7 @@ export function WorkflowGraphCanvas({
                     draggingRef.current = null;
                   }}
                   style={{ left: node.x, top: node.y, width: NODE_WIDTH, minHeight: NODE_HEIGHT }}
-                  className={`pointer-events-auto absolute z-20 cursor-grab select-none rounded-[10px] border p-2 shadow-lg transition ${meta.colorClass} ${
+                  className={`pointer-events-auto absolute z-20 cursor-grab select-none rounded-[10px] border p-2 text-left shadow-lg transition outline-none focus-visible:ring-2 focus-visible:ring-[#3b82f6] ${meta.colorClass} ${
                     isSelected ? "ring-2 ring-[#5E6AD2]" : "hover:border-[var(--k3-border-strong)]"
                   }`}
                 >
@@ -1056,7 +1073,7 @@ export function WorkflowGraphCanvas({
                             ? `-> ${node.outputTargetType}`
                             : node.kind}
                   </div>
-                </div>
+                </button>
               );
             })}
           </div>

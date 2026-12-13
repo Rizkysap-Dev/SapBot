@@ -116,7 +116,7 @@ export function ThreadTabsBar({
           : "flex items-center justify-between gap-2 border-b border-[var(--k3-border-subtle)] px-3 py-1.5 text-xs"
       }
     >
-      <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
+      <div className="no-scrollbar flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
         {visibleThreads.map((th) => {
           const active = th.id === selectedThreadId;
           const isEditing = renamingId === th.id;
@@ -148,7 +148,11 @@ export function ThreadTabsBar({
                   value={titleDraft}
                   onChange={(e) => setTitleDraft(e.target.value)}
                   onKeyDown={(e) => {
-                    if (e.key === "Enter") void submitRename(th.id);
+                    if (e.nativeEvent.isComposing) return;
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      void submitRename(th.id);
+                    }
                     if (e.key === "Escape") setRenamingId(null);
                   }}
                   onBlur={() => void submitRename(th.id)}
@@ -185,7 +189,7 @@ export function ThreadTabsBar({
                   }}
                   title={t("Hide thread tab", "Sembunyikan tab utas")}
                   aria-label={`${t("Hide thread", "Sembunyikan utas")} ${th.title}`}
-                  className="k3-row-hover sapbot-press relative z-10 ml-0.5 rounded p-0.5 text-[var(--k3-text-tertiary)] opacity-0 transition hover:text-[var(--k3-text-primary)] group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100"
+                  className="k3-row-hover sapbot-press relative z-10 inline-flex w-0 overflow-hidden items-center justify-center rounded p-0.5 text-[var(--k3-text-tertiary)] opacity-0 transition-all hover:text-[var(--k3-text-primary)] group-hover:ml-0.5 group-hover:w-4 group-hover:opacity-100 group-focus-within:ml-0.5 group-focus-within:w-4 group-focus-within:opacity-100 focus-visible:ml-0.5 focus-visible:w-4 focus-visible:opacity-100"
                 >
                   <X className="h-3 w-3" />
                 </button>

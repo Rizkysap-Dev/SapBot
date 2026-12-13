@@ -165,14 +165,20 @@ function buildSvgPreviewDoc(svgSource: string, isLight: boolean): string {
   return `<!doctype html><html><head><meta charset="utf-8" />${PREVIEW_IFRAME_CSP_META}<style>body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:${bg};color:${fg};padding:16px;box-sizing:border-box}svg{max-width:100%;height:auto}</style></head><body>${svgSource}</body></html>`;
 }
 
-function buildHtmlPreviewDoc(rawHtml: string): string {
+function buildHtmlPreviewDoc(rawHtml: string, isLight = false): string {
+  const themeStyle = isLight
+    ? "<style>html,body{background:#ffffff;color:#111827;margin:0;padding:12px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;}</style>"
+    : "<style>html,body{background:#0e0f12;color:#f4f4f5;margin:0;padding:12px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;}</style>";
   if (/<html[\s>]/i.test(rawHtml)) {
     if (/<head[\s>]/i.test(rawHtml)) {
-      return rawHtml.replace(/<head(\s[^>]*)?>/i, (m) => `${m}${PREVIEW_IFRAME_CSP_META}`);
+      return rawHtml.replace(/<head(\s[^>]*)?>/i, (m) => `${m}${PREVIEW_IFRAME_CSP_META}${themeStyle}`);
     }
-    return rawHtml.replace(/<html(\s[^>]*)?>/i, (m) => `${m}<head>${PREVIEW_IFRAME_CSP_META}</head>`);
+    return rawHtml.replace(
+      /<html(\s[^>]*)?>/i,
+      (m) => `${m}<head>${PREVIEW_IFRAME_CSP_META}${themeStyle}</head>`,
+    );
   }
-  return `<!doctype html><html><head><meta charset="utf-8" />${PREVIEW_IFRAME_CSP_META}</head><body>${rawHtml}</body></html>`;
+  return `<!doctype html><html><head><meta charset="utf-8" />${PREVIEW_IFRAME_CSP_META}${themeStyle}</head><body>${rawHtml}</body></html>`;
 }
 
 export const HighlightedCodeBlock = memo(function HighlightedCodeBlock({
@@ -278,11 +284,10 @@ export const HighlightedCodeBlock = memo(function HighlightedCodeBlock({
           {canPreview && (
             <button
               type="button"
+              aria-pressed={previewOpen}
               onClick={() => setPreviewOpen((v) => !v)}
               className={`inline-flex items-center gap-1 rounded px-2 py-0.5 text-[11px] transition ${
-                previewOpen
-                  ? "bg-emerald-500/20 text-emerald-300"
-                  : "k3-row-hover text-[var(--k3-text-secondary)]"
+                previewOpen ? "sapbot-active-chip" : "k3-row-hover text-[var(--k3-text-secondary)]"
               }`}
             >
               {previewOpen ? <Code2 className="h-3 w-3" /> : <Eye className="h-3 w-3" />}
@@ -291,6 +296,8 @@ export const HighlightedCodeBlock = memo(function HighlightedCodeBlock({
           )}
           <button
             type="button"
+            aria-label={t("Toggle line wrap", "Alihkan pembungkusan baris")}
+            aria-pressed={wrapLines}
             onClick={() => setWrapLines((v) => !v)}
             title={t("Toggle line wrap", "Alihkan pembungkusan baris")}
             className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[11px] transition ${
@@ -321,7 +328,7 @@ export const HighlightedCodeBlock = memo(function HighlightedCodeBlock({
             srcDoc={
               language.toLowerCase() === "svg"
                 ? buildSvgPreviewDoc(sanitizeSvgMarkup(code), isLight)
-                : buildHtmlPreviewDoc(code)
+                : buildHtmlPreviewDoc(code, isLight)
             }
             className="sapbot-matte-inset h-64 w-full rounded-lg border"
           />
@@ -411,11 +418,11 @@ export const MermaidDiagramBlock = memo(function MermaidDiagramBlock({ code }: {
 
   return (
     <div className="k3-surface my-2.5 overflow-hidden rounded-xl text-xs">
-      <div className="k3-elevated flex items-center justify-between border-b border-[var(--k3-border-subtle)] px-3 py-1.5 text-[11px] text-[var(--k3-text-tertiary)]">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--k3-border-subtle)] bg-[var(--k3-bg-elevated)] px-3 py-1.5 text-[11px] text-[var(--k3-text-tertiary)]">
         <span className="font-mono font-semibold text-[var(--k3-text-secondary)]">
-          {t("MERMAID DIAGRAM", "DIAGRAM MERMAID")}
+          {t("Mermaid", "Mermaid")}
         </span>
-        <div className="flex items-center gap-1.5">
+        <div className="flex shrink-0 items-center gap-1.5">
           {svgMarkup && (
             <button
               type="button"
@@ -592,9 +599,10 @@ export const MarkdownDataTable = memo(function MarkdownDataTable({ children }: {
 
   return (
     <div className="k3-surface my-2.5 overflow-hidden rounded-xl text-xs">
-      <div className="k3-elevated flex flex-wrap items-center justify-between gap-2 border-b border-[var(--k3-border-subtle)] px-3 py-1.5">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--k3-border-subtle)] bg-[var(--k3-bg-elevated)] px-3 py-1.5">
         <button
           type="button"
+          aria-expanded={!collapsed}
           onClick={() => setCollapsed((v) => !v)}
           className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--k3-text-secondary)] hover:text-[var(--k3-text-primary)]"
         >

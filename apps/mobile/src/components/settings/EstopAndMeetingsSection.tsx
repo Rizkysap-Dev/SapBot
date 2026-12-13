@@ -9,7 +9,7 @@ import { File as ExpoFile } from "expo-file-system";
 import { useCallback, useEffect, useState } from "react";
 import { ActivityIndicator, Platform, Text, TextInput, View } from "react-native";
 import type { SapBotMobileClient } from "../../client";
-import type { SapBotMobileStrings } from "../../i18n";
+import { type SapBotMobileStrings, useI18n } from "../../i18n";
 import type { SettingsStyles } from "../../styles/settingsStyles";
 import type { HorizonPalette } from "../../theme";
 import { bytesToBase64, getNativeAudioMime } from "../../utils/chatHelpers";
@@ -42,6 +42,8 @@ export function EstopAndMeetingsSection({
   onEngageEstop,
   onReleaseEstop,
 }: EstopAndMeetingsSectionProps) {
+  const { language } = useI18n();
+  const isEn = language === "en";
   const [estopBusy, setEstopBusy] = useState(false);
   const [estopPinDraft, setEstopPinDraft] = useState(sessionAdminPin);
   const [needsPinPrompt, setNeedsPinPrompt] = useState(false);
@@ -214,8 +216,14 @@ export function EstopAndMeetingsSection({
         {/* Emergency Stop Card Section */}
         <Text style={styles.cardEyebrow}>{strings.estopSectionTitle.toUpperCase()}</Text>
         <View style={styles.rowBetween}>
-          <Text style={[styles.kvTitle, { color: engaged ? palette.danger : palette.emerald }]}>
-            {engaged ? strings.estopEngagedBanner : "Normal · Ready"}
+          <Text
+            numberOfLines={1}
+            style={[
+              styles.kvTitle,
+              { flex: 1, minWidth: 0, color: engaged ? palette.danger : palette.emerald },
+            ]}
+          >
+            {engaged ? strings.estopEngagedBanner : isEn ? "Normal · Ready" : "Normal · Siap"}
           </Text>
           <MotionPressable
             haptic="warning"
@@ -224,13 +232,19 @@ export function EstopAndMeetingsSection({
             style={[
               styles.pillBtn,
               {
+                flexShrink: 0,
                 borderColor: engaged ? palette.emerald : palette.danger,
                 backgroundColor: engaged ? palette.emerald : palette.danger,
               },
               (estopBusy || !client) && styles.disabled,
             ]}
           >
-            <Text style={[styles.pillBtnText, { color: "#FFFFFF" }]}>
+            <Text
+              style={[
+                styles.pillBtnText,
+                { color: engaged && palette.mode !== "light" ? "#05060A" : "#FFFFFF" },
+              ]}
+            >
               {estopBusy ? "..." : engaged ? strings.estopReleaseBtn : strings.estopEngageBtn}
             </Text>
           </MotionPressable>
@@ -266,7 +280,9 @@ export function EstopAndMeetingsSection({
               onPress={() => void handleToggleEstop(estopPinDraft)}
               style={styles.pillBtn}
             >
-              <Text style={styles.pillBtnText}>Confirm ESTOP with PIN</Text>
+              <Text style={styles.pillBtnText}>
+                {isEn ? "Confirm ESTOP with PIN" : "Konfirmasi ESTOP dengan PIN"}
+              </Text>
             </MotionPressable>
           </View>
         ) : null}
@@ -284,7 +300,7 @@ export function EstopAndMeetingsSection({
         <TextInput
           value={meetingTitle}
           onChangeText={setMeetingTitle}
-          placeholder="Judul rapat (opsional)"
+          placeholder={isEn ? "Meeting title (optional)" : "Judul rapat (opsional)"}
           placeholderTextColor={palette.textMuted}
           style={{
             borderRadius: 10,
@@ -314,7 +330,17 @@ export function EstopAndMeetingsSection({
             ]}
           >
             <Text style={[styles.pillBtnText, recording && { color: "#FFFFFF" }]}>
-              {summarizing ? "Summarizing..." : recording ? "Stop & Ringkas Audio" : "Rekam Audio Rapat"}
+              {summarizing
+                ? isEn
+                  ? "Summarizing..."
+                  : "Meringkas..."
+                : recording
+                  ? isEn
+                    ? "Stop & Summarize Audio"
+                    : "Stop & Ringkas Audio"
+                  : isEn
+                    ? "Record Meeting Audio"
+                    : "Rekam Audio Rapat"}
             </Text>
           </MotionPressable>
         </View>
@@ -323,7 +349,11 @@ export function EstopAndMeetingsSection({
           value={manualTranscript}
           onChangeText={setManualTranscript}
           multiline
-          placeholder="Atau tempel transkrip rapat untuk diringkas..."
+          placeholder={
+            isEn
+              ? "Or paste a meeting transcript to summarize..."
+              : "Atau tempel transkrip rapat untuk diringkas..."
+          }
           placeholderTextColor={palette.textMuted}
           style={{
             borderRadius: 10,
@@ -344,7 +374,9 @@ export function EstopAndMeetingsSection({
             onPress={() => void handleSummarizeTranscript()}
             style={[styles.pillBtn, { alignItems: "center" }, (!client || summarizing) && styles.disabled]}
           >
-            <Text style={styles.pillBtnText}>Ringkas Teks ke Memori</Text>
+            <Text style={styles.pillBtnText}>
+              {isEn ? "Summarize Text to Memory" : "Ringkas Teks ke Memori"}
+            </Text>
           </MotionPressable>
         ) : null}
 

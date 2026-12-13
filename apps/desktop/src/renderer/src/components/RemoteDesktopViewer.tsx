@@ -31,6 +31,7 @@ import type { RemoteConnectionState, RemoteDesktopStreamStateEvent } from "../..
 import { RemoteDesktopInputCoalescer } from "../../../shared/remote-desktop-input.js";
 import { useI18n } from "../i18n.js";
 import { isDarwinPlatform } from "../utils/platform-labels.js";
+import { K3Checkbox } from "./K3Primitives.js";
 import { PasswordInput } from "./PasswordInput.js";
 
 export interface RemoteDesktopViewerProps {
@@ -139,7 +140,7 @@ export function RemoteDesktopViewer({
   const [controlEnabled, setControlEnabled] = useState(true);
   const [canvasFocused, setCanvasFocused] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
-  const [showToolsStrip, setShowToolsStrip] = useState(true);
+  const [showToolsStrip, setShowToolsStrip] = useState(false);
 
   const [streamState, setStreamState] = useState<RemoteDesktopStreamStateEvent["state"]>("idle");
   const [errorText, setErrorText] = useState<string | null>(null);
@@ -1253,6 +1254,33 @@ export function RemoteDesktopViewer({
           >
             {fullscreen ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
           </button>
+
+          <span
+            className={`hidden items-center gap-1.5 rounded-full border px-2.5 py-1 text-[10.5px] font-medium lg:inline-flex ${
+              !controlEnabled
+                ? "border-amber-500/40 bg-amber-950/50 text-amber-200"
+                : canvasFocused
+                  ? "border-emerald-500/40 bg-emerald-950/50 text-emerald-200"
+                  : "k3-elevated text-[var(--k3-text-secondary)]"
+            }`}
+          >
+            {!controlEnabled ? (
+              <>
+                <Eye className="h-3 w-3" />
+                <span>{t("Peek Only", "Mode Intip")}</span>
+              </>
+            ) : canvasFocused ? (
+              <>
+                <MousePointerClick className="h-3 w-3" />
+                <span>{t("Focused · Interactive", "Aktif · Interaktif")}</span>
+              </>
+            ) : (
+              <>
+                <MousePointerClick className="h-3 w-3" />
+                <span>{t("Click screen to control", "Klik layar untuk kendali")}</span>
+              </>
+            )}
+          </span>
         </div>
       </div>
 
@@ -1268,41 +1296,8 @@ export function RemoteDesktopViewer({
         onKeyDown={handleStageKeyDown}
         className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden bg-[#05070b] p-3 outline-none"
       >
-        {/* Status / Focus Hint Pill */}
-        <div className="pointer-events-none absolute top-2.5 right-3 z-20 flex flex-wrap items-center justify-end gap-2">
-          <span
-            className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[10.5px] font-medium backdrop-blur-md ${
-              !controlEnabled
-                ? "border-amber-500/40 bg-amber-950/70 text-amber-200"
-                : canvasFocused
-                  ? "border-emerald-500/40 bg-emerald-950/70 text-emerald-200"
-                  : "k3-elevated text-[var(--k3-text-secondary)]"
-            }`}
-          >
-            {!controlEnabled ? (
-              <>
-                <Eye className="h-3 w-3" />
-                <span>{t("Peek Only — Clicks & keys locked", "Mode Intip — Klik & ketik dikunci")}</span>
-              </>
-            ) : canvasFocused ? (
-              <>
-                <MousePointerClick className="h-3 w-3" />
-                <span>
-                  {t(
-                    "Interactive · Click, right-click, drag, scroll & type directly",
-                    "Kendali Aktif · Klik, klik kanan, drag, scroll & ketik langsung",
-                  )}
-                </span>
-              </>
-            ) : (
-              <>
-                <MousePointerClick className="h-3 w-3" />
-                <span>{t("Click screen to focus keyboard & mouse", "Klik layar untuk mulai kendali")}</span>
-              </>
-            )}
-          </span>
-
-          {ackBanner && (
+        {ackBanner && (
+          <div className="pointer-events-none absolute top-2.5 right-3 z-20 flex flex-wrap items-center justify-end gap-2">
             <span
               className={`rounded-full border px-2.5 py-1 text-[10.5px] font-medium backdrop-blur-md ${
                 ackBanner.ok
@@ -1312,8 +1307,8 @@ export function RemoteDesktopViewer({
             >
               {ackBanner.text}
             </span>
-          )}
-        </div>
+          </div>
+        )}
 
         {pinRequired ? (
           <form
@@ -1341,14 +1336,12 @@ export function RemoteDesktopViewer({
               placeholder={t("Enter Admin PIN (min 4 chars)", "Masukkan Admin PIN (min 4 karakter)")}
               className="k3-input w-full rounded-xl px-3 py-2 text-xs"
             />
-            <label className="flex items-center gap-2 text-[11px] text-[var(--k3-text-secondary)]">
-              <input
-                type="checkbox"
-                checked={pinSaveToProfile}
-                onChange={(e) => setPinSaveToProfile(e.target.checked)}
-              />
-              <span>{t("Save PIN securely in this Mac profile", "Simpan PIN di profil Mac ini")}</span>
-            </label>
+            <K3Checkbox
+              checked={pinSaveToProfile}
+              onChange={setPinSaveToProfile}
+              label={t("Save PIN securely in this Mac profile", "Simpan PIN di profil Mac ini")}
+              className="text-[11px] text-[var(--k3-text-secondary)]"
+            />
             <div className="flex items-center justify-end gap-2">
               <button
                 type="button"
