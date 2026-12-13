@@ -1714,6 +1714,7 @@ export class TurnRunner {
       historyKeepFullCount?: number;
       workspacePathOverride?: string;
       onActivity?: () => void;
+      onTextDelta?: (textDelta: string) => void;
       onStatusChange?: (status: { stage: "thinking" | "tool"; toolName?: string }) => void;
     },
   ): Promise<string> {
@@ -1996,6 +1997,7 @@ export class TurnRunner {
               overrides?.onActivity?.();
               if (event.type === "text-delta") {
                 output += event.text;
+                overrides?.onTextDelta?.(event.text);
               } else if (event.type === "tool-call") {
                 if (event.status === "running") {
                   overrides?.onStatusChange?.({ stage: "tool", toolName: event.name });

@@ -258,6 +258,20 @@ export async function handleChannelsWorkflowsRoutes(ctx: RouteContext): Promise<
     return true;
   }
 
+  const channelStopMatch = pathname.match(/^\/api\/channels\/([^/]+)\/stop$/);
+  if (channelStopMatch && method === "POST") {
+    const channelId = decodeRouteParam(channelStopMatch[1], "channelId");
+    if (!auth.requireAdminPinHttp(req, res, `Stop active channel agents "${channelId}"`)) {
+      return true;
+    }
+    const body = JsonRecordSchema.parse(await readJsonBody(req).catch(() => ({})));
+    const processId =
+      typeof body.processId === "string" && body.processId.trim() ? body.processId.trim() : undefined;
+    const stopped = orchestrator.stopChannelDispatch(channelId, processId);
+    writeJson(res, 200, { stopped });
+    return true;
+  }
+
   const channelMsgReactMatch = pathname.match(/^\/api\/channel-messages\/([^/]+)\/react$/);
   if (channelMsgReactMatch && method === "POST") {
     const msgId = decodeRouteParam(channelMsgReactMatch[1], "messageId");

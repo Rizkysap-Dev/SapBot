@@ -98,8 +98,11 @@ export function createCollabTools(deps: BuiltinToolDeps): BuiltinTool[] {
               !t.startsWith("channel:") &&
               !t.startsWith("thread:"),
           );
-        const activeChannelId = ctx.channelId?.trim() || null;
-        const activeThreadId = activeChannelId ? null : ctx.threadId?.trim() || null;
+        const rawChannelId = ctx.channelId?.trim() || null;
+        const activeChannel = rawChannelId ? deps.db.getChannel(rawChannelId) : null;
+        const isolateToChannel = Boolean(rawChannelId && activeChannel?.keepMemoriesInChannel !== false);
+        const activeChannelId = isolateToChannel ? rawChannelId : null;
+        const activeThreadId = rawChannelId ? null : ctx.threadId?.trim() || null;
         const item = deps.db.createMemory({
           agentId: ctx.agent.id,
           content: String(args.content ?? ""),

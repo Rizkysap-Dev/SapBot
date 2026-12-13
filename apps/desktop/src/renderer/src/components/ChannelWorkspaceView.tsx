@@ -21,10 +21,8 @@ import {
   ChevronRight,
   Copy,
   Crown,
-  Download,
   Eraser,
   FileText,
-  Film,
   Folder,
   Globe,
   ListChecks,
@@ -39,6 +37,7 @@ import {
   Settings2,
   Shield,
   Shrink,
+  Square,
   Trash2,
   UserPlus,
   Users,
@@ -80,8 +79,9 @@ import {
   stageDroppedFiles,
 } from "../utils/attachmentStaging.js";
 import { scaleBoundsForZoom } from "../utils/platform-labels.js";
-import { AttachmentPreviewModal, triggerAttachmentDownload } from "./AttachmentPreviewModal.js";
+import { AttachmentPreviewModal } from "./AttachmentPreviewModal.js";
 import { ACCENT_HEX, BotAvatar, ChannelLogo, resolveAgentAccentColor } from "./BotAvatar.js";
+import { VideoAttachmentCard } from "./chat/VideoAttachmentCard.js";
 import { GoalsEditor } from "./GoalsEditor.js";
 import { InteractionCards } from "./InteractionCards.js";
 import { RemoteBrowserViewport } from "./inspector/RemoteBrowserViewport.js";
@@ -93,6 +93,7 @@ import {
   type InspectorPlusMenuItem,
   ResizableInspectorFrame,
 } from "./ResizableInspectorFrame";
+import { RichTextFilePreview } from "./RichTextFilePreview.js";
 
 interface ChannelWorkspaceViewProps {
   channel: Channel;
@@ -161,30 +162,7 @@ function ChannelMessageAttachments({
           );
         }
         if (isVideoAttachment(att)) {
-          return (
-            <div
-              key={att.id}
-              className="w-full max-w-md overflow-hidden rounded-xl border border-[color:var(--k3-border-subtle)] bg-black"
-            >
-              <video controls preload="metadata" src={mediaUrlForAttachment(att)} className="max-h-64 w-full">
-                <track kind="captions" />
-              </video>
-              <div className="flex items-center justify-between gap-1.5 border-t border-[color:var(--k3-border-subtle)] bg-[var(--k3-bg-surface)] px-2.5 py-1 text-[10px] text-[color:var(--k3-text-secondary)]">
-                <span className="flex min-w-0 items-center gap-1.5">
-                  <Film className="h-3 w-3 shrink-0 text-[color:var(--k3-text-secondary)]" />
-                  <span className="truncate">{att.name}</span>
-                </span>
-                <button
-                  type="button"
-                  onClick={() => triggerAttachmentDownload(att)}
-                  className="inline-flex shrink-0 items-center gap-1 font-medium text-emerald-300 hover:underline"
-                >
-                  <Download className="h-3 w-3" />
-                  {t("Download", "Unduh")}
-                </button>
-              </div>
-            </div>
-          );
+          return <VideoAttachmentCard key={att.id} attachment={att} />;
         }
         const sizeLabel = formatAttachmentSize(att.sizeBytes);
         return (
@@ -215,6 +193,8 @@ const ChannelMessageRow = memo(function ChannelMessageRow({
   senderAgent,
   accentHex,
   isMsgSenderOwner,
+  isMsgSenderGuest,
+  onInviteMember,
   quotedParent,
   isCopied,
   onReact,
@@ -229,6 +209,8 @@ const ChannelMessageRow = memo(function ChannelMessageRow({
   senderAgent?: Agent;
   accentHex: string;
   isMsgSenderOwner: boolean;
+  isMsgSenderGuest: boolean;
+  onInviteMember?: (agentId: string) => void;
   quotedParent?: ChannelMessage;
   isCopied: boolean;
   onReact: (messageId: string, emoji: string) => void | Promise<void>;
@@ -313,7 +295,9 @@ const ChannelMessageRow = memo(function ChannelMessageRow({
                 <div className="line-clamp-2 opacity-80">{quotedParent.content}</div>
               </div>
             )}
-            {msg.content.trim().length > 0 ? <MarkdownBody content={msg.content} /> : null}
+            {msg.content.trim().length > 0 ? (
+              <MarkdownBody content={msg.content} onOpenWorkspaceFile={handleRowWorkspaceFile} />
+            ) : null}
             <ChannelMessageAttachments
               msgAttachments={msg.attachments}
               isUser
@@ -364,6 +348,29 @@ const ChannelMessageRow = memo(function ChannelMessageRow({
             <Crown className="h-2.5 w-2.5" />
             {t("Lead", "Ketua")}
           </span>
+        )}
+        {isMsgSenderGuest && senderAgent && (
+          <>
+            <span
+              title={t(
+                "One-time Guest reply (no channel history or channel tools).",
+                "Balasan Tamu sekali pakai (tanpa riwayat atau alat kanal).",
+              )}
+              className="inline-flex items-center gap-1 rounded-full border border-sky-500/30 bg-sky-500/10 px-1.5 py-0.5 text-[9.5px] font-medium text-sky-300"
+            >
+              {t("Guest", "Tamu")}
+            </span>
+            {onInviteMember ? (
+              <button
+                type="button"
+                onClick={() => onInviteMember(senderAgent.id)}
+                className="inline-flex items-center gap-1 rounded-full border border-[color:var(--k3-border-subtle)] bg-[var(--k3-bg-elevated)] px-1.5 py-0.5 text-[9.5px] font-medium text-[color:var(--k3-text-secondary)] hover:border-emerald-400/50 hover:text-emerald-300"
+              >
+                <UserPlus className="h-2.5 w-2.5" />
+                {t("Add to channel", "Tambah ke kanal")}
+              </button>
+            ) : null}
+          </>
         )}
         {senderAgent?.role && (
           <span className="text-[11px] text-[color:var(--k3-text-tertiary)]">· {senderAgent.role}</span>
@@ -424,6 +431,9 @@ const ChannelMessagesStream = memo(function ChannelMessagesStream({
   messages,
   agents,
   ownerAgentId,
+  memberAgentIds,
+  onInviteMember,
+  compactedSummary,
   channelName,
   hasActiveProcesses,
   copiedMessageId,
@@ -438,6 +448,9 @@ const ChannelMessagesStream = memo(function ChannelMessagesStream({
   messages: ChannelMessage[];
   agents: Agent[];
   ownerAgentId: string | null | undefined;
+  memberAgentIds: readonly string[];
+  onInviteMember?: (agentId: string) => void;
+  compactedSummary?: string;
   channelName: string;
   hasActiveProcesses: boolean;
   copiedMessageId: string | null;
@@ -449,6 +462,8 @@ const ChannelMessagesStream = memo(function ChannelMessagesStream({
   onOpenWorkspaceFile: (relativePath: string, preferredAgentId?: string) => void;
   t: TranslateFn;
 }) {
+  const memberSet = useMemo(() => new Set(memberAgentIds), [memberAgentIds]);
+  const [summaryExpanded, setSummaryExpanded] = useState(false);
   const messagesById = useMemo(() => new Map(messages.map((item) => [item.id, item])), [messages]);
   const agentLookup = useMemo(() => {
     const byId = new Map<string, Agent>();
@@ -462,6 +477,31 @@ const ChannelMessagesStream = memo(function ChannelMessagesStream({
 
   return (
     <div className="mx-auto max-w-3xl space-y-10">
+      {compactedSummary?.trim() ? (
+        <div className="k3-surface rounded-xl border border-[color:var(--k3-border-subtle)] px-3.5 py-2.5 text-xs">
+          <button
+            type="button"
+            onClick={() => setSummaryExpanded((v) => !v)}
+            className="flex w-full items-center justify-between gap-2 text-left font-medium text-[color:var(--k3-text-primary)]"
+          >
+            <span className="flex items-center gap-1.5">
+              <Shrink className="h-3.5 w-3.5 text-sky-400" />
+              <span>{t("Compacted Earlier Channel Context", "Ringkasan Konteks Kanal Sebelumnya")}</span>
+            </span>
+            <ChevronRight
+              className={`h-3.5 w-3.5 text-[color:var(--k3-text-secondary)] transition-transform ${
+                summaryExpanded ? "rotate-90" : ""
+              }`}
+            />
+          </button>
+          {summaryExpanded ? (
+            <div className="mt-2 border-t border-[color:var(--k3-border-subtle)] pt-2 text-[11.5px] leading-relaxed text-[color:var(--k3-text-secondary)] whitespace-pre-wrap">
+              {compactedSummary}
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+
       {messages.map((msg, idx) => {
         const senderAgent =
           msg.senderType === "agent"
@@ -471,6 +511,9 @@ const ChannelMessagesStream = memo(function ChannelMessagesStream({
           ? resolveAgentAccentColor(senderAgent.accent, senderAgent.chatColor)
           : "#71717A";
         const quotedParent = msg.replyToId ? messagesById.get(msg.replyToId) : undefined;
+        const isSenderMember = Boolean(
+          senderAgent && (senderAgent.id === ownerAgentId || memberSet.has(senderAgent.id)),
+        );
         const row = (
           <ChannelMessageRow
             key={msg.id}
@@ -478,6 +521,8 @@ const ChannelMessagesStream = memo(function ChannelMessagesStream({
             senderAgent={senderAgent}
             accentHex={accentHex}
             isMsgSenderOwner={Boolean(senderAgent && senderAgent.id === ownerAgentId)}
+            isMsgSenderGuest={Boolean(senderAgent && !isSenderMember)}
+            onInviteMember={onInviteMember}
             quotedParent={quotedParent}
             isCopied={copiedMessageId === msg.id}
             onReact={onReact}
@@ -617,6 +662,10 @@ export function ChannelWorkspaceView({
   const [settingsTopicDraft, setSettingsTopicDraft] = useState(channel.topic ?? "");
   const [settingsInstructionsDraft, setSettingsInstructionsDraft] = useState(channel.instructions ?? "");
   const [compacting, setCompacting] = useState(false);
+  const [confirmCompactChannel, setConfirmCompactChannel] = useState(false);
+  const [streamingDrafts, setStreamingDrafts] = useState<
+    Record<string, { agentId: string; agentName: string; guest?: boolean; text: string }>
+  >({});
   const [channelRoutineCount, setChannelRoutineCount] = useState(0);
   const [mentionPickerOpen, setMentionPickerOpen] = useState(false);
   const [mentionActiveIndex, setMentionActiveIndex] = useState(0);
@@ -871,6 +920,8 @@ export function ChannelWorkspaceView({
     setCopiedMessageId(null);
     setIsDraggingFiles(false);
     setPreviewChip(null);
+    setStreamingDrafts({});
+    setConfirmCompactChannel(false);
     dragDepthRef.current = 0;
     void loadMessages();
     const unsub = window.sapbot.onStreamEvent((event) => {
@@ -883,6 +934,30 @@ export function ChannelWorkspaceView({
             return copy;
           }
           return [...prev, event.message];
+        });
+      } else if (event.type === "channel.agent.delta" && event.channelId === channel.id) {
+        setStreamingDrafts((prev) => {
+          const existing = prev[event.processId];
+          return {
+            ...prev,
+            [event.processId]: {
+              agentId: event.agentId,
+              agentName: event.agentName || existing?.agentName || event.agentId,
+              guest: event.guest ?? existing?.guest,
+              text: `${existing?.text ?? ""}${event.textDelta}`,
+            },
+          };
+        });
+      } else if (
+        event.type === "channel.agent.status" &&
+        event.channelId === channel.id &&
+        (event.stage === "completed" || event.stage === "failed" || event.stage === "aborted")
+      ) {
+        setStreamingDrafts((prev) => {
+          if (!(event.processId in prev)) return prev;
+          const next = { ...prev };
+          delete next[event.processId];
+          return next;
         });
       }
     });
@@ -912,6 +987,10 @@ export function ChannelWorkspaceView({
   }, [channel.id, loadChannelExtras]);
 
   const lastChannelMsgContent = messages[messages.length - 1]?.content ?? "";
+  const streamingDraftLength = useMemo(
+    () => Object.values(streamingDrafts).reduce((sum, item) => sum + item.text.length, 0),
+    [streamingDrafts],
+  );
   const channelScrollSchedulerRef = useRef<ReturnType<typeof createRafScrollScheduler> | null>(null);
   if (!channelScrollSchedulerRef.current) {
     channelScrollSchedulerRef.current = createRafScrollScheduler();
@@ -922,9 +1001,10 @@ export function ChannelWorkspaceView({
   }, []);
   useEffect(() => {
     void lastChannelMsgContent;
+    void streamingDraftLength;
     if (!isNearBottomRef.current) return;
     channelScrollSchedulerRef.current?.schedule(scrollContainerRef.current);
-  }, [messages.length, lastChannelMsgContent]);
+  }, [messages.length, lastChannelMsgContent, streamingDraftLength]);
 
   useEffect(() => {
     void Promise.all(channel.memberAgentIds.map((id) => window.sapbot.listRoutines(id).catch(() => [])))
@@ -974,6 +1054,7 @@ export function ChannelWorkspaceView({
     try {
       setSendError(null);
       await window.sapbot.compactChannel(channel.id);
+      setConfirmCompactChannel(false);
       await onChannelUpdated();
       await loadMessages();
     } catch (err) {
@@ -986,6 +1067,37 @@ export function ChannelWorkspaceView({
       setCompacting(false);
     }
   };
+
+  const handleStopChannelDispatch = async (processId?: string) => {
+    try {
+      setSendError(null);
+      await window.sapbot.stopChannelDispatch(channel.id, processId);
+    } catch (err) {
+      setSendError(
+        err instanceof Error ? err.message : t("Failed to stop active agent.", "Gagal menghentikan agen."),
+      );
+    }
+  };
+
+  const handleInviteMember = useCallback(
+    (agentId: string) => {
+      if (channel.memberAgentIds.includes(agentId) || channel.ownerAgentId === agentId) return;
+      void window.sapbot
+        .updateChannel({
+          id: channel.id,
+          memberAgentIds: [...channel.memberAgentIds, agentId],
+        })
+        .then(() => onChannelUpdated())
+        .catch((err) => {
+          setSendError(
+            err instanceof Error
+              ? err.message
+              : t("Failed to add member to channel.", "Gagal menambahkan anggota ke kanal."),
+          );
+        });
+    },
+    [channel.id, channel.memberAgentIds, channel.ownerAgentId, onChannelUpdated, t],
+  );
 
   const handlePickChannelAttachments = async () => {
     if (channel.status !== "active" || stagingFiles) return;
@@ -1389,31 +1501,43 @@ export function ChannelWorkspaceView({
 
   const handleOpenChannelWorkspaceFile = useCallback(
     (relPath: string, preferredAgentId?: string) => {
-      const targetAgent =
-        (preferredAgentId ? agentsRef.current.find((a) => a.id === preferredAgentId) : undefined) ??
-        memberAgentsRef.current[0] ??
-        agentsRef.current[0];
-      if (!targetAgent) return;
-      void window.sapbot
-        .readFilePreview(targetAgent.id, relPath)
-        .then((res) => {
-          setChannelFilePreview({
-            agentName: targetAgent.name,
-            relativePath: relPath,
-            content: res.content,
-          });
-          setOpenPanelTabs((prev) => (prev.includes("berkas") ? prev : [...prev, "berkas"]));
-          setPanelTab("berkas");
-          void loadChannelExtrasRef.current();
-          setPanelOpen(true);
-        })
-        .catch((err) => {
-          setSendError(
-            err instanceof Error
-              ? err.message
-              : t("Failed to preview file.", "Gagal memuat pratinjau berkas."),
-          );
-        });
+      const preferred = preferredAgentId
+        ? agentsRef.current.find((a) => a.id === preferredAgentId)
+        : undefined;
+      const candidateAgents = [
+        ...(preferred ? [preferred] : []),
+        ...memberAgentsRef.current.filter((a) => a.id !== preferred?.id),
+        ...(preferred || memberAgentsRef.current.length > 0 || !agentsRef.current[0]
+          ? []
+          : [agentsRef.current[0]]),
+      ];
+      if (candidateAgents.length === 0) return;
+      void (async () => {
+        let lastErr: unknown = null;
+        for (const candidateAgent of candidateAgents) {
+          try {
+            const res = await window.sapbot.readFilePreview(candidateAgent.id, relPath);
+            setSendError(null);
+            setChannelFilePreview({
+              agentName: candidateAgent.name,
+              relativePath: relPath,
+              content: res.content,
+            });
+            setOpenPanelTabs((prev) => (prev.includes("berkas") ? prev : [...prev, "berkas"]));
+            setPanelTab("berkas");
+            void loadChannelExtrasRef.current();
+            setPanelOpen(true);
+            return;
+          } catch (err) {
+            lastErr = err;
+          }
+        }
+        setSendError(
+          lastErr instanceof Error
+            ? lastErr.message
+            : t("Failed to preview file.", "Gagal memuat pratinjau berkas."),
+        );
+      })();
     },
     [t],
   );
@@ -1831,8 +1955,11 @@ export function ChannelWorkspaceView({
               messages={messages}
               agents={agents}
               ownerAgentId={channel.ownerAgentId}
+              memberAgentIds={channel.memberAgentIds}
+              onInviteMember={handleInviteMember}
+              compactedSummary={channel.compactedSummary}
               channelName={channel.name}
-              hasActiveProcesses={activeProcesses.length > 0}
+              hasActiveProcesses={activeProcesses.length > 0 || streamingDraftLength > 0}
               copiedMessageId={copiedMessageId}
               onReact={handleReact}
               onCopy={handleCopyMessage}
@@ -1842,6 +1969,50 @@ export function ChannelWorkspaceView({
               onOpenWorkspaceFile={handleOpenChannelWorkspaceFile}
               t={t}
             />
+            {Object.entries(streamingDrafts).map(([processId, draft]) => {
+              if (!draft.text.trim()) return null;
+              const draftAgent = agents.find((a) => a.id === draft.agentId);
+              const draftColor = draftAgent
+                ? resolveAgentAccentColor(draftAgent.accent, draftAgent.chatColor)
+                : "#71717A";
+              return (
+                <div key={processId} className="mx-auto mt-6 max-w-3xl">
+                  <div className="mb-1.5 flex items-center gap-2">
+                    {draftAgent ? (
+                      <BotAvatar
+                        accent={draftAgent.accent}
+                        shape={draftAgent.avatarShape}
+                        color={draftAgent.chatColor}
+                        size={20}
+                        running
+                      />
+                    ) : (
+                      <Loader2 className="h-4 w-4 animate-spin text-emerald-400" />
+                    )}
+                    <span style={{ color: draftColor }} className="text-xs font-semibold">
+                      {draft.agentName}
+                    </span>
+                    {draft.guest ? (
+                      <span className="inline-flex items-center rounded-full border border-sky-500/30 bg-sky-500/10 px-1.5 py-0.5 text-[9.5px] font-medium text-sky-300">
+                        {t("Guest", "Tamu")}
+                      </span>
+                    ) : null}
+                    <span className="inline-flex items-center gap-1 text-[10.5px] text-emerald-300">
+                      <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-400" />
+                      {t("Streaming...", "Mengetik...")}
+                    </span>
+                  </div>
+                  <div className="k3-surface w-fit max-w-2xl rounded-[18px] rounded-bl-[4px] px-4 py-3 text-[14.5px] leading-relaxed text-[color:var(--k3-text-primary)]">
+                    <MarkdownBody
+                      content={draft.text}
+                      isStreaming
+                      onOpenExternalLink={handleOpenChannelExternalLink}
+                      onOpenWorkspaceFile={(rel) => handleOpenChannelWorkspaceFile(rel, draft.agentId)}
+                    />
+                  </div>
+                </div>
+              );
+            })}
           </div>
 
           {showScrollBottom && (
@@ -1912,9 +2083,28 @@ export function ChannelWorkspaceView({
                     )}
                     <span>{stageLabel}</span>
                   </span>
+                  <button
+                    type="button"
+                    onClick={() => void handleStopChannelDispatch(proc.processId)}
+                    title={t(`Stop ${proc.agentName}`, `Hentikan ${proc.agentName}`)}
+                    aria-label={t(`Stop ${proc.agentName}`, `Hentikan ${proc.agentName}`)}
+                    className="ml-0.5 rounded-full p-0.5 text-[color:var(--k3-text-tertiary)] hover:bg-rose-500/20 hover:text-rose-300"
+                  >
+                    <Square className="h-2.5 w-2.5 fill-current" />
+                  </button>
                 </div>
               );
             })}
+            {activeProcesses.length > 1 ? (
+              <button
+                type="button"
+                onClick={() => void handleStopChannelDispatch()}
+                className="inline-flex items-center gap-1 rounded-full border border-rose-500/40 bg-rose-950/40 px-2.5 py-1 text-[11px] font-semibold text-rose-200 hover:bg-rose-900/60"
+              >
+                <Square className="h-2.5 w-2.5 fill-current" />
+                {t("Stop all", "Hentikan semua")}
+              </button>
+            ) : null}
           </div>
         )}
 
@@ -2547,20 +2737,42 @@ export function ChannelWorkspaceView({
                       </div>
                       <p className="mt-0.5 text-[10.5px] text-[color:var(--k3-text-secondary)]">
                         {t(
-                          "Summarize long history to save tokens.",
-                          "Ringkas riwayat panjang untuk hemat token.",
+                          "Keep the 8 newest messages and summarize older messages with AI.",
+                          "Simpan 8 pesan terbaru dan rangkum pesan lama dengan AI.",
                         )}
                       </p>
                     </div>
-                    <button
-                      type="button"
-                      disabled={compacting}
-                      onClick={() => void handleCompactChannel()}
-                      className="k3-cta-secondary inline-flex shrink-0 items-center gap-1 rounded-lg px-3 py-1 text-[11px] font-semibold disabled:opacity-50"
-                    >
-                      <Shrink className="h-3 w-3" />
-                      {compacting ? t("Compacting...", "Meringkas...") : t("Compact", "Ringkas")}
-                    </button>
+                    {confirmCompactChannel ? (
+                      <div className="flex shrink-0 items-center gap-1 rounded-lg border border-amber-500/40 bg-amber-950/40 px-2 py-1 text-[11px]">
+                        <button
+                          type="button"
+                          disabled={compacting}
+                          onClick={() => void handleCompactChannel()}
+                          className="font-semibold text-amber-200 hover:text-amber-100 disabled:opacity-50"
+                        >
+                          {compacting ? t("Compacting...", "Meringkas...") : t("Confirm", "Ya, Ringkas")}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={compacting}
+                          onClick={() => setConfirmCompactChannel(false)}
+                          aria-label={t("Cancel compact", "Batal ringkas")}
+                          className="text-[color:var(--k3-text-secondary)] hover:text-[color:var(--k3-text-primary)]"
+                        >
+                          <X className="h-3 w-3" />
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={compacting}
+                        onClick={() => setConfirmCompactChannel(true)}
+                        className="k3-cta-secondary inline-flex shrink-0 items-center gap-1 rounded-lg px-3 py-1 text-[11px] font-semibold disabled:opacity-50"
+                      >
+                        <Shrink className="h-3 w-3" />
+                        {compacting ? t("Compacting...", "Meringkas...") : t("Compact", "Ringkas")}
+                      </button>
+                    )}
                   </div>
 
                   {channel.compactedSummary ? (
@@ -3019,9 +3231,9 @@ export function ChannelWorkspaceView({
                   </div>
 
                   {channelFilePreview && (
-                    <div className="k3-surface rounded-xl p-2.5 text-[10px]">
-                      <div className="mb-1 flex items-center justify-between text-[color:var(--k3-text-primary)]">
-                        <span className="truncate font-mono font-semibold">
+                    <div className="k3-surface rounded-xl p-2.5 text-[11px]">
+                      <div className="mb-1.5 flex items-center justify-between gap-2 text-[color:var(--k3-text-primary)]">
+                        <span className="truncate font-mono font-semibold text-[10.5px]">
                           {channelFilePreview.agentName} / {channelFilePreview.relativePath}
                         </span>
                         <button
@@ -3033,9 +3245,15 @@ export function ChannelWorkspaceView({
                           <X className="h-3 w-3" />
                         </button>
                       </div>
-                      <pre className="max-h-40 overflow-auto whitespace-pre-wrap font-mono text-[color:var(--k3-text-secondary)]">
-                        {channelFilePreview.content}
-                      </pre>
+                      <div className="max-h-80 overflow-auto pr-1">
+                        <RichTextFilePreview
+                          filePath={channelFilePreview.relativePath}
+                          content={channelFilePreview.content}
+                          onOpenWorkspaceFile={handleOpenChannelWorkspaceFile}
+                          className="text-xs leading-relaxed text-[color:var(--k3-text-primary)]"
+                          rawClassName="whitespace-pre-wrap break-words font-mono text-[10.5px] leading-relaxed text-[color:var(--k3-text-secondary)]"
+                        />
+                      </div>
                     </div>
                   )}
 

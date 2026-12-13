@@ -1378,6 +1378,10 @@ export class SapBotDatabase {
     return this.#messagingStore.compactChannel(channelId, keepRecentCount, options);
   }
 
+  updateChannelCompactedSummary(channelId: string, nextSummary: string): Channel | null {
+    return this.#messagingStore.updateChannelCompactedSummary(channelId, nextSummary);
+  }
+
   listChannelMessages(channelId: string, limit = 200): ChannelMessage[] {
     return this.#messagingStore.listChannelMessages(channelId, limit);
   }

@@ -936,7 +936,7 @@ export class MessagingStore {
         `INSERT INTO channels (
           id, name, topic, instructions, owner_agent_id, member_agent_ids_json,
           status, browser_policy, keep_memories_in_channel, goals_json, compacted_summary, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, 'active', 'shared', 1, ?, '', ?, ?)`,
+        ) VALUES (?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, '', ?, ?)`,
       )
       .run(
         id,
@@ -945,6 +945,8 @@ export class MessagingStore {
         input.instructions ?? "",
         input.ownerAgentId ?? null,
         JSON.stringify(members),
+        input.browserPolicy ?? "shared",
+        input.keepMemoriesInChannel === false ? 0 : 1,
         JSON.stringify(input.goals ?? []),
         now,
         now,
@@ -1086,6 +1088,15 @@ export class MessagingStore {
         .run(nextSummary, nowIso(), channelId);
     });
     return this.getChannel(channelId) ?? channel;
+  }
+
+  updateChannelCompactedSummary(channelId: string, nextSummary: string): Channel | null {
+    const channel = this.getChannel(channelId);
+    if (!channel) return null;
+    this.#db
+      .prepare("UPDATE channels SET compacted_summary = ?, updated_at = ? WHERE id = ?")
+      .run(sliceBoundedUtf16Tail(nextSummary, 8_000), nowIso(), channelId);
+    return this.getChannel(channelId);
   }
 
   listChannelMessages(channelId: string, limit = 200): ChannelMessage[] {

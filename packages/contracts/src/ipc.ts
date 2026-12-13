@@ -205,6 +205,7 @@ export const IPC_CHANNELS = {
   channelsSendMessage: "sapbot:channels:send-message",
   channelsClearHistory: "sapbot:channels:clear-history",
   channelsCompact: "sapbot:channels:compact",
+  channelsStopDispatch: "sapbot:channels:stop-dispatch",
   channelsReactMessage: "sapbot:channels:react-message",
   mailboxList: "sapbot:mailbox:list",
   mailboxSend: "sapbot:mailbox:send",

@@ -2,6 +2,8 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import {
   type Agent,
+  type Channel,
+  type ChannelMessage,
   isAutonomousPermissionMode,
   type Message,
   type ServerSettings,
@@ -416,17 +418,14 @@ export class CompactionAndReviewService {
     return compacted;
   }
 
-  async #upgradeThreadCompactionWithLlm(
-    threadId: string,
+  async #synthesizeSummaryWithLlm(
     agentId: string,
-    compactedMessages: readonly Message[],
+    transcriptLines: readonly string[],
     priorSummary = "",
-    expectedSnapshotSummary = "",
-  ): Promise<void> {
-    if (this.deps.isDisposed() || compactedMessages.length === 0) return;
-    const thread = this.deps.db.getThread(threadId);
+  ): Promise<string> {
+    if (this.deps.isDisposed() || transcriptLines.length === 0) return "";
     const agent = this.deps.db.getAgent(agentId);
-    if (!thread || !agent) return;
+    if (!agent) return "";
 
     const serverSettings = this.deps.db.getServerSettings();
     const picked = this.deps.db.pickAvailableAccount(agent.providerId, agent.preferredAccountId);
@@ -435,13 +434,7 @@ export class CompactionAndReviewService {
     const hasConfiguredAuth = Boolean(
       picked.accountId || picked.apiKey || cred?.apiKey || customProvider?.baseUrl,
     );
-    if (!hasConfiguredAuth) return;
-
-    const transcriptLines = compactedMessages.slice(-20).map((m) => {
-      const toolTag = m.toolCalls.length > 0 ? ` [tools: ${m.toolCalls.map((t) => t.name).join(", ")}]` : "";
-      const body = m.content.replace(/\s+/g, " ").trim().slice(0, 360);
-      return `[${m.role.toUpperCase()}]${toolTag}: ${body}`;
-    });
+    if (!hasConfiguredAuth) return "";
 
     const summaryPrompt = [
       "[System Compaction Task — Do not call any tools. Respond only with a concise structured bullet summary.]",
@@ -483,7 +476,27 @@ export class CompactionAndReviewService {
         .catch(() => "");
     }
     const cleanSummary = llmSummary.trim();
-    if (!cleanSummary || cleanSummary.length < 24 || this.deps.isDisposed()) return;
+    if (!cleanSummary || cleanSummary.length < 24 || this.deps.isDisposed()) return "";
+    return cleanSummary;
+  }
+
+  async #upgradeThreadCompactionWithLlm(
+    threadId: string,
+    agentId: string,
+    compactedMessages: readonly Message[],
+    priorSummary = "",
+    expectedSnapshotSummary = "",
+  ): Promise<void> {
+    if (this.deps.isDisposed() || compactedMessages.length === 0) return;
+    if (!this.deps.db.getThread(threadId)) return;
+
+    const transcriptLines = compactedMessages.slice(-20).map((m) => {
+      const toolTag = m.toolCalls.length > 0 ? ` [tools: ${m.toolCalls.map((t) => t.name).join(", ")}]` : "";
+      const body = m.content.replace(/\s+/g, " ").trim().slice(0, 360);
+      return `[${m.role.toUpperCase()}]${toolTag}: ${body}`;
+    });
+    const cleanSummary = await this.#synthesizeSummaryWithLlm(agentId, transcriptLines, priorSummary);
+    if (!cleanSummary || this.deps.isDisposed()) return;
 
     const latestThread = this.deps.db.getThread(threadId);
     if (!latestThread) return;
@@ -500,6 +513,62 @@ export class CompactionAndReviewService {
     const updated = this.deps.db.updateThreadCompactedSummary(threadId, mergedBody.slice(0, 6000));
     if (updated) {
       this.deps.emit({ type: "thread.upserted", thread: updated });
+    }
+  }
+
+  compactChannel(channelId: string, keepRecentCount = 8): Channel {
+    const preChannel = this.deps.db.getChannel(channelId);
+    if (!preChannel) throw new Error(`Channel not found: ${channelId}`);
+    const priorSummary = preChannel.compactedSummary ?? "";
+    const allMessages = this.deps.db.listChannelMessages(channelId, 2000);
+    const toCompact =
+      allMessages.length > keepRecentCount ? allMessages.slice(0, allMessages.length - keepRecentCount) : [];
+    const compacted = this.deps.db.compactChannel(channelId, keepRecentCount);
+    this.deps.emit({ type: "channel.upserted", channel: compacted });
+
+    const summaryAgentId =
+      preChannel.ownerAgentId ?? preChannel.memberAgentIds[0] ?? this.deps.db.listAgents()[0]?.id;
+    if (toCompact.length >= 2 && summaryAgentId) {
+      void this.#upgradeChannelCompactionWithLlm(
+        compacted.id,
+        summaryAgentId,
+        toCompact,
+        priorSummary,
+        compacted.compactedSummary,
+      ).catch(() => {});
+    }
+    return compacted;
+  }
+
+  async #upgradeChannelCompactionWithLlm(
+    channelId: string,
+    agentId: string,
+    compactedMessages: readonly ChannelMessage[],
+    priorSummary = "",
+    expectedSnapshotSummary = "",
+  ): Promise<void> {
+    if (this.deps.isDisposed() || compactedMessages.length === 0) return;
+    const transcriptLines = compactedMessages.slice(-24).map((m) => {
+      const body = m.content.replace(/\s+/g, " ").trim().slice(0, 360);
+      return `[${m.senderName}]: ${body}`;
+    });
+    const cleanSummary = await this.#synthesizeSummaryWithLlm(agentId, transcriptLines, priorSummary);
+    if (!cleanSummary || this.deps.isDisposed()) return;
+
+    const latestChannel = this.deps.db.getChannel(channelId);
+    if (!latestChannel) return;
+    if (expectedSnapshotSummary && latestChannel.compactedSummary !== expectedSnapshotSummary) {
+      return;
+    }
+
+    const header = `Compacted ${compactedMessages.length} earlier channel messages (${new Date().toISOString().slice(0, 16)}):`;
+    const mergedBody = priorSummary.trim()
+      ? `${priorSummary.trim().slice(-2400)}\n\n${header}\n${cleanSummary.slice(0, 3600)}`
+      : `${header}\n${cleanSummary.slice(0, 4200)}`;
+
+    const updated = this.deps.db.updateChannelCompactedSummary(channelId, mergedBody.slice(0, 7500));
+    if (updated) {
+      this.deps.emit({ type: "channel.upserted", channel: updated });
     }
   }
 

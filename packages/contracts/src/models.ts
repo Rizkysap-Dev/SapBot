@@ -1277,6 +1277,8 @@ export const CreateChannelInputSchema = z.object({
   instructions: z.string().max(16_000).optional(),
   ownerAgentId: z.string().nullable().optional(),
   memberAgentIds: z.array(z.string()).default([]),
+  browserPolicy: z.enum(["shared", "unrestricted", "restricted"]).optional(),
+  keepMemoriesInChannel: z.boolean().optional(),
   goals: z.array(GoalItemSchema).max(12).optional(),
 });
 export type CreateChannelInput = z.infer<typeof CreateChannelInputSchema>;

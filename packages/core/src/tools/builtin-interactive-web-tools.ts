@@ -6,11 +6,48 @@ import {
   type ComputerUseActionInput,
   isAutonomousPermissionMode,
 } from "@sapbot/contracts";
-import type { BuiltinTool, BuiltinToolDeps } from "./builtin-types";
+import type { BuiltinTool, BuiltinToolDeps, ToolExecutionContext } from "./builtin-types";
 import { stripUnsafeInvisibleUnicode } from "./external-content-guard";
 import { safePublicFetch } from "./network-security";
 import { recordAndEmitPermissionBlocked } from "./permission-blocked.js";
 import { isBlockedVaultEnvKey, isVaultItemAllowedForAgent } from "./tool-security";
+
+function resolveChannelBrowserPolicy(
+  deps: BuiltinToolDeps,
+  ctx: ToolExecutionContext,
+  requestedProfileId: string | undefined,
+): { effectiveProfileId: string | undefined } {
+  const agentProfileId = ctx.agent.browserProfile?.trim() || undefined;
+  const channelId = ctx.channelId?.trim();
+  const channel = channelId ? deps.db.getChannel(channelId) : null;
+
+  if (channel?.browserPolicy === "restricted") {
+    throw new Error(
+      `Access denied: channel "${channel.name}" sets browserPolicy to "restricted", disabling interactive browser tools in this channel.`,
+    );
+  }
+
+  const allowCrossProfile =
+    isAutonomousPermissionMode(ctx.agent.permissionMode) || channel?.browserPolicy === "unrestricted";
+
+  if (
+    requestedProfileId &&
+    agentProfileId &&
+    agentProfileId !== "shared" &&
+    requestedProfileId !== agentProfileId &&
+    !allowCrossProfile
+  ) {
+    throw new Error(
+      `Access denied: agent "${ctx.agent.name}" is pinned to browser profile "${agentProfileId}" and cannot switch to "${requestedProfileId}".`,
+    );
+  }
+
+  if (channel?.browserPolicy === "shared") {
+    return { effectiveProfileId: requestedProfileId ?? agentProfileId ?? "shared" };
+  }
+
+  return { effectiveProfileId: requestedProfileId ?? agentProfileId };
+}
 
 function stripHtmlToText(html: string): string {
   const cleaned = html
@@ -568,11 +605,12 @@ export function createInteractiveAndWebTools(deps: BuiltinToolDeps): BuiltinTool
       execute: async (args, ctx) => {
         const handler = deps.getBrowserHandler();
         if (!handler) throw new Error("Embedded browser handler is not active.");
+        const { effectiveProfileId } = resolveChannelBrowserPolicy(deps, ctx, undefined);
         const res = await handler(
           {
             action: "navigate",
             url: String(args.url ?? ""),
-            profileId: ctx.agent.browserProfile || undefined,
+            profileId: effectiveProfileId,
           },
           ctx.agent.id,
         );
@@ -624,21 +662,10 @@ export function createInteractiveAndWebTools(deps: BuiltinToolDeps): BuiltinTool
         if (!handler) throw new Error("Embedded browser handler is not active.");
         const requestedProfileId =
           typeof args.profileId === "string" && args.profileId.trim() ? args.profileId.trim() : undefined;
-        const agentProfileId = ctx.agent.browserProfile?.trim() || undefined;
-        if (
-          requestedProfileId &&
-          agentProfileId &&
-          agentProfileId !== "shared" &&
-          requestedProfileId !== agentProfileId &&
-          !isAutonomousPermissionMode(ctx.agent.permissionMode)
-        ) {
-          throw new Error(
-            `Access denied: agent "${ctx.agent.name}" is pinned to browser profile "${agentProfileId}" and cannot switch to "${requestedProfileId}".`,
-          );
-        }
+        const { effectiveProfileId } = resolveChannelBrowserPolicy(deps, ctx, requestedProfileId);
         const payload = {
           ...(args as unknown as BrowserActionInput),
-          profileId: requestedProfileId ?? agentProfileId,
+          profileId: effectiveProfileId,
         };
         const res = await handler(payload, ctx.agent.id);
         return JSON.stringify(res, null, 2);

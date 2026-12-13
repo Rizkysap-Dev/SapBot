@@ -369,13 +369,22 @@ it("ChannelDispatchService enforces canonical storage checks, per-recipient excl
     assert.equal(reviewerCalls.length, 2);
     // Writer (hop 0) must NOT receive restrictedFile, only sharedTeamFile
     assert.deepEqual(writerCall.attachmentPaths, [await realpath(sharedTeamFile)]);
-    // Hop 1 triggered by Writer happens recursively before hop-0 Reviewer turn: Reviewer must NOT receive writer-draft.md
-    assert.deepEqual(reviewerCalls[0]?.attachmentPaths, []);
-    // Hop 0 Reviewer turn receives both restrictedFile and sharedTeamFile
-    assert.deepEqual(reviewerCalls[1]?.attachmentPaths, [
-      await realpath(restrictedFile),
-      await realpath(sharedTeamFile),
-    ]);
+    // Hop 0 parallel Reviewer turn receives [restrictedFile, sharedTeamFile], while Writer's hop 1 mention to Reviewer must NOT receive writer-draft.md
+    const expectedHop0Paths = [await realpath(restrictedFile), await realpath(sharedTeamFile)];
+    assert.equal(
+      reviewerCalls.some((c) => c.attachmentPaths.length === 0),
+      true,
+      "Expected hop-1 Reviewer turn with [] (private writer-draft.md stripped)",
+    );
+    assert.equal(
+      reviewerCalls.some(
+        (c) =>
+          c.attachmentPaths.length === expectedHop0Paths.length &&
+          c.attachmentPaths.every((p, idx) => p === expectedHop0Paths[idx]),
+      ),
+      true,
+      "Expected hop-0 Reviewer turn with [restrictedFile, sharedTeamFile]",
+    );
 
     // Hop 1 message emitted by Writer keeps writer-draft.md and strips internalDataFile
     const writerReplyMsg = orchestrator.listChannelMessages(channel.id).find((m) => m.senderId === writer.id);

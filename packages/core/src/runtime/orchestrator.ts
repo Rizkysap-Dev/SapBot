@@ -1,7 +1,9 @@
 import { randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import type {
   Agent,
   AgentDataQueryResult,
@@ -251,6 +253,12 @@ import type { DelegateToAgentInput, DelegateToAgentResult } from "../tools/built
 import { ShadowCheckpointManager } from "../tools/checkpoint-manager.js";
 import { InteractionManager } from "../tools/interaction-manager.js";
 import { McpBridgeServer } from "../tools/mcp-bridge-server.js";
+import {
+  isProtectedInternalPath,
+  isProtectedSapBotSystemFile,
+  isWithinDir,
+  realOrResolved,
+} from "../tools/tool-security.js";
 import type { WorkspaceManager } from "../workspace/workspace-manager.js";
 import { BridgeIngressService } from "./bridge-ingress-service.js";
 import { ChannelDispatchService } from "./channel-dispatch.js";
@@ -1999,6 +2007,7 @@ export class SapBotOrchestrator {
       historyKeepFullCount?: number;
       workspacePathOverride?: string;
       onActivity?: () => void;
+      onTextDelta?: (textDelta: string) => void;
       onStatusChange?: (status: { stage: "thinking" | "tool"; toolName?: string }) => void;
     },
   ): Promise<string> {
@@ -2032,6 +2041,100 @@ export class SapBotOrchestrator {
     const agent = this.db.getAgent(agentId);
     if (!agent) {
       throw new Error(`Agent "${agentId}" not found`);
+    }
+    const candidates = buildPreviewPathCandidates(relativePath);
+    for (const candidate of candidates) {
+      const normalized = candidate.replace(/^workspace:/i, "").trim();
+      if (!normalized || normalized.includes("\0")) continue;
+      const localPath = decodeFileUriIfSafe(normalized);
+      if (localPath === null) {
+        continue;
+      }
+
+      if (path.isAbsolute(localPath)) {
+        const resolvedAbs = realOrResolved(localPath);
+        if (
+          isSensitiveEnvBasename(resolvedAbs) ||
+          isProtectedSapBotSystemFile(resolvedAbs, this.workspaceManager.sharedRoot)
+        ) {
+          throw new Error(`Path "${relativePath}" is protected and cannot be previewed.`);
+        }
+        const rootsToCheck: Array<{ root: string; skipInternalDataCheck?: boolean }> = [
+          { root: agent.workspacePath },
+          { root: this.workspaceManager.sharedRoot, skipInternalDataCheck: true },
+          ...agent.allowedFolders.map((folder) => ({ root: folder })),
+        ];
+        for (const entry of rootsToCheck) {
+          if (!entry.root || !existsSync(entry.root)) continue;
+          const rootReal = realOrResolved(entry.root);
+          if (!isWithinDir(resolvedAbs, rootReal)) continue;
+          if (
+            entry.skipInternalDataCheck &&
+            isProtectedInternalPath(resolvedAbs, this.workspaceManager.sharedRoot)
+          ) {
+            throw new Error(`Path "${relativePath}" is protected and cannot be previewed.`);
+          }
+          const rel = path.relative(rootReal, resolvedAbs);
+          if (rel && !rel.startsWith("..") && !path.isAbsolute(rel)) {
+            return this.workspaceManager.readFilePreview(rootReal, rel);
+          }
+        }
+        const agentBase = path.basename(agent.workspacePath);
+        const marker = `${path.sep}Agents${path.sep}${agentBase}${path.sep}`;
+        const markerIdx = localPath.indexOf(marker);
+        if (markerIdx !== -1) {
+          const relInAgent = localPath.slice(markerIdx + marker.length);
+          if (relInAgent) {
+            return this.workspaceManager.readFilePreview(agent.workspacePath, relInAgent);
+          }
+        }
+        const sharedMarker = `${path.sep}Shared${path.sep}`;
+        const sharedIdx = localPath.indexOf(sharedMarker);
+        if (sharedIdx !== -1 && existsSync(this.workspaceManager.sharedRoot)) {
+          const relInShared = localPath.slice(sharedIdx + sharedMarker.length);
+          if (relInShared) {
+            return readSafeSharedPreview(
+              this.workspaceManager,
+              this.workspaceManager.sharedRoot,
+              relInShared,
+              relativePath,
+            );
+          }
+        }
+        continue;
+      }
+
+      const trimmedRel = localPath.replace(/^\.\//, "");
+      if (isSensitiveEnvBasename(trimmedRel)) {
+        throw new Error(`Path "${relativePath}" is protected and cannot be previewed.`);
+      }
+      if (trimmedRel.startsWith("Shared/") || trimmedRel.startsWith("Shared\\")) {
+        const relInShared = trimmedRel.slice("Shared/".length);
+        if (relInShared) {
+          return readSafeSharedPreview(
+            this.workspaceManager,
+            this.workspaceManager.sharedRoot,
+            relInShared,
+            relativePath,
+          );
+        }
+      }
+      const agentBase = path.basename(agent.workspacePath);
+      const agentsPrefix = `Agents/${agentBase}/`;
+      if (trimmedRel.startsWith(agentsPrefix)) {
+        return this.workspaceManager.readFilePreview(
+          agent.workspacePath,
+          trimmedRel.slice(agentsPrefix.length),
+        );
+      }
+      try {
+        return this.workspaceManager.readFilePreview(agent.workspacePath, trimmedRel);
+      } catch (err) {
+        if (candidates.indexOf(candidate) < candidates.length - 1) {
+          continue;
+        }
+        throw err;
+      }
     }
     return this.workspaceManager.readFilePreview(agent.workspacePath, relativePath);
   }
@@ -2373,15 +2476,21 @@ export class SapBotOrchestrator {
   }
 
   deleteChannel(channelId: string): boolean {
+    this.channelDispatch.stopChannelDispatch(channelId);
     return this.channelDispatch.deleteChannel(channelId);
   }
 
   clearChannelMessages(channelId: string): boolean {
+    this.channelDispatch.stopChannelDispatch(channelId);
     return this.channelDispatch.clearChannelMessages(channelId);
   }
 
-  compactChannel(channelId: string): Channel {
-    return this.channelDispatch.compactChannel(channelId);
+  compactChannel(channelId: string, keepRecentCount = 8): Channel {
+    return this.compactionAndReview.compactChannel(channelId, keepRecentCount);
+  }
+
+  stopChannelDispatch(channelId: string, processId?: string): number {
+    return this.channelDispatch.stopChannelDispatch(channelId, processId);
   }
 
   listChannelMessages(channelId: string, limit = 200): ChannelMessage[] {
@@ -3563,4 +3672,46 @@ export class SapBotOrchestrator {
     }
     return this.remoteDesktop.dispatchInput(input);
   }
+}
+
+function buildPreviewPathCandidates(rawPath: string): string[] {
+  const trimmed = rawPath.trim();
+  const stripped = trimmed.split(/[?#]/)[0]?.trim() ?? trimmed;
+  return stripped && stripped !== trimmed ? [trimmed, stripped] : [trimmed];
+}
+
+function decodeFileUriIfSafe(raw: string): string | null {
+  if (!/^file:\/\//i.test(raw)) return raw;
+  try {
+    const parsed = new URL(raw);
+    if (parsed.protocol !== "file:") return null;
+    if (parsed.hostname && parsed.hostname.toLowerCase() !== "localhost") {
+      return null;
+    }
+    return fileURLToPath(parsed);
+  } catch {
+    return null;
+  }
+}
+
+function isSensitiveEnvBasename(filePath: string): boolean {
+  const base = path.basename(filePath).toLowerCase();
+  return base === ".env" || base.startsWith(".env.");
+}
+
+function readSafeSharedPreview(
+  workspaceManager: WorkspaceManager,
+  sharedRoot: string,
+  relInShared: string,
+  displayPath: string,
+): { content: string; truncated: boolean } {
+  const candidateInShared = path.join(sharedRoot, relInShared);
+  if (
+    isProtectedInternalPath(candidateInShared, sharedRoot) ||
+    isProtectedSapBotSystemFile(candidateInShared, sharedRoot) ||
+    isSensitiveEnvBasename(candidateInShared)
+  ) {
+    throw new Error(`Path "${displayPath}" is protected and cannot be previewed.`);
+  }
+  return workspaceManager.readFilePreview(sharedRoot, relInShared);
 }
