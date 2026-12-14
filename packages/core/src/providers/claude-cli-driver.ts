@@ -17,7 +17,12 @@ import {
   type TurnEvent,
   type TurnInput,
 } from "./driver.js";
-import { buildMcpServerEntries, writeClaudeMcpConfigFile } from "./mcp-config-helper.js";
+import {
+  buildMcpServerEntries,
+  resolveEffectiveReasoningEffort,
+  resolveExternalCliToolPolicy,
+  writeClaudeMcpConfigFile,
+} from "./mcp-config-helper.js";
 import { syncProviderModels } from "./model-sync.js";
 
 function extractHistoryTranscript(input: TurnInput): string {
@@ -27,6 +32,87 @@ function extractHistoryTranscript(input: TurnInput): string {
   const recent = input.history.slice(-12);
   const lines = recent.map((item) => `${item.role.toUpperCase()}: ${item.content}`);
   return `\n\n[Prior conversation context]\n${lines.join("\n\n")}`;
+}
+
+export function buildClaudeCliArgs(
+  input: TurnInput,
+  mcpConfigPath?: string | null,
+): { args: string[]; promptText: string } {
+  const args: string[] = ["-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages"];
+
+  if (input.sessionId) {
+    args.push("--resume", input.sessionId);
+  }
+
+  if (input.agent.model) {
+    args.push("--model", input.agent.model);
+  }
+
+  const effectiveEffort = resolveEffectiveReasoningEffort(input.agent);
+  if (
+    effectiveEffort === "minimal" ||
+    effectiveEffort === "low" ||
+    effectiveEffort === "medium" ||
+    effectiveEffort === "high" ||
+    effectiveEffort === "xhigh" ||
+    effectiveEffort === "max" ||
+    effectiveEffort === "ultra"
+  ) {
+    const claudeEffort =
+      effectiveEffort === "minimal" ? "low" : effectiveEffort === "ultra" ? "max" : effectiveEffort;
+    args.push("--effort", claudeEffort);
+  }
+
+  const systemAddition =
+    `${input.systemPrompt}${input.sessionId ? "" : extractHistoryTranscript(input)}`.trim();
+  let promptText = formatPromptWithAttachments(input.prompt, input.attachments);
+  if (systemAddition.length > 0) {
+    if (systemAddition.length > 65_536) {
+      promptText = `<system_instructions>\n${systemAddition}\n</system_instructions>\n\n${promptText}`;
+    } else {
+      args.push("--append-system-prompt", systemAddition);
+    }
+  }
+
+  const toolsDisabled = Boolean(input.disableTools);
+  const cliPolicy = resolveExternalCliToolPolicy(input.agent, toolsDisabled);
+  const disallowedTools: string[] = [];
+
+  if (toolsDisabled) {
+    args.push("--permission-mode", "default", "--tools", "", "--strict-mcp-config");
+  } else {
+    if (isAutonomousPermissionMode(input.agent.permissionMode)) {
+      args.push("--dangerously-skip-permissions");
+    } else if (input.agent.permissionMode === "ask") {
+      args.push("--permission-mode", "default");
+      for (const folder of input.agent.allowedFolders) {
+        if (folder.trim()) args.push("--add-dir", folder.trim());
+      }
+    } else {
+      args.push("--permission-mode", "acceptEdits");
+      for (const folder of input.agent.allowedFolders) {
+        if (folder.trim()) args.push("--add-dir", folder.trim());
+      }
+    }
+
+    if (!cliPolicy.allowShell) disallowedTools.push("Bash");
+    if (!cliPolicy.allowWeb) disallowedTools.push("WebFetch", "WebSearch");
+    if (cliPolicy.hasExplicitToolList && !cliPolicy.allowWrite) {
+      disallowedTools.push("Edit", "Write", "MultiEdit", "NotebookEdit");
+    }
+    if (cliPolicy.hasExplicitToolList && !cliPolicy.allowRead) {
+      disallowedTools.push("Read", "Grep", "Glob", "LS");
+    }
+    if (disallowedTools.length > 0) {
+      args.push("--disallowedTools", disallowedTools.join(","));
+    }
+  }
+
+  if (mcpConfigPath) {
+    args.push("--mcp-config", mcpConfigPath);
+  }
+
+  return { args, promptText };
 }
 
 export class ClaudeCliDriver implements ProviderDriver {
@@ -113,69 +199,7 @@ export class ClaudeCliDriver implements ProviderDriver {
       return;
     }
 
-    const args: string[] = [
-      "-p",
-      "--output-format",
-      "stream-json",
-      "--verbose",
-      "--include-partial-messages",
-    ];
-
-    if (input.sessionId) {
-      args.push("--resume", input.sessionId);
-    }
-
-    if (input.agent.model) {
-      args.push("--model", input.agent.model);
-    }
-
-    if (
-      input.agent.reasoningEffort === "minimal" ||
-      input.agent.reasoningEffort === "low" ||
-      input.agent.reasoningEffort === "medium" ||
-      input.agent.reasoningEffort === "high" ||
-      input.agent.reasoningEffort === "xhigh" ||
-      input.agent.reasoningEffort === "max" ||
-      input.agent.reasoningEffort === "ultra"
-    ) {
-      const claudeEffort =
-        input.agent.reasoningEffort === "minimal"
-          ? "low"
-          : input.agent.reasoningEffort === "ultra"
-            ? "max"
-            : input.agent.reasoningEffort;
-      args.push("--effort", claudeEffort);
-    }
-
-    const systemAddition =
-      `${input.systemPrompt}${input.sessionId ? "" : extractHistoryTranscript(input)}`.trim();
-    let promptText = formatPromptWithAttachments(input.prompt, input.attachments);
-    if (systemAddition.length > 0) {
-      if (systemAddition.length > 65_536) {
-        promptText = `<system_instructions>\n${systemAddition}\n</system_instructions>\n\n${promptText}`;
-      } else {
-        args.push("--append-system-prompt", systemAddition);
-      }
-    }
-
     const toolsDisabled = Boolean(input.disableTools);
-    if (toolsDisabled) {
-      args.push("--permission-mode", "default", "--tools", "", "--strict-mcp-config");
-    } else if (isAutonomousPermissionMode(input.agent.permissionMode)) {
-      args.push("--dangerously-skip-permissions");
-    } else if (input.agent.permissionMode === "ask") {
-      args.push("--permission-mode", "default");
-      for (const folder of input.agent.allowedFolders) {
-        if (folder.trim()) args.push("--add-dir", folder.trim());
-      }
-    } else {
-      args.push("--permission-mode", "acceptEdits");
-      args.push("--disallowedTools", "Bash,WebFetch,WebSearch");
-      for (const folder of input.agent.allowedFolders) {
-        if (folder.trim()) args.push("--add-dir", folder.trim());
-      }
-    }
-
     const procCfg = buildProviderAccountProcessConfig("claude", input.accountProfileDir);
     const extraEnv: Record<string, string | undefined> = { ...procCfg.extraEnv };
     const effectiveApiKey =
@@ -191,9 +215,7 @@ export class ClaudeCliDriver implements ProviderDriver {
     }
 
     const mcpConfig = writeClaudeMcpConfigFile(buildMcpServerEntries(input));
-    if (mcpConfig.configPath) {
-      args.push("--mcp-config", mcpConfig.configPath);
-    }
+    const { args, promptText } = buildClaudeCliArgs(input, mcpConfig.configPath);
 
     let emittedSession = false;
     let streamedTextLen = 0;

@@ -84,6 +84,39 @@ export interface ConnectorsManagerOptions {
   githubOAuthClientId?: string;
 }
 
+const BITWARDEN_2FA_METHOD_CODE: Record<"authenticator" | "email" | "yubikey", string> = {
+  authenticator: "0",
+  email: "1",
+  yubikey: "3",
+};
+
+/**
+ * Builds the non-interactive Bitwarden CLI arguments for initial `bw login` (with optional 2FA)
+ * or subsequent `bw unlock` when an authenticated vault is locked.
+ */
+export function buildBitwardenCliArgs(params: {
+  currentStatus: string;
+  email?: string;
+  twoFactorMethod?: "authenticator" | "email" | "yubikey";
+  twoFactorCode?: string;
+}): string[] {
+  if (params.currentStatus === "unauthenticated") {
+    const email = params.email?.trim();
+    if (!email) {
+      throw new Error("Bitwarden email is required for initial vault sign-in.");
+    }
+    const args = ["login", email, "--passwordenv", "BW_PASSWORD"];
+    const code = params.twoFactorCode?.trim();
+    if (code) {
+      const methodCode = BITWARDEN_2FA_METHOD_CODE[params.twoFactorMethod ?? "authenticator"] ?? "0";
+      args.push("--method", methodCode, "--code", code);
+    }
+    args.push("--raw");
+    return args;
+  }
+  return ["unlock", "--passwordenv", "BW_PASSWORD", "--raw"];
+}
+
 /**
  * Manages built-in enterprise connectors for GitHub, 1Password (`op`), and Bitwarden (`bw`).
  * Sensitive tokens and session keys remain encrypted inside SapBot's SQLite credential store
@@ -965,31 +998,27 @@ export class ConnectorsManager {
     }
 
     const extraEnv = { BW_PASSWORD: input.password };
-    let sessionRes: { ok: boolean; stdout: string; stderr: string };
-    if (currentStatus === "unauthenticated") {
-      if (!currentEmail) {
-        throw new Error("Bitwarden email is required for initial vault sign-in.");
-      }
-      sessionRes = await runCliCommand(
-        "bw",
-        ["login", currentEmail, "--passwordenv", "BW_PASSWORD", "--raw"],
-        extraEnv,
-        15_000,
-      );
-    } else {
-      sessionRes = await runCliCommand(
-        "bw",
-        ["unlock", "--passwordenv", "BW_PASSWORD", "--raw"],
-        extraEnv,
-        15_000,
-      );
-    }
+    const twoFactorCode = input.twoFactorCode?.trim();
+    const args = buildBitwardenCliArgs({
+      currentStatus,
+      email: currentEmail,
+      twoFactorMethod: input.twoFactorMethod,
+      twoFactorCode,
+    });
+    const sessionRes = await runCliCommand("bw", args, extraEnv, 15_000);
 
     if (!sessionRes.ok || !sessionRes.stdout.trim()) {
+      const rawErr = (sessionRes.stderr || sessionRes.stdout || "").trim();
+      if (
+        !twoFactorCode &&
+        /(two[- ]?step|two[- ]?factor|verification code|authenticator|--method|--code)/i.test(rawErr)
+      ) {
+        throw new Error(
+          "Bitwarden requires a 2FA verification code. Select your 2FA method (Authenticator, Email, or YubiKey), enter the code, and retry.",
+        );
+      }
       throw new Error(
-        sessionRes.stderr ||
-          sessionRes.stdout ||
-          "Bitwarden sign-in / unlock failed. Check email, server URL, or master password.",
+        rawErr || "Bitwarden sign-in / unlock failed. Check email, server URL, master password, or 2FA code.",
       );
     }
 

@@ -19,8 +19,69 @@ import {
 import {
   buildMcpServerEntries,
   buildOpenCodeMcpConfigEnv,
+  resolveEffectiveReasoningEffort,
+  resolveExternalCliToolPolicy,
   writeOpenCodeMcpConfigFile,
 } from "./mcp-config-helper.js";
+
+/**
+ * Resolves OpenCode `--variant` and `permission` config enforcing `fastMode`, `permissionMode`, and `runtimePolicy`.
+ */
+export function buildOpenCodePermissionConfig(
+  input: Pick<TurnInput, "agent" | "disableTools">,
+): Record<string, string> | undefined {
+  const effectiveMode = input.disableTools ? "ask" : input.agent.permissionMode;
+  if (input.disableTools) {
+    return {
+      "*": "deny",
+      external_directory: "deny",
+    };
+  }
+  const policy = resolveExternalCliToolPolicy(input.agent, false);
+  if (effectiveMode === "ask") {
+    return {
+      "*": "deny",
+      read: policy.allowRead ? "allow" : "deny",
+      grep: policy.allowRead ? "allow" : "deny",
+      glob: policy.allowRead ? "allow" : "deny",
+      list: policy.allowRead ? "allow" : "deny",
+      lsp: policy.allowRead ? "allow" : "deny",
+      "sapbot*": "allow",
+      edit: "deny",
+      write: "deny",
+      bash: "deny",
+      webfetch: "deny",
+      external_directory: "deny",
+    };
+  }
+  if (effectiveMode === "workspace-only") {
+    return {
+      read: policy.allowRead ? "allow" : "deny",
+      grep: policy.allowRead ? "allow" : "deny",
+      glob: policy.allowRead ? "allow" : "deny",
+      list: policy.allowRead ? "allow" : "deny",
+      edit: policy.allowWrite ? "allow" : "deny",
+      write: policy.allowWrite ? "allow" : "deny",
+      bash: "deny",
+      webfetch: "deny",
+      external_directory: "deny",
+    };
+  }
+  if (!policy.hasExplicitToolList) {
+    return undefined;
+  }
+  return {
+    read: policy.allowRead ? "allow" : "deny",
+    grep: policy.allowRead ? "allow" : "deny",
+    glob: policy.allowRead ? "allow" : "deny",
+    list: policy.allowRead ? "allow" : "deny",
+    edit: policy.allowWrite ? "allow" : "deny",
+    write: policy.allowWrite ? "allow" : "deny",
+    bash: policy.allowShell ? "allow" : "deny",
+    webfetch: policy.allowWeb ? "allow" : "deny",
+  };
+}
+
 import { syncProviderModels } from "./model-sync.js";
 
 function buildOpenCodePrompt(input: TurnInput): string {
@@ -132,21 +193,21 @@ export class OpenCodeCliDriver implements ProviderDriver {
     if (input.agent.model) {
       args.push("-m", input.agent.model);
     }
+    const effectiveEffort = resolveEffectiveReasoningEffort(input.agent);
     if (
-      input.agent.reasoningEffort === "minimal" ||
-      input.agent.reasoningEffort === "low" ||
-      input.agent.reasoningEffort === "medium" ||
-      input.agent.reasoningEffort === "high" ||
-      input.agent.reasoningEffort === "xhigh" ||
-      input.agent.reasoningEffort === "max" ||
-      input.agent.reasoningEffort === "ultra"
+      effectiveEffort === "minimal" ||
+      effectiveEffort === "low" ||
+      effectiveEffort === "medium" ||
+      effectiveEffort === "high" ||
+      effectiveEffort === "xhigh" ||
+      effectiveEffort === "max" ||
+      effectiveEffort === "ultra"
     ) {
-      const variant = input.agent.reasoningEffort === "ultra" ? "max" : input.agent.reasoningEffort;
+      const variant = effectiveEffort === "ultra" ? "max" : effectiveEffort;
       args.push("--variant", variant);
     }
 
     const isFullAccess = !input.disableTools && isAutonomousPermissionMode(input.agent.permissionMode);
-    const effectiveMode = input.disableTools ? "ask" : input.agent.permissionMode;
     const procCfg = buildProviderAccountProcessConfig("opencode", input.accountProfileDir);
     const extraEnv: Record<string, string | undefined> = { ...procCfg.extraEnv };
     const mcpConfigJson = buildOpenCodeMcpConfigEnv(
@@ -162,33 +223,9 @@ export class OpenCodeCliDriver implements ProviderDriver {
         mergedConfig = {};
       }
     }
-    if (effectiveMode === "workspace-only") {
-      mergedConfig.permission = {
-        edit: "allow",
-        bash: "deny",
-        webfetch: "deny",
-        external_directory: "deny",
-      };
-    } else if (effectiveMode === "ask") {
-      mergedConfig.permission = input.disableTools
-        ? {
-            "*": "deny",
-            external_directory: "deny",
-          }
-        : {
-            "*": "deny",
-            read: "allow",
-            grep: "allow",
-            glob: "allow",
-            list: "allow",
-            lsp: "allow",
-            "sapbot*": "allow",
-            edit: "deny",
-            write: "deny",
-            bash: "deny",
-            webfetch: "deny",
-            external_directory: "deny",
-          };
+    const openCodePerm = buildOpenCodePermissionConfig(input);
+    if (openCodePerm) {
+      mergedConfig.permission = openCodePerm;
     }
     const openCodeConfigFile = writeOpenCodeMcpConfigFile(mergedConfig);
     if (openCodeConfigFile.configPath) {

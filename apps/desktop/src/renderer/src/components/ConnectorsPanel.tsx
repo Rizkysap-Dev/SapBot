@@ -59,6 +59,10 @@ export function ConnectorsPanel({
   const [bwServerUrl, setBwServerUrl] = useState("https://vault.bitwarden.com");
   const [bwEmail, setBwEmail] = useState("");
   const [bwPassword, setBwPassword] = useState("");
+  const [bwTwoFactorMethod, setBwTwoFactorMethod] = useState<"authenticator" | "email" | "yubikey">(
+    "authenticator",
+  );
+  const [bwTwoFactorCode, setBwTwoFactorCode] = useState("");
   const [bwSessionKey, setBwSessionKey] = useState("");
   const [bwShowManualSession, setBwShowManualSession] = useState(false);
   const [bwBusy, setBwBusy] = useState(false);
@@ -699,12 +703,20 @@ export function ConnectorsPanel({
                   setErrorMsg(null);
                   setBwBusy(true);
                   const submittedPassword = bwPassword;
+                  const submittedTwoFactorCode = bwTwoFactorCode.trim();
                   setBwPassword("");
+                  setBwTwoFactorCode("");
                   try {
                     const status = await window.sapbot.unlockBitwarden({
                       serverUrl: bwServerUrl.trim() || undefined,
                       email: bwEmail.trim() || undefined,
                       password: submittedPassword,
+                      ...(submittedTwoFactorCode
+                        ? {
+                            twoFactorMethod: bwTwoFactorMethod,
+                            twoFactorCode: submittedTwoFactorCode,
+                          }
+                        : {}),
                     });
                     setBwStatus(status);
                     onNotify?.(t("Bitwarden vault unlocked!", "Brankas Bitwarden berhasil dibuka!"));
@@ -723,6 +735,29 @@ export function ConnectorsPanel({
                 {bwBusy ? t("Unlocking...", "Membuka...") : t("Login & Unlock", "Login & Buka")}
               </button>
             </div>
+          </div>
+
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+            <select
+              value={bwTwoFactorMethod}
+              onChange={(e) => setBwTwoFactorMethod(e.target.value as "authenticator" | "email" | "yubikey")}
+              aria-label={t("Bitwarden 2FA method", "Metode 2FA Bitwarden")}
+              className="k3-input rounded-lg px-2.5 py-1.5 text-xs"
+            >
+              <option value="authenticator">
+                {t("2FA: Authenticator App (TOTP)", "2FA: Aplikasi Authenticator (TOTP)")}
+              </option>
+              <option value="email">{t("2FA: Email Code", "2FA: Kode Email")}</option>
+              <option value="yubikey">{t("2FA: YubiKey OTP", "2FA: YubiKey OTP")}</option>
+            </select>
+            <input
+              type="text"
+              value={bwTwoFactorCode}
+              onChange={(e) => setBwTwoFactorCode(e.target.value)}
+              aria-label={t("Bitwarden 2FA verification code", "Kode verifikasi 2FA Bitwarden")}
+              placeholder={t("2FA Code (if enabled)", "Kode 2FA (jika aktif)")}
+              className="k3-input rounded-lg px-2.5 py-1.5 font-mono text-xs sm:col-span-2"
+            />
           </div>
 
           <div className="flex items-center gap-2">

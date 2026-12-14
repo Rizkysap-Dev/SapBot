@@ -2638,10 +2638,15 @@ export const GitHubDeviceFlowStateSchema = z.object({
 });
 export type GitHubDeviceFlowState = z.infer<typeof GitHubDeviceFlowStateSchema>;
 
+export const BitwardenTwoFactorMethodSchema = z.enum(["authenticator", "email", "yubikey"]);
+export type BitwardenTwoFactorMethod = z.infer<typeof BitwardenTwoFactorMethodSchema>;
+
 export const UnlockBitwardenInputSchema = z.object({
   serverUrl: z.string().trim().max(500).optional(),
   email: z.string().trim().max(300).optional(),
   password: z.string().min(1).max(1000),
+  twoFactorMethod: BitwardenTwoFactorMethodSchema.optional(),
+  twoFactorCode: z.string().trim().min(4).max(64).optional(),
 });
 export type UnlockBitwardenInput = z.infer<typeof UnlockBitwardenInputSchema>;
 

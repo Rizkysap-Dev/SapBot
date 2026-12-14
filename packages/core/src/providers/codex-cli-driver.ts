@@ -17,7 +17,12 @@ import {
   type TurnEvent,
   type TurnInput,
 } from "./driver.js";
-import { buildCodexMcpConfig, buildMcpServerEntries } from "./mcp-config-helper.js";
+import {
+  buildCodexMcpConfig,
+  buildMcpServerEntries,
+  resolveEffectiveReasoningEffort,
+  resolveExternalCliToolPolicy,
+} from "./mcp-config-helper.js";
 import { syncProviderModels } from "./model-sync.js";
 
 function buildCodexPrompt(input: TurnInput): string {
@@ -53,69 +58,57 @@ export function buildCodexExecArgs(input: TurnInput): string[] {
     .filter((att) => att.mimeType.startsWith("image/"))
     .map((att) => att.path);
   const effectivePermissionMode = input.disableTools ? "ask" : input.agent.permissionMode;
+  const cliPolicy = resolveExternalCliToolPolicy(input.agent, Boolean(input.disableTools));
+  const useBypass =
+    isAutonomousPermissionMode(effectivePermissionMode) &&
+    cliPolicy.allowShell &&
+    cliPolicy.allowWeb &&
+    cliPolicy.allowWrite;
 
   if (input.sessionId) {
     args.push("resume", "--json", "--skip-git-repo-check");
-    if (isAutonomousPermissionMode(effectivePermissionMode)) {
+    if (useBypass) {
       args.push("--dangerously-bypass-approvals-and-sandbox");
-    } else if (effectivePermissionMode === "ask") {
-      args.push(
-        "-c",
-        'sandbox_mode="read-only"',
-        "--disable",
-        "shell_tool",
-        "--disable",
-        "unified_exec",
-        ...(input.disableTools ? ["--disable", "view_image"] : []),
-        "-c",
-        'web_search="disabled"',
-      );
     } else {
-      args.push(
-        "-c",
-        'sandbox_mode="workspace-write"',
-        "-c",
-        "sandbox_workspace_write.network_access=false",
-        "--disable",
-        "shell_tool",
-        "--disable",
-        "unified_exec",
-        "-c",
-        'web_search="disabled"',
-      );
+      const readOnly = effectivePermissionMode === "ask" || !cliPolicy.allowWrite;
+      args.push("-c", readOnly ? 'sandbox_mode="read-only"' : 'sandbox_mode="workspace-write"');
+      if (!readOnly && !cliPolicy.allowWeb) {
+        args.push("-c", "sandbox_workspace_write.network_access=false");
+      }
+      if (!cliPolicy.allowShell) {
+        args.push("--disable", "shell_tool", "--disable", "unified_exec");
+      }
+      if (input.disableTools) {
+        args.push("--disable", "view_image");
+      }
+      if (!cliPolicy.allowWeb) {
+        args.push("-c", 'web_search="disabled"');
+      }
     }
   } else {
     args.push("--json", "--skip-git-repo-check", "-C", input.agent.workspacePath);
-    if (isAutonomousPermissionMode(effectivePermissionMode)) {
+    if (useBypass) {
       args.push("--dangerously-bypass-approvals-and-sandbox");
-    } else if (effectivePermissionMode === "ask") {
-      args.push(
-        "-s",
-        "read-only",
-        "--disable",
-        "shell_tool",
-        "--disable",
-        "unified_exec",
-        ...(input.disableTools ? ["--disable", "view_image"] : []),
-        "-c",
-        'web_search="disabled"',
-      );
     } else {
-      args.push(
-        "-s",
-        "workspace-write",
-        "-c",
-        "sandbox_workspace_write.network_access=false",
-        "--disable",
-        "shell_tool",
-        "--disable",
-        "unified_exec",
-        "-c",
-        'web_search="disabled"',
-      );
-      for (const folder of input.agent.allowedFolders) {
-        if (folder.trim()) {
-          args.push("--add-dir", folder.trim());
+      const readOnly = effectivePermissionMode === "ask" || !cliPolicy.allowWrite;
+      args.push("-s", readOnly ? "read-only" : "workspace-write");
+      if (!readOnly && !cliPolicy.allowWeb) {
+        args.push("-c", "sandbox_workspace_write.network_access=false");
+      }
+      if (!cliPolicy.allowShell) {
+        args.push("--disable", "shell_tool", "--disable", "unified_exec");
+      }
+      if (input.disableTools) {
+        args.push("--disable", "view_image");
+      }
+      if (!cliPolicy.allowWeb) {
+        args.push("-c", 'web_search="disabled"');
+      }
+      if (!readOnly) {
+        for (const folder of input.agent.allowedFolders) {
+          if (folder.trim()) {
+            args.push("--add-dir", folder.trim());
+          }
         }
       }
     }
@@ -125,21 +118,22 @@ export function buildCodexExecArgs(input: TurnInput): string[] {
     args.push("-m", input.agent.model);
   }
 
+  const effectiveEffort = resolveEffectiveReasoningEffort(input.agent);
   if (
-    input.agent.reasoningEffort === "minimal" ||
-    input.agent.reasoningEffort === "low" ||
-    input.agent.reasoningEffort === "medium" ||
-    input.agent.reasoningEffort === "high" ||
-    input.agent.reasoningEffort === "xhigh" ||
-    input.agent.reasoningEffort === "max" ||
-    input.agent.reasoningEffort === "ultra"
+    effectiveEffort === "minimal" ||
+    effectiveEffort === "low" ||
+    effectiveEffort === "medium" ||
+    effectiveEffort === "high" ||
+    effectiveEffort === "xhigh" ||
+    effectiveEffort === "max" ||
+    effectiveEffort === "ultra"
   ) {
     const codexEffort =
-      input.agent.reasoningEffort === "minimal"
+      effectiveEffort === "minimal"
         ? "low"
-        : input.agent.reasoningEffort === "max" || input.agent.reasoningEffort === "ultra"
+        : effectiveEffort === "max" || effectiveEffort === "ultra"
           ? "xhigh"
-          : input.agent.reasoningEffort;
+          : effectiveEffort;
     args.push("-c", `model_reasoning_effort=${JSON.stringify(codexEffort)}`);
   }
 

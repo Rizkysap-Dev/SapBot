@@ -111,7 +111,9 @@ export {
   type EncryptedPortableBackupEnvelope,
   type ExportFullBackupParams,
   encryptPortableBackupPayload,
+  encryptPortableBackupPayloadAsync,
   exportFullPortableBackupZip,
+  exportFullPortableBackupZipToFile,
   exportInstanceZipBuffer,
   extractBundlePayloadFromBuffer,
   importInstanceZipBuffer,
@@ -124,6 +126,7 @@ export {
   previewInstanceBundle,
   restoreInstanceBundle,
   rollbackBundleImportBatch,
+  type StreamedPortableBackupFile,
 } from "./services/instance-transfer.js";
 export {
   getKnowledgeArchitectureSummary,
