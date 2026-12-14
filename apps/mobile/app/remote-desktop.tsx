@@ -12,6 +12,7 @@ import { HorizonShell } from "../src/components/MobileShell";
 import { AdminPinPromptSheet, DisplayPickerSheet } from "../src/components/remote-desktop/DisplayPickerSheet";
 import { FullscreenDesktopModal } from "../src/components/remote-desktop/FullscreenDesktopModal";
 import { QuickLaunchSheet } from "../src/components/remote-desktop/QuickLaunchSheet";
+import { RemoteDesktopH264Surface } from "../src/components/remote-desktop/RemoteDesktopH264Surface";
 import {
   RemoteKeyboardSheet,
   RemoteKeyboardToolbar,
@@ -86,6 +87,10 @@ export default function RemoteDesktopScreen() {
     macNodeStatus,
     session,
     frame,
+    h264Meta,
+    surfaceDimensions,
+    activeCodec,
+    streamStats,
     selectedDisplayId,
     selectedTarget,
     fps,
@@ -104,6 +109,9 @@ export default function RemoteDesktopScreen() {
     setAdminPinDraft,
     adminPinPromptNote,
     loadAndConnect,
+    subscribeH264Packets,
+    getBufferedH264Gop,
+    reportH264Unsupported,
     sendRdInput,
     handleSwitchDisplay,
     handleSwitchFps,
@@ -153,7 +161,7 @@ export default function RemoteDesktopScreen() {
     session,
     selectedDisplayId,
     activeDisplay,
-    frame,
+    frame: surfaceDimensions,
     pointerMode,
     dragMode,
     viewLocked,
@@ -433,8 +441,10 @@ export default function RemoteDesktopScreen() {
                     {streamTitlePrefix} · {activeDisplay?.name ?? strings.rdMainDisplayFallback}
                   </Text>
                   <Text style={styles.remTelemetry}>
-                    {fps} FPS · {streamLabel}
-                    {frame ? ` · ${frame.width}×${frame.height}` : ""}
+                    {activeCodec === "h264" ? strings.rdCodecH264Label : strings.rdCodecJpegLabel} ·{" "}
+                    {streamStats.actualFps > 0 ? streamStats.actualFps : fps} FPS
+                    {streamStats.kbps > 0 ? ` · ${streamStats.kbps} KB/s` : ""} · {streamLabel}
+                    {surfaceDimensions ? ` · ${surfaceDimensions.width}×${surfaceDimensions.height}` : ""}
                     {activeTarget === "mac-node" && macNodeStatus?.connected
                       ? ` · Mode ${macNodeStatus.mode.toUpperCase()}`
                       : activeTarget === "host" && status?.platform === "linux"
@@ -566,39 +576,36 @@ export default function RemoteDesktopScreen() {
                 }}
                 style={styles.miniMac}
               >
-                {frame ? (
+                {activeCodec === "h264" && session && !fullscreenOpen ? (
                   <>
-                    <Image
-                      source={{ uri: `data:image/jpeg;base64,${frame.imageBase64}` }}
-                      style={styles.screenImage}
-                      resizeMode="contain"
-                    />
-                    {frameBox.renderW > 0 && frameBox.renderH > 0 ? (
+                    <View style={styles.screenImage} pointerEvents="none">
+                      <RemoteDesktopH264Surface
+                        subscribePackets={subscribeH264Packets}
+                        getBufferedGop={getBufferedH264Gop}
+                        onUnsupported={reportH264Unsupported}
+                      />
+                    </View>
+                    {!h264Meta ? (
                       <View
                         pointerEvents="none"
                         style={[
-                          styles.virtualCursorWrap,
-                          {
-                            left: frameBox.offsetX + cursorPos.nx * frameBox.renderW - 3,
-                            top: frameBox.offsetY + cursorPos.ny * frameBox.renderH - 2,
-                          },
+                          styles.miniMacPlaceholder,
+                          { position: "absolute", inset: 0, backgroundColor: "rgba(7,8,11,0.85)" },
                         ]}
                       >
-                        <Svg width={20} height={22} viewBox="0 0 24 24" fill="none">
-                          <Path
-                            d="M4.5 2.5L4.5 19.2L9.2 14.8L13.1 21.4L15.7 20L11.8 13.4L18.2 13.4L4.5 2.5Z"
-                            fill="#FFFFFF"
-                            stroke="#0B0C10"
-                            strokeWidth={1.8}
-                            strokeLinejoin="round"
-                          />
-                        </Svg>
+                        <MobileIcon name="monitor" size={26} color="#93959D" />
+                        <Text style={styles.screenHintText}>
+                          {isLinuxHostTarget ? strings.rdWaitingVpsFrame : strings.rdWaitingMacFrame}
+                        </Text>
                       </View>
                     ) : null}
-                    {tapRing ? (
-                      <TapPulseRing x={tapRing.x} y={tapRing.y} seq={tapRing.seq} color={palette.emerald} />
-                    ) : null}
                   </>
+                ) : frame ? (
+                  <Image
+                    source={{ uri: `data:image/jpeg;base64,${frame.imageBase64}` }}
+                    style={styles.screenImage}
+                    resizeMode="contain"
+                  />
                 ) : (
                   <View style={styles.miniMacPlaceholder}>
                     <MobileIcon name="monitor" size={26} color="#93959D" />
@@ -618,6 +625,31 @@ export default function RemoteDesktopScreen() {
                     ) : null}
                   </View>
                 )}
+                {(frame || h264Meta) && frameBox.renderW > 0 && frameBox.renderH > 0 ? (
+                  <View
+                    pointerEvents="none"
+                    style={[
+                      styles.virtualCursorWrap,
+                      {
+                        left: frameBox.offsetX + cursorPos.nx * frameBox.renderW - 3,
+                        top: frameBox.offsetY + cursorPos.ny * frameBox.renderH - 2,
+                      },
+                    ]}
+                  >
+                    <Svg width={20} height={22} viewBox="0 0 24 24" fill="none">
+                      <Path
+                        d="M4.5 2.5L4.5 19.2L9.2 14.8L13.1 21.4L15.7 20L11.8 13.4L18.2 13.4L4.5 2.5Z"
+                        fill="#FFFFFF"
+                        stroke="#0B0C10"
+                        strokeWidth={1.8}
+                        strokeLinejoin="round"
+                      />
+                    </Svg>
+                  </View>
+                ) : null}
+                {(frame || h264Meta) && tapRing ? (
+                  <TapPulseRing x={tapRing.x} y={tapRing.y} seq={tapRing.seq} color={palette.emerald} />
+                ) : null}
               </Pressable>
             </View>
 
@@ -771,6 +803,11 @@ export default function RemoteDesktopScreen() {
         dragMode={dragMode}
         fsPanel={fsPanel}
         frame={frame}
+        h264Meta={h264Meta}
+        activeCodec={activeCodec}
+        subscribeH264Packets={subscribeH264Packets}
+        getBufferedH264Gop={getBufferedH264Gop}
+        onH264Unsupported={reportH264Unsupported}
         fsBaseBox={fsBaseBox}
         fsPanOffset={fsPanOffset}
         cursorPos={cursorPos}

@@ -124,7 +124,7 @@ export function DisplayPickerSheet({
 
       <Text style={styles.sectionLabel}>{strings.rdFrameRateLabel}</Text>
       <View style={styles.wrapRow}>
-        {[2, 4, 8].map((rate) => (
+        {[4, 8, 15, 24, 30].map((rate) => (
           <MotionPressable
             key={rate}
             haptic="selection"

@@ -1031,6 +1031,15 @@ export interface SapBotMobileStrings {
   settingsWebhooksDeleteConfirmTitle: string;
   settingsWebhooksDeleteConfirmBody: string;
   settingsWebhooksPinPromptLabel: string;
+  chatPdfLoading: string;
+  chatPdfReloadBtn: string;
+  chatPdfAndroidHint: string;
+  chatPdfOpenBtn: string;
+  chatPdfLoadFailed: string;
+  chatVideoNativeError: string;
+  rdCodecH264Label: string;
+  rdCodecJpegLabel: string;
+  rdCodecFallbackNotice: string;
 }
 
 const ID: SapBotMobileStrings = {
@@ -2068,6 +2077,15 @@ const ID: SapBotMobileStrings = {
   settingsWebhooksDeleteConfirmTitle: "Hapus Webhook?",
   settingsWebhooksDeleteConfirmBody: 'Hapus rute webhook "{name}"?',
   settingsWebhooksPinPromptLabel: "Masukkan Admin PIN untuk mengelola webhook.",
+  chatPdfLoading: "Memuat pratinjau PDF...",
+  chatPdfReloadBtn: "Muat Ulang",
+  chatPdfAndroidHint: "PDF siap dibuka dengan pembaca dokumen di perangkat Android.",
+  chatPdfOpenBtn: "Buka / Bagikan PDF",
+  chatPdfLoadFailed: "Gagal memuat pratinjau PDF.",
+  chatVideoNativeError: "Pemutar video gagal memuat media.",
+  rdCodecH264Label: "H.264",
+  rdCodecJpegLabel: "JPEG",
+  rdCodecFallbackNotice: "Perangkat beralih ke mode JPEG kompatibel karena H.264 WebCodecs tidak tersedia.",
 };
 
 const EN: SapBotMobileStrings = {
@@ -3101,6 +3119,15 @@ const EN: SapBotMobileStrings = {
   settingsWebhooksDeleteConfirmTitle: "Delete Webhook?",
   settingsWebhooksDeleteConfirmBody: 'Delete webhook route "{name}"?',
   settingsWebhooksPinPromptLabel: "Enter Admin PIN to manage webhooks.",
+  chatPdfLoading: "Loading PDF preview...",
+  chatPdfReloadBtn: "Reload",
+  chatPdfAndroidHint: "PDF cached and ready to open in your Android document reader.",
+  chatPdfOpenBtn: "Open / Share PDF",
+  chatPdfLoadFailed: "Failed to load PDF preview.",
+  chatVideoNativeError: "In-app video player failed to load media.",
+  rdCodecH264Label: "H.264",
+  rdCodecJpegLabel: "JPEG",
+  rdCodecFallbackNotice: "Switched to JPEG fallback because WebCodecs H.264 is unavailable on this device.",
 };
 
 export const MOBILE_DICTIONARIES: Record<AppLanguage, SapBotMobileStrings> = {

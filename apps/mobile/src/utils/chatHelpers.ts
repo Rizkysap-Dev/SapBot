@@ -237,4 +237,4 @@ export function buildQuotedMessagePrompt(replyTarget: ReplyQuoteTarget | null, r
     : `> [${replyTarget.role}]: ${snippet}`;
 }
 
-export { isMarkdownFile, isVideoAttachment } from "./markdownParser";
+export { isMarkdownFile, isPdfAttachment, isVideoAttachment } from "./markdownParser";

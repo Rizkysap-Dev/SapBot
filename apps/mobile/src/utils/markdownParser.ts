@@ -542,3 +542,10 @@ export function isMarkdownFile(name?: string, contentType?: string, pathStr?: st
   const target = (name || pathStr || "").trim().toLowerCase();
   return /\.(?:md|markdown|mdx)$/iu.test(target);
 }
+
+export function isPdfAttachment(name?: string, contentType?: string, pathStr?: string): boolean {
+  const mime = contentType?.trim().toLowerCase() ?? "";
+  if (mime.includes("pdf")) return true;
+  const target = (name || pathStr || "").trim().toLowerCase();
+  return /\.pdf(?:\?|$)/iu.test(target);
+}

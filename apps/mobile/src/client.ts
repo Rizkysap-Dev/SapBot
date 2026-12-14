@@ -25,6 +25,7 @@ import {
   type CreateWebhookInput,
   type CreateWorkflowInput,
   decodeRemoteDesktopBinaryFrame,
+  decodeRemoteDesktopVideoFrame,
   type EnvironmentDescriptor,
   type EstopStatus,
   type GitHubConnectorStatus,
@@ -33,6 +34,7 @@ import {
   type GoogleWorkspaceConnectorStatus,
   type InteractionRequest,
   isRemoteDesktopBinaryFrame,
+  isRemoteDesktopVideoFrame,
   type LinkedInConfigInput,
   type LinkedInConnectorStatus,
   type MacNodeStatus,
@@ -57,6 +59,7 @@ import {
   type RemoteDesktopSession,
   type RemoteDesktopStatus,
   type RemoteDesktopTarget,
+  type RemoteDesktopVideoPacket,
   type ResolveGovernanceDraftInput,
   type ResolveInteractionInput,
   type RestoreCheckpointResult,
@@ -90,6 +93,7 @@ import {
 } from "@sapbot/contracts";
 import type { PairedHostConfig } from "./pairing";
 import { assertAllowedEndpointTransport } from "./pairingDiagnostics";
+import { bytesToBase64 } from "./utils/chatHelpers";
 import { resolveMobileOAuthRedirectUri } from "./utils/oauthRedirect";
 
 export type WsConnectionState = "disconnected" | "connecting" | "connected" | "error";
@@ -1878,11 +1882,13 @@ export class SapBotMobileClient {
       displayId?: string;
       fps?: number;
       maxWidth?: number;
+      encoding?: "h264" | "binary";
       target?: RemoteDesktopTarget;
       adminPin?: string;
     },
     handlers: {
       onFrame: (frame: RemoteDesktopFrame) => void;
+      onVideoPacket?: (packet: RemoteDesktopVideoPacket) => void;
       onAck?: (ok: boolean, summary: string) => void;
       onError?: (error: string) => void;
       onAdminPinRequired?: (reason: string) => void;
@@ -1932,7 +1938,7 @@ export class SapBotMobileClient {
       if (params.fps) q.set("fps", String(params.fps));
       if (params.maxWidth) q.set("maxWidth", String(params.maxWidth));
       if (params.target && params.target !== "auto") q.set("target", params.target);
-      q.set("encoding", "binary");
+      q.set("encoding", params.encoding === "h264" ? "h264" : "binary");
       if (ticket) q.set("ticket", ticket);
       const queryStr = q.toString();
       return queryStr ? `${wsBase}/ws/remote-desktop?${queryStr}` : `${wsBase}/ws/remote-desktop`;
@@ -1987,6 +1993,27 @@ export class SapBotMobileClient {
       }
 
       const handleBinaryPayload = (bytes: Uint8Array | ArrayBuffer) => {
+        if (isRemoteDesktopVideoFrame(bytes)) {
+          try {
+            const packet = decodeRemoteDesktopVideoFrame(bytes);
+            lastStreamError = null;
+            if (handlers.onVideoPacket) {
+              handlers.onVideoPacket(packet);
+            } else if (packet.meta.codec === "jpeg") {
+              handlers.onFrame({
+                displayId: packet.meta.displayId,
+                width: packet.meta.width,
+                height: packet.meta.height,
+                timestamp: packet.meta.timestamp,
+                imageBase64: bytesToBase64(packet.payload),
+                byteLength: packet.meta.byteLength,
+              });
+            }
+          } catch {
+            // Ignore malformed SBVD video frame.
+          }
+          return;
+        }
         if (!isRemoteDesktopBinaryFrame(bytes)) return;
         try {
           const frame = decodeRemoteDesktopBinaryFrame(bytes);

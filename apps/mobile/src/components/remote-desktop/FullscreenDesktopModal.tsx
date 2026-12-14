@@ -1,4 +1,4 @@
-import type { RemoteDesktopFrame, RemoteDesktopStatus } from "@sapbot/contracts";
+import type { RemoteDesktopFrame, RemoteDesktopStatus, RemoteDesktopVideoPacket } from "@sapbot/contracts";
 import type { ComponentRef, MutableRefObject } from "react";
 import {
   type GestureResponderHandlers,
@@ -25,6 +25,7 @@ import type { RemoteDesktopStyles } from "../../styles/remoteDesktopStyles";
 import type { HorizonPalette } from "../../theme";
 import { MobileIcon } from "../MobileIcons";
 import { MotionEntrance, MotionPressable } from "../MobileMotion";
+import { RemoteDesktopH264Surface } from "./RemoteDesktopH264Surface";
 import { TapPulseRing } from "./TapPulseRing";
 
 export function FullscreenDesktopModal({
@@ -45,6 +46,11 @@ export function FullscreenDesktopModal({
   dragMode,
   fsPanel,
   frame,
+  h264Meta,
+  activeCodec,
+  subscribeH264Packets,
+  getBufferedH264Gop,
+  onH264Unsupported,
   fsBaseBox,
   fsPanOffset,
   cursorPos,
@@ -103,6 +109,11 @@ export function FullscreenDesktopModal({
   dragMode: boolean;
   fsPanel: "none" | "apps" | "keyboard";
   frame: RemoteDesktopFrame | null;
+  h264Meta: { width: number; height: number } | null;
+  activeCodec: "h264" | "jpeg";
+  subscribeH264Packets: (listener: (packet: RemoteDesktopVideoPacket) => void) => () => void;
+  getBufferedH264Gop: () => RemoteDesktopVideoPacket[];
+  onH264Unsupported: (reason: string) => void;
   fsBaseBox: { offsetX: number; offsetY: number; renderW: number; renderH: number };
   fsPanOffset: { x: number; y: number };
   cursorPos: { nx: number; ny: number };
@@ -314,7 +325,9 @@ export function FullscreenDesktopModal({
             onLayout={onFsLayout}
             {...fsCanvasPanHandlers}
           >
-            {frame && fsBaseBox.renderW > 0 && fsBaseBox.renderH > 0 ? (
+            {(frame || (activeCodec === "h264" && h264Meta)) &&
+            fsBaseBox.renderW > 0 &&
+            fsBaseBox.renderH > 0 ? (
               (() => {
                 const zoomedW = Math.max(1, fsBaseBox.renderW * zoomScale);
                 const zoomedH = Math.max(1, fsBaseBox.renderH * zoomScale);
@@ -334,11 +347,19 @@ export function FullscreenDesktopModal({
                         ],
                       }}
                     >
-                      <Image
-                        source={{ uri: `data:image/jpeg;base64,${frame.imageBase64}` }}
-                        style={{ width: zoomedW, height: zoomedH }}
-                        resizeMode="contain"
-                      />
+                      {activeCodec === "h264" && visible ? (
+                        <RemoteDesktopH264Surface
+                          subscribePackets={subscribeH264Packets}
+                          getBufferedGop={getBufferedH264Gop}
+                          onUnsupported={onH264Unsupported}
+                        />
+                      ) : frame ? (
+                        <Image
+                          source={{ uri: `data:image/jpeg;base64,${frame.imageBase64}` }}
+                          style={{ width: zoomedW, height: zoomedH }}
+                          resizeMode="contain"
+                        />
+                      ) : null}
                     </View>
                     <View
                       pointerEvents="none"
@@ -382,7 +403,7 @@ export function FullscreenDesktopModal({
             )}
           </View>
 
-          {!frame && (errorText || streamState !== "connected") ? (
+          {!frame && !h264Meta && (errorText || streamState !== "connected") ? (
             <View
               pointerEvents="box-none"
               style={[

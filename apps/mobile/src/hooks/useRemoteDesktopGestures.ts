@@ -34,7 +34,7 @@ export function useRemoteDesktopGestures({
   session: RemoteDesktopSession | null;
   selectedDisplayId: string | undefined;
   activeDisplay: RemoteDesktopStatus["displays"][number] | undefined;
-  frame: RemoteDesktopFrame | null;
+  frame: Pick<RemoteDesktopFrame, "width" | "height"> | null;
   pointerMode: PointerMode;
   dragMode: boolean;
   viewLocked: boolean;
