@@ -166,6 +166,26 @@ export interface TurnRunnerDeps {
   ) => Promise<AgentMailItem>;
 }
 
+interface ActiveSteerableRunMeta {
+  threadId: string;
+  nonInteractive: boolean;
+  triggerOrigin: MacNodeTriggerOrigin;
+  providerId: string;
+  model: string;
+  reasoningEffort: Agent["reasoningEffort"];
+}
+
+function classifyPotentialSideEffect(toolName: string): boolean {
+  const isReadToolName = /^(read|list|get|grep|search|find|inspect|view|fetch_status|memory_search)/i.test(
+    toolName,
+  );
+  const categories = classifyToolActionCategories({
+    toolName,
+    toolRisk: isReadToolName ? "read" : "write",
+  });
+  return categories.some((category) => category !== "read");
+}
+
 /**
  * Manages the multi-turn execution loop, agent queues, live steering,
  * account failover/cooldown, context-too-long recovery, quick prompts, and delegation.
@@ -175,7 +195,7 @@ export class TurnRunner {
   private readonly activeRuns = new Map<string, AbortController>();
   private readonly ephemeralRuns = new Map<AbortController, string>();
   private readonly drainingAgents = new Set<string>();
-  private readonly activeSteerableRuns = new Map<string, string>();
+  private readonly activeSteerableRuns = new Map<string, ActiveSteerableRunMeta>();
   private readonly pendingSteers = new Map<string, PendingSteerItem[]>();
   private readonly nonInteractiveQueueItemIds = new Set<string>();
   private readonly queueItemOrigins = new Map<string, MacNodeTriggerOrigin>();
@@ -320,13 +340,85 @@ export class TurnRunner {
     return ok;
   }
 
+  #resolveRefreshedTurnAgent(
+    fallbackAgent: Agent,
+    options?: { disableTools?: boolean; workspacePathOverride?: string },
+  ): Agent {
+    const latest = this.deps.db.getAgent(fallbackAgent.id);
+    if (!latest) return fallbackAgent;
+    return resolveEffectiveTurnAgent(
+      {
+        ...latest,
+        providerId: fallbackAgent.providerId,
+        model: fallbackAgent.model,
+        ...(options?.workspacePathOverride ? { workspacePath: options.workspacePathOverride } : {}),
+      },
+      this.deps.db.getServerSettings(),
+      options?.disableTools ? { disableTools: true } : undefined,
+    );
+  }
+
+  #checkAndRecordHourlyTurnCap(agent: Agent): string | null {
+    if (agent.maxTurnsPerHour <= 0) return null;
+    const now = Date.now();
+    const oneHourAgo = now - 3_600_000;
+    const recent = (this.agentTurnTimestamps.get(agent.id) ?? []).filter((ts) => ts >= oneHourAgo);
+    if (recent.length >= agent.maxTurnsPerHour) {
+      if (recent.length === 0) {
+        this.agentTurnTimestamps.delete(agent.id);
+      } else {
+        this.agentTurnTimestamps.set(agent.id, recent);
+      }
+      return `Rate limit reached: maximum ${agent.maxTurnsPerHour} turn(s)/hour for "${agent.name}".`;
+    }
+    recent.push(now);
+    this.agentTurnTimestamps.set(agent.id, recent);
+    return null;
+  }
+
+  #canLiveSteerWithRun(
+    agentId: string,
+    threadId: string,
+    candidate: {
+      nonInteractive?: boolean;
+      triggerOrigin?: MacNodeTriggerOrigin;
+      overrideProviderId?: string | null;
+      overrideModel?: string | null;
+      overrideReasoningEffort?: Agent["reasoningEffort"] | null;
+    },
+  ): boolean {
+    const active = this.activeSteerableRuns.get(agentId);
+    if (!active || active.threadId !== threadId) return false;
+    const candidateNonInteractive = Boolean(candidate.nonInteractive);
+    if (candidateNonInteractive !== active.nonInteractive) return false;
+    const candidateOrigin: MacNodeTriggerOrigin =
+      candidate.triggerOrigin ?? (candidateNonInteractive ? "bridge" : "owner");
+    if (candidateOrigin !== active.triggerOrigin) return false;
+    const prov = candidate.overrideProviderId?.trim();
+    if (prov && prov !== active.providerId) return false;
+    const mod = candidate.overrideModel?.trim();
+    if (mod && mod !== active.model) return false;
+    if (candidate.overrideReasoningEffort && candidate.overrideReasoningEffort !== active.reasoningEffort) {
+      return false;
+    }
+    return true;
+  }
+
   async steerQueueItemNow(itemId: string): Promise<boolean> {
     const item = this.deps.db.getQueueItem(itemId);
     if (item?.status !== "queued") return false;
-    if (this.activeSteerableRuns.get(item.agentId) === item.threadId) {
-      const existingOverrides = this.queueItemOverrides.get(item.id);
-      const existingOrigin = this.queueItemOrigins.get(item.id);
-      const wasNonInteractive = this.nonInteractiveQueueItemIds.has(item.id);
+    const existingOverrides = this.queueItemOverrides.get(item.id);
+    const existingOrigin = this.queueItemOrigins.get(item.id);
+    const wasNonInteractive = this.nonInteractiveQueueItemIds.has(item.id);
+    if (
+      this.#canLiveSteerWithRun(item.agentId, item.threadId, {
+        nonInteractive: wasNonInteractive,
+        triggerOrigin: existingOrigin,
+        overrideProviderId: existingOverrides?.overrideProviderId,
+        overrideModel: existingOverrides?.overrideModel,
+        overrideReasoningEffort: existingOverrides?.overrideReasoningEffort,
+      })
+    ) {
       this.cancelQueueItem(item.id);
       const steers = this.pendingSteers.get(item.agentId) ?? [];
       const attachmentSuffix =
@@ -437,7 +529,14 @@ export class TurnRunner {
     this.deps.emit({ type: "message.created", message: userMessage });
 
     const canLiveSteer =
-      !options?.nonInteractive && !input.voiceTurn && this.activeSteerableRuns.get(agent.id) === thread.id;
+      !input.voiceTurn &&
+      this.#canLiveSteerWithRun(agent.id, thread.id, {
+        nonInteractive: options?.nonInteractive,
+        triggerOrigin: options?.triggerOrigin,
+        overrideProviderId: input.overrideProviderId,
+        overrideModel: input.overrideModel,
+        overrideReasoningEffort: input.overrideReasoningEffort,
+      });
     const alreadyBusy =
       this.activeSteerableRuns.has(agent.id) ||
       this.drainingAgents.has(agent.id) ||
@@ -808,24 +907,9 @@ export class TurnRunner {
       return this.#failPreTurnAdmission(item, agent, budgetEval.blockReason, turnOverrides);
     }
 
-    if (agent.maxTurnsPerHour > 0) {
-      const oneHourAgo = Date.now() - 3_600_000;
-      const recent = (this.agentTurnTimestamps.get(agent.id) ?? []).filter((ts) => ts >= oneHourAgo);
-      if (recent.length >= agent.maxTurnsPerHour) {
-        if (recent.length === 0) {
-          this.agentTurnTimestamps.delete(agent.id);
-        } else {
-          this.agentTurnTimestamps.set(agent.id, recent);
-        }
-        return this.#failPreTurnAdmission(
-          item,
-          agent,
-          `Rate limit reached: maximum ${agent.maxTurnsPerHour} turn(s)/hour for "${agent.name}".`,
-          turnOverrides,
-        );
-      }
-      recent.push(Date.now());
-      this.agentTurnTimestamps.set(agent.id, recent);
+    const hourlyCapError = this.#checkAndRecordHourlyTurnCap(agent);
+    if (hourlyCapError) {
+      return this.#failPreTurnAdmission(item, agent, hourlyCapError, turnOverrides);
     }
 
     const runningAgent = this.deps.db.setAgentStatus(agent.id, "running");
@@ -1029,13 +1113,9 @@ export class TurnRunner {
 
     let hasPotentialSideEffects = false;
     const recordPotentialSideEffect = (toolName: string) => {
-      const isReadToolName =
-        /^(read|list|get|grep|search|find|inspect|view|fetch_status|memory_search)/i.test(toolName);
-      const categories = classifyToolActionCategories({
-        toolName,
-        toolRisk: isReadToolName ? "read" : "write",
-      });
-      if (categories.some((category) => category !== "read")) hasPotentialSideEffects = true;
+      if (classifyPotentialSideEffect(toolName)) {
+        hasPotentialSideEffects = true;
+      }
     };
     const upsertToolCall = (nextRecord: ToolCallRecord) => {
       // Include MCP bridge callbacks, even if a driver omits its own tool events.
@@ -1211,7 +1291,14 @@ export class TurnRunner {
 
           try {
             while (!controller.signal.aborted) {
-              this.activeSteerableRuns.set(agent.id, item.threadId);
+              this.activeSteerableRuns.set(agent.id, {
+                threadId: item.threadId,
+                nonInteractive,
+                triggerOrigin,
+                providerId: candidateAgent.providerId,
+                model: candidateAgent.model,
+                reasoningEffort: candidateAgent.reasoningEffort,
+              });
               const useNativeTurnContext =
                 descriptor.transport === "anthropic-api" || descriptor.transport === "openai-api";
               if (!supportsOpenAiTools && candidateAgent.permissionMode !== "ask" && this.deps.checkpoints) {
@@ -1227,19 +1314,7 @@ export class TurnRunner {
                   : turnPrompt;
               for await (const event of driver.runTurn(descriptor, {
                 agent: candidateAgent,
-                getLiveAgent: () => {
-                  const latest = this.deps.db.getAgent(candidateAgent.id);
-                  return latest
-                    ? resolveEffectiveTurnAgent(
-                        {
-                          ...latest,
-                          providerId: candidateAgent.providerId,
-                          model: candidateAgent.model,
-                        },
-                        this.deps.db.getServerSettings(),
-                      )
-                    : candidateAgent;
-                },
+                getLiveAgent: () => this.#resolveRefreshedTurnAgent(candidateAgent),
                 threadId: item.threadId,
                 prompt: driverPrompt,
                 attachments: turnAttachments,
@@ -1257,17 +1332,10 @@ export class TurnRunner {
                 getOpenAiTools,
                 executeTool: (name, rawArgs) => {
                   recordPotentialSideEffect(name);
-                  const latest = this.deps.db.getAgent(candidateAgent.id);
-                  const liveContext = latest
-                    ? {
-                        ...candContext,
-                        agent: {
-                          ...latest,
-                          providerId: candidateAgent.providerId,
-                          model: candidateAgent.model,
-                        },
-                      }
-                    : candContext;
+                  const liveContext = {
+                    ...candContext,
+                    agent: this.#resolveRefreshedTurnAgent(candidateAgent),
+                  };
                   return this.deps.toolEngine.executeTool(name, rawArgs, liveContext);
                 },
                 requestPermission: this.#createPermissionRequester({
@@ -1713,6 +1781,7 @@ export class TurnRunner {
       allowedToolNames?: readonly string[];
       historyKeepFullCount?: number;
       workspacePathOverride?: string;
+      checkpointRunKey?: string;
       onActivity?: () => void;
       onTextDelta?: (textDelta: string) => void;
       onStatusChange?: (status: { stage: "thinking" | "tool"; toolName?: string }) => void;
@@ -1734,11 +1803,17 @@ export class TurnRunner {
     if (quickBudgetEval.blocked && quickBudgetEval.blockReason) {
       throw new Error(quickBudgetEval.blockReason);
     }
+    const minimalContext = Boolean(overrides?.minimalContext);
+    const disableTools = Boolean(overrides?.disableTools);
+    if (!(minimalContext && disableTools)) {
+      const quickHourlyCapError = this.#checkAndRecordHourlyTurnCap(baseAgent);
+      if (quickHourlyCapError) {
+        throw new Error(quickHourlyCapError);
+      }
+    }
     const hasOverride = Boolean(overrides?.overrideProviderId?.trim() || overrides?.overrideModel?.trim());
     const primaryProviderId = overrides?.overrideProviderId?.trim() || baseAgent.providerId;
     const primaryModel = overrides?.overrideModel?.trim() || baseAgent.model;
-    const minimalContext = Boolean(overrides?.minimalContext);
-    const disableTools = Boolean(overrides?.disableTools);
 
     const serverSettings = this.deps.db.getServerSettings();
     const memories = minimalContext ? [] : this.deps.db.listAccessibleMemories(baseAgent.id);
@@ -1856,11 +1931,14 @@ export class TurnRunner {
           usedAccountId = pickedAccount.accountId;
           usedModel = candidate.model || pickedAccount.defaultModel || agent.model;
 
+          let quickHasSideEffects = false;
+          const quickRunKey = overrides?.checkpointRunKey?.trim() || `quick-${randomUUID()}`;
           const quickCtx = {
             agent,
             threadId: overrides?.threadId?.trim() || `ephemeral-${randomUUID()}`,
             channelId: overrides?.channelId,
-            messageId: `msg-${randomUUID()}`,
+            messageId: quickRunKey,
+            runKey: quickRunKey,
             signal: controller.signal,
             serverSettings: effectiveQuickSettings,
             nonInteractive: overrides?.nonInteractive,
@@ -1880,22 +1958,11 @@ export class TurnRunner {
                     overrides?.onActivity?.();
                   },
                   {
-                    getLiveAgent: () => {
-                      const latest = this.deps.db.getAgent(agent.id);
-                      if (!latest) return agent;
-                      return resolveEffectiveTurnAgent(
-                        {
-                          ...latest,
-                          providerId: candidate.providerId,
-                          model: candidate.model,
-                          ...(overrides?.workspacePathOverride
-                            ? { workspacePath: overrides.workspacePathOverride }
-                            : {}),
-                        },
-                        this.deps.db.getServerSettings(),
-                        { disableTools },
-                      );
-                    },
+                    getLiveAgent: () =>
+                      this.#resolveRefreshedTurnAgent(agent, {
+                        disableTools,
+                        workspacePathOverride: overrides?.workspacePathOverride,
+                      }),
                   },
                 )
                 .catch(() => null);
@@ -1955,20 +2022,16 @@ export class TurnRunner {
                         isError: true,
                       };
                     }
-                    const latest = this.deps.db.getAgent(agent.id);
-                    const liveCtx = latest
-                      ? {
-                          ...quickCtx,
-                          agent: {
-                            ...latest,
-                            providerId: agent.providerId,
-                            model: agent.model,
-                            ...(overrides?.workspacePathOverride
-                              ? { workspacePath: overrides.workspacePathOverride }
-                              : {}),
-                          },
-                        }
-                      : quickCtx;
+                    if (classifyPotentialSideEffect(name)) {
+                      quickHasSideEffects = true;
+                    }
+                    const liveCtx = {
+                      ...quickCtx,
+                      agent: this.#resolveRefreshedTurnAgent(agent, {
+                        disableTools,
+                        workspacePathOverride: overrides?.workspacePathOverride,
+                      }),
+                    };
                     overrides?.onActivity?.();
                     overrides?.onStatusChange?.({ stage: "tool", toolName: name });
                     try {
@@ -1999,6 +2062,9 @@ export class TurnRunner {
                 output += event.text;
                 overrides?.onTextDelta?.(event.text);
               } else if (event.type === "tool-call") {
+                if (classifyPotentialSideEffect(event.name)) {
+                  quickHasSideEffects = true;
+                }
                 if (event.status === "running") {
                   overrides?.onStatusChange?.({ stage: "tool", toolName: event.name });
                 } else {
@@ -2024,6 +2090,9 @@ export class TurnRunner {
             }
           } finally {
             quickMcp?.unregister();
+            if (!overrides?.checkpointRunKey) {
+              this.deps.checkpoints?.discardPendingSnapshot(quickRunKey);
+            }
           }
 
           if (controller.signal.aborted || this.deps.isDisposed()) {
@@ -2037,6 +2106,10 @@ export class TurnRunner {
                 this.deps.db.activateProviderAccount(pickedAccount.accountId);
               }
             }
+            break outer;
+          }
+
+          if (quickHasSideEffects) {
             break outer;
           }
 
@@ -2234,6 +2307,7 @@ export class TurnRunner {
       worktreeHandle = prepareSubagentWorktree(target.workspacePath, target.name);
     }
 
+    const syncCheckpointRunKey = `delegate-${randomUUID()}`;
     try {
       const effectivePrompt = worktreeHandle
         ? `${delegatedPrompt}\n\n[Isolated Git Worktree]: Branch \`${worktreeHandle.branchName}\` at \`${worktreeHandle.worktreePath}\`. Any edits remain isolated until reviewed/merged.`
@@ -2244,6 +2318,7 @@ export class TurnRunner {
         delegationChain: [...chain, target.id],
         nonInteractive: input.nonInteractive,
         triggerOrigin: input.triggerOrigin,
+        checkpointRunKey: syncCheckpointRunKey,
         ...(worktreeHandle ? { workspacePathOverride: worktreeHandle.worktreePath } : {}),
         onActivity: resetIdleTimer,
         onAttachment: (att) => {
@@ -2262,6 +2337,21 @@ export class TurnRunner {
         attachments: collectedAttachments,
         status: "completed",
       });
+      if (this.deps.checkpoints) {
+        try {
+          const checkpoint = await this.deps.checkpoints.finalizeTurnCheckpoint({
+            runKey: syncCheckpointRunKey,
+            threadId: targetThread.id,
+            messageId: assistantMsg.id,
+            agentId: target.id,
+          });
+          if (checkpoint) {
+            this.deps.emit({ type: "checkpoint.updated", checkpoint });
+          }
+        } catch {
+          this.deps.checkpoints.discardPendingSnapshot(syncCheckpointRunKey);
+        }
+      }
       this.deps.emit({ type: "message.created", message: assistantMsg });
       this.deps.emit({ type: "message.completed", message: assistantMsg });
 
@@ -2284,6 +2374,7 @@ export class TurnRunner {
         error: null,
       };
     } catch (err) {
+      this.deps.checkpoints?.discardPendingSnapshot(syncCheckpointRunKey);
       if (worktreeHandle && !worktreeOutcome) {
         worktreeOutcome = finalizeSubagentWorktree(worktreeHandle);
       }

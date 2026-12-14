@@ -933,4 +933,20 @@ export const MIGRATIONS: readonly Migration[] = [
         ON turn_checkpoints(workspace_path, created_at DESC);
     `,
   },
+  {
+    version: 28,
+    name: "wave3_coordination_indexes_and_goals",
+    sql: "",
+    run: (db) => {
+      db.exec(
+        "CREATE INDEX IF NOT EXISTS idx_usage_events_agent_created ON usage_events(agent_id, created_at DESC);",
+      );
+      const channelCols = db.prepare("PRAGMA table_info(channels)").all() as Array<{
+        name?: string;
+      }>;
+      if (!channelCols.some((c) => c.name === "goals_json")) {
+        db.exec("ALTER TABLE channels ADD COLUMN goals_json TEXT NOT NULL DEFAULT '[]';");
+      }
+    },
+  },
 ];

@@ -126,6 +126,8 @@ export class HostBridgeServer {
     this.orchestrator.db.setSetting(BRIDGE_PAUSED_KEY, paused ? "true" : "false");
     if (paused) {
       this.auth.clearTickets();
+      this.sitePreview.tickets.clear();
+      this.sitePreview.sessions.clear();
       this.wsHub.closeAllSockets(4002, "Mobile bridge paused");
     }
     const hostLabel = this.mode === "vps" ? "VPS" : "host Mac";
@@ -165,6 +167,8 @@ export class HostBridgeServer {
   rotateToken(): string {
     const fresh = this.auth.rotateTokenSecret();
     this.auth.clearTickets();
+    this.sitePreview.tickets.clear();
+    this.sitePreview.sessions.clear();
     this.wsHub.closeAllSockets(4001, "Pairing token rotated");
     return fresh;
   }

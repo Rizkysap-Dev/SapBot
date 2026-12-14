@@ -206,6 +206,7 @@ import { HostedSitesManager } from "../services/hosted-sites.js";
 import {
   applyFullPortableBackupZip,
   buildInstanceBundle,
+  cleanupStaleSapBotTempDirs,
   exportFullPortableBackupZip,
   exportInstanceZipBuffer,
   extractBundlePayloadFromBuffer,
@@ -631,6 +632,16 @@ export class SapBotOrchestrator {
     const turnCutoff = now - 3_600_000;
     this.turnRunner.pruneAgentTurnTimestamps(turnCutoff);
     this.routineWorkflows.pruneStaleWebhookReplayCache(turnCutoff);
+    try {
+      this.db.cleanupExpiredAuthDevices();
+    } catch {
+      // Non-blocking periodic auth device cleanup
+    }
+    try {
+      cleanupStaleSapBotTempDirs();
+    } catch {
+      // Non-blocking periodic temp dir cleanup
+    }
     try {
       this.skillCurator.curateAllWorkspaces({ now: new Date(now) });
     } catch {
@@ -2004,6 +2015,7 @@ export class SapBotOrchestrator {
       disableTools?: boolean;
       forkFromSystemPrefix?: string;
       allowedToolNames?: readonly string[];
+      checkpointRunKey?: string;
       historyKeepFullCount?: number;
       workspacePathOverride?: string;
       onActivity?: () => void;

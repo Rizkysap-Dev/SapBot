@@ -386,6 +386,9 @@ export class RoutineWorkflowService {
   }
 
   async runRoutineNow(routineId: string): Promise<RoutineItem | null> {
+    if (this.deps.isEstopEngaged?.()) {
+      throw new Error("Emergency Stop (ESTOP) is active. Release ESTOP before running routines.");
+    }
     const routine = this.deps.db.getRoutine(routineId);
     if (!routine) return null;
     if (this.activeRoutineIds.has(routine.id)) {
@@ -528,7 +531,6 @@ export class RoutineWorkflowService {
           [],
           { nonInteractive: true, triggerOrigin: "routine" },
         );
-        markStatus("completed", primaryOutput.slice(0, 180) || "Completed");
 
         const queue = [{ fromAgentId: routine.agentId, payload: primaryOutput }];
         const visited = new Set<string>([routine.agentId]);
@@ -570,6 +572,8 @@ export class RoutineWorkflowService {
         }
         if (handoffErrors.length > 0) {
           markStatus("error", `Handoff error: ${handoffErrors.join("; ").slice(0, 160)}`);
+        } else {
+          markStatus("completed", primaryOutput.slice(0, 180) || "Completed");
         }
       } else {
         const prompt = `[${triggerLabel} Routine: ${routine.name}]\n${routine.prompt}${notepadSection}${waitSection}`;
@@ -872,8 +876,19 @@ export class RoutineWorkflowService {
 
     if (hook.targetType === "workflow") {
       const workflowInput = hook.promptTemplate.trim() ? rendered : payloadText;
-      void this.deps.runWorkflow(hook.targetId, workflowInput, "webhook").catch(() => {});
-      return { ok: true, message: "Started workflow run" };
+      try {
+        await this.deps.runWorkflow(hook.targetId, workflowInput, "webhook");
+        return { ok: true, message: "Started workflow run" };
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : "Failed to start workflow run";
+        this.deps.db.appendAuditLog({
+          actor: `webhook:${hook.slug}`,
+          category: "tool",
+          action: "Webhook Workflow Blocked",
+          detail: `Webhook "${hook.name}" failed to start workflow "${hook.targetId}": ${msg}`,
+        });
+        return { ok: false, message: msg };
+      }
     }
 
     return { ok: false, message: "Unknown webhook target type" };
@@ -909,6 +924,7 @@ export class RoutineWorkflowService {
 
   async tickScheduledWorkflows(now: Date = new Date()): Promise<number> {
     if (this.deps.isDisposed()) return 0;
+    if (this.deps.isEstopEngaged?.()) return 0;
     const minuteKey = String(Math.floor(now.getTime() / 60_000));
     if (this.lastWorkflowCronMinuteKey.size > 256) {
       for (const [key, storedMinute] of this.lastWorkflowCronMinuteKey.entries()) {
@@ -936,15 +952,66 @@ export class RoutineWorkflowService {
         const dedupeKey = `${wf.id}:${node.id}`;
         if (this.lastWorkflowCronMinuteKey.get(dedupeKey) === minuteKey) continue;
         this.lastWorkflowCronMinuteKey.set(dedupeKey, minuteKey);
-        triggeredCount += 1;
-        void this.deps
-          .runWorkflow(wf.id, node.promptTemplate.trim() || `Scheduled cron run (${expr})`, "schedule")
-          .catch(() => {});
-        break;
+        try {
+          await this.deps.runWorkflow(
+            wf.id,
+            node.promptTemplate.trim() || `Scheduled cron run (${expr})`,
+            "schedule",
+          );
+          triggeredCount += 1;
+          break;
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : "Failed to start scheduled workflow";
+          this.deps.db.appendAuditLog({
+            actor: "scheduler",
+            category: "tool",
+            action: "Scheduled Workflow Blocked",
+            detail: `Cron trigger "${node.title || node.id}" (${expr}) for workflow "${wf.name}" failed: ${msg}`,
+          });
+        }
       }
     }
 
     return triggeredCount;
+  }
+
+  #resolveAndValidateWorkflowAgents(wf: Workflow): {
+    fallbackAgentId: string;
+    involvedAgentIds: Set<string>;
+  } {
+    const fallbackAgentId =
+      wf.steps[0]?.agentId ??
+      wf.nodes.find((n) => n.agentId)?.agentId ??
+      this.deps.db.listAgents()[0]?.id ??
+      "default";
+
+    const involvedAgentIds = new Set<string>([fallbackAgentId]);
+    const agentsRequiringPermission = new Set<string>();
+    for (const n of wf.nodes) {
+      if (n.agentId) {
+        involvedAgentIds.add(n.agentId);
+        agentsRequiringPermission.add(n.agentId);
+      } else if (n.kind === "agent" || n.kind === "approval") {
+        agentsRequiringPermission.add(fallbackAgentId);
+      }
+    }
+    for (const s of wf.steps) {
+      if (s.agentId) {
+        involvedAgentIds.add(s.agentId);
+        agentsRequiringPermission.add(s.agentId);
+      }
+    }
+
+    for (const agentId of agentsRequiringPermission) {
+      const agent = this.deps.db.getAgent(agentId);
+      if (agent && !agent.allowAutomation) {
+        throw new Error(
+          `Agent "${agent.name}" has automation disabled (allowAutomation=false). Enable "Allow Automation" before running workflow "${wf.name}".`,
+        );
+      }
+    }
+
+    return { fallbackAgentId, involvedAgentIds };
   }
 
   async runWorkflow(
@@ -958,19 +1025,7 @@ export class RoutineWorkflowService {
     const wf = this.deps.db.getWorkflow(workflowId);
     if (!wf) throw new Error(`Workflow "${workflowId}" not found`);
 
-    const fallbackAgentId =
-      wf.steps[0]?.agentId ??
-      wf.nodes.find((n) => n.agentId)?.agentId ??
-      this.deps.db.listAgents()[0]?.id ??
-      "default";
-
-    const involvedAgentIds = new Set<string>([fallbackAgentId]);
-    for (const n of wf.nodes) {
-      if (n.agentId) involvedAgentIds.add(n.agentId);
-    }
-    for (const s of wf.steps) {
-      if (s.agentId) involvedAgentIds.add(s.agentId);
-    }
+    const { fallbackAgentId, involvedAgentIds } = this.#resolveAndValidateWorkflowAgents(wf);
 
     const initialStepResults: WorkflowStepResult[] =
       wf.nodes.length > 0
@@ -1009,6 +1064,9 @@ export class RoutineWorkflowService {
   }
 
   async resumeWorkflowRun(runId: string, options?: Partial<ResumeWorkflowRunInput>): Promise<WorkflowRun> {
+    if (this.deps.isEstopEngaged?.()) {
+      throw new Error("Emergency Stop (ESTOP) is active. Release ESTOP before resuming workflows.");
+    }
     const existingRun = this.deps.db.getWorkflowRun(runId);
     if (!existingRun) {
       throw new Error(`Workflow run "${runId}" not found`);
@@ -1059,19 +1117,7 @@ export class RoutineWorkflowService {
       );
     }
 
-    const fallbackAgentId =
-      wf.steps[0]?.agentId ??
-      wf.nodes.find((n) => n.agentId)?.agentId ??
-      this.deps.db.listAgents()[0]?.id ??
-      "default";
-
-    const involvedAgentIds = new Set<string>([fallbackAgentId]);
-    for (const n of wf.nodes) {
-      if (n.agentId) involvedAgentIds.add(n.agentId);
-    }
-    for (const s of wf.steps) {
-      if (s.agentId) involvedAgentIds.add(s.agentId);
-    }
+    const { fallbackAgentId, involvedAgentIds } = this.#resolveAndValidateWorkflowAgents(wf);
 
     const resumedRun =
       this.deps.db.updateWorkflowRun(runId, "running", existingRun.stepResults, null) ?? existingRun;
@@ -1136,7 +1182,7 @@ export class RoutineWorkflowService {
               nonInteractive: true,
               triggerOrigin: "workflow",
             }),
-          requestApproval: async ({ workflowName, nodeTitle, previewText, agentId }) => {
+          requestApproval: async ({ workflowName, nodeTitle, previewText, agentId, signal }) => {
             const targetAgent = this.deps.db.getAgent(agentId) ?? this.deps.db.listAgents()[0];
             if (!targetAgent) return false;
             const res = await this.deps.interactions.acknowledgeRequest({
@@ -1147,7 +1193,7 @@ export class RoutineWorkflowService {
               summary: previewText.slice(0, 1000),
               confirmLabel: "Approve & Continue",
               cancelLabel: "Reject Workflow",
-              signal: workflowController.signal,
+              signal: signal ?? workflowController.signal,
             });
             return res.confirmed;
           },

@@ -12,6 +12,7 @@ import {
 } from "node:fs";
 import { dirname, isAbsolute, join, relative } from "node:path";
 import { StringDecoder } from "node:string_decoder";
+import { isAutonomousPermissionMode } from "@sapbot/contracts";
 import { isUnsafeRegexPattern } from "../services/workflow-runner.js";
 import type { BuiltinTool, BuiltinToolDeps } from "./builtin-types";
 import { redactSecretsFromText } from "./secret-redaction.js";
@@ -244,7 +245,7 @@ export function createFsTools(
           "read",
         );
         const excludedExpanded = ctx.agent.excludedFolders.filter((f) => f.trim()).map((f) => expandHome(f));
-        const protectInternal = ctx.agent.permissionMode !== "full-access";
+        const protectInternal = !isAutonomousPermissionMode(ctx.agent.permissionMode);
         const entries = readdirSync(target, { withFileTypes: true })
           .filter((e) => {
             if (IGNORED_SEARCH_DIRS.has(e.name)) return false;
@@ -302,7 +303,7 @@ export function createFsTools(
           }
         }
         const excludedExpanded = ctx.agent.excludedFolders.filter((f) => f.trim()).map((f) => expandHome(f));
-        const protectInternal = ctx.agent.permissionMode !== "full-access";
+        const protectInternal = !isAutonomousPermissionMode(ctx.agent.permissionMode);
         const isAllowedEntry = (entryPath: string): boolean => {
           if (!isWithinDir(entryPath, root)) return false;
           if (protectInternal && isProtectedInternalPath(entryPath, deps.workspaceManager.sharedRoot)) {
@@ -468,7 +469,7 @@ export function createFsTools(
         } else {
           const useSeatbelt =
             canUseMacSeatbelt() &&
-            ctx.agent.permissionMode !== "full-access" &&
+            !isAutonomousPermissionMode(ctx.agent.permissionMode) &&
             process.env.SAPBOT_DISABLE_SEATBELT !== "1";
 
           const posixShellFlag = process.platform === "darwin" ? "-lc" : "-c";

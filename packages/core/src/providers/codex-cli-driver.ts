@@ -252,9 +252,9 @@ export class CodexCliDriver implements ProviderDriver {
       ...procCfg.extraEnv,
       ...codexMcp.extraEnv,
     };
-    const effectiveApiKey =
-      input.apiKey ||
-      (isAutonomousPermissionMode(input.agent.permissionMode) ? process.env.OPENAI_API_KEY : undefined);
+    const restrictProcess =
+      Boolean(input.disableTools) || !isAutonomousPermissionMode(input.agent.permissionMode);
+    const effectiveApiKey = input.apiKey || (!restrictProcess ? process.env.OPENAI_API_KEY : undefined);
     if (effectiveApiKey) {
       extraEnv.OPENAI_API_KEY = effectiveApiKey;
     }
@@ -273,7 +273,7 @@ export class CodexCliDriver implements ProviderDriver {
       cwd: input.agent.workspacePath,
       stdinText: buildCodexPrompt(input),
       extraEnv,
-      stripHostSecrets: !isAutonomousPermissionMode(input.agent.permissionMode),
+      stripHostSecrets: restrictProcess,
       signal: input.signal,
       idleTimeoutMs: this.options.idleTimeoutMs,
       mcpBridge: input.mcpBridge,

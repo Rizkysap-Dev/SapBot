@@ -635,6 +635,7 @@ export function setSkillPinned(
   const manifest = readSkillUsageManifest(skillsDir);
   const existing = manifest.skills[slug];
   const next: SkillUsageRecord = {
+    ...(existing ?? {}),
     slug,
     useCount: existing?.useCount ?? 0,
     createdAt: existing?.createdAt ?? nowIso,
@@ -668,6 +669,7 @@ export function restoreArchivedSkill(
   const manifest = readSkillUsageManifest(skillsDir);
   const prev = manifest.skills[slug];
   manifest.skills[slug] = {
+    ...(prev ?? {}),
     slug,
     useCount: prev?.useCount ?? 1,
     createdAt: prev?.createdAt ?? nowIso,

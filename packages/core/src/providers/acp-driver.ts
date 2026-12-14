@@ -102,6 +102,47 @@ const ACP_PATH_FIELD_KEYS = new Set([
 ]);
 
 const ACP_PATH_ARRAY_KEYS = new Set(["paths", "files", "file_paths", "targets"]);
+const ACP_NON_PATH_KEYS = new Set([
+  "url",
+  "href",
+  "endpoint",
+  "route",
+  "pattern",
+  "regex",
+  "regexp",
+  "glob",
+  "query",
+  "search",
+  "filter",
+  "method",
+  "mime",
+  "mimetype",
+  "content_type",
+  "contenttype",
+  "text",
+  "title",
+  "description",
+  "message",
+  "note",
+  "summary",
+  "content",
+  "body",
+  "command",
+]);
+
+function isAcpPathKey(normKey: string): boolean {
+  if (ACP_PATH_FIELD_KEYS.has(normKey)) return true;
+  if (ACP_NON_PATH_KEYS.has(normKey)) return false;
+  return /(?:path|file|dir|folder|cwd|root|dest|source|target)$/.test(normKey);
+}
+
+function isLikelyRegexOrUrlRoute(trimmed: string): boolean {
+  // Regex literal such as /foo/g or /[a-z]+/gi
+  if (/^\/[^/\n]+\/[gimsuyd]{1,7}$/.test(trimmed)) return true;
+  // HTTP(S) URLs are checked via URL/SSRF controls, not filesystem workspace boundaries
+  if (/^https?:\/\//i.test(trimmed)) return true;
+  return false;
+}
 
 export function extractAcpToolCallPaths(toolCall: Record<string, unknown>): string[] {
   const collected: string[] = [];
@@ -126,13 +167,16 @@ export function extractAcpToolCallPaths(toolCall: Record<string, unknown>): stri
       const normKey = key.toLowerCase();
       if (typeof entry === "string") {
         const trimmed = entry.trim();
-        if (
-          trimmed &&
-          (ACP_PATH_FIELD_KEYS.has(normKey) ||
-            trimmed.startsWith("/") ||
-            trimmed.startsWith("~/") ||
-            trimmed.includes("../") ||
-            trimmed.includes("..\\"))
+        if (!trimmed) continue;
+        if (isAcpPathKey(normKey)) {
+          if (normKey === "uri" && /^https?:\/\//i.test(trimmed)) continue;
+          collected.push(trimmed);
+        } else if (trimmed.includes("../") || trimmed.includes("..\\") || trimmed.startsWith("~/")) {
+          collected.push(trimmed);
+        } else if (
+          !ACP_NON_PATH_KEYS.has(normKey) &&
+          trimmed.startsWith("/") &&
+          !isLikelyRegexOrUrlRoute(trimmed)
         ) {
           collected.push(trimmed);
         }
@@ -1079,7 +1123,7 @@ export class AcpDriver implements ProviderDriver {
                 if (configCandidate === splitTier?.base) {
                   appliedBaseSlugWithTier = splitTier.tier;
                 }
-              } else {
+              } else if (!(availableModelIds.size === 0 && isAcpUnsupportedMethodError(err))) {
                 throw new Error(
                   `Cannot apply requested model "${requestedModel}": ${err instanceof Error ? err.message : String(err)}`,
                 );

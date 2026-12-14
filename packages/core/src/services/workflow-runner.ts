@@ -295,6 +295,7 @@ export interface WorkflowDagRunnerHooks {
     nodeTitle: string;
     previewText: string;
     agentId: string;
+    signal?: AbortSignal;
   }) => Promise<boolean>;
   deliverOutput: (params: {
     targetType: "none" | "channel" | "bridge" | "webhook";
@@ -645,12 +646,13 @@ export async function executeWorkflowGraph(
         }
       } else if (node.kind === "approval") {
         const approved = await runWithAbortAndTimeout(
-          () =>
+          (signal) =>
             hooks.requestApproval({
               workflowName: workflow.name,
               nodeTitle: node.title,
               previewText: resolvedPrompt || prevText,
               agentId: node.agentId ?? fallbackAgentId,
+              signal,
             }),
           nodeTimeoutMs,
           hooks.signal,

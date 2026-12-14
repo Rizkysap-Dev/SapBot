@@ -23,6 +23,7 @@ import {
   type TurnEvent,
   type TurnInput,
 } from "./driver.js";
+import { buildMcpServerEntries, writePiMcpExtensionFile } from "./mcp-config-helper.js";
 import { syncProviderModels } from "./model-sync.js";
 import { bindWatchdogActivity, ProviderIdleWatchdog } from "./provider-idle-watchdog.js";
 
@@ -63,7 +64,7 @@ const PI_NATIVE_TOOLS: ReadonlyArray<{
 ];
 
 /** Build Pi CLI `--mode rpc` arguments enforcing SapBot permission modes and runtime policy on native tools. */
-export function buildPiRpcArgs(input: TurnInput): string[] {
+export function buildPiRpcArgs(input: TurnInput, options?: { mcpExtensionPath?: string | null }): string[] {
   const args: string[] = ["--mode", "rpc", "--no-session"];
   if (input.disableTools) {
     args.push("--no-tools");
@@ -97,6 +98,10 @@ export function buildPiRpcArgs(input: TurnInput): string[] {
       args.push("--no-tools");
     } else if (!isAutonomousPermissionMode(mode) || allowedTools.length < modeTools.length) {
       args.push("--tools", allowedTools.join(","));
+    }
+
+    if (options?.mcpExtensionPath) {
+      args.push("--extension", options.mcpExtensionPath);
     }
   }
 
@@ -180,14 +185,24 @@ export class PiRpcDriver implements ProviderDriver {
 
     if (input.signal.aborted) return;
     const procCfg = buildProviderRuntimeConfig("pi", input.accountProfileDir);
-    const args = buildPiRpcArgs(input);
+    const mcpFiles = writePiMcpExtensionFile(
+      buildMcpServerEntries(input),
+      input.getOpenAiTools?.() ?? input.openAiTools,
+    );
+    const args = buildPiRpcArgs(input, { mcpExtensionPath: mcpFiles.extensionPath });
 
     const child = spawn(resolved, args, {
       cwd: input.agent.workspacePath,
-      env: buildAugmentedEnv(procCfg.extraEnv, {
-        stripHostSecrets:
-          Boolean(input.disableTools) || !isAutonomousPermissionMode(input.agent.permissionMode),
-      }),
+      env: buildAugmentedEnv(
+        {
+          ...procCfg.extraEnv,
+          ...(mcpFiles.mcpJsonPath ? { SAPBOT_PI_MCP_CONFIG: mcpFiles.mcpJsonPath } : {}),
+        },
+        {
+          stripHostSecrets:
+            Boolean(input.disableTools) || !isAutonomousPermissionMode(input.agent.permissionMode),
+        },
+      ),
       stdio: ["pipe", "pipe", "pipe"],
     });
     child.stdin?.on("error", () => {});
@@ -458,6 +473,7 @@ export class PiRpcDriver implements ProviderDriver {
       idle.stop();
       input.signal.removeEventListener("abort", onAbort);
       stopChild();
+      mcpFiles.cleanup();
     }
   }
 }

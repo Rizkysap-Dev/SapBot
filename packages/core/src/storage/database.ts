@@ -334,15 +334,6 @@ export class SapBotDatabase {
 
   #ensureWave3CoordinationSchema(): void {
     this.#taskLeaseStore.ensureSchema();
-    this.#db.exec(
-      "CREATE INDEX IF NOT EXISTS idx_usage_events_agent_created ON usage_events(agent_id, created_at DESC);",
-    );
-    const channelCols = this.#db.prepare("PRAGMA table_info(channels)").all() as Array<{
-      name?: string;
-    }>;
-    if (!channelCols.some((c) => c.name === "goals_json")) {
-      this.#db.exec("ALTER TABLE channels ADD COLUMN goals_json TEXT NOT NULL DEFAULT '[]';");
-    }
   }
 
   #assertValidParentAgent(agentId: string, candidateParentId: string | null | undefined): void {
@@ -1153,6 +1144,7 @@ export class SapBotDatabase {
         .prepare("DELETE FROM routine_flow_links WHERE from_agent_id = ? OR to_agent_id = ?")
         .run(agentId, agentId);
       this.#db.prepare("DELETE FROM routines WHERE agent_id = ?").run(agentId);
+      this.#db.prepare("DELETE FROM meeting_notes WHERE agent_id = ?").run(agentId);
       this.#db.prepare("DELETE FROM memories WHERE agent_id = ?").run(agentId);
       this.#db.prepare("DELETE FROM agent_permissions WHERE agent_id = ?").run(agentId);
       this.#db.prepare("DELETE FROM provider_account_sessions WHERE agent_id = ?").run(agentId);

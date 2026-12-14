@@ -314,9 +314,27 @@ function sourceDbRequiresVaultKey(dbPath: string): boolean {
       return true;
     }
     if (
+      hasTable("provider_credentials") &&
+      countRows("SELECT COUNT(*) AS cnt FROM provider_credentials WHERE api_key LIKE 'enc:v1:%'") > 0
+    ) {
+      return true;
+    }
+    if (
+      hasTable("messaging_bridges") &&
+      countRows("SELECT COUNT(*) AS cnt FROM messaging_bridges WHERE bot_token LIKE 'enc:v1:%'") > 0
+    ) {
+      return true;
+    }
+    if (
+      hasTable("webhooks") &&
+      countRows("SELECT COUNT(*) AS cnt FROM webhooks WHERE secret LIKE 'enc:v1:%'") > 0
+    ) {
+      return true;
+    }
+    if (
       hasTable("settings") &&
       countRows(
-        "SELECT COUNT(*) AS cnt FROM settings WHERE key IN ('vault_master_key_sealed', 'vault_master_key_hex') OR value LIKE '%sapbot:enc:v1:%'",
+        "SELECT COUNT(*) AS cnt FROM settings WHERE key IN ('vault_master_key_sealed', 'vault_master_key_hex') OR value LIKE '%enc:v1:%'",
       ) > 0
     ) {
       return true;

@@ -221,11 +221,33 @@ export class BridgeAuthMiddleware {
     return checkLockoutRateLimit(this.loginFailuresByIp, this.getClientIp(req), this.loginGlobalFailures);
   }
 
+  #resolveActorLabel(req: IncomingMessage): string {
+    const token = this.extractBearerToken(req, false);
+    if (!token) {
+      return `Remote Client (${this.getClientIp(req)})`;
+    }
+    if (tokensEqual(token, this.getToken())) {
+      return "Paired Client (Master Token)";
+    }
+    const clientIp = this.getClientIp(req);
+    const deviceSession = this.orchestrator.db.authenticateDeviceToken(token, clientIp);
+    if (deviceSession) {
+      return `Device ${deviceSession.device.deviceName} (${deviceSession.device.platform})`;
+    }
+    return `Remote Client (${clientIp})`;
+  }
+
   recordLoginResult(req: IncomingMessage, ok: boolean): void {
     const clientIp = this.getClientIp(req);
     if (ok) {
       this.loginFailuresByIp.delete(clientIp);
-      this.loginGlobalFailures = { count: 0, lockedUntil: 0 };
+      const now = Date.now();
+      if (this.loginGlobalFailures.lockedUntil <= now && this.loginGlobalFailures.count > 0) {
+        this.loginGlobalFailures = {
+          count: Math.max(0, this.loginGlobalFailures.count - 1),
+          lockedUntil: 0,
+        };
+      }
       return;
     }
     const now = Date.now();
@@ -263,7 +285,13 @@ export class BridgeAuthMiddleware {
     actionLabel: string,
     auditAction?: string,
   ): { locked: false } | { locked: true; retryAfterSeconds: number; attemptCount: number } {
-    return this.#recordAdminPinResultByKey(this.getClientIp(req), "Mobile", ok, actionLabel, auditAction);
+    return this.#recordAdminPinResultByKey(
+      this.getClientIp(req),
+      this.#resolveActorLabel(req),
+      ok,
+      actionLabel,
+      auditAction,
+    );
   }
 
   #recordAdminPinResultByKey(
@@ -275,7 +303,13 @@ export class BridgeAuthMiddleware {
   ): { locked: false } | { locked: true; retryAfterSeconds: number; attemptCount: number } {
     if (ok) {
       this.adminPinFailuresByIp.delete(clientKey);
-      this.adminPinGlobalFailures = { count: 0, lockedUntil: 0 };
+      const now = Date.now();
+      if (this.adminPinGlobalFailures.lockedUntil <= now && this.adminPinGlobalFailures.count > 0) {
+        this.adminPinGlobalFailures = {
+          count: Math.max(0, this.adminPinGlobalFailures.count - 1),
+          lockedUntil: 0,
+        };
+      }
       return { locked: false };
     }
     const now = Date.now();
@@ -398,7 +432,12 @@ export class BridgeAuthMiddleware {
   }
 
   verifyAdminPinValue(req: IncomingMessage, presentedPin: string, actionLabel: string): AdminPinCheckResult {
-    return this.verifyAdminPinForActor(this.getClientIp(req), "Mobile", presentedPin, actionLabel);
+    return this.verifyAdminPinForActor(
+      this.getClientIp(req),
+      this.#resolveActorLabel(req),
+      presentedPin,
+      actionLabel,
+    );
   }
 
   verifyAdminPinForRequest(req: IncomingMessage, actionLabel: string): AdminPinCheckResult {
