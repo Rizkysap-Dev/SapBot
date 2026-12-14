@@ -52,6 +52,10 @@ export function McpConnectorsSection({
   const [notice, setNotice] = useState<string | null>(null);
   const [bwEmail, setBwEmail] = useState("");
   const [bwPassword, setBwPassword] = useState("");
+  const [bwTwoFactorMethod, setBwTwoFactorMethod] = useState<"authenticator" | "email" | "yubikey">(
+    "authenticator",
+  );
+  const [bwTwoFactorCode, setBwTwoFactorCode] = useState("");
   const [bwShowUnlock, setBwShowUnlock] = useState(false);
 
   const loadData = useCallback(async () => {
@@ -223,12 +227,20 @@ export function McpConnectorsSection({
     setBusyId("bitwarden");
     setNotice(null);
     const password = bwPassword;
+    const twoFactorCode = bwTwoFactorCode.trim();
     setBwPassword("");
+    setBwTwoFactorCode("");
     try {
       const next = await client.unlockBitwarden(
         {
           email: bwEmail.trim() || undefined,
           password,
+          ...(twoFactorCode
+            ? {
+                twoFactorMethod: bwTwoFactorMethod,
+                twoFactorCode,
+              }
+            : {}),
         },
         pin,
       );
@@ -461,6 +473,47 @@ export function McpConnectorsSection({
             placeholder="Master Password"
             placeholderTextColor={palette.textMuted}
             secureTextEntry
+            returnKeyType="next"
+            style={{
+              backgroundColor: palette.surface,
+              borderColor: palette.borderStrong,
+              borderWidth: 1,
+              borderRadius: 10,
+              paddingHorizontal: 12,
+              paddingVertical: 8,
+              color: palette.text,
+              fontSize: 13,
+            }}
+          />
+          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+            {(
+              [
+                { id: "authenticator", label: t("2FA: TOTP", "2FA: TOTP") },
+                { id: "email", label: t("2FA: Email", "2FA: Email") },
+                { id: "yubikey", label: "2FA: YubiKey" },
+              ] as const
+            ).map((opt) => (
+              <MotionPressable
+                key={opt.id}
+                haptic="selection"
+                onPress={() => setBwTwoFactorMethod(opt.id)}
+                style={[styles.agentChip, bwTwoFactorMethod === opt.id && styles.agentChipActive]}
+              >
+                <Text
+                  style={[styles.agentChipText, bwTwoFactorMethod === opt.id && styles.agentChipTextActive]}
+                >
+                  {opt.label}
+                </Text>
+              </MotionPressable>
+            ))}
+          </View>
+          <TextInput
+            value={bwTwoFactorCode}
+            onChangeText={setBwTwoFactorCode}
+            placeholder={t("2FA Code (if enabled)", "Kode 2FA (jika aktif)")}
+            placeholderTextColor={palette.textMuted}
+            autoCapitalize="none"
+            autoCorrect={false}
             returnKeyType="done"
             onSubmitEditing={() => {
               if (busyId !== "bitwarden") void handleBitwardenUnlock();

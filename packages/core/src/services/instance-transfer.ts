@@ -4,6 +4,7 @@ import {
   createHash,
   randomBytes,
   randomUUID,
+  scrypt,
   scryptSync,
   timingSafeEqual,
 } from "node:crypto";
@@ -21,10 +22,19 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
+import {
+  lstat as lstatAsync,
+  mkdtemp as mkdtempAsync,
+  open as openFileAsync,
+  readdir as readdirAsync,
+  readFile as readFileAsync,
+  rm as rmAsync,
+} from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { deflateRawSync, inflateRawSync } from "node:zlib";
+import { promisify } from "node:util";
+import { deflateRaw, deflateRawSync, inflateRawSync } from "node:zlib";
 import {
   type Agent,
   type BundleConflictResolution,
@@ -2064,6 +2074,70 @@ function crc32(buf: Buffer): number {
   return (c ^ 0xffffffff) >>> 0;
 }
 
+const deflateRawAsync = promisify(deflateRaw);
+const scryptAsync = promisify(scrypt) as (
+  password: string | Buffer,
+  salt: string | Buffer,
+  keylen: number,
+  options: { N: number; r: number; p: number; maxmem: number },
+) => Promise<Buffer>;
+
+function buildZipRecordHeaders(params: {
+  nameBuf: Buffer;
+  method: number;
+  crc: number;
+  compressedSize: number;
+  uncompressedSize: number;
+  offset: number;
+}): { localHeader: Buffer; centralHeader: Buffer } {
+  const localHeader = Buffer.alloc(30);
+  localHeader.writeUInt32LE(0x04034b50, 0);
+  localHeader.writeUInt16LE(20, 4);
+  localHeader.writeUInt16LE(0x0800, 6); // UTF-8 filename flag
+  localHeader.writeUInt16LE(params.method, 8);
+  localHeader.writeUInt16LE(0, 10);
+  localHeader.writeUInt16LE(0, 12);
+  localHeader.writeUInt32LE(params.crc, 14);
+  localHeader.writeUInt32LE(params.compressedSize, 18);
+  localHeader.writeUInt32LE(params.uncompressedSize, 22);
+  localHeader.writeUInt16LE(params.nameBuf.length, 26);
+  localHeader.writeUInt16LE(0, 28);
+
+  const centralHeader = Buffer.alloc(46);
+  centralHeader.writeUInt32LE(0x02014b50, 0);
+  centralHeader.writeUInt16LE(20, 4);
+  centralHeader.writeUInt16LE(20, 6);
+  centralHeader.writeUInt16LE(0x0800, 8);
+  centralHeader.writeUInt16LE(params.method, 10);
+  centralHeader.writeUInt16LE(0, 12);
+  centralHeader.writeUInt16LE(0, 14);
+  centralHeader.writeUInt32LE(params.crc, 16);
+  centralHeader.writeUInt32LE(params.compressedSize, 20);
+  centralHeader.writeUInt32LE(params.uncompressedSize, 24);
+  centralHeader.writeUInt16LE(params.nameBuf.length, 28);
+  centralHeader.writeUInt16LE(0, 30);
+  centralHeader.writeUInt16LE(0, 32);
+  centralHeader.writeUInt16LE(0, 34);
+  centralHeader.writeUInt16LE(0, 36);
+  centralHeader.writeUInt32LE(0, 38);
+  centralHeader.writeUInt32LE(params.offset, 42);
+
+  return { localHeader, centralHeader };
+}
+
+function buildZipEocd(entryCount: number, centralSize: number, centralOffset: number): Buffer {
+  const eocd = Buffer.alloc(22);
+  eocd.writeUInt32LE(0x06054b50, 0);
+  eocd.writeUInt16LE(0, 4);
+  eocd.writeUInt16LE(0, 6);
+  eocd.writeUInt16LE(entryCount, 8);
+  eocd.writeUInt16LE(entryCount, 10);
+  eocd.writeUInt32LE(centralSize, 12);
+  eocd.writeUInt32LE(centralOffset, 16);
+  eocd.writeUInt16LE(0, 20);
+  return eocd;
+}
+
 /** Build a standard PKZIP (.zip) archive buffer using DEFLATE compression. */
 export function createZipArchive(entries: Array<{ name: string; data: Buffer | string }>): Buffer {
   const localParts: Buffer[] = [];
@@ -2079,57 +2153,85 @@ export function createZipArchive(entries: Array<{ name: string; data: Buffer | s
     const payload = useDeflate ? compressed : rawBuf;
     const method = useDeflate ? 8 : 0;
     const crc = crc32(rawBuf);
-
-    const localHeader = Buffer.alloc(30);
-    localHeader.writeUInt32LE(0x04034b50, 0);
-    localHeader.writeUInt16LE(20, 4);
-    localHeader.writeUInt16LE(0x0800, 6); // UTF-8 filename flag
-    localHeader.writeUInt16LE(method, 8);
-    localHeader.writeUInt16LE(0, 10);
-    localHeader.writeUInt16LE(0, 12);
-    localHeader.writeUInt32LE(crc, 14);
-    localHeader.writeUInt32LE(payload.length, 18);
-    localHeader.writeUInt32LE(rawBuf.length, 22);
-    localHeader.writeUInt16LE(nameBuf.length, 26);
-    localHeader.writeUInt16LE(0, 28);
-
+    const { localHeader, centralHeader } = buildZipRecordHeaders({
+      nameBuf,
+      method,
+      crc,
+      compressedSize: payload.length,
+      uncompressedSize: rawBuf.length,
+      offset,
+    });
     localParts.push(localHeader, nameBuf, payload);
-
-    const centralHeader = Buffer.alloc(46);
-    centralHeader.writeUInt32LE(0x02014b50, 0);
-    centralHeader.writeUInt16LE(20, 4);
-    centralHeader.writeUInt16LE(20, 6);
-    centralHeader.writeUInt16LE(0x0800, 8);
-    centralHeader.writeUInt16LE(method, 10);
-    centralHeader.writeUInt16LE(0, 12);
-    centralHeader.writeUInt16LE(0, 14);
-    centralHeader.writeUInt32LE(crc, 16);
-    centralHeader.writeUInt32LE(payload.length, 20);
-    centralHeader.writeUInt32LE(rawBuf.length, 24);
-    centralHeader.writeUInt16LE(nameBuf.length, 28);
-    centralHeader.writeUInt16LE(0, 30);
-    centralHeader.writeUInt16LE(0, 32);
-    centralHeader.writeUInt16LE(0, 34);
-    centralHeader.writeUInt16LE(0, 36);
-    centralHeader.writeUInt32LE(0, 38);
-    centralHeader.writeUInt32LE(offset, 42);
     centralParts.push(centralHeader, nameBuf);
-
     offset += localHeader.length + nameBuf.length + payload.length;
   }
 
   const centralBuf = Buffer.concat(centralParts);
-  const eocd = Buffer.alloc(22);
-  eocd.writeUInt32LE(0x06054b50, 0);
-  eocd.writeUInt16LE(0, 4);
-  eocd.writeUInt16LE(0, 6);
-  eocd.writeUInt16LE(entries.length, 8);
-  eocd.writeUInt16LE(entries.length, 10);
-  eocd.writeUInt32LE(centralBuf.length, 12);
-  eocd.writeUInt32LE(offset, 16);
-  eocd.writeUInt16LE(0, 20);
-
+  const eocd = buildZipEocd(entries.length, centralBuf.length, offset);
   return Buffer.concat([...localParts, centralBuf, eocd]);
+}
+
+type ZipStreamSource = { name: string; data: Buffer | string } | { name: string; filePath: string };
+
+/**
+ * Streams ZIP entry reads and DEFLATE compression one file at a time onto disk so
+ * exporting large workspaces avoids blocking the event loop or holding every file buffer in heap.
+ */
+async function writeZipFromSourcesToFileAsync(
+  sources: ZipStreamSource[],
+  outZipPath: string,
+): Promise<{ filePath: string; byteLength: number }> {
+  const centralParts: Buffer[] = [];
+  let offset = 0;
+  const fh = await openFileAsync(outZipPath, "w", 0o600);
+  try {
+    for (let i = 0; i < sources.length; i += 1) {
+      const src = sources[i];
+      if (!src) continue;
+      const cleanName = src.name.replace(/^\/+/, "");
+      const nameBuf = Buffer.from(cleanName, "utf8");
+      const rawBuf =
+        "filePath" in src
+          ? await readFileAsync(src.filePath)
+          : Buffer.isBuffer(src.data)
+            ? src.data
+            : Buffer.from(src.data, "utf8");
+      const compressed = await deflateRawAsync(rawBuf);
+      const useDeflate = compressed.length < rawBuf.length;
+      const payload = useDeflate ? compressed : rawBuf;
+      const method = useDeflate ? 8 : 0;
+      const crc = crc32(rawBuf);
+      const { localHeader, centralHeader } = buildZipRecordHeaders({
+        nameBuf,
+        method,
+        crc,
+        compressedSize: payload.length,
+        uncompressedSize: rawBuf.length,
+        offset,
+      });
+
+      for (const chunk of [localHeader, nameBuf, payload]) {
+        await fh.write(chunk, 0, chunk.length, null);
+      }
+      centralParts.push(centralHeader, nameBuf);
+      offset += localHeader.length + nameBuf.length + payload.length;
+
+      if ((i + 1) % 8 === 0) {
+        await new Promise<void>((resolve) => setImmediate(resolve));
+      }
+    }
+
+    const centralBuf = Buffer.concat(centralParts);
+    const eocd = buildZipEocd(sources.length, centralBuf.length, offset);
+    await fh.write(centralBuf, 0, centralBuf.length, null);
+    await fh.write(eocd, 0, eocd.length, null);
+    return {
+      filePath: outZipPath,
+      byteLength: offset + centralBuf.length + eocd.length,
+    };
+  } finally {
+    await fh.close();
+  }
 }
 
 const DEFAULT_MAX_ZIP_ENTRIES = 5_000;
@@ -2446,6 +2548,96 @@ interface CollectedWorkspaceBackup {
   skippedFilesCount: number;
 }
 
+function isBackupWalkItemSkipped(item: string, relPrefix: string): boolean {
+  if (FULL_BACKUP_SKIP_DIRS.has(item)) return true;
+  if (item.endsWith("-wal") || item.endsWith("-shm")) return true;
+  // Preserve .runtime/bridges (WhatsApp Signal keys & bridge states), skip ephemeral .runtime/* subdirs
+  if ((relPrefix === ".runtime" || relPrefix.endsWith("/.runtime")) && item !== "bridges") {
+    return true;
+  }
+  return false;
+}
+
+interface WorkspaceBackupDescriptor {
+  name: string;
+  filePath: string;
+  sizeBytes: number;
+}
+
+async function collectWorkspaceEntryDescriptorsAsync(baseRoot: string): Promise<{
+  entries: WorkspaceBackupDescriptor[];
+  skippedFiles: FullBackupSkippedFile[];
+  skippedFilesCount: number;
+}> {
+  if (!existsSync(baseRoot)) {
+    return { entries: [], skippedFiles: [], skippedFilesCount: 0 };
+  }
+  const entries: WorkspaceBackupDescriptor[] = [];
+  const skippedFiles: FullBackupSkippedFile[] = [];
+  let skippedFilesCount = 0;
+  let totalBytes = 0;
+
+  const recordSkip = (item: FullBackupSkippedFile) => {
+    skippedFilesCount += 1;
+    if (skippedFiles.length < MAX_REPORTED_SKIPPED_FILES) {
+      skippedFiles.push(item);
+    }
+  };
+
+  const walk = async (dir: string, relPrefix: string): Promise<void> => {
+    if (skippedFilesCount >= MAX_SKIPPED_WALK_CAP) return;
+    let items: string[] = [];
+    try {
+      items = await readdirAsync(dir);
+    } catch {
+      recordSkip({ path: relPrefix || ".", reason: "read_error" });
+      return;
+    }
+    for (const item of items) {
+      if (skippedFilesCount >= MAX_SKIPPED_WALK_CAP) break;
+      if (isBackupWalkItemSkipped(item, relPrefix)) continue;
+      const relPosix = relPrefix ? `${relPrefix}/${item}` : item;
+      const fullPath = path.join(dir, item);
+      let statInfo: Awaited<ReturnType<typeof lstatAsync>>;
+      try {
+        statInfo = await lstatAsync(fullPath);
+      } catch {
+        recordSkip({ path: relPosix, reason: "read_error" });
+        continue;
+      }
+      if (statInfo.isSymbolicLink()) {
+        recordSkip({ path: relPosix, reason: "symlink_skipped" });
+        continue;
+      }
+      if (statInfo.isDirectory()) {
+        await walk(fullPath, relPosix);
+      } else if (statInfo.isFile()) {
+        if (entries.length >= MAX_FULL_BACKUP_WORKSPACE_FILES) {
+          recordSkip({ path: relPosix, reason: "exceeds_file_count_limit", sizeBytes: statInfo.size });
+          continue;
+        }
+        if (statInfo.size > MAX_FULL_BACKUP_FILE_BYTES) {
+          recordSkip({ path: relPosix, reason: "exceeds_file_limit", sizeBytes: statInfo.size });
+          continue;
+        }
+        if (totalBytes + statInfo.size > MAX_FULL_BACKUP_TOTAL_BYTES) {
+          recordSkip({ path: relPosix, reason: "exceeds_total_size_limit", sizeBytes: statInfo.size });
+          continue;
+        }
+        totalBytes += statInfo.size;
+        entries.push({
+          name: `workspace/${relPosix}`,
+          filePath: fullPath,
+          sizeBytes: statInfo.size,
+        });
+      }
+    }
+  };
+
+  await walk(baseRoot, "");
+  return { entries, skippedFiles, skippedFilesCount };
+}
+
 function collectWorkspaceEntriesForBackup(baseRoot: string): CollectedWorkspaceBackup {
   if (!existsSync(baseRoot)) {
     return { entries: [], skippedFiles: [], skippedFilesCount: 0 };
@@ -2473,13 +2665,8 @@ function collectWorkspaceEntriesForBackup(baseRoot: string): CollectedWorkspaceB
     }
     for (const item of items) {
       if (skippedFilesCount >= MAX_SKIPPED_WALK_CAP) break;
-      if (FULL_BACKUP_SKIP_DIRS.has(item)) continue;
-      if (item.endsWith("-wal") || item.endsWith("-shm")) continue;
+      if (isBackupWalkItemSkipped(item, relPrefix)) continue;
       const relPosix = relPrefix ? `${relPrefix}/${item}` : item;
-      // Preserve .runtime/bridges (WhatsApp Signal keys & bridge states), skip ephemeral .runtime/* subdirs
-      if (relPrefix === ".runtime" || relPrefix.endsWith("/.runtime")) {
-        if (item !== "bridges") continue;
-      }
       const fullPath = path.join(dir, item);
       let statInfo: ReturnType<typeof lstatSync>;
       try {
@@ -2606,21 +2793,13 @@ function buildBackupEnvelopeAad(params: {
   );
 }
 
-/**
- * Encrypts a binary payload (inner ZIP or SQLite/vault-key archive) using AES-256-GCM
- * with a scrypt-derived key and authenticated header metadata.
- */
-export function encryptPortableBackupPayload(plaintext: Buffer, passphrase: string): Buffer {
-  const cleanPassphrase = normalizeBackupPassphrase(passphrase);
-  const salt = randomBytes(16);
+function encryptPayloadWithDerivedKey(
+  plaintext: Buffer,
+  key: Buffer,
+  salt: Buffer,
+  kdfParams: { N: number; r: number; p: number; keyLen: number },
+): Buffer {
   const iv = randomBytes(12);
-  const kdfParams = {
-    N: BACKUP_SCRYPT_N,
-    r: BACKUP_SCRYPT_R,
-    p: BACKUP_SCRYPT_P,
-    keyLen: BACKUP_SCRYPT_KEY_LEN,
-  };
-  const key = deriveBackupEncryptionKey(cleanPassphrase, salt, kdfParams);
   const saltHex = salt.toString("hex");
   const ivHex = iv.toString("hex");
   const plaintextSha256Hex = createHash("sha256").update(plaintext).digest("hex");
@@ -2651,6 +2830,47 @@ export function encryptPortableBackupPayload(plaintext: Buffer, passphrase: stri
     ciphertextBase64: ciphertext.toString("base64"),
   };
   return Buffer.from(JSON.stringify(envelope, null, 2), "utf8");
+}
+
+/**
+ * Encrypts a binary payload (inner ZIP or SQLite/vault-key archive) using AES-256-GCM
+ * with a scrypt-derived key and authenticated header metadata.
+ */
+export function encryptPortableBackupPayload(plaintext: Buffer, passphrase: string): Buffer {
+  const cleanPassphrase = normalizeBackupPassphrase(passphrase);
+  const salt = randomBytes(16);
+  const kdfParams = {
+    N: BACKUP_SCRYPT_N,
+    r: BACKUP_SCRYPT_R,
+    p: BACKUP_SCRYPT_P,
+    keyLen: BACKUP_SCRYPT_KEY_LEN,
+  };
+  const key = deriveBackupEncryptionKey(cleanPassphrase, salt, kdfParams);
+  return encryptPayloadWithDerivedKey(plaintext, key, salt, kdfParams);
+}
+
+/**
+ * Non-blocking async variant of `encryptPortableBackupPayload` using libuv scrypt worker pool.
+ */
+export async function encryptPortableBackupPayloadAsync(
+  plaintext: Buffer,
+  passphrase: string,
+): Promise<Buffer> {
+  const cleanPassphrase = normalizeBackupPassphrase(passphrase);
+  const salt = randomBytes(16);
+  const kdfParams = {
+    N: BACKUP_SCRYPT_N,
+    r: BACKUP_SCRYPT_R,
+    p: BACKUP_SCRYPT_P,
+    keyLen: BACKUP_SCRYPT_KEY_LEN,
+  };
+  const key = await scryptAsync(cleanPassphrase, salt, kdfParams.keyLen, {
+    N: kdfParams.N,
+    r: kdfParams.r,
+    p: kdfParams.p,
+    maxmem: BACKUP_SCRYPT_MAXMEM,
+  });
+  return encryptPayloadWithDerivedKey(plaintext, key, salt, kdfParams);
 }
 
 /**
@@ -2763,6 +2983,45 @@ export interface ExportFullBackupParams {
   passphrase?: string;
 }
 
+function buildFullBackupManifest(
+  params: ExportFullBackupParams,
+  collected: {
+    workspaceFilesCount: number;
+    skippedFiles: FullBackupSkippedFile[];
+    skippedFilesCount: number;
+  },
+  cleanPassphrase?: string,
+): FullBackupManifest {
+  return FullBackupManifestSchema.parse({
+    format: "sapbot-full-backup-v1",
+    environmentId: params.environmentId,
+    name: params.name,
+    mode: params.mode,
+    platform: process.platform,
+    version: params.version,
+    exportedAt: new Date().toISOString(),
+    agentsCount: params.db.listAgents().length,
+    workspaceFilesCount: collected.workspaceFilesCount,
+    ...(collected.skippedFilesCount > 0
+      ? {
+          skippedFilesCount: collected.skippedFilesCount,
+          skippedFiles: collected.skippedFiles,
+          incompleteBackup: true,
+        }
+      : {
+          skippedFilesCount: 0,
+          incompleteBackup: false,
+        }),
+    encrypted: Boolean(cleanPassphrase),
+    ...(cleanPassphrase
+      ? {
+          encryptionAlgorithm: "aes-256-gcm",
+          kdf: "scrypt",
+        }
+      : {}),
+  });
+}
+
 export function exportFullPortableBackupZip(params: ExportFullBackupParams): Buffer {
   const tmpDir = mkdtempSync(path.join(os.tmpdir(), "sapbot-full-backup-"));
   try {
@@ -2776,34 +3035,15 @@ export function exportFullPortableBackupZip(params: ExportFullBackupParams): Buf
       ? normalizeBackupPassphrase(params.passphrase)
       : undefined;
 
-    const manifest: FullBackupManifest = FullBackupManifestSchema.parse({
-      format: "sapbot-full-backup-v1",
-      environmentId: params.environmentId,
-      name: params.name,
-      mode: params.mode,
-      platform: process.platform,
-      version: params.version,
-      exportedAt: new Date().toISOString(),
-      agentsCount: params.db.listAgents().length,
-      workspaceFilesCount: collected.entries.length,
-      ...(collected.skippedFilesCount > 0
-        ? {
-            skippedFilesCount: collected.skippedFilesCount,
-            skippedFiles: collected.skippedFiles,
-            incompleteBackup: true,
-          }
-        : {
-            skippedFilesCount: 0,
-            incompleteBackup: false,
-          }),
-      encrypted: Boolean(cleanPassphrase),
-      ...(cleanPassphrase
-        ? {
-            encryptionAlgorithm: "aes-256-gcm",
-            kdf: "scrypt",
-          }
-        : {}),
-    });
+    const manifest = buildFullBackupManifest(
+      params,
+      {
+        workspaceFilesCount: collected.entries.length,
+        skippedFiles: collected.skippedFiles,
+        skippedFilesCount: collected.skippedFilesCount,
+      },
+      cleanPassphrase,
+    );
 
     const payloadEntries: Array<{ name: string; data: Buffer | string }> = [
       { name: "sapbot.db", data: dbBuffer },
@@ -2827,6 +3067,79 @@ export function exportFullPortableBackupZip(params: ExportFullBackupParams): Buf
     return createZipArchive(entries);
   } finally {
     rmSync(tmpDir, { recursive: true, force: true });
+  }
+}
+
+export interface StreamedPortableBackupFile {
+  filePath: string;
+  byteLength: number;
+  cleanup: () => void;
+}
+
+/**
+ * Exports a portable backup ZIP asynchronously onto disk using non-blocking file reads,
+ * async DEFLATE compression, and async scrypt encryption so large workspaces can stream over HTTP.
+ */
+export async function exportFullPortableBackupZipToFile(
+  params: ExportFullBackupParams,
+): Promise<StreamedPortableBackupFile> {
+  const tmpDir = await mkdtempAsync(path.join(os.tmpdir(), "sapbot-full-backup-"));
+  let cleanedUp = false;
+  const cleanup = () => {
+    if (cleanedUp) return;
+    cleanedUp = true;
+    rmSync(tmpDir, { recursive: true, force: true });
+  };
+  try {
+    const agentDataDbPath = path.join(params.workspaceManager.sharedRoot, "Data", "agent-data.db");
+    checkpointSqliteFileBestEffort(agentDataDbPath);
+    const exported = params.db.exportPortableBackup(path.join(tmpDir, "sapbot.db"));
+    const collected = await collectWorkspaceEntryDescriptorsAsync(params.workspaceManager.baseRoot);
+    const cleanPassphrase = params.passphrase?.trim()
+      ? normalizeBackupPassphrase(params.passphrase)
+      : undefined;
+
+    const manifest = buildFullBackupManifest(
+      params,
+      {
+        workspaceFilesCount: collected.entries.length,
+        skippedFiles: collected.skippedFiles,
+        skippedFilesCount: collected.skippedFilesCount,
+      },
+      cleanPassphrase,
+    );
+
+    const payloadSources: ZipStreamSource[] = [
+      { name: "sapbot.db", filePath: exported.dbPath },
+      { name: "sapbot.db.vault-key", filePath: exported.keyFilePath },
+      ...collected.entries.map((entry) => ({ name: entry.name, filePath: entry.filePath })),
+    ];
+
+    const outZipPath = path.join(tmpDir, "sapbot-full-backup.zip");
+    if (cleanPassphrase) {
+      const innerPath = path.join(tmpDir, "sapbot-full-inner.zip");
+      await writeZipFromSourcesToFileAsync(payloadSources, innerPath);
+      const innerZipBuf = await readFileAsync(innerPath);
+      await rmAsync(innerPath, { force: true });
+      const encryptedEnvelope = await encryptPortableBackupPayloadAsync(innerZipBuf, cleanPassphrase);
+      const result = await writeZipFromSourcesToFileAsync(
+        [
+          { name: "manifest.json", data: JSON.stringify(manifest, null, 2) },
+          { name: "backup.enc", data: encryptedEnvelope },
+        ],
+        outZipPath,
+      );
+      return { ...result, cleanup };
+    }
+
+    const result = await writeZipFromSourcesToFileAsync(
+      [{ name: "manifest.json", data: JSON.stringify(manifest, null, 2) }, ...payloadSources],
+      outZipPath,
+    );
+    return { ...result, cleanup };
+  } catch (err) {
+    cleanup();
+    throw err;
   }
 }
 

@@ -1,9 +1,137 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { isAutonomousPermissionMode } from "@sapbot/contracts";
+import { isAutonomousPermissionMode, type ReasoningEffort } from "@sapbot/contracts";
 import type { OpenAiToolSpec } from "../tools/builtin-tools.js";
+import { matchesToolPattern } from "../tools/tool-security.js";
 import type { TurnInput } from "./driver.js";
+
+const CLI_SHELL_ALIASES = [
+  "run_command",
+  "bash",
+  "shell",
+  "shell_tool",
+  "unified_exec",
+  "execute",
+  "exec",
+  "terminal",
+];
+const CLI_WEB_ALIASES = [
+  "web_search",
+  "web_fetch",
+  "webfetch",
+  "websearch",
+  "fetch_url",
+  "fetch",
+  "browser",
+  "browser_navigate",
+];
+const CLI_WRITE_ALIASES = [
+  "write_file",
+  "edit_file",
+  "delete_file",
+  "write",
+  "edit",
+  "multiedit",
+  "notebookedit",
+];
+const CLI_READ_ALIASES = [
+  "read_file",
+  "view_file",
+  "grep_search",
+  "list_files",
+  "read",
+  "grep",
+  "glob",
+  "ls",
+  "list",
+];
+
+/**
+ * Clamps requested reasoning effort when fastMode or ultrafast is enabled so
+ * non-Anthropic API and CLI drivers honor speed toggles at the transport layer.
+ */
+export function resolveEffectiveReasoningEffort(
+  agent: Pick<TurnInput["agent"], "reasoningEffort" | "fastMode" | "ultrafast">,
+): ReasoningEffort | undefined {
+  if (agent.ultrafast) return "minimal";
+  if (agent.fastMode) {
+    return agent.reasoningEffort === "minimal" ? "minimal" : "low";
+  }
+  return agent.reasoningEffort;
+}
+
+export interface ExternalCliToolPolicy {
+  allowShell: boolean;
+  allowWeb: boolean;
+  allowWrite: boolean;
+  allowRead: boolean;
+  hasExplicitToolList: boolean;
+}
+
+function isCapabilityAllowed(aliases: string[], allowlist: string[], denylist: string[]): boolean {
+  if (denylist.some((pattern) => aliases.some((alias) => matchesToolPattern(alias, pattern)))) {
+    return false;
+  }
+  if (
+    allowlist.length > 0 &&
+    !allowlist.some((pattern) => aliases.some((alias) => matchesToolPattern(alias, pattern)))
+  ) {
+    return false;
+  }
+  return true;
+}
+
+/**
+ * Resolves coarse capability permissions for external CLI harnesses from both
+ * `permissionMode` and per-agent `runtimePolicy` (`toolAllowlist` / `toolDenylist`).
+ */
+export function resolveExternalCliToolPolicy(
+  agent: Pick<TurnInput["agent"], "permissionMode" | "runtimePolicy">,
+  disableTools = false,
+): ExternalCliToolPolicy {
+  if (disableTools) {
+    return {
+      allowShell: false,
+      allowWeb: false,
+      allowWrite: false,
+      allowRead: false,
+      hasExplicitToolList: true,
+    };
+  }
+  const allowlist = agent.runtimePolicy?.toolAllowlist ?? [];
+  const denylist = agent.runtimePolicy?.toolDenylist ?? [];
+  const hasExplicitToolList = allowlist.length > 0 || denylist.length > 0;
+  const autonomous = isAutonomousPermissionMode(agent.permissionMode);
+
+  return {
+    allowShell: autonomous && isCapabilityAllowed(CLI_SHELL_ALIASES, allowlist, denylist),
+    allowWeb: autonomous && isCapabilityAllowed(CLI_WEB_ALIASES, allowlist, denylist),
+    allowWrite: agent.permissionMode !== "ask" && isCapabilityAllowed(CLI_WRITE_ALIASES, allowlist, denylist),
+    allowRead: isCapabilityAllowed(CLI_READ_ALIASES, allowlist, denylist),
+    hasExplicitToolList,
+  };
+}
+
+/**
+ * Checks whether an explicit external tool name is allowed by `runtimePolicy` allow/deny patterns.
+ */
+export function isExternalCliToolNameAllowed(
+  toolNames: string[],
+  policy?: TurnInput["agent"]["runtimePolicy"],
+): boolean {
+  if (!policy || toolNames.length === 0) return true;
+  if (policy.toolDenylist.some((pattern) => toolNames.some((name) => matchesToolPattern(name, pattern)))) {
+    return false;
+  }
+  if (
+    policy.toolAllowlist.length > 0 &&
+    !policy.toolAllowlist.some((pattern) => toolNames.some((name) => matchesToolPattern(name, pattern)))
+  ) {
+    return false;
+  }
+  return true;
+}
 
 export interface UnifiedMcpServerConfig {
   name: string;

@@ -28,7 +28,13 @@ import {
   type TurnEvent,
   type TurnInput,
 } from "./driver.js";
-import { buildAcpMcpServers, buildMcpServerEntries } from "./mcp-config-helper.js";
+import {
+  buildAcpMcpServers,
+  buildMcpServerEntries,
+  isExternalCliToolNameAllowed,
+  resolveEffectiveReasoningEffort,
+  resolveExternalCliToolPolicy,
+} from "./mcp-config-helper.js";
 import { syncProviderModels } from "./model-sync.js";
 import { extractAcpElicitationUrl, parseAcpAuthMethods } from "./provider-auth-flow.js";
 import { bindWatchdogActivity, ProviderIdleWatchdog } from "./provider-idle-watchdog.js";
@@ -221,6 +227,45 @@ export function classifyAcpPermission(
     }
   }
 
+  const explicitToolNames = [toolCall.toolName, toolCall.name].filter(
+    (v): v is string => typeof v === "string" && v.trim().length > 0,
+  );
+  if (!isExternalCliToolNameAllowed(explicitToolNames, agent.runtimePolicy)) {
+    return "reject";
+  }
+
+  const cliPolicy = resolveExternalCliToolPolicy(agent, disableTools);
+  const rawInput =
+    toolCall.rawInput && typeof toolCall.rawInput === "object" && !Array.isArray(toolCall.rawInput)
+      ? (toolCall.rawInput as Record<string, unknown>)
+      : {};
+  const hasCommandInput =
+    typeof rawInput.command === "string" ||
+    typeof rawInput.cmd === "string" ||
+    typeof rawInput.script === "string" ||
+    typeof rawInput.exec === "string" ||
+    typeof rawInput.shell === "string" ||
+    typeof rawInput.program === "string" ||
+    typeof rawInput.code === "string" ||
+    typeof rawInput.expression === "string" ||
+    rawInput.argv !== undefined ||
+    rawInput.args !== undefined;
+  const hasExternalUrl = typeof rawInput.url === "string";
+
+  if (cliPolicy.hasExplicitToolList && !isSapBotMcpBridgeToolCall(toolCall)) {
+    if ((kind === "execute" || hasCommandInput) && !cliPolicy.allowShell) return "reject";
+    if ((kind === "fetch" || hasExternalUrl) && !cliPolicy.allowWeb) return "reject";
+    if (
+      (kind === "edit" || kind === "write" || kind === "delete" || kind === "move") &&
+      !cliPolicy.allowWrite
+    ) {
+      return "reject";
+    }
+    if ((kind === "read" || kind === "search" || kind === "list") && !cliPolicy.allowRead) {
+      return "reject";
+    }
+  }
+
   if (isAutonomousPermissionMode(agent.permissionMode)) {
     return "allow";
   }
@@ -237,23 +282,7 @@ export function classifyAcpPermission(
 
   // workspace-only: auto-allow verified workspace-scoped file reads/edits/thinking;
   // prompt (or fail closed if non-interactive) for shell execution, network fetch, or unverified ops.
-  const rawInput =
-    toolCall.rawInput && typeof toolCall.rawInput === "object" && !Array.isArray(toolCall.rawInput)
-      ? (toolCall.rawInput as Record<string, unknown>)
-      : {};
-  const hasCommandOrExternalInput =
-    typeof rawInput.command === "string" ||
-    typeof rawInput.cmd === "string" ||
-    typeof rawInput.script === "string" ||
-    typeof rawInput.exec === "string" ||
-    typeof rawInput.shell === "string" ||
-    typeof rawInput.program === "string" ||
-    typeof rawInput.code === "string" ||
-    typeof rawInput.expression === "string" ||
-    typeof rawInput.url === "string" ||
-    rawInput.argv !== undefined ||
-    rawInput.args !== undefined;
-  if (hasCommandOrExternalInput) {
+  if (hasCommandInput || hasExternalUrl) {
     return "ask";
   }
 
@@ -1162,7 +1191,9 @@ export class AcpDriver implements ProviderDriver {
           }
         }
         if (sessionId && thoughtConfig) {
-          const explicitEffort = mapReasoningEffortToAcpThoughtLevel(input.agent.reasoningEffort);
+          const explicitEffort = mapReasoningEffortToAcpThoughtLevel(
+            resolveEffectiveReasoningEffort(input.agent),
+          );
           const targetThoughtLevel = appliedBaseSlugWithTier ?? (!splitTier ? explicitEffort : null);
           if (
             targetThoughtLevel &&

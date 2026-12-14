@@ -12,6 +12,7 @@ import {
   StreamingRepetitionGuard,
   ToolCallLoopDetector,
 } from "./loop-guard.js";
+import { resolveEffectiveReasoningEffort } from "./mcp-config-helper.js";
 import { fetchProviderEndpoint } from "./provider-http.js";
 import { DEFAULT_PROVIDER_IDLE_TIMEOUT_MS } from "./provider-idle-watchdog.js";
 
@@ -120,28 +121,27 @@ export async function* streamOpenAiChatWithTools(params: {
       bodyPayload.tools = activeTools;
       bodyPayload.tool_choice = "auto";
     }
+    const effectiveEffort = resolveEffectiveReasoningEffort(input.agent);
     if (
       (descriptor.id === "openai" ||
         descriptor.id === "openrouter" ||
         descriptor.id === "deepseek" ||
         descriptor.id === "grok") &&
-      (input.agent.reasoningEffort === "minimal" ||
-        input.agent.reasoningEffort === "low" ||
-        input.agent.reasoningEffort === "medium" ||
-        input.agent.reasoningEffort === "high" ||
-        input.agent.reasoningEffort === "xhigh" ||
-        input.agent.reasoningEffort === "max" ||
-        input.agent.reasoningEffort === "ultra") &&
+      (effectiveEffort === "minimal" ||
+        effectiveEffort === "low" ||
+        effectiveEffort === "medium" ||
+        effectiveEffort === "high" ||
+        effectiveEffort === "xhigh" ||
+        effectiveEffort === "max" ||
+        effectiveEffort === "ultra") &&
       /(?:^|\/)(o\d+|gpt-5|gpt-oss|deepseek-r|grok|qwen3|qwq)/i.test(model)
     ) {
       bodyPayload.reasoning_effort =
-        input.agent.reasoningEffort === "minimal"
+        effectiveEffort === "minimal"
           ? "low"
-          : input.agent.reasoningEffort === "xhigh" ||
-              input.agent.reasoningEffort === "max" ||
-              input.agent.reasoningEffort === "ultra"
+          : effectiveEffort === "xhigh" || effectiveEffort === "max" || effectiveEffort === "ultra"
             ? "high"
-            : input.agent.reasoningEffort;
+            : effectiveEffort;
     }
 
     const effectiveIdleTimeoutMs = params.idleTimeoutMs ?? DEFAULT_PROVIDER_IDLE_TIMEOUT_MS;

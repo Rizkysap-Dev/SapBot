@@ -208,6 +208,7 @@ import {
   buildInstanceBundle,
   cleanupStaleSapBotTempDirs,
   exportFullPortableBackupZip,
+  exportFullPortableBackupZipToFile,
   exportInstanceZipBuffer,
   extractBundlePayloadFromBuffer,
   importInstanceZipBuffer,
@@ -3187,10 +3188,7 @@ export class SapBotOrchestrator {
     return rollbackBundleImportBatch(this.db, this.workspaceManager, batchId);
   }
 
-  exportFullPortableBackupZip(mode: "local" | "vps" = this.mode, options?: { passphrase?: string }): Buffer {
-    this.agentDataDb.checkpoint();
-    const desc = this.getEnvironmentDescriptor();
-    const hasPassphrase = Boolean(options?.passphrase?.trim());
+  #recordFullBackupExportAudit(mode: "local" | "vps", hasPassphrase: boolean) {
     this.db.appendAuditLog({
       actor: "Owner",
       category: "permission",
@@ -3201,7 +3199,31 @@ export class SapBotOrchestrator {
         ? `mode=${mode} encryption=aes-256-gcm`
         : `mode=${mode} warning=unencrypted_plaintext_archive`,
     });
+  }
+
+  exportFullPortableBackupZip(mode: "local" | "vps" = this.mode, options?: { passphrase?: string }): Buffer {
+    this.agentDataDb.checkpoint();
+    const desc = this.getEnvironmentDescriptor();
+    this.#recordFullBackupExportAudit(mode, Boolean(options?.passphrase?.trim()));
     return exportFullPortableBackupZip({
+      db: this.db,
+      workspaceManager: this.workspaceManager,
+      environmentId: desc.environmentId,
+      name: desc.name,
+      mode,
+      version: this.version,
+      passphrase: options?.passphrase,
+    });
+  }
+
+  async exportFullPortableBackupZipFile(
+    mode: "local" | "vps" = this.mode,
+    options?: { passphrase?: string },
+  ) {
+    this.agentDataDb.checkpoint();
+    const desc = this.getEnvironmentDescriptor();
+    this.#recordFullBackupExportAudit(mode, Boolean(options?.passphrase?.trim()));
+    return exportFullPortableBackupZipToFile({
       db: this.db,
       workspaceManager: this.workspaceManager,
       environmentId: desc.environmentId,

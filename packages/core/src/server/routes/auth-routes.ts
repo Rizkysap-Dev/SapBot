@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, statSync } from "node:fs";
+import { createReadStream, existsSync, readdirSync, statSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import {
@@ -729,25 +729,37 @@ export async function handleAuthRoutes(ctx: RouteContext): Promise<boolean> {
       });
       return true;
     }
-    const zipBuf = orchestrator.exportFullPortableBackupZip(ctx.mode, {
+    const exported = await orchestrator.exportFullPortableBackupZipFile(ctx.mode, {
       ...(headerPassphrase ? { passphrase: headerPassphrase } : {}),
     });
-    const stamp = new Date().toISOString().slice(0, 10);
-    res.writeHead(200, {
-      "Content-Type": "application/zip",
-      "Content-Length": String(zipBuf.byteLength),
-      "Content-Disposition": `attachment; filename="sapbot-full-backup-${stamp}.zip"`,
-      "Cache-Control": "no-store",
-      "X-Content-Type-Options": "nosniff",
-      "X-SapBot-Backup-Encrypted": headerPassphrase ? "aes-256-gcm" : "plaintext-unencrypted",
-      ...(!headerPassphrase
-        ? {
-            "X-SapBot-Backup-Warning":
-              "Archive was exported without encryption passphrase and includes database and vault key.",
-          }
-        : {}),
-    });
-    res.end(zipBuf);
+    try {
+      const stamp = new Date().toISOString().slice(0, 10);
+      res.writeHead(200, {
+        "Content-Type": "application/zip",
+        "Content-Length": String(exported.byteLength),
+        "Content-Disposition": `attachment; filename="sapbot-full-backup-${stamp}.zip"`,
+        "Cache-Control": "no-store",
+        "X-Content-Type-Options": "nosniff",
+        "X-SapBot-Backup-Encrypted": headerPassphrase ? "aes-256-gcm" : "plaintext-unencrypted",
+        ...(!headerPassphrase
+          ? {
+              "X-SapBot-Backup-Warning":
+                "Archive was exported without encryption passphrase and includes database and vault key.",
+            }
+          : {}),
+      });
+      const stream = createReadStream(exported.filePath);
+      stream.once("error", () => {
+        exported.cleanup();
+        if (!res.destroyed) res.destroy();
+      });
+      res.once("close", exported.cleanup);
+      res.once("finish", exported.cleanup);
+      stream.pipe(res);
+    } catch (err) {
+      exported.cleanup();
+      throw err;
+    }
     return true;
   }
 
