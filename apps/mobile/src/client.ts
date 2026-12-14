@@ -19,8 +19,10 @@ import {
   type CreateAgentInput,
   type CreateChannelInput,
   type CreateMcpServerInput,
+  type CreateMessagingBridgeInput,
   type CreateRoutineFlowLinkInput,
   type CreateRoutineInput,
+  type CreateWebhookInput,
   type CreateWorkflowInput,
   decodeRemoteDesktopBinaryFrame,
   type EnvironmentDescriptor,
@@ -39,6 +41,7 @@ import {
   type MeetingNoteRecord,
   type Message,
   type MessageSearchHit,
+  type MessagingBridge,
   type OnePasswordConnectorStatus,
   type PersonalSettings,
   type PreviewRoutineImpactDraftInput,
@@ -78,6 +81,7 @@ import {
   type VoiceSpeakResult,
   type VoiceSynthesizeResult,
   type VoiceTranscribeResult,
+  type WebhookRoute,
   type Workflow,
   type WorkflowRun,
   type WorkspaceFileEntry,
@@ -1756,6 +1760,116 @@ export class SapBotMobileClient {
       body: JSON.stringify(input),
     });
     return data.result;
+  }
+
+  async listMessagingBridges(): Promise<MessagingBridge[]> {
+    const data = await this.request<{ bridges: MessagingBridge[] }>("/api/bridges");
+    return Array.isArray(data.bridges) ? data.bridges : [];
+  }
+
+  async createMessagingBridge(
+    input: CreateMessagingBridgeInput,
+    adminPin?: string | null,
+  ): Promise<MessagingBridge> {
+    const data = await this.request<{ bridge: MessagingBridge }>("/api/bridges", {
+      method: "POST",
+      headers: this.adminHeaders(adminPin),
+      body: JSON.stringify(input),
+    });
+    return data.bridge;
+  }
+
+  async toggleMessagingBridge(
+    id: string,
+    enabled: boolean,
+    adminPin?: string | null,
+  ): Promise<MessagingBridge | null> {
+    const data = await this.request<{ bridge: MessagingBridge | null }>(
+      `/api/bridges/${encodeURIComponent(id)}/toggle`,
+      {
+        method: "PATCH",
+        headers: this.adminHeaders(adminPin),
+        body: JSON.stringify({ enabled }),
+      },
+    );
+    return data.bridge ?? null;
+  }
+
+  async testMessagingBridge(
+    id: string,
+    text?: string,
+    adminPin?: string | null,
+  ): Promise<{ ok: boolean; error: string | null }> {
+    try {
+      const data = await this.request<{ ok: boolean; error: string | null }>(
+        `/api/bridges/${encodeURIComponent(id)}/test`,
+        {
+          method: "POST",
+          headers: this.adminHeaders(adminPin),
+          body: JSON.stringify(text?.trim() ? { text: text.trim() } : {}),
+        },
+      );
+      return { ok: Boolean(data.ok), error: data.error ?? null };
+    } catch (err) {
+      if (err instanceof BridgeHttpError && err.status === 400) {
+        return { ok: false, error: err.message };
+      }
+      throw err;
+    }
+  }
+
+  async deleteMessagingBridge(id: string, adminPin?: string | null): Promise<boolean> {
+    const data = await this.request<{ deleted: boolean }>(`/api/bridges/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+      headers: this.adminHeaders(adminPin),
+    });
+    return Boolean(data.deleted);
+  }
+
+  async connectWhatsAppBridge(
+    id: string,
+    adminPin?: string | null,
+  ): Promise<{ qrDataUrl: string | null; status: string }> {
+    return this.request<{ qrDataUrl: string | null; status: string }>(
+      `/api/bridges/${encodeURIComponent(id)}/whatsapp/connect`,
+      {
+        method: "POST",
+        headers: this.adminHeaders(adminPin),
+      },
+    );
+  }
+
+  async disconnectWhatsAppBridge(id: string, adminPin?: string | null): Promise<boolean> {
+    const data = await this.request<{ ok: boolean }>(
+      `/api/bridges/${encodeURIComponent(id)}/whatsapp/disconnect`,
+      {
+        method: "POST",
+        headers: this.adminHeaders(adminPin),
+      },
+    );
+    return Boolean(data.ok);
+  }
+
+  async listWebhooks(): Promise<WebhookRoute[]> {
+    const data = await this.request<{ webhooks: WebhookRoute[] }>("/api/webhooks");
+    return Array.isArray(data.webhooks) ? data.webhooks : [];
+  }
+
+  async createWebhook(input: CreateWebhookInput, adminPin?: string | null): Promise<WebhookRoute> {
+    const data = await this.request<{ webhook: WebhookRoute }>("/api/webhooks", {
+      method: "POST",
+      headers: this.adminHeaders(adminPin),
+      body: JSON.stringify(input),
+    });
+    return data.webhook;
+  }
+
+  async deleteWebhook(id: string, adminPin?: string | null): Promise<boolean> {
+    const data = await this.request<{ deleted: boolean }>(`/api/webhooks/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+      headers: this.adminHeaders(adminPin),
+    });
+    return Boolean(data.deleted);
   }
 
   connectRemoteDesktopStream(
