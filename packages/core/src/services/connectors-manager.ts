@@ -753,13 +753,16 @@ export class ConnectorsManager {
       throw new Error("A 1Password Service Account token (ops_...) is required.");
     }
     const ver = await runCliCommand("op", ["--version"]);
-    if (ver.ok) {
-      const check = await runCliCommand("op", ["vault", "list", "--format=json"], {
-        OP_SERVICE_ACCOUNT_TOKEN: clean,
-      });
-      if (!check.ok) {
-        throw new Error(check.stderr || "1Password rejected the service account token.");
-      }
+    if (!ver.ok) {
+      throw new Error(
+        "1Password CLI (`op`) is not installed or unavailable on this host. Install `op` first.",
+      );
+    }
+    const check = await runCliCommand("op", ["vault", "list", "--format=json"], {
+      OP_SERVICE_ACCOUNT_TOKEN: clean,
+    });
+    if (!check.ok) {
+      throw new Error(check.stderr || "1Password rejected the service account token.");
     }
     this.db.saveConnectorConfig("1password", { serviceAccountToken: clean });
     return this.getOnePasswordStatus();
@@ -839,12 +842,12 @@ export class ConnectorsManager {
       return {
         cliAvailable: false,
         cliVersion: null,
-        connected: Boolean(stored?.sessionKey),
+        connected: false,
         serverUrl: stored?.serverUrl ?? null,
         email: stored?.email ?? null,
-        unlocked: Boolean(stored?.sessionKey),
+        unlocked: false,
         itemCount: 0,
-        error: null,
+        error: stored?.sessionKey ? "Bitwarden CLI (`bw`) is not installed on this host." : null,
       };
     }
 
@@ -853,6 +856,7 @@ export class ConnectorsManager {
     let serverUrl: string | null = stored?.serverUrl ?? null;
     let email: string | null = stored?.email ?? null;
     let unlocked = false;
+    let bwState = "unauthenticated";
 
     if (statusRes.ok && statusRes.stdout) {
       try {
@@ -863,7 +867,8 @@ export class ConnectorsManager {
         };
         serverUrl = parsed.serverUrl ?? serverUrl;
         email = parsed.userEmail ?? email;
-        unlocked = parsed.status === "unlocked";
+        bwState = typeof parsed.status === "string" ? parsed.status.trim().toLowerCase() : "unauthenticated";
+        unlocked = bwState === "unlocked";
       } catch {
         unlocked = false;
       }
@@ -873,12 +878,17 @@ export class ConnectorsManager {
     return {
       cliAvailable: true,
       cliVersion,
-      connected: Boolean(stored?.sessionKey) || unlocked,
+      connected: unlocked,
       serverUrl,
       email,
       unlocked,
       itemCount: items.length,
-      error: null,
+      error:
+        !unlocked && stored?.sessionKey
+          ? bwState === "locked"
+            ? "Bitwarden vault is locked. Unlock it or provide a fresh BW_SESSION key."
+            : "Bitwarden session is not unlocked."
+          : null,
     };
   }
 
@@ -892,24 +902,27 @@ export class ConnectorsManager {
       throw new Error("A Bitwarden session key (`bw unlock --raw`) is required.");
     }
     const ver = await runCliCommand("bw", ["--version"]);
-    if (ver.ok) {
-      const check = await runCliCommand("bw", ["status"], { BW_SESSION: sessionKey });
-      let bwStatus: string | undefined;
-      try {
-        const parsed = JSON.parse(check.stdout) as { status?: unknown };
-        if (typeof parsed.status === "string") {
-          bwStatus = parsed.status.trim().toLowerCase();
-        }
-      } catch {
-        const match = /"status"\s*:\s*"([^"]+)"/i.exec(check.stdout);
-        bwStatus = match?.[1]?.trim().toLowerCase();
+    if (!ver.ok) {
+      throw new Error(
+        "Bitwarden CLI (`bw`) is not installed or unavailable on this host. Install `bw` first.",
+      );
+    }
+    const check = await runCliCommand("bw", ["status"], { BW_SESSION: sessionKey });
+    let bwStatus: string | undefined;
+    try {
+      const parsed = JSON.parse(check.stdout) as { status?: unknown };
+      if (typeof parsed.status === "string") {
+        bwStatus = parsed.status.trim().toLowerCase();
       }
-      if (bwStatus === "locked" || bwStatus === "unauthenticated") {
-        throw new Error("Provided BW_SESSION key could not unlock the Bitwarden vault.");
-      }
-      if (!check.ok && bwStatus !== "unlocked") {
-        throw new Error("Provided BW_SESSION key could not unlock the Bitwarden vault.");
-      }
+    } catch {
+      const match = /"status"\s*:\s*"([^"]+)"/i.exec(check.stdout);
+      bwStatus = match?.[1]?.trim().toLowerCase();
+    }
+    if (bwStatus === "locked" || bwStatus === "unauthenticated") {
+      throw new Error("Provided BW_SESSION key could not unlock the Bitwarden vault.");
+    }
+    if (!check.ok && bwStatus !== "unlocked") {
+      throw new Error("Provided BW_SESSION key could not unlock the Bitwarden vault.");
     }
     this.db.saveConnectorConfig("bitwarden", {
       serverUrl: input.serverUrl?.trim() || "https://vault.bitwarden.com",
@@ -1404,15 +1417,24 @@ export class ConnectorsManager {
     if (!clean) {
       throw new Error("Composio API key is required.");
     }
-    const res = await fetch("https://backend.composio.dev/api/v1/client/auth/client_info", {
-      headers: { "x-api-key": clean },
-      signal: AbortSignal.timeout(10_000),
-    }).catch(() => null);
-    let label = "Composio Connected";
-    if (res?.ok) {
-      const info = (await res.json().catch(() => ({}))) as { email?: string; org_name?: string };
-      label = info.email ?? info.org_name ?? label;
+    let res: Response;
+    try {
+      res = await fetch("https://backend.composio.dev/api/v1/client/auth/client_info", {
+        headers: { "x-api-key": clean },
+        signal: AbortSignal.timeout(10_000),
+      });
+    } catch (err) {
+      throw new Error(
+        `Unable to reach Composio API to verify key: ${err instanceof Error ? err.message : String(err)}`,
+      );
     }
+    if (!res.ok) {
+      const errBody = (await res.json().catch(() => null)) as { message?: string; error?: string } | null;
+      const detail = errBody?.message || errBody?.error || `HTTP ${res.status}`;
+      throw new Error(`Composio rejected API key: ${detail}`);
+    }
+    const info = (await res.json().catch(() => ({}))) as { email?: string; org_name?: string };
+    const label = info.email ?? info.org_name ?? "Composio Connected";
     this.db.saveConnectorConfig("composio", { apiKey: clean, accountLabel: label });
     return this.getComposioStatus();
   }
@@ -1432,20 +1454,36 @@ export class ConnectorsManager {
       return { ok: false, data: null, error: "Composio API key is not configured." };
     }
     const safeAction = encodeURIComponent(actionName.trim());
-    const res = await fetch(`https://backend.composio.dev/api/v2/actions/${safeAction}/execute`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "x-api-key": apiKey,
-      },
-      body: JSON.stringify({ input }),
-      signal: AbortSignal.timeout(20_000),
-    });
+    let res: Response;
+    try {
+      res = await fetch(`https://backend.composio.dev/api/v2/actions/${safeAction}/execute`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "x-api-key": apiKey,
+        },
+        body: JSON.stringify({ input }),
+        signal: AbortSignal.timeout(20_000),
+      });
+    } catch (err) {
+      return {
+        ok: false,
+        data: null,
+        error: `Composio request failed: ${err instanceof Error ? err.message : String(err)}`,
+      };
+    }
     const payload = (await res.json().catch(() => ({}))) as unknown;
+    const payloadObj =
+      payload && typeof payload === "object" ? (payload as { message?: string; error?: string }) : null;
+    const detail = payloadObj?.message || payloadObj?.error;
     return {
       ok: res.ok,
       data: payload,
-      error: res.ok ? null : `Composio HTTP ${res.status}`,
+      error: res.ok
+        ? null
+        : detail
+          ? `Composio HTTP ${res.status}: ${detail}`
+          : `Composio HTTP ${res.status}`,
     };
   }
 
@@ -1460,7 +1498,9 @@ export class ConnectorsManager {
     return this.googleWorkspace.getStatus();
   }
 
-  startGoogleWorkspaceOAuth(input?: StartConnectorOAuthInput): Promise<ConnectorOAuthFlowStatus> {
+  startGoogleWorkspaceOAuth(
+    input?: StartConnectorOAuthInput & { fallbackRedirectUri?: string },
+  ): Promise<ConnectorOAuthFlowStatus> {
     return this.externalOAuth.startOAuthFlow(GOOGLE_WORKSPACE_OAUTH_SPEC, input);
   }
 
@@ -1480,7 +1520,9 @@ export class ConnectorsManager {
     return this.linkedIn.getStatus();
   }
 
-  startLinkedInOAuth(input?: StartConnectorOAuthInput): Promise<ConnectorOAuthFlowStatus> {
+  startLinkedInOAuth(
+    input?: StartConnectorOAuthInput & { fallbackRedirectUri?: string },
+  ): Promise<ConnectorOAuthFlowStatus> {
     return this.externalOAuth.startOAuthFlow(LINKEDIN_OAUTH_SPEC, input);
   }
 

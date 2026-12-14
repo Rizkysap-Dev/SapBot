@@ -8,6 +8,7 @@ import {
   BrowserWindow,
   globalShortcut,
   Menu,
+  Notification,
   nativeImage,
   type Session,
   screen,
@@ -23,6 +24,7 @@ import {
   resolveStatusPillPlacement,
   resolveVoiceHudPlacement,
 } from "./hud-placement.js";
+import type { DesktopRemoteManager } from "./remote-manager.js";
 import { hardenAppWebContents } from "./security-helpers.js";
 
 export {
@@ -70,6 +72,7 @@ function resolveTrayIcon(): Electron.NativeImage {
 
 export class DesktopHudManager {
   readonly #orchestrator: SapBotOrchestrator;
+  readonly #remoteManager?: DesktopRemoteManager;
   readonly #getMainWindow: () => BrowserWindow | null;
   readonly #onShowMain: (agentId?: string) => void;
   readonly #onQuit: () => void;
@@ -104,12 +107,14 @@ export class DesktopHudManager {
 
   constructor(options: {
     orchestrator: SapBotOrchestrator;
+    remoteManager?: DesktopRemoteManager;
     getMainWindow: () => BrowserWindow | null;
     onShowMain: (agentId?: string) => void;
     onQuit: () => void;
     ensureSessionPermissions?: (ses: Session) => void;
   }) {
     this.#orchestrator = options.orchestrator;
+    this.#remoteManager = options.remoteManager;
     this.#getMainWindow = options.getMainWindow;
     this.#onShowMain = options.onShowMain;
     this.#onQuit = options.onQuit;
@@ -133,7 +138,12 @@ export class DesktopHudManager {
       if (event.type === "agent.upserted" || event.type === "agent.deleted") {
         this.refreshTrayMenu();
         this.#syncStatusPillVisibility();
-      } else if (event.type === "interaction.requested" || event.type === "interaction.resolved") {
+      } else if (
+        event.type === "interaction.requested" ||
+        event.type === "interaction.resolved" ||
+        event.type === "estop.updated"
+      ) {
+        this.refreshTrayMenu();
         this.#syncStatusPillVisibility();
       }
     });
@@ -158,13 +168,60 @@ export class DesktopHudManager {
     }
   }
 
+  #isRemoteActive(): boolean {
+    return Boolean(
+      this.#remoteManager && this.#remoteManager.getConnectionState().activeServerId !== "local",
+    );
+  }
+
+  #getEffectivePersonalSettings(): PersonalSettings {
+    if (this.#isRemoteActive()) {
+      return this.#remoteManager?.getRemotePersonalSettings() ?? this.#orchestrator.getPersonalSettings();
+    }
+    return this.#orchestrator.getPersonalSettings();
+  }
+
+  async #toggleRemoteEstopFromTray(): Promise<void> {
+    if (!this.#remoteManager || !this.#isRemoteActive()) return;
+    try {
+      await this.#remoteManager.toggleRemoteEstop();
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      this.#onShowMain();
+      if (Notification.isSupported()) {
+        const isId = this.#getEffectivePersonalSettings().language === "id";
+        new Notification({
+          title: isId ? "ESTOP VPS Memerlukan Aksi" : "VPS ESTOP Action Required",
+          body: /admin pin/i.test(msg)
+            ? isId
+              ? "Masukkan Admin PIN di jendela SapBot untuk mengubah status ESTOP VPS."
+              : "Unlock Admin PIN in SapBot to change the VPS ESTOP status."
+            : msg,
+        }).show();
+      }
+    } finally {
+      this.refreshTrayMenu();
+      this.#syncStatusPillVisibility();
+    }
+  }
+
   refreshTrayMenu(): void {
     if (!this.tray) return;
-    const agents = this.#orchestrator.listAgents();
+    const remote = this.#remoteManager;
+    const isRemote = Boolean(remote && remote.getConnectionState().activeServerId !== "local");
+    const connState = isRemote && remote ? remote.getConnectionState() : null;
+    const hostLabel = connState?.activeProfile?.name || connState?.descriptor?.name || "VPS";
+    const agents =
+      isRemote && remote
+        ? remote.getRemoteAgentsSummary()
+        : this.#orchestrator.listAgents().map((a) => ({ id: a.id, name: a.name, status: a.status }));
     const runningCount = agents.filter((a) => a.status === "running").length;
-    const settings = this.#orchestrator.getPersonalSettings();
+    const settings = this.#getEffectivePersonalSettings();
     const isId = settings.language === "id";
-    const estopEngaged = this.#orchestrator.getEstopStatus().engaged;
+    const estopEngaged =
+      isRemote && remote
+        ? remote.getRemoteEstopStatus().engaged
+        : this.#orchestrator.getEstopStatus().engaged;
     const voiceEnabled = settings.voiceAssistantEnabled !== false;
     const wakeWordEnabled = voiceEnabled && Boolean(settings.voiceWakeWordEnabled);
     const shortcutLabel = normalizeElectronAccelerator(settings.voiceShortcut);
@@ -174,31 +231,37 @@ export class DesktopHudManager {
     const statusPillVisible = Boolean(
       this.statusPillWin && !this.statusPillWin.isDestroyed() && this.statusPillWin.isVisible(),
     );
+    this.tray.setToolTip(isRemote ? `SapBot — ${hostLabel} (VPS)` : "SapBot — Local Multi-Agent Workspace");
 
+    const statusPrefix = isRemote ? `SapBot (${hostLabel})` : "SapBot";
     const menu = Menu.buildFromTemplate([
       {
         label: estopEngaged
           ? isId
-            ? "🛑 ESTOP AKTIF — Semua Eksekusi Dijeda"
-            : "🛑 ESTOP ENGAGED — Execution Paused"
+            ? `🛑 ESTOP AKTIF (${isRemote ? hostLabel : "Lokal"}) — Semua Eksekusi Dijeda`
+            : `🛑 ESTOP ENGAGED (${isRemote ? hostLabel : "Local"}) — Execution Paused`
           : runningCount > 0
             ? isId
-              ? `SapBot · ${runningCount} agen berjalan`
-              : `SapBot · ${runningCount} agent(s) running`
+              ? `${statusPrefix} · ${runningCount} agen berjalan`
+              : `${statusPrefix} · ${runningCount} agent(s) running`
             : isId
-              ? "SapBot · Siap"
-              : "SapBot · Ready",
+              ? `${statusPrefix} · Siap`
+              : `${statusPrefix} · Ready`,
         enabled: false,
       },
       {
         label: estopEngaged
           ? isId
-            ? "▶️ Nonaktifkan Emergency Stop (Resume)"
-            : "▶️ Release Emergency Stop (Resume)"
+            ? `▶️ Nonaktifkan Emergency Stop${isRemote ? ` (${hostLabel})` : ""} (Resume)`
+            : `▶️ Release Emergency Stop${isRemote ? ` (${hostLabel})` : ""} (Resume)`
           : isId
-            ? "🛑 Emergency Stop (Hentikan Semua)"
-            : "🛑 Emergency Stop (Pause All)",
+            ? `🛑 Emergency Stop${isRemote ? ` (${hostLabel})` : ""} (Hentikan Semua)`
+            : `🛑 Emergency Stop${isRemote ? ` (${hostLabel})` : ""} (Pause All)`,
         click: () => {
+          if (this.#isRemoteActive()) {
+            void this.#toggleRemoteEstopFromTray();
+            return;
+          }
           if (this.#orchestrator.getEstopStatus().engaged) {
             this.#orchestrator.releaseEmergencyStop({ by: "Desktop Tray" });
           } else {
@@ -208,6 +271,7 @@ export class DesktopHudManager {
             });
           }
           this.refreshTrayMenu();
+          this.#syncStatusPillVisibility();
         },
       },
       ...(voiceEnabled
@@ -658,13 +722,24 @@ export class DesktopHudManager {
   }
 
   #shouldStatusPillBeVisible(): boolean {
-    const settings = this.#orchestrator.getPersonalSettings();
+    const settings = this.#getEffectivePersonalSettings();
     if (settings.statusPillEnabled === false) return false;
     if (this.statusPillPinned === false) return false;
     if (this.statusPillPinned === true) return true;
-    const estopActive = this.#orchestrator.getEstopStatus().engaged;
-    const anyRunning = this.#orchestrator.listAgents().some((a) => a.status === "running");
-    const openInteractions = this.#orchestrator.listInteractions().length > 0;
+    const remote = this.#remoteManager;
+    const isRemote = Boolean(remote && remote.getConnectionState().activeServerId !== "local");
+    const estopActive =
+      isRemote && remote
+        ? remote.getRemoteEstopStatus().engaged
+        : this.#orchestrator.getEstopStatus().engaged;
+    const anyRunning =
+      isRemote && remote
+        ? remote.getRemoteBusyAgentCount() > 0
+        : this.#orchestrator.listAgents().some((a) => a.status === "running");
+    const openInteractions =
+      isRemote && remote
+        ? remote.getRemotePendingInteractionsCount() > 0
+        : this.#orchestrator.listInteractions().length > 0;
     return estopActive || anyRunning || openInteractions || this.meetingRecordingActive;
   }
 
@@ -1023,6 +1098,16 @@ export class DesktopHudManager {
     if (this.statusPillWin && !this.statusPillWin.isDestroyed()) {
       this.statusPillWin.webContents.send(IPC_CHANNELS.remoteStreamEvent, event);
     }
+    if (
+      event.type === "agent.upserted" ||
+      event.type === "agent.deleted" ||
+      event.type === "interaction.requested" ||
+      event.type === "interaction.resolved" ||
+      event.type === "estop.updated"
+    ) {
+      this.refreshTrayMenu();
+      this.#syncStatusPillVisibility();
+    }
   }
 
   forwardRemoteConnectionState(state: unknown): void {
@@ -1038,6 +1123,7 @@ export class DesktopHudManager {
     if (this.statusPillWin && !this.statusPillWin.isDestroyed()) {
       this.statusPillWin.webContents.send(IPC_CHANNELS.remoteConnectionStateEvent, state);
     }
+    this.syncWithSettings(this.#getEffectivePersonalSettings());
   }
 
   dispose(): void {

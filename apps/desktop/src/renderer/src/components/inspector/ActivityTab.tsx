@@ -130,7 +130,13 @@ export function ActivityTab({
           {Array.from({ length: 20 }, (_, idx) => {
             const threshold = (idx + 1) * 5;
             const filled = pctClamped >= threshold - 2;
-            const barColor = !filled ? "#24252B" : idx < 4 ? "#FB5B6D" : idx < 11 ? "#E2E8F0" : "#2CE58B";
+            const barColor = !filled
+              ? "var(--k3-border-subtle)"
+              : idx < 4
+                ? "#FB5B6D"
+                : idx < 11
+                  ? "var(--k3-text-secondary)"
+                  : "#2CE58B";
             return (
               <span
                 key={idx}

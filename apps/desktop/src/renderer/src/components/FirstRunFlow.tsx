@@ -694,7 +694,7 @@ export function FirstRunFlow({
                     type="button"
                     onClick={() => {
                       setPath("free");
-                      setStep(isMac ? "computer" : "choose");
+                      setStep(isMac ? "computer" : hasAgents ? "choose" : "agent");
                       if (!isMac && hasAgents) void finishOnboarding(false, "free");
                     }}
                     className="text-xs text-[var(--k3-text-secondary)] hover:text-[var(--k3-text-primary)]"

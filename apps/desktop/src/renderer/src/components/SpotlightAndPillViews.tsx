@@ -815,11 +815,15 @@ export function NonFocusStatusPillHud() {
         void sync();
       }
     });
+    const offRemoteConn = window.sapbot.remote?.onConnectionState(() => {
+      void sync();
+    });
     const timer = setInterval(() => {
       void sync();
     }, 8_000);
     return () => {
       offStream();
+      offRemoteConn?.();
       clearInterval(timer);
     };
   }, [sync]);

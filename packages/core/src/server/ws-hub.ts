@@ -880,11 +880,15 @@ export class BridgeWsHub {
                 : maxWidth;
             const paramsChanged = nextDisplayId !== displayId || nextFps !== fps || nextMaxWidth !== maxWidth;
             if (sessionId) {
-              this.orchestrator.remoteDesktop.updateSessionStreamParams(sessionId, {
-                displayId: nextDisplayId,
-                fps: nextFps,
-                maxWidth: nextMaxWidth,
-              });
+              await this.orchestrator.updateRemoteDesktopStreamParams(
+                sessionId,
+                {
+                  displayId: nextDisplayId,
+                  fps: nextFps,
+                  maxWidth: nextMaxWidth,
+                },
+                effectiveTarget,
+              );
             }
             displayId = nextDisplayId;
             fps = nextFps;

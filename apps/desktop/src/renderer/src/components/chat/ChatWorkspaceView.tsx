@@ -108,8 +108,6 @@ export interface ChatWorkspaceViewProps {
   setInspectorOpen: Dispatch<SetStateAction<boolean>>;
   confirmClearThread: boolean;
   setConfirmClearThread: Dispatch<SetStateAction<boolean>>;
-  bannerError: string | null;
-  setBannerError: Dispatch<SetStateAction<string | null>>;
   showScrollToBottom: boolean;
   setShowScrollToBottom: Dispatch<SetStateAction<boolean>>;
   teachingTaskActive: boolean;
@@ -228,8 +226,6 @@ export const ChatWorkspaceView = memo(function ChatWorkspaceView({
   setInspectorOpen,
   confirmClearThread,
   setConfirmClearThread,
-  bannerError,
-  setBannerError,
   showScrollToBottom,
   setShowScrollToBottom,
   teachingTaskActive,
@@ -835,23 +831,6 @@ export const ChatWorkspaceView = memo(function ChatWorkspaceView({
                   </div>
                 )}
               </div>
-            </div>
-          )}
-
-          {bannerError && (
-            <div
-              role="alert"
-              className="flex items-center justify-between border-b border-rose-500/30 bg-rose-950/60 px-4 py-2 text-xs text-rose-200"
-            >
-              <span>{bannerError}</span>
-              <button
-                type="button"
-                aria-label={t("Dismiss error", "Tutup galat")}
-                onClick={() => setBannerError(null)}
-                className="rounded p-0.5 hover:bg-rose-900/50"
-              >
-                <X className="h-3.5 w-3.5" />
-              </button>
             </div>
           )}
 

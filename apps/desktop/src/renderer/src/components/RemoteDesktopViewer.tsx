@@ -809,7 +809,8 @@ export function RemoteDesktopViewer({
     if (e.shiftKey) mods.push("shift");
     if (e.metaKey) mods.push("cmd");
 
-    // Mac Cmd+V or Ctrl+V pastes clipboard directly into VPS text focus
+    // Mac Cmd+V or Ctrl+V pastes clipboard directly into active target text focus
+    const pasteFallbackKeys = isDarwinPlatform(activeTargetPlatform) ? ["cmd", "v"] : ["ctrl", "v"];
     if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === "v") {
       e.preventDefault();
       if (navigator.clipboard?.readText) {
@@ -823,21 +824,21 @@ export function RemoteDesktopViewer({
             coalescerRef.current?.dispatchImmediate({
               type: "keyboard",
               action: "press_keys",
-              keys: ["ctrl", "v"],
+              keys: pasteFallbackKeys,
             });
           })
           .catch(() => {
             coalescerRef.current?.dispatchImmediate({
               type: "keyboard",
               action: "press_keys",
-              keys: ["ctrl", "v"],
+              keys: pasteFallbackKeys,
             });
           });
       } else {
         coalescerRef.current?.dispatchImmediate({
           type: "keyboard",
           action: "press_keys",
-          keys: ["ctrl", "v"],
+          keys: pasteFallbackKeys,
         });
       }
       return;
@@ -984,6 +985,8 @@ export function RemoteDesktopViewer({
       },
     ];
   }, [remoteState?.descriptor?.platform, status?.availableTargets, t]);
+  const activeTargetPlatform =
+    availableTargets.find((item) => item.id === target)?.platform ?? status?.platform ?? "linux";
 
   if (!isRemote) {
     return (
@@ -1578,20 +1581,33 @@ export function RemoteDesktopViewer({
               <span className="text-[10.5px] font-medium text-[var(--k3-text-tertiary)]">
                 {t("Hotkeys:", "Tombol Cepat:")}
               </span>
-              {(
-                [
-                  { label: "Esc", keys: ["escape"] },
-                  { label: "Tab", keys: ["tab"] },
-                  { label: "Enter", keys: ["enter"] },
-                  { label: "Backspace", keys: ["backspace"] },
-                  { label: "Ctrl+C", keys: ["ctrl", "c"] },
-                  { label: "Ctrl+V", keys: ["ctrl", "v"] },
-                  { label: "Ctrl+A", keys: ["ctrl", "a"] },
-                  { label: "Ctrl+L", keys: ["ctrl", "l"] },
-                  { label: "Ctrl+W", keys: ["ctrl", "w"] },
-                  { label: "Alt+Tab", keys: ["alt", "tab"] },
-                  { label: "Alt+F4", keys: ["alt", "F4"] },
-                ] as const
+              {(isDarwinPlatform(activeTargetPlatform)
+                ? ([
+                    { label: "Esc", keys: ["escape"] },
+                    { label: "Tab", keys: ["tab"] },
+                    { label: "Enter", keys: ["enter"] },
+                    { label: "Backspace", keys: ["backspace"] },
+                    { label: "Cmd+C", keys: ["cmd", "c"] },
+                    { label: "Cmd+V", keys: ["cmd", "v"] },
+                    { label: "Cmd+A", keys: ["cmd", "a"] },
+                    { label: "Cmd+L", keys: ["cmd", "l"] },
+                    { label: "Cmd+W", keys: ["cmd", "w"] },
+                    { label: "Cmd+Tab", keys: ["cmd", "tab"] },
+                    { label: "Cmd+Q", keys: ["cmd", "q"] },
+                  ] as const)
+                : ([
+                    { label: "Esc", keys: ["escape"] },
+                    { label: "Tab", keys: ["tab"] },
+                    { label: "Enter", keys: ["enter"] },
+                    { label: "Backspace", keys: ["backspace"] },
+                    { label: "Ctrl+C", keys: ["ctrl", "c"] },
+                    { label: "Ctrl+V", keys: ["ctrl", "v"] },
+                    { label: "Ctrl+A", keys: ["ctrl", "a"] },
+                    { label: "Ctrl+L", keys: ["ctrl", "l"] },
+                    { label: "Ctrl+W", keys: ["ctrl", "w"] },
+                    { label: "Alt+Tab", keys: ["alt", "tab"] },
+                    { label: "Alt+F4", keys: ["alt", "F4"] },
+                  ] as const)
               ).map((hk) => (
                 <button
                   key={hk.label}

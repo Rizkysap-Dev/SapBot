@@ -888,6 +888,7 @@ const passthroughKeys = new Set<keyof SapBotDesktopApi>([
   "onVoiceHudSettingsSync",
   "onVoiceSpeakingChanged",
   "onRemoteDesktopFrame",
+  "onRemoteDesktopVideoPacket",
   "onRemoteDesktopState",
   "remote",
 ]);
@@ -981,6 +982,7 @@ hybridApi.onSpotlightTrigger = localApi.onSpotlightTrigger;
 hybridApi.onVoiceHudSettingsSync = localApi.onVoiceHudSettingsSync;
 hybridApi.onVoiceSpeakingChanged = localApi.onVoiceSpeakingChanged;
 hybridApi.onRemoteDesktopFrame = remoteControlApi.onRemoteDesktopFrame;
+hybridApi.onRemoteDesktopVideoPacket = remoteControlApi.onRemoteDesktopVideoPacket;
 hybridApi.onRemoteDesktopState = remoteControlApi.onRemoteDesktopState;
 hybridApi.remote = remoteControlApi;
 

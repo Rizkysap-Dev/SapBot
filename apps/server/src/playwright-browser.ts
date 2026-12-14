@@ -859,6 +859,20 @@ export class PlaywrightBrowserManager {
       }
 
       if (input.action === "select_tab") {
+        if (agentId) {
+          const lockedTab = Array.from(this.#tabs.values()).find(
+            (t) => !t.page.isClosed() && t.takeoverActive,
+          );
+          if (lockedTab) {
+            return {
+              ...(await this.buildStateSnapshot(lockedTab)),
+              ok: false,
+              action: input.action,
+              error:
+                "Human takeover lock is active on this browser tab. Disable takeover to resume AI automation.",
+            };
+          }
+        }
         const tab = input.tabId ? this.#tabs.get(input.tabId) : undefined;
         if (!input.tabId || !tab) {
           return {
@@ -923,6 +937,20 @@ export class PlaywrightBrowserManager {
       }
 
       if (input.action === "new_tab") {
+        if (agentId) {
+          const lockedTab = Array.from(this.#tabs.values()).find(
+            (t) => !t.page.isClosed() && t.takeoverActive,
+          );
+          if (lockedTab) {
+            return {
+              ...(await this.buildStateSnapshot(lockedTab)),
+              ok: false,
+              action: input.action,
+              error:
+                "Human takeover lock is active on this browser tab. Disable takeover to resume AI automation.",
+            };
+          }
+        }
         const tab = await this.ensureTab(input.tabId, input.profileId, true);
         if (input.url?.trim()) {
           const safeUrl = await normalizeAndValidatePlaywrightUrl(input.url.trim(), {

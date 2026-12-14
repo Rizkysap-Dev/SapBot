@@ -415,19 +415,24 @@ export async function handleRemoteDesktopRoutes(ctx: RouteContext): Promise<bool
     if (!auth.requireAdminPinHttp(req, res, "Create Remote Desktop session")) {
       return true;
     }
-    if (orchestrator.remoteDesktop.listSessions().length >= MAX_RD_SESSIONS) {
+    const releaseSlot = orchestrator.remoteDesktop.reserveSessionSlot(MAX_RD_SESSIONS);
+    if (!releaseSlot) {
       writeJson(res, 429, { error: "Maximum concurrent Remote Desktop sessions reached." });
       return true;
     }
-    const body = CreateRemoteDesktopSessionBodySchema.parse(await readJsonBody(req));
-    const resolvedTarget = orchestrator.resolveRemoteDesktopTarget(body.target);
-    const session = await orchestrator.createRemoteDesktopSession({
-      ...body,
-      // On local Mac hosts, preserve host approval prompt even when Admin PIN is configured.
-      // On headless VPS ("vps") or Mac Node relay ("mac-node"), verified Admin PIN can skip approval.
-      skipApproval: auth.hasAdminPin() && (orchestrator.mode === "vps" || resolvedTarget === "mac-node"),
-    });
-    writeJson(res, 201, { session });
+    try {
+      const body = CreateRemoteDesktopSessionBodySchema.parse(await readJsonBody(req));
+      const resolvedTarget = orchestrator.resolveRemoteDesktopTarget(body.target);
+      const session = await orchestrator.createRemoteDesktopSession({
+        ...body,
+        // On local Mac hosts, preserve host approval prompt even when Admin PIN is configured.
+        // On headless VPS ("vps") or Mac Node relay ("mac-node"), verified Admin PIN can skip approval.
+        skipApproval: auth.hasAdminPin() && (orchestrator.mode === "vps" || resolvedTarget === "mac-node"),
+      });
+      writeJson(res, 201, { session });
+    } finally {
+      releaseSlot();
+    }
     return true;
   }
 

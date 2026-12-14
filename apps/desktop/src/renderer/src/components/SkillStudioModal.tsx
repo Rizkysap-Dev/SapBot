@@ -88,9 +88,6 @@ export function SkillStudioModal({
     setStatusMessage(null);
     setTestResult(null);
     setNoteDraft("");
-    if (!testAgentId && agents.length > 0) {
-      setTestAgentId(defaultAgentId ?? agents[0]?.id ?? "");
-    }
     if (skillPath) {
       void loadDetail(skillPath);
     } else {
@@ -99,7 +96,14 @@ export function SkillStudioModal({
       setScopeAgentId("");
       setContentDraft(NEW_SKILL_TEMPLATE);
     }
-  }, [open, skillPath, agents, defaultAgentId, loadDetail, testAgentId]);
+  }, [open, skillPath, loadDetail]);
+
+  useEffect(() => {
+    if (!open) return;
+    if (!testAgentId && agents.length > 0) {
+      setTestAgentId(defaultAgentId ?? agents[0]?.id ?? "");
+    }
+  }, [open, agents, defaultAgentId, testAgentId]);
 
   const handleSave = async () => {
     setSaving(true);

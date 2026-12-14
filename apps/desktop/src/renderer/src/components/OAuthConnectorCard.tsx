@@ -60,6 +60,8 @@ export function OAuthConnectorCard({
   const [clientSecret, setClientSecret] = useState("");
   const [customRedirectUri, setCustomRedirectUri] = useState("");
   const [busy, setBusy] = useState(false);
+  const [awaitingBrowserOAuth, setAwaitingBrowserOAuth] = useState(false);
+  const [submittingManual, setSubmittingManual] = useState(false);
   const [activeFlow, setActiveFlow] = useState<ConnectorOAuthFlowStatus | null>(null);
   const [manualCallback, setManualCallback] = useState("");
   const [localError, setLocalError] = useState<string | null>(null);
@@ -113,7 +115,7 @@ export function OAuthConnectorCard({
   };
 
   const handleBrowserOAuth = async () => {
-    setBusy(true);
+    setAwaitingBrowserOAuth(true);
     setLocalError(null);
     try {
       const flow = await onStartOAuth(customRedirectUri.trim() || undefined);
@@ -148,13 +150,13 @@ export function OAuthConnectorCard({
       setLocalError(err instanceof Error ? err.message : String(err));
       setActiveFlow(null);
     } finally {
-      setBusy(false);
+      setAwaitingBrowserOAuth(false);
     }
   };
 
   const handleManualComplete = async () => {
-    if (!activeFlow || !manualCallback.trim()) return;
-    setBusy(true);
+    if (!activeFlow || !manualCallback.trim() || submittingManual) return;
+    setSubmittingManual(true);
     setLocalError(null);
     try {
       const res = await window.sapbot.completeConnectorOAuth({
@@ -162,8 +164,12 @@ export function OAuthConnectorCard({
         callbackUrlOrCode: manualCallback.trim(),
       });
       if (res.status === "completed") {
+        if (activeFlow.loopbackPort && !isRemote) {
+          void window.sapbot.cancelOAuthLoopbackRelay?.(activeFlow.loopbackPort);
+        }
         setActiveFlow(null);
         setManualCallback("");
+        setAwaitingBrowserOAuth(false);
         await onRefreshStatus();
         onNotify?.(t(`${title} connected cleanly.`, `${title} berhasil terhubung.`));
       } else {
@@ -174,7 +180,7 @@ export function OAuthConnectorCard({
     } catch (err) {
       setLocalError(err instanceof Error ? err.message : String(err));
     } finally {
-      setBusy(false);
+      setSubmittingManual(false);
     }
   };
 
@@ -334,11 +340,11 @@ export function OAuthConnectorCard({
           </div>
           <button
             type="button"
-            disabled={busy}
+            disabled={busy || awaitingBrowserOAuth}
             onClick={() => void handleBrowserOAuth()}
             className="k3-cta-primary inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold disabled:opacity-50"
           >
-            {busy ? (
+            {busy || awaitingBrowserOAuth ? (
               <Loader2 className="h-3.5 w-3.5 animate-spin" />
             ) : (
               <ExternalLink className="h-3.5 w-3.5" />
@@ -376,7 +382,7 @@ export function OAuthConnectorCard({
           <form
             onSubmit={(e) => {
               e.preventDefault();
-              if (!busy && manualCallback.trim()) void handleManualComplete();
+              if (!submittingManual && manualCallback.trim()) void handleManualComplete();
             }}
             className="flex gap-2"
           >
@@ -390,10 +396,10 @@ export function OAuthConnectorCard({
             />
             <button
               type="submit"
-              disabled={busy || !manualCallback.trim()}
+              disabled={submittingManual || !manualCallback.trim()}
               className="rounded-lg border border-emerald-500/40 bg-emerald-500/20 px-3 py-1 font-semibold text-emerald-200 hover:bg-emerald-500/30 disabled:opacity-50"
             >
-              {t("Complete", "Selesaikan")}
+              {submittingManual ? t("Completing...", "Menyelesaikan...") : t("Complete", "Selesaikan")}
             </button>
           </form>
         </div>

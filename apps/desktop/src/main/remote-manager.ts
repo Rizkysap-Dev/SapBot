@@ -13,6 +13,7 @@ import {
   decodeRemoteDesktopBinaryPayload,
   decodeRemoteDesktopVideoFrame,
   type EnvironmentDescriptor,
+  type EstopStatus,
   isRemoteDesktopBinaryFrame,
   isRemoteDesktopVideoFrame,
   type MacNodeConfig,
@@ -250,7 +251,15 @@ export class DesktopRemoteManager {
   readonly #rdVideoListeners = new Set<(packet: RemoteDesktopVideoPacketEvent) => void>();
   readonly #rdStateListeners = new Set<(event: RemoteDesktopStreamStateEvent) => void>();
   readonly #remotePersonalListeners = new Set<(settings: PersonalSettings | null) => void>();
-  readonly #remoteAgentStatuses = new Map<string, Agent["status"]>();
+  readonly #remoteAgentSummaries = new Map<string, Pick<Agent, "id" | "name" | "status">>();
+  readonly #remotePendingInteractionIds = new Set<string>();
+  #remoteEstopStatus: EstopStatus = {
+    engaged: false,
+    engagedAt: null,
+    engagedBy: null,
+    reason: null,
+    filePath: null,
+  };
   readonly #sessionAdminPins = new Map<string, string>();
   #remotePersonalSettings: PersonalSettings | null = null;
   readonly #defaultWorkspaceRoot: string;
@@ -619,9 +628,18 @@ export class DesktopRemoteManager {
     this.#stateListeners.clear();
     this.#macNodeListeners.clear();
     this.#rdFrameListeners.clear();
+    this.#rdVideoListeners.clear();
     this.#rdStateListeners.clear();
     this.#remotePersonalListeners.clear();
-    this.#remoteAgentStatuses.clear();
+    this.#remoteAgentSummaries.clear();
+    this.#remotePendingInteractionIds.clear();
+    this.#remoteEstopStatus = {
+      engaged: false,
+      engagedAt: null,
+      engagedBy: null,
+      reason: null,
+      filePath: null,
+    };
     this.#sessionAdminPins.clear();
     this.#remotePersonalSettings = null;
   }
@@ -641,12 +659,59 @@ export class DesktopRemoteManager {
   getRemoteBusyAgentCount(): number {
     if (this.#state.activeServerId === "local") return 0;
     let count = 0;
-    for (const status of this.#remoteAgentStatuses.values()) {
-      if (status === "running") {
+    for (const agent of this.#remoteAgentSummaries.values()) {
+      if (agent.status === "running") {
         count += 1;
       }
     }
     return count;
+  }
+
+  getRemoteAgentsSummary(): Array<Pick<Agent, "id" | "name" | "status">> {
+    if (this.#state.activeServerId === "local") return [];
+    return [...this.#remoteAgentSummaries.values()];
+  }
+
+  getRemoteEstopStatus(): EstopStatus {
+    if (this.#state.activeServerId === "local") {
+      return {
+        engaged: false,
+        engagedAt: null,
+        engagedBy: null,
+        reason: null,
+        filePath: null,
+      };
+    }
+    return { ...this.#remoteEstopStatus };
+  }
+
+  getRemotePendingInteractionsCount(): number {
+    if (this.#state.activeServerId === "local") return 0;
+    return this.#remotePendingInteractionIds.size;
+  }
+
+  async toggleRemoteEstop(options?: { adminPin?: string }): Promise<EstopStatus> {
+    if (this.#state.activeServerId === "local") {
+      throw new Error("No remote server is active.");
+    }
+    const engage = !this.#remoteEstopStatus.engaged;
+    const status = (await this.httpRequest({
+      method: engage ? "POST" : "DELETE",
+      path: "/api/estop",
+      ...(options?.adminPin ? { adminPin: options.adminPin } : {}),
+      ...(engage
+        ? {
+            body: {
+              reason: "Emergency Stop triggered from menu bar tray.",
+            },
+          }
+        : {}),
+    })) as EstopStatus;
+    if (status && typeof status === "object" && typeof status.engaged === "boolean") {
+      this.#remoteEstopStatus = status;
+      this.#emitStream({ type: "estop.updated", status });
+    }
+    return this.getRemoteEstopStatus();
   }
 
   onStreamEvent(listener: (event: WsServerEvent) => void): () => void {
@@ -1170,7 +1235,15 @@ export class DesktopRemoteManager {
     const seq = ++this.#connectSeq;
     this.#stopSocket();
     this.#reconnectAttempt = 0;
-    this.#remoteAgentStatuses.clear();
+    this.#remoteAgentSummaries.clear();
+    this.#remotePendingInteractionIds.clear();
+    this.#remoteEstopStatus = {
+      engaged: false,
+      engagedAt: null,
+      engagedBy: null,
+      reason: null,
+      filePath: null,
+    };
     this.#remotePersonalSettings = null;
     this.#sessionAdminPins.clear();
 
@@ -1259,14 +1332,56 @@ export class DesktopRemoteManager {
       }
       const list = (res.data as { agents?: Agent[] }).agents;
       if (!Array.isArray(list)) return;
-      this.#remoteAgentStatuses.clear();
+      this.#remoteAgentSummaries.clear();
       for (const agent of list) {
         if (agent && typeof agent.id === "string" && typeof agent.status === "string") {
-          this.#remoteAgentStatuses.set(agent.id, agent.status);
+          this.#remoteAgentSummaries.set(agent.id, {
+            id: agent.id,
+            name: typeof agent.name === "string" && agent.name.trim() ? agent.name : agent.id,
+            status: agent.status,
+          });
         }
       }
+      this.#emitState();
     } catch {
       // Non-fatal: WS agent events will still update status
+    }
+  }
+
+  async #refreshRemoteRuntimeStatus(seq: number, baseUrl: string, token: string): Promise<void> {
+    try {
+      const headers = {
+        Authorization: `Bearer ${token}`,
+        Accept: "application/json",
+      };
+      const [estopRes, interactionsRes] = await Promise.all([
+        fetchJsonWithTimeout(`${baseUrl}/api/estop`, { method: "GET", headers }, 8_000).catch(() => null),
+        fetchJsonWithTimeout(`${baseUrl}/api/interactions`, { method: "GET", headers }, 8_000).catch(
+          () => null,
+        ),
+      ]);
+      if (seq !== this.#connectSeq) return;
+      if (estopRes?.ok && estopRes.data && typeof estopRes.data === "object") {
+        const status = estopRes.data as EstopStatus;
+        if (typeof status.engaged === "boolean") {
+          this.#remoteEstopStatus = status;
+        }
+      }
+      if (interactionsRes?.ok && interactionsRes.data && typeof interactionsRes.data === "object") {
+        const list = (interactionsRes.data as { interactions?: Array<{ id?: string; status?: string }> })
+          .interactions;
+        if (Array.isArray(list)) {
+          this.#remotePendingInteractionIds.clear();
+          for (const item of list) {
+            if (item && typeof item.id === "string" && (!item.status || item.status === "pending")) {
+              this.#remotePendingInteractionIds.add(item.id);
+            }
+          }
+        }
+      }
+      this.#emitState();
+    } catch {
+      // Non-fatal: WS events will keep state updated
     }
   }
 
@@ -1359,6 +1474,7 @@ export class DesktopRemoteManager {
         this.#emitState();
         this.#syncMacNodeConnection();
         void this.#refreshRemoteAgentStatuses(seq, baseUrl, token);
+        void this.#refreshRemoteRuntimeStatus(seq, baseUrl, token);
         void this.#refreshRemotePersonalSettings(seq, baseUrl, token);
 
         this.#wsHeartbeat = setInterval(() => {
@@ -1389,12 +1505,31 @@ export class DesktopRemoteManager {
           if (parsed.type === "agent.upserted") {
             const agent = (parsed as { agent?: Agent }).agent;
             if (agent?.id && agent?.status) {
-              this.#remoteAgentStatuses.set(agent.id, agent.status);
+              this.#remoteAgentSummaries.set(agent.id, {
+                id: agent.id,
+                name: typeof agent.name === "string" && agent.name.trim() ? agent.name : agent.id,
+                status: agent.status,
+              });
             }
           } else if (parsed.type === "agent.deleted") {
             const agentId = (parsed as { agentId?: string }).agentId;
             if (agentId) {
-              this.#remoteAgentStatuses.delete(agentId);
+              this.#remoteAgentSummaries.delete(agentId);
+            }
+          } else if (parsed.type === "estop.updated") {
+            const status = (parsed as { status?: EstopStatus }).status;
+            if (status && typeof status.engaged === "boolean") {
+              this.#remoteEstopStatus = status;
+            }
+          } else if (parsed.type === "interaction.requested") {
+            const interaction = (parsed as { interaction?: { id?: string } }).interaction;
+            if (interaction?.id) {
+              this.#remotePendingInteractionIds.add(interaction.id);
+            }
+          } else if (parsed.type === "interaction.resolved") {
+            const interactionId = (parsed as { interactionId?: string }).interactionId;
+            if (interactionId) {
+              this.#remotePendingInteractionIds.delete(interactionId);
             }
           } else if (parsed.type === "macNode.status.updated") {
             this.#emitMacNodeState();

@@ -62,11 +62,11 @@ export function BundleImportWizardModal({
   useEffect(() => {
     if (!open) return;
     const handleKey = (ev: KeyboardEvent) => {
-      if (ev.key === "Escape") onClose();
+      if (ev.key === "Escape" && !applying) onClose();
     };
     window.addEventListener("keydown", handleKey);
     return () => window.removeEventListener("keydown", handleKey);
-  }, [open, onClose]);
+  }, [open, applying, onClose]);
 
   const buildOptions = useCallback(() => {
     return {
