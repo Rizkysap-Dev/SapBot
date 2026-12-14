@@ -1,8 +1,9 @@
 import type { Agent, AttachmentRef, PromptTemplate, QueueItem } from "@sapbot/contracts";
 import { Pressable, ScrollView, Text, TextInput, View } from "react-native";
-import type { SapBotMobileStrings } from "../../i18n";
+import type { MobileTranslator, SapBotMobileStrings } from "../../i18n";
 import type { ChatStyles } from "../../styles/chatStyles";
 import type { HorizonPalette } from "../../theme";
+import type { ReplyQuoteTarget } from "../../utils/chatHelpers";
 import { MobileIcon } from "../MobileIcons";
 import { MotionPressable } from "../MobileMotion";
 import { VoiceRecorderBar } from "./VoiceRecorderBar";
@@ -16,6 +17,7 @@ export interface MentionCandidate {
 export function ChatComposer({
   agent,
   draft,
+  replyTo,
   attachments,
   queueItems,
   prompts,
@@ -31,6 +33,7 @@ export function ChatComposer({
   styles,
   t,
   onChangeDraft,
+  onClearReplyTo,
   onFocusComposer,
   onClearSendError,
   onPreviewAttachment,
@@ -44,6 +47,7 @@ export function ChatComposer({
 }: {
   agent: Agent | null;
   draft: string;
+  replyTo?: ReplyQuoteTarget | null;
   attachments: AttachmentRef[];
   queueItems: QueueItem[];
   prompts: PromptTemplate[];
@@ -57,8 +61,9 @@ export function ChatComposer({
   palette: HorizonPalette;
   strings: SapBotMobileStrings;
   styles: ChatStyles;
-  t: (key: "chatQueueLabel" | "chatComposerPlaceholder", params: { count?: number; name?: string }) => string;
+  t: MobileTranslator;
   onChangeDraft: (next: string) => void;
+  onClearReplyTo?: () => void;
   onFocusComposer: () => void;
   onClearSendError: () => void;
   onPreviewAttachment?: (att: AttachmentRef) => void;
@@ -123,6 +128,29 @@ export function ChatComposer({
       {sendError ? (
         <View style={styles.sendErrorBar}>
           <Text style={styles.sendErrorText}>{sendError}</Text>
+        </View>
+      ) : null}
+
+      {replyTo ? (
+        <View style={styles.quoteReplyBar}>
+          <View style={styles.quoteReplyLeft}>
+            <Text style={styles.quoteReplyLabel}>
+              {t("chatReplyingToLabel", {
+                role:
+                  replyTo.role === "user" ? strings.chatYouLabel : (agent?.name ?? strings.chatAgentFallback),
+              })}
+            </Text>
+            <Text style={styles.quoteReplyPreview} numberOfLines={1}>
+              {replyTo.content}
+            </Text>
+          </View>
+          <Pressable
+            hitSlop={8}
+            accessibilityLabel={strings.chatClearReplyA11y}
+            onPress={() => onClearReplyTo?.()}
+          >
+            <MobileIcon name="x" size={14} color={palette.textMuted} />
+          </Pressable>
         </View>
       ) : null}
 

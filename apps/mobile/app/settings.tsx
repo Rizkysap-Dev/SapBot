@@ -11,6 +11,7 @@ import { ActivityIndicator, ScrollView, Text, View } from "react-native";
 import { useAppPinLock } from "../src/components/AppPinLockGate";
 import { MotionPressable } from "../src/components/MobileMotion";
 import { HorizonShell } from "../src/components/MobileShell";
+import { AuditLogSection } from "../src/components/settings/AuditLogSection";
 import { DeviceApprovalSection } from "../src/components/settings/DeviceApprovalSection";
 import { EstopAndMeetingsSection } from "../src/components/settings/EstopAndMeetingsSection";
 import {
@@ -316,6 +317,15 @@ export default function SettingsScreen() {
           onSetSessionAdminPin={setSessionAdminPin}
           onSetPolicyNotice={setPolicyNotice}
           onSetRemoteAdminPinNotice={setRemoteAdminPinNotice}
+        />
+
+        <AuditLogSection
+          client={client}
+          sessionAdminPin={sessionAdminPin}
+          palette={palette}
+          strings={strings}
+          styles={styles}
+          onSetSessionAdminPin={setSessionAdminPin}
         />
 
         {personalSettings ? (

@@ -5,10 +5,12 @@ import type {
   MessageBlock,
   ProviderAvailability,
   ToolCallRecord,
+  TurnCheckpoint,
 } from "@sapbot/contracts";
+import { useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import type { SapBotMobileClient } from "../../client";
-import type { SapBotMobileStrings } from "../../i18n";
+import type { MobileTranslator, SapBotMobileStrings } from "../../i18n";
 import type { ChatStyles } from "../../styles/chatStyles";
 import type { HorizonPalette } from "../../theme";
 import { isVideoAttachment } from "../../utils/chatHelpers";
@@ -16,6 +18,7 @@ import { MobileIcon } from "../MobileIcons";
 import { MobileMarkdown } from "../MobileMarkdown";
 import { MotionPressable, MotionPulseDot, triggerHaptic } from "../MobileMotion";
 import { AuthenticatedImage } from "./AuthenticatedImage";
+import { CheckpointDiffCard } from "./ChatModals";
 import { MobileVideoAttachmentCard } from "./MobileVideoAttachmentCard";
 
 export interface ChatMessageBubbleProps {
@@ -29,7 +32,11 @@ export interface ChatMessageBubbleProps {
   palette: HorizonPalette;
   styles: ChatStyles;
   strings: SapBotMobileStrings;
-  t: (key: "chatBlockTitlePrefix", params: { title: string }) => string;
+  t: MobileTranslator;
+  checkpoint?: TurnCheckpoint;
+  isRestoringCheckpoint?: boolean;
+  onRestoreCheckpoint?: (checkpoint: TurnCheckpoint) => void;
+  onQuoteReply?: (msg: Message) => void;
   onLongPress: (msg: Message) => void;
   onToggleReasoning: (messageId: string) => void;
   onInspectTool: (tool: ToolCallRecord) => void;
@@ -55,6 +62,10 @@ export function ChatMessageBubble({
   styles,
   strings,
   t,
+  checkpoint,
+  isRestoringCheckpoint = false,
+  onRestoreCheckpoint,
+  onQuoteReply,
   onLongPress,
   onToggleReasoning,
   onInspectTool,
@@ -68,6 +79,7 @@ export function ChatMessageBubble({
   onSpeakMessage,
 }: ChatMessageBubbleProps) {
   const isUser = item.role === "user";
+  const [checkpointExpanded, setCheckpointExpanded] = useState(false);
 
   return (
     <View style={[styles.bubbleRow, isUser ? styles.rowEnd : styles.rowStart]}>
@@ -219,6 +231,20 @@ export function ChatMessageBubble({
 
         {item.errorMessage ? <Text style={styles.errorLine}>{item.errorMessage}</Text> : null}
 
+        {checkpoint && checkpoint.filesChanged.length > 0 ? (
+          <CheckpointDiffCard
+            checkpoint={checkpoint}
+            expanded={checkpointExpanded}
+            restoring={isRestoringCheckpoint}
+            palette={palette}
+            strings={strings}
+            styles={styles}
+            t={t}
+            onToggleExpand={() => setCheckpointExpanded((prev) => !prev)}
+            onRestoreCheckpoint={onRestoreCheckpoint}
+          />
+        ) : null}
+
         <View style={styles.msgFooter}>
           {["👍", "🚀"].map((emoji) => (
             <MotionPressable
@@ -233,6 +259,16 @@ export function ChatMessageBubble({
               </Text>
             </MotionPressable>
           ))}
+          {onQuoteReply && item.content ? (
+            <MotionPressable
+              haptic="selection"
+              hitSlop={6}
+              style={styles.reactBtn}
+              onPress={() => onQuoteReply(item)}
+            >
+              <Text style={styles.reactText}>{strings.chatQuoteBtn}</Text>
+            </MotionPressable>
+          ) : null}
           <MotionPressable
             haptic="selection"
             hitSlop={6}

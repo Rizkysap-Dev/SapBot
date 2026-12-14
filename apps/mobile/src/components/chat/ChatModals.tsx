@@ -1,10 +1,13 @@
-import type { Message, MessageBlock, ToolCallRecord } from "@sapbot/contracts";
+import type { Message, MessageBlock, ToolCallRecord, TurnCheckpoint } from "@sapbot/contracts";
+import { useState } from "react";
 import { Modal, Platform, Pressable, Text, TextInput, View } from "react-native";
-import type { SapBotMobileStrings } from "../../i18n";
+import type { MobileTranslator, SapBotMobileStrings } from "../../i18n";
 import type { ChatStyles } from "../../styles/chatStyles";
 import type { HorizonPalette } from "../../theme";
 import { confirmDestructiveAction, parseHtmlSummary } from "../../utils/chatHelpers";
 import { KeyboardSheetModal } from "../KeyboardSheetModal";
+import { MobileIcon } from "../MobileIcons";
+import { MotionPressable } from "../MobileMotion";
 import { AuthenticatedImage } from "./AuthenticatedImage";
 
 export function AttachModal({
@@ -106,6 +109,7 @@ export function MessageContextModal({
   styles,
   onClose,
   onTogglePin,
+  onQuoteReply,
   onBranchFromHere,
   onEditMessage,
   onRetryMessage,
@@ -122,6 +126,7 @@ export function MessageContextModal({
   styles: ChatStyles;
   onClose: () => void;
   onTogglePin: (msg: Message) => void;
+  onQuoteReply?: (msg: Message) => void;
   onBranchFromHere: (msg: Message) => void;
   onEditMessage?: (msg: Message) => void;
   onRetryMessage?: (msg: Message) => void;
@@ -151,6 +156,11 @@ export function MessageContextModal({
               {contextMessage.pinned ? strings.chatUnpinMsg : strings.chatPinMsg}
             </Text>
           </Pressable>
+          {contextMessage.content && onQuoteReply ? (
+            <Pressable onPress={() => onQuoteReply(contextMessage)} style={styles.actionRowBtn}>
+              <Text style={styles.actionRowText}>{strings.chatQuoteReplyAction}</Text>
+            </Pressable>
+          ) : null}
           {contextMessage.role === "user" && contextMessage.content && onEditMessage ? (
             <Pressable onPress={() => onEditMessage(contextMessage)} style={styles.actionRowBtn}>
               <Text style={styles.actionRowText}>{strings.chatEditMsgBtn}</Text>
@@ -395,6 +405,174 @@ export function BlockInspectorModal({
           </Text>
         </View>
       ) : null}
+    </KeyboardSheetModal>
+  );
+}
+
+/**
+ * Shared compact card rendering changed files and Undo action for a TurnCheckpoint.
+ */
+export function CheckpointDiffCard({
+  checkpoint,
+  expanded,
+  restoring = false,
+  showTimestamp = false,
+  maxFiles = 20,
+  palette,
+  strings,
+  styles,
+  t,
+  onToggleExpand,
+  onRestoreCheckpoint,
+}: {
+  checkpoint: TurnCheckpoint;
+  expanded: boolean;
+  restoring?: boolean;
+  showTimestamp?: boolean;
+  maxFiles?: number;
+  palette: HorizonPalette;
+  strings: SapBotMobileStrings;
+  styles: ChatStyles;
+  t: MobileTranslator;
+  onToggleExpand: () => void;
+  onRestoreCheckpoint?: (checkpoint: TurnCheckpoint) => void;
+}) {
+  return (
+    <View style={styles.checkpointCard}>
+      <View style={styles.checkpointHeaderRow}>
+        <Pressable hitSlop={6} onPress={onToggleExpand} style={styles.checkpointHeaderBtn}>
+          <MobileIcon
+            name="rotate-ccw"
+            size={showTimestamp ? 13 : 12}
+            color={
+              checkpoint.restoredAt
+                ? palette.emerald
+                : showTimestamp
+                  ? palette.accentSoft
+                  : palette.textSecondary
+            }
+          />
+          <View style={{ flex: 1, gap: 2 }}>
+            <Text
+              style={[styles.checkpointHeaderText, checkpoint.restoredAt && styles.checkpointRestoredText]}
+              numberOfLines={1}
+            >
+              {checkpoint.restoredAt
+                ? t("chatCheckpointRestoredBadge", { count: checkpoint.filesChanged.length })
+                : t("chatCheckpointFilesChanged", { count: checkpoint.filesChanged.length })}
+            </Text>
+            {showTimestamp ? (
+              <Text style={styles.mchSub} numberOfLines={1}>
+                {new Date(checkpoint.createdAt).toLocaleString()}
+              </Text>
+            ) : null}
+          </View>
+        </Pressable>
+        {!checkpoint.restoredAt && onRestoreCheckpoint ? (
+          <MotionPressable
+            haptic="warning"
+            hitSlop={6}
+            disabled={restoring}
+            onPress={() => onRestoreCheckpoint(checkpoint)}
+            style={[styles.checkpointUndoBtn, restoring && styles.disabled]}
+          >
+            <MobileIcon name="rotate-ccw" size={11} color={palette.amber} />
+            <Text style={styles.checkpointUndoText}>{restoring ? "..." : strings.chatCheckpointUndoBtn}</Text>
+          </MotionPressable>
+        ) : null}
+      </View>
+      {expanded ? (
+        <View style={styles.checkpointFilesWrap}>
+          {checkpoint.filesChanged.slice(0, maxFiles).map((f) => (
+            <View key={`${checkpoint.id}-${f.status}-${f.path}`} style={styles.checkpointFileRow}>
+              <Text
+                style={[
+                  styles.checkpointFileBadge,
+                  {
+                    color:
+                      f.status === "added"
+                        ? palette.emerald
+                        : f.status === "deleted"
+                          ? palette.danger
+                          : palette.amber,
+                  },
+                ]}
+              >
+                {f.status === "added" ? "+" : f.status === "deleted" ? "-" : "~"}
+              </Text>
+              <Text style={styles.checkpointFilePath} numberOfLines={1}>
+                {f.path}
+              </Text>
+            </View>
+          ))}
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
+/**
+ * Sheet modal listing Turn Checkpoints in the active DM thread with inline file diff summary and Undo action.
+ */
+export function CheckpointsModal({
+  visible,
+  checkpoints,
+  restoringId,
+  palette,
+  strings,
+  styles,
+  t,
+  onRestoreCheckpoint,
+  onClose,
+}: {
+  visible: boolean;
+  checkpoints: TurnCheckpoint[];
+  restoringId: string | null;
+  palette: HorizonPalette;
+  strings: SapBotMobileStrings;
+  styles: ChatStyles;
+  t: MobileTranslator;
+  onRestoreCheckpoint: (checkpoint: TurnCheckpoint) => void;
+  onClose: () => void;
+}) {
+  const [expandedId, setExpandedId] = useState<string | null>(null);
+  const itemsWithFiles = checkpoints.filter((cp) => cp.filesChanged.length > 0);
+  const ordered = [...itemsWithFiles].reverse();
+
+  return (
+    <KeyboardSheetModal
+      visible={visible}
+      onClose={onClose}
+      contentContainerStyle={{ gap: 10 }}
+      header={
+        <View style={styles.modalHeader}>
+          <Text style={styles.modalTitle}>{strings.chatCheckpointsModalTitle}</Text>
+          <Pressable onPress={onClose} hitSlop={8} accessibilityLabel={strings.close} style={styles.mchPill}>
+            <Text style={styles.mchPillText}>{strings.close}</Text>
+          </Pressable>
+        </View>
+      }
+    >
+      {ordered.length === 0 ? (
+        <Text style={styles.emptyChatSub}>{strings.chatCheckpointsEmpty}</Text>
+      ) : (
+        ordered.map((cp) => (
+          <CheckpointDiffCard
+            key={cp.id}
+            checkpoint={cp}
+            expanded={expandedId === cp.id}
+            restoring={restoringId === cp.id}
+            showTimestamp
+            maxFiles={30}
+            palette={palette}
+            strings={strings}
+            styles={styles}
+            t={t}
+            onToggleExpand={() => setExpandedId(expandedId === cp.id ? null : cp.id)}
+            onRestoreCheckpoint={onRestoreCheckpoint}
+          />
+        ))
+      )}
     </KeyboardSheetModal>
   );
 }
