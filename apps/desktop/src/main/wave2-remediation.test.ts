@@ -8,6 +8,7 @@ import { afterEach, before, describe, it } from "node:test";
 import { encodeRemoteDesktopBinaryFrame, IPC_CHANNELS, type RemoteDesktopFrame } from "@sapbot/contracts";
 import { HostBridgeServer, SapBotDatabase, SapBotOrchestrator, WorkspaceManager } from "@sapbot/core";
 import { createRemoteBridgeDesktopApi } from "../shared/remote-bridge-desktop-api.js";
+import { setupElectronMock } from "./test-electron-mock.js";
 
 const tempDirs: string[] = [];
 
@@ -169,21 +170,15 @@ before(async () => {
     mock: { module: (name: string, factory: () => Record<string, unknown>) => void };
   };
 
-  bunTest.mock.module("electron", () => ({
+  setupElectronMock(bunTest.mock.module, {
     app: {
       getVersion: () => "0.1.0-test",
       getPath: () => makeTempDir("sapbot-electron-user-"),
+      setLoginItemSettings: () => {},
       dock: undefined,
     },
     BrowserWindow: MockBrowserWindow,
     WebContentsView: MockWebContentsView,
-    Tray: class {
-      setToolTip(): void {}
-      setContextMenu(): void {}
-      setTitle(): void {}
-      on(): void {}
-      destroy(): void {}
-    },
     Menu: {
       buildFromTemplate(template: Array<Record<string, unknown>>) {
         lastTrayTemplate = template;
@@ -199,10 +194,6 @@ before(async () => {
         shortcutMap.delete(accel);
       },
     },
-    nativeImage: {
-      createFromPath: () => ({ isEmpty: () => false, setTemplateImage: () => {} }),
-      createFromDataURL: () => ({ isEmpty: () => false, setTemplateImage: () => {} }),
-    },
     screen: {
       getPrimaryDisplay: () => ({
         bounds: { x: 0, y: 0, width: 1440, height: 900 },
@@ -213,10 +204,6 @@ before(async () => {
         bounds: { x: 0, y: 0, width: 1440, height: 900 },
         workArea: { x: 0, y: 0, width: 1440, height: 875 },
       }),
-    },
-    shell: {
-      openExternal: async () => {},
-      showItemInFolder: () => {},
     },
     ipcMain: {
       handle(channel: string, fn: (...args: unknown[]) => unknown) {
@@ -233,21 +220,6 @@ before(async () => {
         nextDialogOpenPaths.length > 0
           ? { canceled: false, filePaths: nextDialogOpenPaths }
           : { canceled: true, filePaths: [] },
-    },
-    Notification: class {
-      static isSupported() {
-        return false;
-      }
-      show() {}
-    },
-    safeStorage: {
-      isEncryptionAvailable: () => false,
-      encryptString: (s: string) => Buffer.from(s, "utf8"),
-      decryptString: (b: Buffer) => b.toString("utf8"),
-    },
-    systemPreferences: {
-      getMediaAccessStatus: () => "granted",
-      askForMediaAccess: async () => true,
     },
     session: {
       fromPartition(partition: string) {
@@ -267,7 +239,7 @@ before(async () => {
         return entry;
       },
     },
-  }));
+  });
 });
 
 afterEach(() => {

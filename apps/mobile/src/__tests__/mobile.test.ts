@@ -23,6 +23,7 @@ let mockBiometricSuccess = true;
 
 mock.module("react-native", () => ({
   Platform: mockPlatform,
+  Alert: { alert: () => {} },
   useColorScheme: () => "dark",
 }));
 
