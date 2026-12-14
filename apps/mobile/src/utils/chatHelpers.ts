@@ -210,3 +210,5 @@ export function safeDecodeRouteParam(value: string | string[] | undefined): stri
     return raw;
   }
 }
+
+export { isMarkdownFile, isVideoAttachment } from "./markdownParser";

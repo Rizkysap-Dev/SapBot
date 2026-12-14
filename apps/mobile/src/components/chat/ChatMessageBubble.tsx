@@ -1,13 +1,22 @@
-import type { Agent, Message, MessageBlock, ProviderAvailability, ToolCallRecord } from "@sapbot/contracts";
+import type {
+  Agent,
+  AttachmentRef,
+  Message,
+  MessageBlock,
+  ProviderAvailability,
+  ToolCallRecord,
+} from "@sapbot/contracts";
 import { Pressable, Text, View } from "react-native";
 import type { SapBotMobileClient } from "../../client";
 import type { SapBotMobileStrings } from "../../i18n";
 import type { ChatStyles } from "../../styles/chatStyles";
 import type { HorizonPalette } from "../../theme";
+import { isVideoAttachment } from "../../utils/chatHelpers";
 import { MobileIcon } from "../MobileIcons";
 import { MobileMarkdown } from "../MobileMarkdown";
 import { MotionPressable, MotionPulseDot, triggerHaptic } from "../MobileMotion";
 import { AuthenticatedImage } from "./AuthenticatedImage";
+import { MobileVideoAttachmentCard } from "./MobileVideoAttachmentCard";
 
 export interface ChatMessageBubbleProps {
   item: Message;
@@ -26,6 +35,7 @@ export interface ChatMessageBubbleProps {
   onInspectTool: (tool: ToolCallRecord) => void;
   onInspectBlock: (block: MessageBlock) => void;
   onOpenFilePreview: (name: string, path: string) => void;
+  onDownloadVideo?: (att: AttachmentRef) => void;
   onCopyCode: (text: string) => void;
   onOpenLightbox: (uri: string) => void;
   onReactMessage: (messageId: string, emoji: string) => void;
@@ -50,6 +60,7 @@ export function ChatMessageBubble({
   onInspectTool,
   onInspectBlock,
   onOpenFilePreview,
+  onDownloadVideo,
   onCopyCode,
   onOpenLightbox,
   onReactMessage,
@@ -169,6 +180,7 @@ export function ChatMessageBubble({
               const isImg =
                 !isSvg &&
                 (lowerMime.startsWith("image/") || /\.(png|jpe?g|gif|webp|bmp|avif)$/iu.test(att.name));
+              const isVideo = isVideoAttachment(att.name, att.mimeType);
               const uri = client.getMediaUrl(att.path);
               return isImg ? (
                 <Pressable key={att.id} accessibilityLabel={att.name} onPress={() => onOpenLightbox(uri)}>
@@ -178,6 +190,16 @@ export function ChatMessageBubble({
                     style={styles.inlineImage}
                   />
                 </Pressable>
+              ) : isVideo ? (
+                <MobileVideoAttachmentCard
+                  key={att.id}
+                  uri={uri}
+                  name={att.name}
+                  headers={client.getAuthHeaders()}
+                  onOpenVideo={() =>
+                    onDownloadVideo ? onDownloadVideo(att) : onOpenFilePreview(att.name, att.path)
+                  }
+                />
               ) : (
                 <Pressable
                   key={att.id}

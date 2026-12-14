@@ -108,7 +108,11 @@ export function EstopAndMeetingsSection({
   const handleRecordMeeting = async () => {
     if (!client || summarizing) return;
     if (Platform.OS === "web") {
-      setMeetingError("Paste transcript or use desktop app on Web preview.");
+      setMeetingError(
+        isEn
+          ? "Paste transcript or use desktop app on Web preview."
+          : "Tempel transkrip atau gunakan aplikasi desktop saat pratinjau Web.",
+      );
       return;
     }
 
@@ -121,7 +125,7 @@ export function EstopAndMeetingsSection({
         await nativeRecorder.stop();
         recordedUri = nativeRecorder.uri ?? null;
         if (!recordedUri) {
-          setMeetingError("No audio captured.");
+          setMeetingError(isEn ? "No audio captured." : "Tidak ada audio yang terekam.");
           return;
         }
         const buf = await new ExpoFile(recordedUri).arrayBuffer();

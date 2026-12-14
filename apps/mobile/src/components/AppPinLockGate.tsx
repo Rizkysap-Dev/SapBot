@@ -49,9 +49,14 @@ interface AppPinLockContextValue {
   refreshPinStatus: () => Promise<void>;
   lockNow: () => void;
   runWithPickerGuard: <T>(fn: () => Promise<T>) => Promise<T>;
+  runWithExternalAuthGuard: <T>(fn: () => Promise<T>, maxDurationMs?: number) => Promise<T>;
 }
 
 const AppPinLockContext = createContext<AppPinLockContextValue | null>(null);
+
+export function useOptionalAppPinLock(): AppPinLockContextValue | null {
+  return useContext(AppPinLockContext);
+}
 
 export function useAppPinLock(): AppPinLockContextValue {
   const ctx = useContext(AppPinLockContext);
@@ -237,6 +242,23 @@ export function AppPinLockGate({ children }: PropsWithChildren) {
     }
   }, []);
 
+  const runWithExternalAuthGuard = useCallback(
+    async <T,>(fn: () => Promise<T>, maxDurationMs = 180_000): Promise<T> => {
+      const safeDuration = Math.max(20_000, Math.min(300_000, maxDurationMs));
+      suppressRelockUntilRef.current = Math.max(suppressRelockUntilRef.current, Date.now() + safeDuration);
+      wentBackgroundAtRef.current = null;
+      inactiveSinceRef.current = null;
+      try {
+        return await fn();
+      } finally {
+        suppressRelockUntilRef.current = Date.now() + 2_000;
+        wentBackgroundAtRef.current = null;
+        inactiveSinceRef.current = null;
+      }
+    },
+    [],
+  );
+
   const performRecoveryReset = useCallback(async () => {
     if (resetting) return;
     setResetting(true);
@@ -360,8 +382,9 @@ export function AppPinLockGate({ children }: PropsWithChildren) {
       refreshPinStatus,
       lockNow,
       runWithPickerGuard,
+      runWithExternalAuthGuard,
     }),
-    [pinEnabled, locked, refreshPinStatus, lockNow, runWithPickerGuard],
+    [pinEnabled, locked, refreshPinStatus, lockNow, runWithPickerGuard, runWithExternalAuthGuard],
   );
 
   if (checking) {

@@ -6,6 +6,7 @@ import { useHost } from "../../context/HostContext";
 import { useI18n } from "../../i18n";
 import { type HorizonPalette, useHorizonPalette } from "../../theme";
 import { buildLinearWorkflowGraph } from "../../utils/workflowGraph";
+import { BiometricRemotePinButton } from "../BiometricRemotePinButton";
 import { KeyboardSheetModal } from "../KeyboardSheetModal";
 import { MobileIcon } from "../MobileIcons";
 import { createAgentsSharedStyles, isAdminPinRequiredError, isAdminPinUnconfiguredError } from "./shared";
@@ -341,6 +342,13 @@ export function WorkflowEditorModal({
           ) : (
             <>
               <Text style={shared.cardSub}>{strings.hubAutomationInlinePinSub}</Text>
+              <BiometricRemotePinButton
+                disabled={saving}
+                onUnlocked={(unlockedPin) => {
+                  setSessionAdminPin(unlockedPin);
+                  setError(null);
+                }}
+              />
               <TextInput
                 value={sessionAdminPin}
                 onChangeText={setSessionAdminPin}

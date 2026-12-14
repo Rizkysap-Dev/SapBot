@@ -9,6 +9,7 @@ import { useHost } from "../context/HostContext";
 import { useI18n } from "../i18n";
 import { type HorizonPalette, useHorizonPalette } from "../theme";
 import { resolveMobileOAuthRedirectUri } from "../utils/oauthRedirect";
+import { useOptionalAppPinLock } from "./AppPinLockGate";
 import { isAdminPinRequiredError } from "./agents/shared";
 import { BiometricRemotePinButton } from "./BiometricRemotePinButton";
 import { MotionEntrance, MotionPressable, triggerHaptic } from "./MobileMotion";
@@ -29,6 +30,9 @@ export function MobileConnectServiceCard({ request, onResolve }: MobileConnectSe
   const { strings } = useI18n();
   const styles = useMemo(() => createStyles(palette), [palette]);
   const { host, client, sessionAdminPin, setSessionAdminPin } = useHost();
+  const pinLock = useOptionalAppPinLock();
+  const guardOAuth = <T,>(fn: () => Promise<T>) =>
+    pinLock ? pinLock.runWithExternalAuthGuard(fn, 180_000) : fn();
 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -118,32 +122,35 @@ export function MobileConnectServiceCard({ request, onResolve }: MobileConnectSe
     (overridePin ?? pinDraft.trim()) || sessionAdminPin.trim() || undefined;
 
   const handleMcpOAuth = async (overridePin?: string) => {
-    if (!client || !request.serverId || busy) return;
+    const serverId = request.serverId;
+    if (!client || !serverId || busy) return;
     setBusy(true);
     setError(null);
     setNeedsPinPrompt(false);
     try {
       const pin = resolveAdminPin(overridePin);
-      const flow = await client.startMcpOAuth({ serverId: request.serverId }, pin);
-      await Linking.openURL(flow.authUrl);
+      await guardOAuth(async () => {
+        const flow = await client.startMcpOAuth({ serverId }, pin);
+        await Linking.openURL(flow.authUrl);
 
-      const deadline = Date.now() + 180_000;
-      while (mountedRef.current && Date.now() < deadline) {
-        await new Promise<void>((resolve) => setTimeout(() => resolve(), 1500));
-        const latest = await client.getMcpOAuthFlow(flow.flowId);
-        if (!latest) continue;
-        if (latest.status === "completed") {
-          await client.toggleMcpServer(request.serverId, true, pin).catch(() => null);
-          await onResolve({ interactionId: request.id, approved: true });
-          return;
+        const deadline = Date.now() + 180_000;
+        while (mountedRef.current && Date.now() < deadline) {
+          await new Promise<void>((resolve) => setTimeout(() => resolve(), 1500));
+          const latest = await client.getMcpOAuthFlow(flow.flowId);
+          if (!latest) continue;
+          if (latest.status === "completed") {
+            await client.toggleMcpServer(serverId, true, pin).catch(() => null);
+            await onResolve({ interactionId: request.id, approved: true });
+            return;
+          }
+          if (latest.status === "failed" || latest.status === "cancelled") {
+            throw new Error(latest.error ?? strings.mcpOAuthSignInFailed);
+          }
         }
-        if (latest.status === "failed" || latest.status === "cancelled") {
-          throw new Error(latest.error ?? "OAuth sign-in failed.");
+        if (mountedRef.current) {
+          throw new Error(strings.mcpOAuthTimeout);
         }
-      }
-      if (mountedRef.current) {
-        throw new Error("OAuth sign-in timed out.");
-      }
+      });
     } catch (err) {
       triggerHaptic("error");
       if (isAdminPinRequiredError(err)) {
@@ -185,30 +192,32 @@ export function MobileConnectServiceCard({ request, onResolve }: MobileConnectSe
         }
       }
 
-      const flowInput = redirectUri.trim() ? { redirectUri: redirectUri.trim() } : undefined;
-      const flow = isGoogle
-        ? await client.startGoogleWorkspaceOAuth(flowInput, pin)
-        : await client.startLinkedInOAuth(flowInput, pin);
-      setActiveConnectorFlow(flow);
-      if (flow.authUrl) {
-        await Linking.openURL(flow.authUrl);
-      }
+      await guardOAuth(async () => {
+        const flowInput = redirectUri.trim() ? { redirectUri: redirectUri.trim() } : undefined;
+        const flow = isGoogle
+          ? await client.startGoogleWorkspaceOAuth(flowInput, pin)
+          : await client.startLinkedInOAuth(flowInput, pin);
+        setActiveConnectorFlow(flow);
+        if (flow.authUrl) {
+          await Linking.openURL(flow.authUrl);
+        }
 
-      const deadline = Date.now() + 180_000;
-      while (mountedRef.current && Date.now() < deadline) {
-        await new Promise<void>((resolve) => setTimeout(() => resolve(), 1500));
-        const latest = await client.getConnectorOAuthFlow(flow.flowId);
-        if (!latest) continue;
-        setActiveConnectorFlow(latest);
-        if (latest.status === "completed") {
-          setActiveConnectorFlow(null);
-          await onResolve({ interactionId: request.id, approved: true });
-          return;
+        const deadline = Date.now() + 180_000;
+        while (mountedRef.current && Date.now() < deadline) {
+          await new Promise<void>((resolve) => setTimeout(() => resolve(), 1500));
+          const latest = await client.getConnectorOAuthFlow(flow.flowId);
+          if (!latest) continue;
+          setActiveConnectorFlow(latest);
+          if (latest.status === "completed") {
+            setActiveConnectorFlow(null);
+            await onResolve({ interactionId: request.id, approved: true });
+            return;
+          }
+          if (latest.status === "error" || latest.status === "cancelled") {
+            throw new Error(latest.error ?? strings.mcpOAuthSignInFailed);
+          }
         }
-        if (latest.status === "error" || latest.status === "cancelled") {
-          throw new Error(latest.error ?? "OAuth sign-in failed.");
-        }
-      }
+      });
     } catch (err) {
       triggerHaptic("error");
       if (isAdminPinRequiredError(err)) {

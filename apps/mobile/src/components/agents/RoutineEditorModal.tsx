@@ -5,6 +5,7 @@ import type { SapBotMobileClient } from "../../client";
 import { useHost } from "../../context/HostContext";
 import { useI18n } from "../../i18n";
 import { type HorizonPalette, useHorizonPalette } from "../../theme";
+import { BiometricRemotePinButton } from "../BiometricRemotePinButton";
 import { KeyboardSheetModal } from "../KeyboardSheetModal";
 import { MobileIcon } from "../MobileIcons";
 import {
@@ -586,6 +587,13 @@ export function RoutineEditorModal({
           ) : (
             <>
               <Text style={shared.cardSub}>{strings.hubAutomationInlinePinSub}</Text>
+              <BiometricRemotePinButton
+                disabled={saving}
+                onUnlocked={(unlockedPin) => {
+                  setSessionAdminPin(unlockedPin);
+                  setError(null);
+                }}
+              />
               <TextInput
                 value={sessionAdminPin}
                 onChangeText={setSessionAdminPin}

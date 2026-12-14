@@ -730,6 +730,24 @@ export interface SapBotMobileStrings {
   chatDownloadBtn: string;
   chatDownloadShareBtn: string;
   chatTruncatedNotice: string;
+  chatMarkdownViewRendered: string;
+  chatMarkdownViewRaw: string;
+  chatVideoOpenBtn: string;
+  chatVideoReloadBtn: string;
+  chatVideoStalledNotice: string;
+  chatVideoUnsupportedCodec: string;
+  chatVideoLoading: string;
+  mcpGitHubBrowserConnected: string;
+  mcpGitHubOAuthCancelled: string;
+  mcpOpeningOAuthBrowser: string;
+  mcpOAuthConnectedSuccess: string;
+  mcpOAuthSignInFailed: string;
+  mcpOAuthTimeout: string;
+  mcpPresetSyncReady: string;
+  mcpConnectFailed: string;
+  mcpGitHubStartFailed: string;
+  mcpBwEnterPasswordFirst: string;
+  mcpBwUnlockedCount: string;
 
   // Agents Hub / Channels / Routines / Workflows (for Stage 4B agents.tsx)
   hubTabAgents: string;
@@ -1650,6 +1668,24 @@ const ID: SapBotMobileStrings = {
   chatDownloadBtn: "Unduh File",
   chatDownloadShareBtn: "Unduh / Bagikan File",
   chatTruncatedNotice: "Menampilkan sebagian isi file (terpotong).",
+  chatMarkdownViewRendered: "Tampilan",
+  chatMarkdownViewRaw: "Teks Mentah",
+  chatVideoOpenBtn: "Putar / Buka Video",
+  chatVideoReloadBtn: "Muat Ulang Video",
+  chatVideoStalledNotice: "Streaming video terganggu. Muat ulang atau unduh.",
+  chatVideoUnsupportedCodec: "Format video tidak didukung pemutar inline. Gunakan Unduh / Putar Video.",
+  chatVideoLoading: "Memuat video...",
+  mcpGitHubBrowserConnected: "GitHub terhubung lewat browser!",
+  mcpGitHubOAuthCancelled: "Login GitHub dibatalkan atau gagal.",
+  mcpOpeningOAuthBrowser: "Membuka login browser untuk {name}...",
+  mcpOAuthConnectedSuccess: "{name} berhasil terhubung lewat Browser OAuth!",
+  mcpOAuthSignInFailed: "Login OAuth gagal.",
+  mcpOAuthTimeout: "Waktu tunggu login browser habis.",
+  mcpPresetSyncReady: "{name} siap disinkronkan.",
+  mcpConnectFailed: "Gagal menghubungkan MCP.",
+  mcpGitHubStartFailed: "Gagal memulai login GitHub.",
+  mcpBwEnterPasswordFirst: "Masukkan master password Bitwarden terlebih dahulu.",
+  mcpBwUnlockedCount: "Bitwarden terbuka ({count} item).",
 
   hubTabAgents: "Agen",
   hubTabChannels: "Kanal",
@@ -2567,6 +2603,24 @@ const EN: SapBotMobileStrings = {
   chatDownloadBtn: "Download File",
   chatDownloadShareBtn: "Download / Share File",
   chatTruncatedNotice: "Showing partial file content (truncated).",
+  chatMarkdownViewRendered: "Formatted",
+  chatMarkdownViewRaw: "Raw Text",
+  chatVideoOpenBtn: "Play / Open Video",
+  chatVideoReloadBtn: "Reload Video",
+  chatVideoStalledNotice: "Video stream interrupted. Reload or download.",
+  chatVideoUnsupportedCodec: "Codec or format unsupported inline. Use Download / Open Video.",
+  chatVideoLoading: "Loading video...",
+  mcpGitHubBrowserConnected: "GitHub connected via browser!",
+  mcpGitHubOAuthCancelled: "GitHub sign-in was cancelled or failed.",
+  mcpOpeningOAuthBrowser: "Opening browser sign-in for {name}...",
+  mcpOAuthConnectedSuccess: "{name} connected via Browser OAuth!",
+  mcpOAuthSignInFailed: "OAuth sign-in failed.",
+  mcpOAuthTimeout: "Browser sign-in timed out.",
+  mcpPresetSyncReady: "{name} is ready to sync.",
+  mcpConnectFailed: "Failed to connect MCP.",
+  mcpGitHubStartFailed: "Failed to start GitHub sign-in.",
+  mcpBwEnterPasswordFirst: "Enter your Bitwarden master password first.",
+  mcpBwUnlockedCount: "Bitwarden unlocked ({count} item(s)).",
 
   hubTabAgents: "Agents",
   hubTabChannels: "Channels",
