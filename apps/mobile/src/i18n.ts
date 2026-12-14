@@ -937,6 +937,43 @@ export interface SapBotMobileStrings {
   hubAutomationInlinePinSub: string;
   hubAutomationPinUnset: string;
   hubSaveWithPinBtn: string;
+
+  // Wave 11A: DM Quote-Reply, Checkpoints & Undo Turn, Audit Log Viewer
+  chatQuoteBtn: string;
+  chatQuoteReplyAction: string;
+  chatReplyingToLabel: string;
+  chatClearReplyA11y: string;
+  chatCheckpointsBtn: string;
+  chatCheckpointsModalTitle: string;
+  chatCheckpointsEmpty: string;
+  chatCheckpointFilesChanged: string;
+  chatCheckpointRestoredBadge: string;
+  chatCheckpointUndoBtn: string;
+  chatCheckpointUndoConfirmTitle: string;
+  chatCheckpointUndoConfirmBody: string;
+  chatCheckpointUndoSuccess: string;
+  chatCheckpointUndoFailed: string;
+  chatCheckpointRestorePinLabel: string;
+  settingsAuditTitle: string;
+  settingsAuditDesc: string;
+  settingsAuditEmpty: string;
+  settingsAuditViewBtn: string;
+  settingsAuditModalTitle: string;
+  settingsAuditFilterAll: string;
+  settingsAuditCatSecurity: string;
+  settingsAuditCatPermission: string;
+  settingsAuditCatVault: string;
+  settingsAuditCatTool: string;
+  settingsAuditCatProvider: string;
+  settingsAuditCatBridge: string;
+  settingsAuditRefreshBtn: string;
+  settingsAuditClearBtn: string;
+  settingsAuditClearConfirmTitle: string;
+  settingsAuditClearConfirmBody: string;
+  settingsAuditClearedNotice: string;
+  settingsAuditLoadFailed: string;
+  settingsAuditClearFailed: string;
+  settingsAuditPinPromptLabel: string;
 }
 
 const ID: SapBotMobileStrings = {
@@ -1877,6 +1914,45 @@ const ID: SapBotMobileStrings = {
   hubAutomationInlinePinSub: "Host meminta PIN Admin Remote untuk menyimpan atau mengubah otomasi ini.",
   hubAutomationPinUnset: "PIN Admin Remote belum diatur di host {host}.",
   hubSaveWithPinBtn: "Simpan dengan PIN",
+
+  chatQuoteBtn: "Kutip",
+  chatQuoteReplyAction: "Kutip Pesan untuk Balas",
+  chatReplyingToLabel: "Membalas {role}:",
+  chatClearReplyA11y: "Hapus kutipan balasan",
+  chatCheckpointsBtn: "Checkpoint",
+  chatCheckpointsModalTitle: "Checkpoint & Undo Turn",
+  chatCheckpointsEmpty: "Belum ada perubahan file pada utas ini.",
+  chatCheckpointFilesChanged: "Checkpoint · {count} file diubah",
+  chatCheckpointRestoredBadge: "Dipulihkan ({count} file)",
+  chatCheckpointUndoBtn: "Pulihkan",
+  chatCheckpointUndoConfirmTitle: "Pulihkan Checkpoint?",
+  chatCheckpointUndoConfirmBody:
+    "Kembalikan {count} file workspace ke kondisi sebelum giliran ini? Safety checkpoint akan dibuat otomatis.",
+  chatCheckpointUndoSuccess: "Berhasil memulihkan {count} file workspace.",
+  chatCheckpointUndoFailed: "Gagal memulihkan checkpoint.",
+  chatCheckpointRestorePinLabel: "Masukkan Admin PIN untuk memulihkan {count} file dari checkpoint ini.",
+  settingsAuditTitle: "LOG AUDIT KEAMANAN",
+  settingsAuditDesc:
+    "Catatan persetujuan izin, verifikasi Admin PIN, perubahan vault, bridge, dan aksi sensitif host.",
+  settingsAuditEmpty: "Belum ada entri log audit.",
+  settingsAuditViewBtn: "Lihat Log ({total})",
+  settingsAuditModalTitle: "Log Audit Keamanan",
+  settingsAuditFilterAll: "Semua",
+  settingsAuditCatSecurity: "Keamanan",
+  settingsAuditCatPermission: "Izin",
+  settingsAuditCatVault: "Vault",
+  settingsAuditCatTool: "Tool",
+  settingsAuditCatProvider: "Provider",
+  settingsAuditCatBridge: "Bridge",
+  settingsAuditRefreshBtn: "Muat Ulang",
+  settingsAuditClearBtn: "Bersihkan Log",
+  settingsAuditClearConfirmTitle: "Bersihkan Log Audit?",
+  settingsAuditClearConfirmBody:
+    "Hapus seluruh catatan audit keamanan dari database host? Aksi ini memerlukan Admin PIN.",
+  settingsAuditClearedNotice: "Berhasil membersihkan {count} entri audit.",
+  settingsAuditLoadFailed: "Gagal memuat log audit.",
+  settingsAuditClearFailed: "Gagal membersihkan log audit.",
+  settingsAuditPinPromptLabel: "Masukkan Admin PIN untuk membersihkan log audit keamanan.",
 };
 
 const EN: SapBotMobileStrings = {
@@ -2813,6 +2889,45 @@ const EN: SapBotMobileStrings = {
   hubAutomationInlinePinSub: "The host requires the Remote Admin PIN to save or modify this automation.",
   hubAutomationPinUnset: "Remote Admin PIN is not configured on the {host} host.",
   hubSaveWithPinBtn: "Save with PIN",
+
+  chatQuoteBtn: "Quote",
+  chatQuoteReplyAction: "Quote Message in Reply",
+  chatReplyingToLabel: "Replying to {role}:",
+  chatClearReplyA11y: "Clear quoted reply",
+  chatCheckpointsBtn: "Checkpoints",
+  chatCheckpointsModalTitle: "Checkpoints & Undo Turn",
+  chatCheckpointsEmpty: "No file checkpoints recorded for this thread yet.",
+  chatCheckpointFilesChanged: "Checkpoint · {count} files changed",
+  chatCheckpointRestoredBadge: "Restored ({count} files)",
+  chatCheckpointUndoBtn: "Undo Turn",
+  chatCheckpointUndoConfirmTitle: "Restore Checkpoint?",
+  chatCheckpointUndoConfirmBody:
+    "Revert {count} workspace file(s) back to before this turn? A safety checkpoint will be created automatically.",
+  chatCheckpointUndoSuccess: "Restored {count} workspace file(s).",
+  chatCheckpointUndoFailed: "Failed to restore checkpoint.",
+  chatCheckpointRestorePinLabel: "Enter Admin PIN to restore {count} file(s) from this checkpoint.",
+  settingsAuditTitle: "SECURITY AUDIT LOGS",
+  settingsAuditDesc:
+    "Record of permission approvals, Admin PIN checks, vault changes, bridges, and sensitive host actions.",
+  settingsAuditEmpty: "No audit log entries yet.",
+  settingsAuditViewBtn: "View Logs ({total})",
+  settingsAuditModalTitle: "Security Audit Logs",
+  settingsAuditFilterAll: "All",
+  settingsAuditCatSecurity: "Security",
+  settingsAuditCatPermission: "Permission",
+  settingsAuditCatVault: "Vault",
+  settingsAuditCatTool: "Tool",
+  settingsAuditCatProvider: "Provider",
+  settingsAuditCatBridge: "Bridge",
+  settingsAuditRefreshBtn: "Refresh",
+  settingsAuditClearBtn: "Clear Logs",
+  settingsAuditClearConfirmTitle: "Clear Audit Logs?",
+  settingsAuditClearConfirmBody:
+    "Delete all security audit log entries from the host database? This requires Admin PIN.",
+  settingsAuditClearedNotice: "Cleared {count} audit log entries.",
+  settingsAuditLoadFailed: "Failed to load audit logs.",
+  settingsAuditClearFailed: "Failed to clear audit logs.",
+  settingsAuditPinPromptLabel: "Enter Admin PIN to clear security audit logs.",
 };
 
 export const MOBILE_DICTIONARIES: Record<AppLanguage, SapBotMobileStrings> = {

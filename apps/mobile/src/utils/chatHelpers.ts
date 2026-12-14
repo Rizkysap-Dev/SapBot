@@ -89,6 +89,7 @@ export function confirmDestructiveAction(
   message: string,
   strings: SapBotMobileStrings,
   onConfirm: () => void,
+  confirmLabel?: string,
 ): void {
   if (Platform.OS === "web") {
     const win = globalThis as { confirm?: (msg?: string) => boolean };
@@ -101,7 +102,7 @@ export function confirmDestructiveAction(
   }
   Alert.alert(title, message, [
     { text: strings.cancel, style: "cancel" },
-    { text: strings.deleteText, style: "destructive", onPress: onConfirm },
+    { text: confirmLabel ?? strings.deleteText, style: "destructive", onPress: onConfirm },
   ]);
 }
 
@@ -209,6 +210,31 @@ export function safeDecodeRouteParam(value: string | string[] | undefined): stri
   } catch {
     return raw;
   }
+}
+
+export interface ReplyQuoteTarget {
+  id: string;
+  role: string;
+  content: string;
+}
+
+/**
+ * Normalizes and truncates a quoted message preview to match Desktop DM quoting.
+ */
+export function formatReplyQuoteSnippet(content: string): string {
+  return content.replace(/\s+/g, " ").trim().slice(0, 180);
+}
+
+/**
+ * Prepends a Markdown blockquote attribution header matching Desktop DM compose format.
+ */
+export function buildQuotedMessagePrompt(replyTarget: ReplyQuoteTarget | null, rawPrompt: string): string {
+  if (!replyTarget) return rawPrompt;
+  const snippet = formatReplyQuoteSnippet(replyTarget.content);
+  if (!snippet) return rawPrompt;
+  return rawPrompt
+    ? `> [${replyTarget.role}]: ${snippet}\n\n${rawPrompt}`
+    : `> [${replyTarget.role}]: ${snippet}`;
 }
 
 export { isMarkdownFile, isVideoAttachment } from "./markdownParser";

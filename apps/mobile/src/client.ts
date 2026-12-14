@@ -56,6 +56,7 @@ import {
   type RemoteDesktopTarget,
   type ResolveGovernanceDraftInput,
   type ResolveInteractionInput,
+  type RestoreCheckpointResult,
   type ResumeWorkflowRunInput,
   type RoutineFlowLink,
   type RoutineImpactPreview,
@@ -66,6 +67,7 @@ import {
   type SummarizeMeetingInput,
   type SystemMetrics,
   type Thread,
+  type TurnCheckpoint,
   type UnlockBitwardenInput,
   type UpdateAgentInput,
   type UpdateChannelInput,
@@ -582,6 +584,25 @@ export class SapBotMobileClient {
       },
     );
     return res.thread;
+  }
+
+  async listThreadCheckpoints(threadId: string): Promise<TurnCheckpoint[]> {
+    const res = await this.request<{ checkpoints?: TurnCheckpoint[] }>(
+      `/api/threads/${encodeURIComponent(threadId)}/checkpoints`,
+    );
+    return Array.isArray(res.checkpoints) ? res.checkpoints : [];
+  }
+
+  async restoreCheckpoint(checkpointId: string, adminPin?: string | null): Promise<RestoreCheckpointResult> {
+    const res = await this.request<{ result: RestoreCheckpointResult }>(
+      `/api/checkpoints/${encodeURIComponent(checkpointId)}/restore`,
+      {
+        method: "POST",
+        headers: this.adminHeaders(adminPin),
+        body: JSON.stringify({}),
+      },
+    );
+    return res.result;
   }
 
   async listMessages(threadId: string): Promise<Message[]> {

@@ -12,6 +12,7 @@ import type {
   ResolveInteractionInput,
   Thread,
   ToolCallRecord,
+  TurnCheckpoint,
   WorkspaceFileEntry,
 } from "@sapbot/contracts";
 import { formatModelDisplayName, isAutonomousPermissionMode } from "@sapbot/contracts";
@@ -38,6 +39,7 @@ import { ChatMessageBubble } from "../../src/components/chat/ChatMessageBubble";
 import {
   AttachModal,
   BlockInspectorModal,
+  CheckpointsModal,
   LightboxModal,
   MessageContextModal,
   ToolInspectorModal,
@@ -59,8 +61,12 @@ import { useI18n } from "../../src/i18n";
 import { createChatStyles } from "../../src/styles/chatStyles";
 import { MOBILE_ACCENT_HEX, useHorizonPalette } from "../../src/theme";
 import {
+  buildQuotedMessagePrompt,
+  confirmDestructiveAction,
   EARLIER_MESSAGE_PAGE_SIZE,
+  formatReplyQuoteSnippet,
   INITIAL_MESSAGE_WINDOW_LIMIT,
+  type ReplyQuoteTarget,
   safeDecodeRouteParam,
 } from "../../src/utils/chatHelpers";
 
@@ -130,13 +136,29 @@ export default function AgentChatScreen() {
   } | null>(null);
   const [adminPinConfigured, setAdminPinConfigured] = useState<boolean | null>(null);
   const [savingPrivilege, setSavingPrivilege] = useState(false);
-  const [pendingInteractionPin, setPendingInteractionPin] = useState<{
-    input: ResolveInteractionInput;
-    label: string;
-    error: string | null;
-    busy: boolean;
-    configured: boolean | null;
-  } | null>(null);
+  const [pendingAdminPinAction, setPendingAdminPinAction] = useState<
+    | {
+        kind: "interaction";
+        input: ResolveInteractionInput;
+        label: string;
+        error: string | null;
+        busy: boolean;
+        configured: boolean | null;
+      }
+    | {
+        kind: "checkpoint";
+        checkpoint: TurnCheckpoint;
+        label: string;
+        error: string | null;
+        busy: boolean;
+        configured: boolean | null;
+      }
+    | null
+  >(null);
+  const [replyTarget, setReplyTarget] = useState<ReplyQuoteTarget | null>(null);
+  const [threadCheckpoints, setThreadCheckpoints] = useState<TurnCheckpoint[]>([]);
+  const [checkpointsModalOpen, setCheckpointsModalOpen] = useState(false);
+  const [restoringCheckpointId, setRestoringCheckpointId] = useState<string | null>(null);
   const [contextMessage, setContextMessage] = useState<Message | null>(null);
   const [lightboxUrl, setLightboxUrl] = useState<string | null>(null);
   const [expandedReasoningIds, setExpandedReasoningIds] = useState<Record<string, boolean>>({});
@@ -292,10 +314,14 @@ export default function AgentChatScreen() {
       threadIdRef.current = active;
       setThreadId(active);
       if (active) {
-        const windowed = await client.readMessageWindow(active, { limit: INITIAL_MESSAGE_WINDOW_LIMIT });
+        const [windowed, checkpoints] = await Promise.all([
+          client.readMessageWindow(active, { limit: INITIAL_MESSAGE_WINDOW_LIMIT }),
+          client.listThreadCheckpoints(active).catch(() => []),
+        ]);
         if (!mountedRef.current || loadSeqRef.current !== seq || threadIdRef.current !== active) return;
         detachedWindowRef.current = false;
         setMessages(windowed);
+        setThreadCheckpoints(checkpoints);
         setHasEarlierMessages(windowed.length >= INITIAL_MESSAGE_WINDOW_LIMIT);
         isNearBottomRef.current = true;
         setShowJumpToBottom(false);
@@ -303,6 +329,7 @@ export default function AgentChatScreen() {
       } else {
         detachedWindowRef.current = false;
         setMessages([]);
+        setThreadCheckpoints([]);
         setHasEarlierMessages(false);
         isNearBottomRef.current = true;
         setShowJumpToBottom(false);
@@ -326,13 +353,19 @@ export default function AgentChatScreen() {
     threadIdRef.current = nextThreadId;
     setThreadId(nextThreadId);
     setMessages([]);
+    setThreadCheckpoints([]);
+    setReplyTarget(null);
     setLoadingMessages(true);
     setHasEarlierMessages(false);
     try {
-      const windowed = await client.readMessageWindow(nextThreadId, { limit: INITIAL_MESSAGE_WINDOW_LIMIT });
+      const [windowed, checkpoints] = await Promise.all([
+        client.readMessageWindow(nextThreadId, { limit: INITIAL_MESSAGE_WINDOW_LIMIT }),
+        client.listThreadCheckpoints(nextThreadId).catch(() => []),
+      ]);
       if (!mountedRef.current || loadSeqRef.current !== seq || threadIdRef.current !== nextThreadId) return;
       detachedWindowRef.current = false;
       setMessages(windowed);
+      setThreadCheckpoints(checkpoints);
       setHasEarlierMessages(windowed.length >= INITIAL_MESSAGE_WINDOW_LIMIT);
       requestAnimationFrame(() => listRef.current?.scrollToOffset({ offset: 0, animated: false }));
     } catch (err) {
@@ -690,6 +723,15 @@ export default function AgentChatScreen() {
             ? prev.map((m) => (m.id === event.message.id ? event.message : m))
             : [...prev, event.message];
         });
+        return;
+      }
+      if (event.type === "checkpoint.updated" && event.checkpoint.threadId === threadIdRef.current) {
+        setThreadCheckpoints((prev) => {
+          const exists = prev.some((cp) => cp.id === event.checkpoint.id);
+          return exists
+            ? prev.map((cp) => (cp.id === event.checkpoint.id ? event.checkpoint : cp))
+            : [...prev, event.checkpoint];
+        });
       }
     });
   }, [agentId, subscribeEvents]);
@@ -812,12 +854,38 @@ export default function AgentChatScreen() {
     );
   }
 
+  const handleSelectQuoteReply = useCallback((msg: Message) => {
+    const snippet = formatReplyQuoteSnippet(msg.content);
+    if (!snippet) return;
+    setReplyTarget({
+      id: msg.id,
+      role: msg.role,
+      content: snippet,
+    });
+  }, []);
+
+  const checkpointsByMessageId = useMemo(() => {
+    const map: Record<string, TurnCheckpoint> = {};
+    for (const cp of threadCheckpoints) {
+      if (cp.messageId) {
+        map[cp.messageId] = cp;
+      }
+    }
+    return map;
+  }, [threadCheckpoints]);
+
+  const nonEmptyCheckpointsCount = useMemo(
+    () => threadCheckpoints.filter((cp) => cp.filesChanged.length > 0).length,
+    [threadCheckpoints],
+  );
+
   const handleSend = async (promptOverride?: string) => {
     const isRetryOrResend = typeof promptOverride === "string";
     const sentDraft = isRetryOrResend ? promptOverride : draft;
-    const prompt = sentDraft.trim();
+    const rawPrompt = sentDraft.trim();
     const sentAttachments = isRetryOrResend ? [] : attachments;
-    if ((!prompt && sentAttachments.length === 0) || !agentId || sending) return;
+    const sentReplyTarget = isRetryOrResend ? null : replyTarget;
+    if ((!rawPrompt && sentAttachments.length === 0) || !agentId || sending) return;
     setSendError(null);
     setSending(true);
     isNearBottomRef.current = true;
@@ -827,7 +895,10 @@ export default function AgentChatScreen() {
       awaitingFirstThreadAgentRef.current = agentId;
     }
     try {
-      const effectivePrompt = prompt || t("chatAttachedFilesPrompt", { count: sentAttachments.length });
+      const promptWithFiles = rawPrompt || t("chatAttachedFilesPrompt", { count: sentAttachments.length });
+      const effectivePrompt = sentReplyTarget
+        ? buildQuotedMessagePrompt(sentReplyTarget, promptWithFiles)
+        : promptWithFiles;
       const res = await client.sendMessage(
         agentId,
         effectivePrompt,
@@ -836,6 +907,9 @@ export default function AgentChatScreen() {
       );
       if (!isRetryOrResend) {
         setDraft((curr) => (curr === sentDraft ? "" : curr));
+        if (sentReplyTarget) {
+          setReplyTarget((curr) => (curr?.id === sentReplyTarget.id ? null : curr));
+        }
         const sentIds = new Set(sentAttachments.map((a) => a.id));
         setAttachments((curr) => curr.filter((a) => !sentIds.has(a.id)));
       }
@@ -947,7 +1021,8 @@ export default function AgentChatScreen() {
           setSessionAdminPin("");
         }
         const status = await client.getAdminPinStatus().catch(() => null);
-        setPendingInteractionPin({
+        setPendingAdminPinAction({
+          kind: "interaction",
           input,
           label,
           error: err instanceof Error ? err.message : strings.chatAdminPinRejected,
@@ -960,18 +1035,88 @@ export default function AgentChatScreen() {
     }
   };
 
-  const handleConfirmInteractionPin = async (overridePin?: string) => {
-    if (!pendingInteractionPin || pendingInteractionPin.busy) return;
+  const executeRestoreCheckpoint = async (
+    checkpoint: TurnCheckpoint,
+    adminPin?: string,
+    fromPinModal = false,
+  ): Promise<boolean> => {
+    setRestoringCheckpointId(checkpoint.id);
+    setSendError(null);
+    try {
+      const result = await client.restoreCheckpoint(checkpoint.id, adminPin);
+      if (!mountedRef.current) return true;
+      if (adminPin) {
+        setSessionAdminPin(adminPin);
+      }
+      setThreadCheckpoints((prev) => {
+        const next = prev.some((cp) => cp.id === result.checkpoint.id)
+          ? prev.map((cp) => (cp.id === result.checkpoint.id ? result.checkpoint : cp))
+          : [...prev, result.checkpoint];
+        return next;
+      });
+      showActionNotice(t("chatCheckpointUndoSuccess", { count: result.restoredFiles.length }));
+      return true;
+    } catch (err) {
+      if (isAdminPinRequiredError(err)) {
+        if (!fromPinModal) {
+          if (sessionAdminPin.trim()) {
+            setSessionAdminPin("");
+          }
+          const status = await client.getAdminPinStatus().catch(() => null);
+          setPendingAdminPinAction({
+            kind: "checkpoint",
+            checkpoint,
+            label: t("chatCheckpointRestorePinLabel", { count: checkpoint.filesChanged.length }),
+            error: err instanceof Error ? err.message : strings.chatAdminPinRejected,
+            busy: false,
+            configured: status ? status.configured : null,
+          });
+          return false;
+        }
+        throw err;
+      }
+      setSendError(err instanceof Error ? err.message : strings.chatCheckpointUndoFailed);
+      return false;
+    } finally {
+      if (mountedRef.current) {
+        setRestoringCheckpointId(null);
+      }
+    }
+  };
+
+  const handleRequestRestoreCheckpoint = (checkpoint: TurnCheckpoint) => {
+    confirmDestructiveAction(
+      strings.chatCheckpointUndoConfirmTitle,
+      t("chatCheckpointUndoConfirmBody", { count: checkpoint.filesChanged.length }),
+      strings,
+      () => {
+        void executeRestoreCheckpoint(checkpoint, sessionAdminPin.trim() || undefined);
+      },
+      strings.chatCheckpointUndoBtn,
+    );
+  };
+
+  const handleConfirmAdminPinAction = async (overridePin?: string) => {
+    if (!pendingAdminPinAction || pendingAdminPinAction.busy) return;
     const pin = (overridePin ?? sessionAdminPin).trim();
     if (!pin) return;
-    setPendingInteractionPin((prev) => (prev ? { ...prev, busy: true, error: null } : null));
+    setPendingAdminPinAction((prev) => (prev ? { ...prev, busy: true, error: null } : null));
     try {
-      await resolveInteraction(pendingInteractionPin.input, pin);
-      setSessionAdminPin(pin);
-      setPendingInteractionPin(null);
+      if (pendingAdminPinAction.kind === "interaction") {
+        await resolveInteraction(pendingAdminPinAction.input, pin);
+        setSessionAdminPin(pin);
+        setPendingAdminPinAction(null);
+      } else {
+        const ok = await executeRestoreCheckpoint(pendingAdminPinAction.checkpoint, pin, true);
+        if (ok) {
+          setPendingAdminPinAction(null);
+        } else {
+          setPendingAdminPinAction((prev) => (prev ? { ...prev, busy: false } : null));
+        }
+      }
     } catch (err) {
       const msg = err instanceof Error ? err.message : strings.chatAdminPinRejected;
-      setPendingInteractionPin((prev) => (prev ? { ...prev, busy: false, error: msg } : null));
+      setPendingAdminPinAction((prev) => (prev ? { ...prev, busy: false, error: msg } : null));
     }
   };
 
@@ -1212,16 +1357,31 @@ export default function AgentChatScreen() {
                 <Text style={styles.mchPillText}>{strings.chatModelBtn}</Text>
               </MotionPressable>
               {threadId ? (
-                <MotionPressable
-                  haptic="light"
-                  hitSlop={6}
-                  disabled={compacting}
-                  onPress={() => void handleCompact()}
-                  style={[styles.mchPill, compacting && styles.disabled]}
-                  accessibilityLabel={strings.chatCompactA11y}
-                >
-                  <Text style={styles.mchPillText}>{compacting ? "..." : strings.chatCompactBtn}</Text>
-                </MotionPressable>
+                <>
+                  <MotionPressable
+                    haptic="light"
+                    hitSlop={6}
+                    onPress={() => setCheckpointsModalOpen(true)}
+                    style={styles.mchPill}
+                    accessibilityLabel={strings.chatCheckpointsModalTitle}
+                  >
+                    <Text style={styles.mchPillText}>
+                      {nonEmptyCheckpointsCount > 0
+                        ? `${strings.chatCheckpointsBtn} (${nonEmptyCheckpointsCount})`
+                        : strings.chatCheckpointsBtn}
+                    </Text>
+                  </MotionPressable>
+                  <MotionPressable
+                    haptic="light"
+                    hitSlop={6}
+                    disabled={compacting}
+                    onPress={() => void handleCompact()}
+                    style={[styles.mchPill, compacting && styles.disabled]}
+                    accessibilityLabel={strings.chatCompactA11y}
+                  >
+                    <Text style={styles.mchPillText}>{compacting ? "..." : strings.chatCompactBtn}</Text>
+                  </MotionPressable>
+                </>
               ) : null}
             </View>
           </View>
@@ -1347,6 +1507,13 @@ export default function AgentChatScreen() {
                   styles={styles}
                   strings={strings}
                   t={t}
+                  checkpoint={checkpointsByMessageId[item.id]}
+                  isRestoringCheckpoint={
+                    Boolean(checkpointsByMessageId[item.id]) &&
+                    restoringCheckpointId === checkpointsByMessageId[item.id]?.id
+                  }
+                  onRestoreCheckpoint={handleRequestRestoreCheckpoint}
+                  onQuoteReply={handleSelectQuoteReply}
                   onLongPress={setContextMessage}
                   onToggleReasoning={(id) =>
                     setExpandedReasoningIds((prev) => ({ ...prev, [id]: !prev[id] }))
@@ -1413,6 +1580,7 @@ export default function AgentChatScreen() {
           <ChatComposer
             agent={agent}
             draft={draft}
+            replyTo={replyTarget}
             attachments={attachments}
             queueItems={queueItems}
             prompts={prompts}
@@ -1428,6 +1596,7 @@ export default function AgentChatScreen() {
             styles={styles}
             t={t}
             onChangeDraft={setDraft}
+            onClearReplyTo={() => setReplyTarget(null)}
             onFocusComposer={() => {
               if (isNearBottomRef.current) {
                 setTimeout(() => scrollMessagesToEnd(true), 120);
@@ -1547,6 +1716,10 @@ export default function AgentChatScreen() {
             .catch((err) => {
               setSendError(err instanceof Error ? err.message : strings.chatUpdateAgentFailed);
             });
+        }}
+        onQuoteReply={(target) => {
+          setContextMessage(null);
+          handleSelectQuoteReply(target);
         }}
         onBranchFromHere={(target) => {
           setContextMessage(null);
@@ -1685,6 +1858,21 @@ export default function AgentChatScreen() {
         onDeleteThread={() => void handleDeleteThread()}
       />
 
+      <CheckpointsModal
+        visible={checkpointsModalOpen}
+        checkpoints={threadCheckpoints}
+        restoringId={restoringCheckpointId}
+        palette={palette}
+        strings={strings}
+        styles={styles}
+        t={t}
+        onRestoreCheckpoint={(cp) => {
+          setCheckpointsModalOpen(false);
+          handleRequestRestoreCheckpoint(cp);
+        }}
+        onClose={() => setCheckpointsModalOpen(false)}
+      />
+
       <FilePreviewModal
         previewFile={previewFile}
         windowHeight={windowHeight}
@@ -1701,37 +1889,37 @@ export default function AgentChatScreen() {
       />
 
       <KeyboardSheetModal
-        visible={pendingInteractionPin !== null}
-        onClose={() => setPendingInteractionPin(null)}
+        visible={pendingAdminPinAction !== null}
+        onClose={() => setPendingAdminPinAction(null)}
         header={
           <View style={styles.modalHeader}>
             <Text style={styles.modalTitle}>{strings.chatAdminPinRequiredTitle}</Text>
-            <Pressable hitSlop={10} onPress={() => setPendingInteractionPin(null)} style={styles.mchPill}>
+            <Pressable hitSlop={10} onPress={() => setPendingAdminPinAction(null)} style={styles.mchPill}>
               <Text style={styles.mchPillText}>{strings.close}</Text>
             </Pressable>
           </View>
         }
       >
-        <Text style={styles.pinGateSub}>{pendingInteractionPin?.label ?? ""}</Text>
-        {pendingInteractionPin?.configured === false ? (
+        <Text style={styles.pinGateSub}>{pendingAdminPinAction?.label ?? ""}</Text>
+        {pendingAdminPinAction?.configured === false ? (
           <Text style={styles.pinGateWarn}>
             {isVpsHost ? strings.chatAdminPinUnsetVps : strings.chatAdminPinUnsetMac}
           </Text>
         ) : (
           <View style={{ gap: 8 }}>
             <BiometricRemotePinButton
-              disabled={Boolean(pendingInteractionPin?.busy)}
+              disabled={Boolean(pendingAdminPinAction?.busy)}
               onUnlocked={(pin) => {
                 setSessionAdminPin(pin);
-                setPendingInteractionPin((prev) => (prev ? { ...prev, error: null } : null));
-                void handleConfirmInteractionPin(pin);
+                setPendingAdminPinAction((prev) => (prev ? { ...prev, error: null } : null));
+                void handleConfirmAdminPinAction(pin);
               }}
             />
             <TextInput
               value={sessionAdminPin}
               onChangeText={(txt) => {
                 setSessionAdminPin(txt);
-                setPendingInteractionPin((prev) => (prev ? { ...prev, error: null } : null));
+                setPendingAdminPinAction((prev) => (prev ? { ...prev, error: null } : null));
               }}
               secureTextEntry
               keyboardType="default"
@@ -1741,39 +1929,39 @@ export default function AgentChatScreen() {
               autoFocus
               placeholder={t("chatAdminPinPlaceholder", { host: hostBadgeName })}
               placeholderTextColor={palette.textSubtle}
-              onSubmitEditing={() => void handleConfirmInteractionPin()}
+              onSubmitEditing={() => void handleConfirmAdminPinAction()}
               style={styles.modalInput}
             />
           </View>
         )}
-        {pendingInteractionPin?.error ? (
-          <Text style={styles.errorLine}>{pendingInteractionPin.error}</Text>
+        {pendingAdminPinAction?.error ? (
+          <Text style={styles.errorLine}>{pendingAdminPinAction.error}</Text>
         ) : null}
         <View style={{ flexDirection: "row", gap: 8 }}>
           <Pressable
-            onPress={() => setPendingInteractionPin(null)}
+            onPress={() => setPendingAdminPinAction(null)}
             style={[styles.inlineDenyBtn, { flex: 1, alignItems: "center", paddingVertical: 10 }]}
           >
             <Text style={styles.inlineDenyText}>{strings.cancel}</Text>
           </Pressable>
           <Pressable
             disabled={
-              Boolean(pendingInteractionPin?.busy) ||
-              pendingInteractionPin?.configured === false ||
+              Boolean(pendingAdminPinAction?.busy) ||
+              pendingAdminPinAction?.configured === false ||
               !sessionAdminPin.trim()
             }
-            onPress={() => void handleConfirmInteractionPin()}
+            onPress={() => void handleConfirmAdminPinAction()}
             style={[
               styles.modalPrimaryBtn,
               { flex: 1, marginTop: 0 },
-              (Boolean(pendingInteractionPin?.busy) ||
-                pendingInteractionPin?.configured === false ||
+              (Boolean(pendingAdminPinAction?.busy) ||
+                pendingAdminPinAction?.configured === false ||
                 !sessionAdminPin.trim()) &&
                 styles.disabled,
             ]}
           >
             <Text style={styles.sendBtnText}>
-              {pendingInteractionPin?.busy ? strings.chatVerifying : strings.chatAuthorize}
+              {pendingAdminPinAction?.busy ? strings.chatVerifying : strings.chatAuthorize}
             </Text>
           </Pressable>
         </View>
