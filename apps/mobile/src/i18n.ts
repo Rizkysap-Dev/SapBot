@@ -974,6 +974,63 @@ export interface SapBotMobileStrings {
   settingsAuditLoadFailed: string;
   settingsAuditClearFailed: string;
   settingsAuditPinPromptLabel: string;
+  hubRoutinesViewList: string;
+  hubRoutinesViewCalendar: string;
+  hubRoutinesCalendarDayEmpty: string;
+  hubRoutinesCalendarIntervalNote: string;
+  hubRoutinesCalendarAllCount: string;
+  hubRoutinesCalendarNextDaysTitle: string;
+  settingsBridgesTitle: string;
+  settingsBridgesDesc: string;
+  settingsBridgesSummaryLine: string;
+  settingsBridgesManageBtn: string;
+  settingsWebhooksManageBtn: string;
+  settingsBridgesModalTitle: string;
+  settingsBridgesNewBtn: string;
+  settingsBridgesEmpty: string;
+  settingsBridgesPlatformLabel: string;
+  settingsBridgesNameLabel: string;
+  settingsBridgesNamePlaceholder: string;
+  settingsBridgesTargetTypeLabel: string;
+  settingsBridgesTargetTypeAgent: string;
+  settingsBridgesTargetTypeChannel: string;
+  settingsBridgesTargetTypeWorkflow: string;
+  settingsBridgesTargetLabel: string;
+  settingsBridgesBotTokenLabel: string;
+  settingsBridgesBotTokenPlaceholder: string;
+  settingsBridgesWebhookUrlLabel: string;
+  settingsBridgesAllowedChatLabel: string;
+  settingsBridgesAllowedSendersLabel: string;
+  settingsBridgesCreateBtn: string;
+  settingsBridgesCreatedNotice: string;
+  settingsBridgesTestBtn: string;
+  settingsBridgesTestingBtn: string;
+  settingsBridgesTestOk: string;
+  settingsBridgesTestFailed: string;
+  settingsBridgesWaConnectBtn: string;
+  settingsBridgesWaDisconnectBtn: string;
+  settingsBridgesWaQrHint: string;
+  settingsBridgesWaInitializing: string;
+  settingsBridgesWaConnectedAs: string;
+  settingsBridgesDeleteConfirmTitle: string;
+  settingsBridgesDeleteConfirmBody: string;
+  settingsBridgesPinPromptLabel: string;
+  settingsWebhooksModalTitle: string;
+  settingsWebhooksNewBtn: string;
+  settingsWebhooksEmpty: string;
+  settingsWebhooksNameLabel: string;
+  settingsWebhooksNamePlaceholder: string;
+  settingsWebhooksSlugLabel: string;
+  settingsWebhooksSecretLabel: string;
+  settingsWebhooksPromptLabel: string;
+  settingsWebhooksCreateBtn: string;
+  settingsWebhooksCreatedNotice: string;
+  settingsWebhooksCopyUrlBtn: string;
+  settingsWebhooksCopiedNotice: string;
+  settingsWebhooksTriggersCount: string;
+  settingsWebhooksDeleteConfirmTitle: string;
+  settingsWebhooksDeleteConfirmBody: string;
+  settingsWebhooksPinPromptLabel: string;
 }
 
 const ID: SapBotMobileStrings = {
@@ -1953,6 +2010,64 @@ const ID: SapBotMobileStrings = {
   settingsAuditLoadFailed: "Gagal memuat log audit.",
   settingsAuditClearFailed: "Gagal membersihkan log audit.",
   settingsAuditPinPromptLabel: "Masukkan Admin PIN untuk membersihkan log audit keamanan.",
+  hubRoutinesViewList: "Daftar",
+  hubRoutinesViewCalendar: "Kalender",
+  hubRoutinesCalendarDayEmpty: "Tidak ada jadwal rutinitas pada hari ini.",
+  hubRoutinesCalendarIntervalNote: "Tiap {minutes} mnt",
+  hubRoutinesCalendarAllCount: "{count} jadwal",
+  hubRoutinesCalendarNextDaysTitle: "JADWAL 7 HARI KE DEPAN",
+  settingsBridgesTitle: "BRIDGE PESAN & WEBHOOK",
+  settingsBridgesDesc:
+    "Hubungkan WhatsApp QR, Telegram, Discord, Slack, dan terima pemicu HTTP webhook eksternal.",
+  settingsBridgesSummaryLine: "{bridges} bridge aktif · {webhooks} webhook",
+  settingsBridgesManageBtn: "Kelola Bridge ({count})",
+  settingsWebhooksManageBtn: "Kelola Webhook ({count})",
+  settingsBridgesModalTitle: "Messaging Bridges",
+  settingsBridgesNewBtn: "+ Buat Bridge",
+  settingsBridgesEmpty: "Belum ada messaging bridge yang dikonfigurasi.",
+  settingsBridgesPlatformLabel: "Platform",
+  settingsBridgesNameLabel: "Nama Bridge",
+  settingsBridgesNamePlaceholder: "mis. WhatsApp Tim",
+  settingsBridgesTargetTypeLabel: "Jenis Target",
+  settingsBridgesTargetTypeAgent: "Agen",
+  settingsBridgesTargetTypeChannel: "Kanal",
+  settingsBridgesTargetTypeWorkflow: "Workflow",
+  settingsBridgesTargetLabel: "Target",
+  settingsBridgesBotTokenLabel: "Bot Token",
+  settingsBridgesBotTokenPlaceholder: "Tempel token bot...",
+  settingsBridgesWebhookUrlLabel: "Webhook URL",
+  settingsBridgesAllowedChatLabel: "Allowed Chat / Channel ID (opsional)",
+  settingsBridgesAllowedSendersLabel: "Allowed Senders / No. WA (pisah koma, opsional)",
+  settingsBridgesCreateBtn: "Simpan Bridge",
+  settingsBridgesCreatedNotice: "Bridge {name} berhasil dibuat.",
+  settingsBridgesTestBtn: "Uji Kirim",
+  settingsBridgesTestingBtn: "Menguji...",
+  settingsBridgesTestOk: "Tes pengiriman bridge berhasil.",
+  settingsBridgesTestFailed: "Tes bridge gagal: {error}",
+  settingsBridgesWaConnectBtn: "Hubungkan QR",
+  settingsBridgesWaDisconnectBtn: "Putus WA",
+  settingsBridgesWaQrHint: "Pindai QR ini dari WhatsApp → Perangkat Tertaut di ponsel Anda.",
+  settingsBridgesWaInitializing: "Menyiapkan QR WhatsApp...",
+  settingsBridgesWaConnectedAs: "Terhubung sebagai {identity}",
+  settingsBridgesDeleteConfirmTitle: "Hapus Bridge?",
+  settingsBridgesDeleteConfirmBody: 'Hapus bridge "{name}"? Sesi koneksi aktif akan dihentikan.',
+  settingsBridgesPinPromptLabel: "Masukkan Admin PIN untuk mengelola bridge.",
+  settingsWebhooksModalTitle: "Webhook Routes",
+  settingsWebhooksNewBtn: "+ Buat Webhook",
+  settingsWebhooksEmpty: "Belum ada rute webhook eksternal.",
+  settingsWebhooksNameLabel: "Nama Webhook",
+  settingsWebhooksNamePlaceholder: "mis. Deploy Hook",
+  settingsWebhooksSlugLabel: "Slug URL (a-z, 0-9, -, _)",
+  settingsWebhooksSecretLabel: "Secret Bearer / Header (opsional)",
+  settingsWebhooksPromptLabel: "Template Prompt",
+  settingsWebhooksCreateBtn: "Simpan Webhook",
+  settingsWebhooksCreatedNotice: "Webhook {name} berhasil dibuat.",
+  settingsWebhooksCopyUrlBtn: "Salin URL",
+  settingsWebhooksCopiedNotice: "URL webhook disalin / siap dibagikan.",
+  settingsWebhooksTriggersCount: "{count}x dipicu",
+  settingsWebhooksDeleteConfirmTitle: "Hapus Webhook?",
+  settingsWebhooksDeleteConfirmBody: 'Hapus rute webhook "{name}"?',
+  settingsWebhooksPinPromptLabel: "Masukkan Admin PIN untuk mengelola webhook.",
 };
 
 const EN: SapBotMobileStrings = {
@@ -2928,6 +3043,64 @@ const EN: SapBotMobileStrings = {
   settingsAuditLoadFailed: "Failed to load audit logs.",
   settingsAuditClearFailed: "Failed to clear audit logs.",
   settingsAuditPinPromptLabel: "Enter Admin PIN to clear security audit logs.",
+  hubRoutinesViewList: "List",
+  hubRoutinesViewCalendar: "Calendar",
+  hubRoutinesCalendarDayEmpty: "No routines scheduled for this day.",
+  hubRoutinesCalendarIntervalNote: "{minutes}m interval",
+  hubRoutinesCalendarAllCount: "{count} scheduled",
+  hubRoutinesCalendarNextDaysTitle: "NEXT 7 DAYS SCHEDULE",
+  settingsBridgesTitle: "MESSAGING BRIDGES & WEBHOOKS",
+  settingsBridgesDesc:
+    "Connect WhatsApp QR, Telegram, Discord, Slack, and receive external HTTP webhook triggers.",
+  settingsBridgesSummaryLine: "{bridges} active bridges · {webhooks} webhooks",
+  settingsBridgesManageBtn: "Manage Bridges ({count})",
+  settingsWebhooksManageBtn: "Manage Webhooks ({count})",
+  settingsBridgesModalTitle: "Messaging Bridges",
+  settingsBridgesNewBtn: "+ New Bridge",
+  settingsBridgesEmpty: "No messaging bridges configured yet.",
+  settingsBridgesPlatformLabel: "Platform",
+  settingsBridgesNameLabel: "Bridge Name",
+  settingsBridgesNamePlaceholder: "e.g. Team WhatsApp",
+  settingsBridgesTargetTypeLabel: "Target Type",
+  settingsBridgesTargetTypeAgent: "Agent",
+  settingsBridgesTargetTypeChannel: "Channel",
+  settingsBridgesTargetTypeWorkflow: "Workflow",
+  settingsBridgesTargetLabel: "Target",
+  settingsBridgesBotTokenLabel: "Bot Token",
+  settingsBridgesBotTokenPlaceholder: "Paste bot token...",
+  settingsBridgesWebhookUrlLabel: "Webhook URL",
+  settingsBridgesAllowedChatLabel: "Allowed Chat / Channel ID (optional)",
+  settingsBridgesAllowedSendersLabel: "Allowed Senders / Phone Numbers (comma-separated, optional)",
+  settingsBridgesCreateBtn: "Save Bridge",
+  settingsBridgesCreatedNotice: "Bridge {name} created.",
+  settingsBridgesTestBtn: "Test",
+  settingsBridgesTestingBtn: "Testing...",
+  settingsBridgesTestOk: "Bridge test message succeeded.",
+  settingsBridgesTestFailed: "Bridge test failed: {error}",
+  settingsBridgesWaConnectBtn: "Connect QR",
+  settingsBridgesWaDisconnectBtn: "Disconnect",
+  settingsBridgesWaQrHint: "Scan this QR code from WhatsApp → Linked Devices on your phone.",
+  settingsBridgesWaInitializing: "Preparing WhatsApp QR...",
+  settingsBridgesWaConnectedAs: "Connected as {identity}",
+  settingsBridgesDeleteConfirmTitle: "Delete Bridge?",
+  settingsBridgesDeleteConfirmBody: 'Delete bridge "{name}"? Any active connection session will be stopped.',
+  settingsBridgesPinPromptLabel: "Enter Admin PIN to manage bridges.",
+  settingsWebhooksModalTitle: "Webhook Routes",
+  settingsWebhooksNewBtn: "+ New Webhook",
+  settingsWebhooksEmpty: "No external webhook routes yet.",
+  settingsWebhooksNameLabel: "Webhook Name",
+  settingsWebhooksNamePlaceholder: "e.g. Deploy Hook",
+  settingsWebhooksSlugLabel: "URL Slug (a-z, 0-9, -, _)",
+  settingsWebhooksSecretLabel: "Secret Bearer / Header (optional)",
+  settingsWebhooksPromptLabel: "Prompt Template",
+  settingsWebhooksCreateBtn: "Save Webhook",
+  settingsWebhooksCreatedNotice: "Webhook {name} created.",
+  settingsWebhooksCopyUrlBtn: "Copy URL",
+  settingsWebhooksCopiedNotice: "Webhook URL copied / ready to share.",
+  settingsWebhooksTriggersCount: "{count} triggers",
+  settingsWebhooksDeleteConfirmTitle: "Delete Webhook?",
+  settingsWebhooksDeleteConfirmBody: 'Delete webhook route "{name}"?',
+  settingsWebhooksPinPromptLabel: "Enter Admin PIN to manage webhooks.",
 };
 
 export const MOBILE_DICTIONARIES: Record<AppLanguage, SapBotMobileStrings> = {

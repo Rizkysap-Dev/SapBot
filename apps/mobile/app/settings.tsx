@@ -12,6 +12,7 @@ import { useAppPinLock } from "../src/components/AppPinLockGate";
 import { MotionPressable } from "../src/components/MobileMotion";
 import { HorizonShell } from "../src/components/MobileShell";
 import { AuditLogSection } from "../src/components/settings/AuditLogSection";
+import { BridgesWebhooksSection } from "../src/components/settings/BridgesWebhooksSection";
 import { DeviceApprovalSection } from "../src/components/settings/DeviceApprovalSection";
 import { EstopAndMeetingsSection } from "../src/components/settings/EstopAndMeetingsSection";
 import {
@@ -59,6 +60,7 @@ export default function SettingsScreen() {
     removeHost,
     updateHostRoutes,
     unpair,
+    subscribeEvents,
   } = useHost();
   const { pinEnabled, refreshPinStatus, lockNow } = useAppPinLock();
   const [metrics, setMetrics] = useState<SystemMetrics | null>(null);
@@ -283,6 +285,18 @@ export default function SettingsScreen() {
           sessionAdminPin={sessionAdminPin}
           palette={palette}
           styles={styles}
+        />
+
+        <BridgesWebhooksSection
+          client={client}
+          hostUrl={host?.url ?? null}
+          agents={agents}
+          sessionAdminPin={sessionAdminPin}
+          palette={palette}
+          strings={strings}
+          styles={styles}
+          onSetSessionAdminPin={setSessionAdminPin}
+          subscribeEvents={subscribeEvents}
         />
 
         <EstopAndMeetingsSection
