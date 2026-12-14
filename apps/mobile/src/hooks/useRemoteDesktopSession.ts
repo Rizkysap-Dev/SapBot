@@ -5,8 +5,9 @@ import type {
   RemoteDesktopSession,
   RemoteDesktopStatus,
   RemoteDesktopTarget,
+  RemoteDesktopVideoPacket,
 } from "@sapbot/contracts";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Alert, AppState, Platform } from "react-native";
 import type { SapBotMobileClient } from "../client";
 import { triggerHaptic } from "../components/MobileMotion";
@@ -33,12 +34,26 @@ export function useRemoteDesktopSession({
   const [macNodeStatus, setMacNodeStatus] = useState<MacNodeStatus | null>(null);
   const [session, setSession] = useState<RemoteDesktopSession | null>(null);
   const [frame, setFrame] = useState<RemoteDesktopFrame | null>(null);
+  const [h264Meta, setH264Meta] = useState<{ width: number; height: number } | null>(null);
+  const [activeCodec, setActiveCodec] = useState<"h264" | "jpeg">("h264");
+  const [streamStats, setStreamStats] = useState<{ actualFps: number; kbps: number }>({
+    actualFps: 0,
+    kbps: 0,
+  });
   const [selectedDisplayId, setSelectedDisplayId] = useState<string | undefined>(undefined);
   const [selectedTarget, setSelectedTarget] = useState<RemoteDesktopTarget>("auto");
-  const [fps, setFps] = useState<number>(4);
+  const [fps, setFps] = useState<number>(15);
   const selectedDisplayIdRef = useRef<string | undefined>(selectedDisplayId);
   const selectedTargetRef = useRef<RemoteDesktopTarget>(selectedTarget);
   const fpsRef = useRef<number>(fps);
+  const preferJpegFallbackRef = useRef<boolean>(false);
+  const h264ListenersRef = useRef<Set<(packet: RemoteDesktopVideoPacket) => void>>(new Set());
+  const h264GopBufferRef = useRef<RemoteDesktopVideoPacket[]>([]);
+  const statsWindowRef = useRef<{ frames: number; bytes: number; startedAt: number }>({
+    frames: 0,
+    bytes: 0,
+    startedAt: Date.now(),
+  });
 
   const [streamState, setStreamState] = useState<string>("idle");
   const streamStateRef = useRef(streamState);
@@ -71,6 +86,23 @@ export function useRemoteDesktopSession({
     close: () => void;
   } | null>(null);
 
+  const recordStreamStats = useCallback((byteLength: number) => {
+    const win = statsWindowRef.current;
+    win.frames += 1;
+    win.bytes += byteLength;
+    const now = Date.now();
+    const elapsed = now - win.startedAt;
+    if (elapsed >= 1000) {
+      if (mountedRef.current) {
+        setStreamStats({
+          actualFps: Math.round((win.frames * 1000) / elapsed),
+          kbps: Math.round((win.bytes * 1000) / elapsed / 1024),
+        });
+      }
+      statsWindowRef.current = { frames: 0, bytes: 0, startedAt: now };
+    }
+  }, []);
+
   const flushPendingFrame = useCallback(() => {
     if (frameRafRef.current !== null) {
       cancelAnimationFrame(frameRafRef.current);
@@ -84,6 +116,8 @@ export function useRemoteDesktopSession({
     const latest = pendingFrameRef.current;
     pendingFrameRef.current = null;
     if (latest) {
+      setH264Meta(null);
+      setActiveCodec("jpeg");
       setFrame(latest);
       setErrorText(null);
     }
@@ -91,13 +125,23 @@ export function useRemoteDesktopSession({
 
   const scheduleFrameFlush = useCallback(
     (nextFrame: RemoteDesktopFrame) => {
+      recordStreamStats(nextFrame.byteLength ?? nextFrame.imageBase64.length);
       pendingFrameRef.current = nextFrame;
       if (frameRafRef.current !== null || frameFallbackTimerRef.current !== null) return;
       frameRafRef.current = requestAnimationFrame(flushPendingFrame);
       frameFallbackTimerRef.current = setTimeout(flushPendingFrame, 64);
     },
-    [flushPendingFrame],
+    [flushPendingFrame, recordStreamStats],
   );
+
+  const subscribeH264Packets = useCallback((listener: (packet: RemoteDesktopVideoPacket) => void) => {
+    h264ListenersRef.current.add(listener);
+    return () => {
+      h264ListenersRef.current.delete(listener);
+    };
+  }, []);
+
+  const getBufferedH264Gop = useCallback(() => h264GopBufferRef.current, []);
 
   const loadAndConnect = useCallback(
     async (overrideTarget?: RemoteDesktopTarget): Promise<boolean> => {
@@ -175,6 +219,10 @@ export function useRemoteDesktopSession({
         setSession(created);
         sessionIdRef.current = created.id;
 
+        h264GopBufferRef.current = [];
+        setH264Meta(null);
+        setActiveCodec(preferJpegFallbackRef.current ? "jpeg" : "h264");
+
         socketRef.current?.close();
         socketRef.current = client.connectRemoteDesktopStream(
           {
@@ -182,6 +230,7 @@ export function useRemoteDesktopSession({
             displayId: created.displayId,
             fps: created.fps,
             maxWidth: created.maxWidth,
+            encoding: preferJpegFallbackRef.current ? "binary" : "h264",
             target: resolvedTarget,
             adminPin: activePin,
           },
@@ -189,6 +238,27 @@ export function useRemoteDesktopSession({
             onFrame: (nextFrame) => {
               if (!mountedRef.current || connectSeqRef.current !== seq) return;
               scheduleFrameFlush(nextFrame);
+            },
+            onVideoPacket: (packet) => {
+              if (!mountedRef.current || connectSeqRef.current !== seq) return;
+              recordStreamStats(packet.payload.byteLength);
+              if (packet.meta.codec !== "h264") return;
+              if (packet.meta.keyframe) {
+                h264GopBufferRef.current = [packet];
+              } else if (h264GopBufferRef.current.length > 0 && h264GopBufferRef.current.length < 90) {
+                h264GopBufferRef.current.push(packet);
+              }
+              setFrame(null);
+              setActiveCodec("h264");
+              setErrorText(null);
+              setH264Meta((prev) =>
+                prev && prev.width === packet.meta.width && prev.height === packet.meta.height
+                  ? prev
+                  : { width: packet.meta.width, height: packet.meta.height },
+              );
+              for (const listener of h264ListenersRef.current) {
+                listener(packet);
+              }
             },
             onAck: (_ok, summary) => {
               if (!mountedRef.current || connectSeqRef.current !== seq) return;
@@ -239,6 +309,7 @@ export function useRemoteDesktopSession({
     },
     [
       client,
+      recordStreamStats,
       scheduleFrameFlush,
       setRemoteDesktopAdminPin,
       strings.rdFailedStartSession,
@@ -492,11 +563,38 @@ export function useRemoteDesktopSession({
     ]);
   };
 
+  const reportH264Unsupported = useCallback(
+    (_reason: string) => {
+      if (preferJpegFallbackRef.current) return;
+      preferJpegFallbackRef.current = true;
+      h264GopBufferRef.current = [];
+      setH264Meta(null);
+      setActiveCodec("jpeg");
+      const safeFps = Math.min(8, fpsRef.current);
+      if (safeFps !== fpsRef.current) {
+        fpsRef.current = safeFps;
+        setFps(safeFps);
+      }
+      setAckNote(strings.rdCodecFallbackNotice);
+      void loadAndConnect();
+    },
+    [loadAndConnect, strings.rdCodecFallbackNotice],
+  );
+
+  const surfaceDimensions = useMemo(
+    () => (h264Meta ? h264Meta : frame ? { width: frame.width, height: frame.height } : null),
+    [h264Meta, frame],
+  );
+
   return {
     status,
     macNodeStatus,
     session,
     frame,
+    h264Meta,
+    surfaceDimensions,
+    activeCodec,
+    streamStats,
     selectedDisplayId,
     selectedTarget,
     fps,
@@ -515,6 +613,9 @@ export function useRemoteDesktopSession({
     setAdminPinDraft,
     adminPinPromptNote,
     loadAndConnect,
+    subscribeH264Packets,
+    getBufferedH264Gop,
+    reportH264Unsupported,
     sendRdInput,
     handleSwitchDisplay,
     handleSwitchFps,

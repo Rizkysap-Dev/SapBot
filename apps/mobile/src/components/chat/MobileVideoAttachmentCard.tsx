@@ -2,7 +2,7 @@ import { createElement, useEffect, useMemo, useRef, useState } from "react";
 import { ActivityIndicator, Platform, Pressable, StyleSheet, Text, View } from "react-native";
 import { useI18n } from "../../i18n";
 import { type HorizonPalette, useHorizonPalette } from "../../theme";
-import { MobileIcon } from "../MobileIcons";
+import { NativeInlineVideoPlayer } from "./NativeInlineVideoPlayer";
 
 export interface MobileVideoAttachmentCardProps {
   uri: string;
@@ -158,28 +158,13 @@ export function MobileVideoAttachmentCard({
   }
 
   return (
-    <View style={styles.card}>
-      <View style={styles.nativeRow}>
-        <View style={styles.iconBadge}>
-          <MobileIcon name="play" size={14} color={palette.accent} />
-        </View>
-        <View style={styles.nativeInfo}>
-          <Text style={styles.fileName} numberOfLines={1}>
-            {name}
-          </Text>
-          <Text style={styles.metaText}>{strings.chatVideoOpenBtn}</Text>
-        </View>
-        <Pressable
-          disabled={downloading}
-          onPress={onOpenVideo}
-          style={[styles.primaryPillBtn, downloading && { opacity: 0.5 }]}
-        >
-          <Text style={styles.primaryPillText}>
-            {downloading ? strings.chatDownloadingBtn : strings.chatVideoOpenBtn}
-          </Text>
-        </Pressable>
-      </View>
-    </View>
+    <NativeInlineVideoPlayer
+      uri={uri}
+      name={name}
+      headers={headers}
+      downloading={downloading}
+      onOpenVideo={onOpenVideo}
+    />
   );
 }
 

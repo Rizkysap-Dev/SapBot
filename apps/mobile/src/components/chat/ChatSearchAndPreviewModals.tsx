@@ -4,9 +4,15 @@ import { ActivityIndicator, Platform, Pressable, ScrollView, Text, TextInput, Vi
 import type { SapBotMobileStrings } from "../../i18n";
 import type { ChatStyles } from "../../styles/chatStyles";
 import type { HorizonPalette } from "../../theme";
-import { type FilePreviewState, isMarkdownFile, isVideoAttachment } from "../../utils/chatHelpers";
+import {
+  type FilePreviewState,
+  isMarkdownFile,
+  isPdfAttachment,
+  isVideoAttachment,
+} from "../../utils/chatHelpers";
 import { KeyboardSheetModal } from "../KeyboardSheetModal";
 import { MobileMarkdown } from "../MobileMarkdown";
+import { MobilePdfAttachmentCard } from "./MobilePdfAttachmentCard";
 import { MobileVideoAttachmentCard } from "./MobileVideoAttachmentCard";
 
 export function SearchMessagesModal({
@@ -144,6 +150,7 @@ export function FilePreviewModal({
 
   const isMarkdown = isMarkdownFile(previewFile?.name, previewFile?.contentType, previewFile?.path);
   const isVideo = isVideoAttachment(previewFile?.name, previewFile?.contentType);
+  const isPdf = isPdfAttachment(previewFile?.name, previewFile?.contentType, previewFile?.path);
 
   return (
     <KeyboardSheetModal
@@ -194,6 +201,15 @@ export function FilePreviewModal({
               downloading={previewFile.downloading}
               onOpenVideo={() => onDownloadOrShare(previewFile)}
             />
+          ) : isPdf && resolveMediaUrl ? (
+            <MobilePdfAttachmentCard
+              uri={resolveMediaUrl(previewFile.path)}
+              name={previewFile.name}
+              headers={authHeaders ?? {}}
+              height={Math.min(380, Math.round(windowHeight * 0.5))}
+              downloading={previewFile.downloading}
+              onDownloadOrShare={() => onDownloadOrShare(previewFile)}
+            />
           ) : (
             <View style={styles.htmlPreviewCard}>
               <Text style={styles.htmlPreviewTitle}>{strings.chatBinaryFileTitle}</Text>
@@ -206,19 +222,21 @@ export function FilePreviewModal({
             </View>
           )}
           {previewFile.error ? <Text style={styles.errorLine}>{previewFile.error}</Text> : null}
-          <Pressable
-            disabled={previewFile.downloading}
-            onPress={() => onDownloadOrShare(previewFile)}
-            style={[styles.modalPrimaryBtn, previewFile.downloading && styles.disabled]}
-          >
-            <Text style={styles.sendBtnText}>
-              {previewFile.downloading
-                ? strings.chatDownloadingBtn
-                : Platform.OS === "web"
-                  ? strings.chatDownloadBtn
-                  : strings.chatDownloadShareBtn}
-            </Text>
-          </Pressable>
+          {!(isVideo || isPdf) || !resolveMediaUrl ? (
+            <Pressable
+              disabled={previewFile.downloading}
+              onPress={() => onDownloadOrShare(previewFile)}
+              style={[styles.modalPrimaryBtn, previewFile.downloading && styles.disabled]}
+            >
+              <Text style={styles.sendBtnText}>
+                {previewFile.downloading
+                  ? strings.chatDownloadingBtn
+                  : Platform.OS === "web"
+                    ? strings.chatDownloadBtn
+                    : strings.chatDownloadShareBtn}
+              </Text>
+            </Pressable>
+          ) : null}
         </View>
       ) : previewFile?.error ? (
         <Text style={styles.errorLine}>{previewFile.error}</Text>

@@ -24,8 +24,9 @@ import {
 import type { SapBotMobileClient } from "../../client";
 import { useI18n } from "../../i18n";
 import { type HorizonPalette, MOBILE_ACCENT_HEX, useHorizonPalette } from "../../theme";
-import { isMarkdownFile, isVideoAttachment } from "../../utils/chatHelpers";
+import { isMarkdownFile, isPdfAttachment, isVideoAttachment } from "../../utils/chatHelpers";
 import { AuthenticatedImage } from "../chat/AuthenticatedImage";
+import { MobilePdfAttachmentCard } from "../chat/MobilePdfAttachmentCard";
 import { MobileVideoAttachmentCard } from "../chat/MobileVideoAttachmentCard";
 import { MobileChannelCluster } from "../MobileBotAvatar";
 import { MobileIcon } from "../MobileIcons";
@@ -108,6 +109,50 @@ export function ChannelsTabView({
     error: string | null;
   } | null>(null);
   const [channelMdMode, setChannelMdMode] = useState<"preview" | "source">("preview");
+
+  const downloadOrShareChannelMedia = async (file: { name: string; path: string }) => {
+    if (!client) return;
+    try {
+      const url = client.getMediaUrl(file.path, { download: true });
+      const res = await fetch(url, { headers: client.getAuthHeaders() });
+      if (!res.ok) return;
+      if (Platform.OS === "web") {
+        const blob = await res.blob();
+        const webG = globalThis as unknown as {
+          URL?: {
+            createObjectURL?: (b: Blob) => string;
+            revokeObjectURL?: (u: string) => void;
+          };
+          document?: {
+            createElement: (tag: string) => {
+              href: string;
+              download: string;
+              click: () => void;
+              remove?: () => void;
+            };
+            body?: { appendChild?: (n: unknown) => void };
+          };
+        };
+        const objUrl = webG.URL?.createObjectURL?.(blob);
+        if (!objUrl || !webG.document) return;
+        const a = webG.document.createElement("a");
+        a.href = objUrl;
+        a.download = file.name || "attachment";
+        webG.document.body?.appendChild?.(a);
+        a.click();
+        a.remove?.();
+        setTimeout(() => webG.URL?.revokeObjectURL?.(objUrl), 2_000);
+        return;
+      }
+      const { File: ExpoFile, Paths } = await import("expo-file-system");
+      const safeName = file.name.replace(/[^a-zA-Z0-9._-]+/g, "_") || "attachment";
+      const cacheFile = new ExpoFile(Paths.cache, `${Date.now()}-${safeName}`);
+      cacheFile.write(new Uint8Array(await res.arrayBuffer()));
+      await Share.share({ url: cacheFile.uri, title: file.name });
+    } catch {
+      // Ignore user cancel or transient share failure
+    }
+  };
 
   const handleOpenChannelFilePreview = async (att: AttachmentRef) => {
     if (!client) return;
@@ -512,52 +557,14 @@ export function ChannelsTabView({
                   uri={client.getMediaUrl(previewFile.path)}
                   name={previewFile.name}
                   headers={client.getAuthHeaders()}
-                  onOpenVideo={() => {
-                    void (async () => {
-                      try {
-                        const url = client.getMediaUrl(previewFile.path, { download: true });
-                        if (Platform.OS === "web") {
-                          const res = await fetch(url, { headers: client.getAuthHeaders() });
-                          if (!res.ok) return;
-                          const blob = await res.blob();
-                          const webG = globalThis as unknown as {
-                            URL?: {
-                              createObjectURL?: (b: Blob) => string;
-                              revokeObjectURL?: (u: string) => void;
-                            };
-                            document?: {
-                              createElement: (tag: string) => {
-                                href: string;
-                                download: string;
-                                click: () => void;
-                                remove?: () => void;
-                              };
-                              body?: { appendChild?: (n: unknown) => void };
-                            };
-                          };
-                          const objUrl = webG.URL?.createObjectURL?.(blob);
-                          if (!objUrl || !webG.document) return;
-                          const a = webG.document.createElement("a");
-                          a.href = objUrl;
-                          a.download = previewFile.name || "video.mp4";
-                          webG.document.body?.appendChild?.(a);
-                          a.click();
-                          a.remove?.();
-                          setTimeout(() => webG.URL?.revokeObjectURL?.(objUrl), 2_000);
-                          return;
-                        }
-                        const res = await fetch(url, { headers: client.getAuthHeaders() });
-                        if (!res.ok) return;
-                        const { File: ExpoFile, Paths } = await import("expo-file-system");
-                        const safeName = previewFile.name.replace(/[^a-zA-Z0-9._-]+/g, "_") || "video.mp4";
-                        const cacheFile = new ExpoFile(Paths.cache, `${Date.now()}-${safeName}`);
-                        cacheFile.write(new Uint8Array(await res.arrayBuffer()));
-                        await Share.share({ url: cacheFile.uri, title: previewFile.name });
-                      } catch {
-                        // Ignore user cancel or transient share failure
-                      }
-                    })();
-                  }}
+                  onOpenVideo={() => void downloadOrShareChannelMedia(previewFile)}
+                />
+              ) : client && isPdfAttachment(previewFile.name, previewFile.contentType, previewFile.path) ? (
+                <MobilePdfAttachmentCard
+                  uri={client.getMediaUrl(previewFile.path)}
+                  name={previewFile.name}
+                  headers={client.getAuthHeaders()}
+                  onDownloadOrShare={() => void downloadOrShareChannelMedia(previewFile)}
                 />
               ) : (
                 <View style={styles.previewBinaryBox}>
