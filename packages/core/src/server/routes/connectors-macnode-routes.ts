@@ -490,7 +490,18 @@ export async function handleConnectorsMacNodeRoutes(ctx: RouteContext): Promise<
     }
     const raw = await readJsonBody(req).catch(() => ({}));
     const body = StartConnectorOAuthInputSchema.parse(raw ?? {});
-    writeJson(res, 200, await orchestrator.startGoogleWorkspaceOAuth(body));
+    const fallbackRedirectUri =
+      !body.redirectUri && ctx.mode === "vps" && ctx.publicUrl
+        ? `${ctx.publicUrl.replace(/\/+$/, "")}/api/connectors/oauth/callback`
+        : undefined;
+    writeJson(
+      res,
+      200,
+      await orchestrator.startGoogleWorkspaceOAuth({
+        ...body,
+        ...(fallbackRedirectUri ? { fallbackRedirectUri } : {}),
+      }),
+    );
     return true;
   }
 
@@ -519,7 +530,18 @@ export async function handleConnectorsMacNodeRoutes(ctx: RouteContext): Promise<
     }
     const raw = await readJsonBody(req).catch(() => ({}));
     const body = StartConnectorOAuthInputSchema.parse(raw ?? {});
-    writeJson(res, 200, await orchestrator.startLinkedInOAuth(body));
+    const fallbackRedirectUri =
+      !body.redirectUri && ctx.mode === "vps" && ctx.publicUrl
+        ? `${ctx.publicUrl.replace(/\/+$/, "")}/api/connectors/oauth/callback`
+        : undefined;
+    writeJson(
+      res,
+      200,
+      await orchestrator.startLinkedInOAuth({
+        ...body,
+        ...(fallbackRedirectUri ? { fallbackRedirectUri } : {}),
+      }),
+    );
     return true;
   }
 

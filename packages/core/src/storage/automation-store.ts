@@ -972,6 +972,35 @@ export class AutomationStore {
     }));
   }
 
+  /** Atomically claims due pending outbound deliveries under a lease to prevent concurrent double-delivery. */
+  claimDueOutboundDeliveries(nowIsoStr = nowIso(), limit = 25, leaseMs = 60_000): OutboundDeliveryRecord[] {
+    const parsedNow = Date.parse(nowIsoStr);
+    const leaseUntil = new Date(
+      (Number.isFinite(parsedNow) ? parsedNow : Date.now()) + Math.max(5_000, leaseMs),
+    ).toISOString();
+    return this.#withTransaction(() => {
+      const due = this.listDueOutboundDeliveries(nowIsoStr, limit);
+      if (due.length === 0) return [];
+      const stmt = this.#db.prepare(
+        `UPDATE outbound_deliveries
+         SET next_retry_at = ?, updated_at = ?
+         WHERE id = ? AND status = 'pending' AND next_retry_at <= ?`,
+      );
+      const claimed: OutboundDeliveryRecord[] = [];
+      for (const item of due) {
+        const res = stmt.run(leaseUntil, nowIsoStr, item.id, nowIsoStr);
+        if (Number(res.changes ?? 0) > 0) {
+          claimed.push({
+            ...item,
+            nextRetryAt: leaseUntil,
+            updatedAt: nowIsoStr,
+          });
+        }
+      }
+      return claimed;
+    });
+  }
+
   markOutboundDeliverySucceeded(id: string): void {
     const now = nowIso();
     this.#db

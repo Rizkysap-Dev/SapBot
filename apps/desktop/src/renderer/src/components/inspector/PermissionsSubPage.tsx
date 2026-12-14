@@ -62,7 +62,22 @@ export function PermissionsSubPage({ agent, isRemoteHost, onUpdateAgent }: Permi
   const [writableFoldersDraft, setWritableFoldersDraft] = useState(canonicalWritableFolders);
   const [toolAllowlistDraft, setToolAllowlistDraft] = useState(canonicalToolAllowlist);
   const [toolDenylistDraft, setToolDenylistDraft] = useState(canonicalToolDenylist);
+  const [maxTurnsDraft, setMaxTurnsDraft] = useState(() => String(agent.maxTurnsPerHour ?? 0));
+  const [monthlyBudgetDraft, setMonthlyBudgetDraft] = useState(() => String(agent.monthlyBudgetUsd ?? 0));
+  const [budgetWarnPctDraft, setBudgetWarnPctDraft] = useState(() => String(agent.budgetWarnPercent ?? 80));
   const [turboWarningOpen, setTurboWarningOpen] = useState(false);
+
+  useEffect(() => {
+    setMaxTurnsDraft(String(agent.maxTurnsPerHour ?? 0));
+  }, [agent.id, agent.maxTurnsPerHour]);
+
+  useEffect(() => {
+    setMonthlyBudgetDraft(String(agent.monthlyBudgetUsd ?? 0));
+  }, [agent.id, agent.monthlyBudgetUsd]);
+
+  useEffect(() => {
+    setBudgetWarnPctDraft(String(agent.budgetWarnPercent ?? 80));
+  }, [agent.id, agent.budgetWarnPercent]);
 
   useEffect(() => {
     setWritableFoldersDraft(canonicalWritableFolders);
@@ -277,10 +292,26 @@ export function PermissionsSubPage({ agent, isRemoteHost, onUpdateAgent }: Permi
             aria-label={t("Max Turns / Hour (Rate Limit)", "Batas Maksimal Putaran / Jam")}
             min={0}
             max={500}
-            value={agent.maxTurnsPerHour ?? 0}
+            value={maxTurnsDraft}
             onChange={(e) => {
-              const parsed = Math.max(0, Math.min(500, Number(e.target.value) || 0));
-              void onUpdateAgent({ id: agent.id, maxTurnsPerHour: parsed });
+              const raw = e.target.value;
+              setMaxTurnsDraft(raw);
+              const numeric = Number(raw);
+              if (raw.trim() !== "" && Number.isFinite(numeric)) {
+                const parsed = Math.max(0, Math.min(500, Math.trunc(numeric)));
+                void onUpdateAgent({ id: agent.id, maxTurnsPerHour: parsed });
+              }
+            }}
+            onBlur={() => {
+              const numeric = Number(maxTurnsDraft);
+              const clamped =
+                maxTurnsDraft.trim() !== "" && Number.isFinite(numeric)
+                  ? Math.max(0, Math.min(500, Math.trunc(numeric)))
+                  : 0;
+              setMaxTurnsDraft(String(clamped));
+              if (clamped !== (agent.maxTurnsPerHour ?? 0)) {
+                void onUpdateAgent({ id: agent.id, maxTurnsPerHour: clamped });
+              }
             }}
             className="k3-input w-20 rounded-lg px-2.5 py-1 text-right font-mono text-xs"
           />
@@ -305,15 +336,31 @@ export function PermissionsSubPage({ agent, isRemoteHost, onUpdateAgent }: Permi
               min={0}
               max={1000000}
               step="0.5"
-              value={agent.monthlyBudgetUsd ?? 0}
+              value={monthlyBudgetDraft}
               onChange={(e) => {
-                const parsed = Math.max(0, Math.min(1000000, Number(e.target.value) || 0));
-                void onUpdateAgent({ id: agent.id, monthlyBudgetUsd: parsed });
+                const raw = e.target.value;
+                setMonthlyBudgetDraft(raw);
+                const numeric = Number(raw);
+                if (raw.trim() !== "" && Number.isFinite(numeric)) {
+                  const parsed = Math.max(0, Math.min(1000000, numeric));
+                  void onUpdateAgent({ id: agent.id, monthlyBudgetUsd: parsed });
+                }
+              }}
+              onBlur={() => {
+                const numeric = Number(monthlyBudgetDraft);
+                const clamped =
+                  monthlyBudgetDraft.trim() !== "" && Number.isFinite(numeric)
+                    ? Math.max(0, Math.min(1000000, numeric))
+                    : 0;
+                setMonthlyBudgetDraft(String(clamped));
+                if (clamped !== (agent.monthlyBudgetUsd ?? 0)) {
+                  void onUpdateAgent({ id: agent.id, monthlyBudgetUsd: clamped });
+                }
               }}
               className="k3-input w-24 rounded-lg px-2.5 py-1 text-right font-mono text-xs"
             />
           </div>
-          {(agent.monthlyBudgetUsd ?? 0) > 0 ? (
+          {(agent.monthlyBudgetUsd ?? 0) > 0 || Number(monthlyBudgetDraft) > 0 ? (
             <div className="k3-elevated flex flex-wrap items-center justify-between gap-3 rounded-xl px-3 py-2">
               <label className="flex items-center gap-2 text-[11px] text-[var(--k3-text-secondary)]">
                 <span>{t("Warn at %", "Peringatan di %")}</span>
@@ -321,10 +368,26 @@ export function PermissionsSubPage({ agent, isRemoteHost, onUpdateAgent }: Permi
                   type="number"
                   min={1}
                   max={100}
-                  value={agent.budgetWarnPercent ?? 80}
+                  value={budgetWarnPctDraft}
                   onChange={(e) => {
-                    const parsed = Math.max(1, Math.min(100, Number(e.target.value) || 80));
-                    void onUpdateAgent({ id: agent.id, budgetWarnPercent: parsed });
+                    const raw = e.target.value;
+                    setBudgetWarnPctDraft(raw);
+                    const numeric = Number(raw);
+                    if (raw.trim() !== "" && Number.isFinite(numeric)) {
+                      const parsed = Math.max(1, Math.min(100, numeric));
+                      void onUpdateAgent({ id: agent.id, budgetWarnPercent: parsed });
+                    }
+                  }}
+                  onBlur={() => {
+                    const numeric = Number(budgetWarnPctDraft);
+                    const clamped =
+                      budgetWarnPctDraft.trim() !== "" && Number.isFinite(numeric)
+                        ? Math.max(1, Math.min(100, numeric))
+                        : 80;
+                    setBudgetWarnPctDraft(String(clamped));
+                    if (clamped !== (agent.budgetWarnPercent ?? 80)) {
+                      void onUpdateAgent({ id: agent.id, budgetWarnPercent: clamped });
+                    }
                   }}
                   className="k3-input w-14 rounded-md px-1.5 py-0.5 text-right font-mono text-xs"
                 />

@@ -94,8 +94,8 @@ export function AppBehaviorTab({
           <SettingsSwitchRow
             title={t("Require double ⌘Q press to quit", "Wajib tekan ⌘Q dua kali untuk keluar")}
             description={t(
-              "Prevents accidental Cmd+Q quits on macOS by requiring a second ⌘Q press within 2 seconds.",
-              "Mencegah aplikasi tertutup tak sengaja lewat Cmd+Q di macOS dengan meminta tekan ⌘Q dua kali dalam 2 detik.",
+              "Prevents accidental Cmd+Q quits on macOS by requiring a second ⌘Q press within 4 seconds.",
+              "Mencegah aplikasi tertutup tak sengaja lewat Cmd+Q di macOS dengan meminta tekan ⌘Q dua kali dalam 4 detik.",
             )}
             checked={macBehaviorSettings.confirmQuitWithDoubleCmdQ}
             onChange={(checked) => void updateMacAppBehavior({ confirmQuitWithDoubleCmdQ: checked })}

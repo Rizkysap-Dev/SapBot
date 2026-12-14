@@ -585,9 +585,10 @@ function VaultItemModal({
             : domain.trim();
       const finalLabel =
         itemType === "login"
-          ? editingItem?.label && editingItem.label !== editingItem.domain && !domain.trim()
-            ? editingItem.label
-            : derivedLoginLabel
+          ? label.trim() ||
+            (editingItem?.label && editingItem.label !== editingItem.domain && !domain.trim()
+              ? editingItem.label
+              : derivedLoginLabel)
           : label.trim();
       const finalNotes = itemType === "api-key" ? combineEnvAndNotes(envVar, notes) : notes.trim();
 
@@ -681,6 +682,20 @@ function VaultItemModal({
         <div className="flex-1 space-y-3.5 overflow-y-auto px-5 py-2">
           {itemType === "login" ? (
             <>
+              <div>
+                <label htmlFor={`${baseId}-login-label`} className={fieldLabelClass}>
+                  {t("Title (optional)", "Judul (opsional)")}
+                </label>
+                <input
+                  id={`${baseId}-login-label`}
+                  type="text"
+                  value={label}
+                  onChange={(e) => setLabel(e.target.value)}
+                  placeholder={extractHostname(domain) || domain.trim() || "example.com"}
+                  className={inputClass}
+                />
+              </div>
+
               <div>
                 <label htmlFor={`${baseId}-website`} className={fieldLabelClass}>
                   {t("Website", "Situs web")}

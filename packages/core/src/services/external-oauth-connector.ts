@@ -156,6 +156,7 @@ export class ExternalOAuthConnectorManager {
     spec: OAuthConnectorProviderSpec,
     options?: {
       redirectUri?: string;
+      fallbackRedirectUri?: string;
       scopes?: string[];
     },
   ): Promise<ConnectorOAuthFlowStatus> {
@@ -165,7 +166,11 @@ export class ExternalOAuthConnectorManager {
       throw new Error(`Configure Client ID for ${spec.connectorId} before starting OAuth2.`);
     }
 
-    let redirectUri = options?.redirectUri?.trim() || stored.redirectUri?.trim() || "";
+    let redirectUri =
+      options?.redirectUri?.trim() ||
+      stored.redirectUri?.trim() ||
+      options?.fallbackRedirectUri?.trim() ||
+      "";
     let loopbackPort: number | null = null;
     if (!redirectUri) {
       loopbackPort = spec.preferredLoopbackPort ?? (await allocateLoopbackPort());

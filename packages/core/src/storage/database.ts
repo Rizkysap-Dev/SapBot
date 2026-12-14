@@ -2379,6 +2379,10 @@ export class SapBotDatabase {
     return this.#automationStore.listDueOutboundDeliveries(nowIsoStr, limit);
   }
 
+  claimDueOutboundDeliveries(nowIsoStr = nowIso(), limit = 25, leaseMs = 60_000): OutboundDeliveryRecord[] {
+    return this.#automationStore.claimDueOutboundDeliveries(nowIsoStr, limit, leaseMs);
+  }
+
   markOutboundDeliverySucceeded(id: string): void {
     this.#automationStore.markOutboundDeliverySucceeded(id);
   }

@@ -28,8 +28,17 @@ export function BackupModelsSubPage({
 }: BackupModelsSubPageProps) {
   const { t } = useI18n();
   const [confirmClearBackups, setConfirmClearBackups] = useState(false);
-  const [backupProvider, setBackupProvider] = useState<string>(() => providers[0]?.id ?? "codex");
-  const [backupModel, setBackupModel] = useState("gpt-5.4");
+  const initialBackupProvider = providers[0]?.id ?? "codex";
+  const [backupProvider, setBackupProvider] = useState<string>(initialBackupProvider);
+  const [backupModel, setBackupModel] = useState<string>(() => {
+    const provAvail = providers.find((item) => item.id === initialBackupProvider);
+    return (
+      getProviderModels(initialBackupProvider, provAvail?.models, provAvail?.modelLabels)[0]?.id ??
+      getProviderDescriptor(initialBackupProvider)?.defaultModel ??
+      provAvail?.defaultModel ??
+      "default"
+    );
+  });
   const [customBackupModel, setCustomBackupModel] = useState("");
 
   return (

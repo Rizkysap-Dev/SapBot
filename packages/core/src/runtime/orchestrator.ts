@@ -587,6 +587,10 @@ export class SapBotOrchestrator {
           this.db.setSetting(`telegram_offset:${bridgeId}`, String(offset));
         },
       },
+      undefined,
+      (failedOutbound) => {
+        this.bridgeIngress.enqueueFailedBridgeOutbound(failedOutbound);
+      },
     );
 
     this.bridgeIngress = new BridgeIngressService({
@@ -2824,7 +2828,9 @@ export class SapBotOrchestrator {
     return this.connectors.configureGoogleWorkspace(input);
   }
 
-  startGoogleWorkspaceOAuth(input?: StartConnectorOAuthInput): Promise<ConnectorOAuthFlowStatus> {
+  startGoogleWorkspaceOAuth(
+    input?: StartConnectorOAuthInput & { fallbackRedirectUri?: string },
+  ): Promise<ConnectorOAuthFlowStatus> {
     return this.connectors.startGoogleWorkspaceOAuth(input);
   }
 
@@ -2840,7 +2846,9 @@ export class SapBotOrchestrator {
     return this.connectors.configureLinkedIn(input);
   }
 
-  startLinkedInOAuth(input?: StartConnectorOAuthInput): Promise<ConnectorOAuthFlowStatus> {
+  startLinkedInOAuth(
+    input?: StartConnectorOAuthInput & { fallbackRedirectUri?: string },
+  ): Promise<ConnectorOAuthFlowStatus> {
     return this.connectors.startLinkedInOAuth(input);
   }
 
@@ -3596,6 +3604,31 @@ export class SapBotOrchestrator {
       return updated;
     }
     return this.remoteDesktop.selectSessionDisplay(sessionId, displayId);
+  }
+
+  async updateRemoteDesktopStreamParams(
+    sessionId: string,
+    patch: { fps?: number; maxWidth?: number; displayId?: string },
+    requestedTarget?: RemoteDesktopTarget,
+  ): Promise<RemoteDesktopSession | null> {
+    const resolvedTarget = this.resolveRemoteDesktopTarget(requestedTarget, sessionId);
+    if (resolvedTarget === "mac-node") {
+      if (!this.macNodeHub.canRelayRemoteDesktop()) {
+        throw new Error("Mac Node remote desktop relay is not connected.");
+      }
+      const updated = await this.macNodeHub.updateRemoteDesktopStreamParams(sessionId, patch);
+      if (updated) {
+        const tagged: RemoteDesktopSession = {
+          ...updated,
+          target: "mac-node",
+        };
+        this.remoteDesktopSessionTargets.set(tagged.id, "mac-node");
+        this.remoteDesktop.registerMirroredSession(tagged);
+        return tagged;
+      }
+      return updated;
+    }
+    return this.remoteDesktop.updateSessionStreamParams(sessionId, patch);
   }
 
   closeRemoteDesktopSession(sessionId: string): RemoteDesktopSession | null {

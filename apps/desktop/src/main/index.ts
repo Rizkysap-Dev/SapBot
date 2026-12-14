@@ -679,6 +679,7 @@ async function bootstrap(): Promise<void> {
   }
   hudManager = new DesktopHudManager({
     orchestrator,
+    remoteManager: remoteManager ?? undefined,
     getMainWindow: () => mainWindow,
     onShowMain: focusMainWindow,
     onQuit: () => {

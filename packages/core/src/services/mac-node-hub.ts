@@ -727,6 +727,14 @@ export class MacNodeLocalWorker {
         const displayId = String(params.displayId ?? "");
         return rd.selectSessionDisplay(sessionId, displayId);
       }
+      case "remoteDesktop.updateStreamParams": {
+        const sessionId = String(params.sessionId ?? "");
+        return rd.updateSessionStreamParams(sessionId, {
+          displayId: typeof params.displayId === "string" ? params.displayId : undefined,
+          fps: typeof params.fps === "number" ? params.fps : undefined,
+          maxWidth: typeof params.maxWidth === "number" ? params.maxWidth : undefined,
+        });
+      }
       case "remoteDesktop.closeSession": {
         const sessionId = String(params.sessionId ?? "");
         return rd.closeSession(sessionId);
@@ -1425,6 +1433,17 @@ export class MacNodeHub {
     return this.callRpc<RemoteDesktopSession | null>(
       "remoteDesktop.selectDisplay",
       { sessionId, displayId },
+      { origin: "remote-desktop", timeoutMs: 10_000 },
+    );
+  }
+
+  updateRemoteDesktopStreamParams(
+    sessionId: string,
+    patch: { fps?: number; maxWidth?: number; displayId?: string },
+  ): Promise<RemoteDesktopSession | null> {
+    return this.callRpc<RemoteDesktopSession | null>(
+      "remoteDesktop.updateStreamParams",
+      { sessionId, ...patch },
       { origin: "remote-desktop", timeoutMs: 10_000 },
     );
   }

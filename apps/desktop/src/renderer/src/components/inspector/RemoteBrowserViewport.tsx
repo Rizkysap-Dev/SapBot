@@ -44,7 +44,7 @@ function mapMouseButton(button: number): "left" | "middle" | "right" {
 
 export function RemoteBrowserViewport({
   browserActive,
-  browserState,
+  browserState: _browserState,
   activeTabId,
   takeoverActive = false,
   recording = false,
@@ -63,6 +63,12 @@ export function RemoteBrowserViewport({
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const inFlightRef = useRef(false);
   const lastWheelAtRef = useRef(0);
+  const onStateUpdatedRef = useRef(onStateUpdated);
+  onStateUpdatedRef.current = onStateUpdated;
+  const onErrorRef = useRef(onError);
+  onErrorRef.current = onError;
+  const tRef = useRef(t);
+  tRef.current = t;
 
   const interactiveEnabled = takeoverActive || recording || manualInteractive;
 
@@ -76,22 +82,22 @@ export function RemoteBrowserViewport({
         setFrame(next);
       }
       if (next.state) {
-        onStateUpdated?.({
+        onStateUpdatedRef.current?.({
           ...next.state,
           tabs: next.state.tabs,
         });
       }
     } catch (err) {
-      onError?.(
+      onErrorRef.current?.(
         err instanceof Error
           ? err.message
-          : t("Failed to load VPS browser frame", "Gagal memuat frame browser VPS"),
+          : tRef.current("Failed to load VPS browser frame", "Gagal memuat frame browser VPS"),
       );
     } finally {
       inFlightRef.current = false;
       setFetching(false);
     }
-  }, [activeTabId, browserActive, onError, onStateUpdated, t]);
+  }, [activeTabId, browserActive]);
 
   useEffect(() => {
     if (!browserActive) {
@@ -106,16 +112,7 @@ export function RemoteBrowserViewport({
     return () => {
       window.clearInterval(timer);
     };
-  }, [
-    browserActive,
-    activeTabId,
-    browserState?.url,
-    browserState?.loading,
-    takeoverActive,
-    recording,
-    interactiveEnabled,
-    fetchFrame,
-  ]);
+  }, [browserActive, activeTabId, interactiveEnabled, fetchFrame]);
 
   const sendInput = useCallback(
     async (input: BrowserViewerInput) => {
@@ -123,20 +120,20 @@ export function RemoteBrowserViewport({
       try {
         const res = await window.sapbot.browserSendInput(activeTabId ?? undefined, input);
         if (res.state) {
-          onStateUpdated?.(res.state);
+          onStateUpdatedRef.current?.(res.state);
         }
         window.setTimeout(() => {
           void fetchFrame();
         }, 80);
       } catch (err) {
-        onError?.(
+        onErrorRef.current?.(
           err instanceof Error
             ? err.message
-            : t("Failed to send browser input", "Gagal mengirim input browser"),
+            : tRef.current("Failed to send browser input", "Gagal mengirim input browser"),
         );
       }
     },
-    [activeTabId, fetchFrame, onError, onStateUpdated, t],
+    [activeTabId, fetchFrame],
   );
 
   const getNormalizedCoords = (e: MouseEvent<HTMLElement>): { x: number; y: number } | null => {

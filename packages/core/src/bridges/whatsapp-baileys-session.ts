@@ -6,10 +6,32 @@ import { splitBridgeMessageChunks } from "./chunking.js";
 
 const MAX_WA_MEDIA_BYTES = 25 * 1024 * 1024;
 
+export interface WhatsAppRawMessageContent {
+  conversation?: string;
+  extendedTextMessage?: { text?: string };
+  imageMessage?: { caption?: string };
+  videoMessage?: { caption?: string };
+  documentMessage?: { caption?: string; fileName?: string };
+}
+
+export function extractWhatsAppMessageText(message?: WhatsAppRawMessageContent | null): string {
+  if (!message) return "";
+  return (
+    message.conversation ||
+    message.extendedTextMessage?.text ||
+    message.imageMessage?.caption ||
+    message.videoMessage?.caption ||
+    (message.documentMessage
+      ? `[Document: ${message.documentMessage.fileName ?? "file"}] ${message.documentMessage.caption ?? ""}`.trim()
+      : "")
+  );
+}
+
 export interface WhatsAppSessionCallbacks {
   onQrCode: (qrDataUrl: string | null) => void;
   onConnected: (identity: string) => void;
   onErrorOrClosed: (message: string | null, status: "active" | "idle" | "error" | "awaiting_qr") => void;
+  onSessionTerminated?: (reason: "loggedOut" | "stopped") => void;
   onIncomingMessage: (msg: {
     senderName: string;
     senderJid?: string;
@@ -145,6 +167,7 @@ export class WhatsAppBaileysSession {
           this.lastQrDataUrl = null;
           this.callbacks.onQrCode(null);
           this.callbacks.onErrorOrClosed("WhatsApp session logged out. Scan QR again to link.", "idle");
+          this.callbacks.onSessionTerminated?.("loggedOut");
           void rm(this.authDir, { recursive: true, force: true }).catch((err) => {
             console.warn(
               "[WhatsApp] Failed removing loggedOut auth dir:",
@@ -190,12 +213,7 @@ export class WhatsAppBaileysSession {
             participantPn?: string;
           };
           pushName?: string;
-          message?: {
-            conversation?: string;
-            extendedTextMessage?: { text?: string };
-            imageMessage?: { caption?: string };
-            documentMessage?: { caption?: string; fileName?: string };
-          };
+          message?: WhatsAppRawMessageContent;
         }>;
       };
       if (payload.type && payload.type !== "notify") return;
@@ -210,13 +228,7 @@ export class WhatsAppBaileysSession {
           m.key?.remoteJidAlt ||
           m.key?.senderPn ||
           undefined;
-        const text =
-          m.message?.conversation ||
-          m.message?.extendedTextMessage?.text ||
-          m.message?.imageMessage?.caption ||
-          (m.message?.documentMessage
-            ? `[Document: ${m.message.documentMessage.fileName ?? "file"}] ${m.message.documentMessage.caption ?? ""}`.trim()
-            : "");
+        const text = extractWhatsAppMessageText(m.message);
         if (!text.trim()) continue;
         const senderName = m.pushName || (senderAltJid || senderJid).replace(/@s\.whatsapp\.net$/, "");
         const prev = this.perChatQueue.get(jid) ?? Promise.resolve();
@@ -273,6 +285,7 @@ export class WhatsAppBaileysSession {
     try {
       if (attachmentPaths && attachmentPaths.length > 0) {
         let sentCount = 0;
+        const captionChunks = text.trim() ? splitBridgeMessageChunks(text.trim(), 1024) : [];
         for (let idx = 0; idx < attachmentPaths.length; idx += 1) {
           const mediaPath = attachmentPaths[idx];
           if (!mediaPath) continue;
@@ -285,7 +298,7 @@ export class WhatsAppBaileysSession {
           }
           const buf = await readFile(mediaPath);
           const ext = path.extname(mediaPath).toLowerCase();
-          const caption = idx === 0 && text.trim() ? text.slice(0, 1024) : undefined;
+          const caption = idx === 0 ? captionChunks[0] : undefined;
           if ([".png", ".jpg", ".jpeg", ".webp"].includes(ext)) {
             await this.socket.sendMessage(jid, { image: buf, caption });
           } else {
@@ -299,8 +312,8 @@ export class WhatsAppBaileysSession {
           sentCount += 1;
         }
         if (sentCount > 0) {
-          if (text.trim().length > 1024) {
-            for (const chunk of splitBridgeMessageChunks(text.trim().slice(1024), 4000)) {
+          if (captionChunks.length > 1) {
+            for (const chunk of splitBridgeMessageChunks(captionChunks.slice(1).join("\n\n"), 4000)) {
               await this.socket.sendMessage(jid, { text: chunk });
             }
           }

@@ -26,6 +26,8 @@ export function ConnectServiceInteractionCard({
 }: ConnectServiceInteractionCardProps) {
   const { t } = useI18n();
   const [busy, setBusy] = useState(false);
+  const [awaitingBrowserOAuth, setAwaitingBrowserOAuth] = useState(false);
+  const [submittingManualCallback, setSubmittingManualCallback] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
   const [isRemote, setIsRemote] = useState(false);
   const [remoteActiveUrl, setRemoteActiveUrl] = useState<string | null>(null);
@@ -117,10 +119,13 @@ export function ConnectServiceInteractionCard({
           setActiveConnectorFlow(latest);
           if (latest.status === "completed") {
             setActiveConnectorFlow(null);
+            setAwaitingBrowserOAuth(false);
+            setBusy(false);
             await onResolve({ approved: true });
           } else if (latest.status === "error" || latest.status === "cancelled") {
             setLocalError(latest.error ?? t("OAuth authorization failed.", "Otorisasi OAuth gagal."));
             setActiveConnectorFlow(null);
+            setAwaitingBrowserOAuth(false);
             setBusy(false);
           }
         } catch {
@@ -134,14 +139,19 @@ export function ConnectServiceInteractionCard({
     };
   }, [activeConnectorFlow, isRemote, onResolve, t]);
 
-  const combinedBusy = busy || submitting;
+  const combinedBusy = busy || awaitingBrowserOAuth || submittingManualCallback || submitting;
   const displayError = localError || submitError;
 
   const handleCancel = () => {
     abortRef.current?.abort();
     if (activeConnectorFlow) {
+      if (activeConnectorFlow.loopbackPort && !isRemote) {
+        void window.sapbot.cancelOAuthLoopbackRelay?.(activeConnectorFlow.loopbackPort);
+      }
       void window.sapbot.cancelConnectorOAuth(activeConnectorFlow.flowId).catch(() => {});
     }
+    setAwaitingBrowserOAuth(false);
+    setBusy(false);
     void onResolve({ approved: false });
   };
 
@@ -388,7 +398,7 @@ export function ConnectServiceInteractionCard({
   const isGoogle = item.serviceKind === "google_workspace";
   const handleConnectorOAuthSubmit = async () => {
     if (combinedBusy) return;
-    setBusy(true);
+    setAwaitingBrowserOAuth(true);
     setLocalError(null);
     try {
       if (!configured || showAppConfig) {
@@ -408,7 +418,7 @@ export function ConnectServiceInteractionCard({
           setClientSecret("");
         } else if (!configured) {
           setLocalError(t("Enter OAuth Client ID first.", "Masukkan OAuth Client ID terlebih dahulu."));
-          setBusy(false);
+          setAwaitingBrowserOAuth(false);
           return;
         }
       }
@@ -446,18 +456,18 @@ export function ConnectServiceInteractionCard({
         } else if (relay.reason && relay.reason !== "cancelled") {
           setLocalError(relay.reason);
         }
-        setBusy(false);
+        setAwaitingBrowserOAuth(false);
       }
       // Remote/VPS mode stays pending and polls getConnectorOAuthFlow in useEffect.
     } catch (err) {
       setLocalError(err instanceof Error ? err.message : String(err));
-      setBusy(false);
+      setAwaitingBrowserOAuth(false);
     }
   };
 
   const handleManualConnectorCallback = async () => {
-    if (!activeConnectorFlow || !manualCallbackUrl.trim() || combinedBusy) return;
-    setBusy(true);
+    if (!activeConnectorFlow || !manualCallbackUrl.trim() || submittingManualCallback || submitting) return;
+    setSubmittingManualCallback(true);
     setLocalError(null);
     try {
       const res = await window.sapbot.completeConnectorOAuth({
@@ -465,8 +475,12 @@ export function ConnectServiceInteractionCard({
         callbackUrlOrCode: manualCallbackUrl.trim(),
       });
       if (res.status === "completed") {
+        if (activeConnectorFlow.loopbackPort && !isRemote) {
+          void window.sapbot.cancelOAuthLoopbackRelay?.(activeConnectorFlow.loopbackPort);
+        }
         setActiveConnectorFlow(null);
         setManualCallbackUrl("");
+        setAwaitingBrowserOAuth(false);
         await onResolve({ approved: true });
         return;
       }
@@ -474,7 +488,7 @@ export function ConnectServiceInteractionCard({
     } catch (err) {
       setLocalError(err instanceof Error ? err.message : String(err));
     } finally {
-      setBusy(false);
+      setSubmittingManualCallback(false);
     }
   };
 
@@ -600,11 +614,13 @@ export function ConnectServiceInteractionCard({
             />
             <button
               type="button"
-              disabled={!manualCallbackUrl.trim()}
+              disabled={!manualCallbackUrl.trim() || submittingManualCallback || submitting}
               onClick={() => void handleManualConnectorCallback()}
               className="sapbot-linear-cta rounded-lg px-3 py-1.5 font-semibold disabled:opacity-50"
             >
-              {t("Complete", "Selesaikan")}
+              {submittingManualCallback
+                ? t("Completing...", "Menyelesaikan...")
+                : t("Complete", "Selesaikan")}
             </button>
           </div>
         </div>
@@ -646,7 +662,7 @@ export function ConnectServiceInteractionCard({
             className="sapbot-linear-cta sapbot-press inline-flex items-center gap-1.5 rounded-full px-4 py-1.5 font-semibold transition disabled:opacity-50"
           >
             <ExternalLink className="h-3.5 w-3.5" />
-            {busy
+            {awaitingBrowserOAuth || busy
               ? t("Waiting Browser Login...", "Menunggu Login Browser...")
               : !configured || showAppConfig
                 ? t("Save & Sign In", "Simpan & Login OAuth")

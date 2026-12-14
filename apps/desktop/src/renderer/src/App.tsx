@@ -123,6 +123,9 @@ export function App() {
   const [settingsInitialServerSection, setSettingsInitialServerSection] = useState<
     "general" | "transfer" | "agents"
   >("general");
+  const [settingsInitialPersonalTab, setSettingsInitialPersonalTab] = useState<"general" | "mobile-connect">(
+    "general",
+  );
   const [agents, setAgents] = useState<Agent[]>([]);
   const [selectedAgentId, setSelectedAgentId] = useState<string | null>(null);
   const [channels, setChannels] = useState<Channel[]>([]);
@@ -305,6 +308,11 @@ export function App() {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
         setGlobalSearchOpen((prev) => !prev);
+      } else if ((e.metaKey || e.ctrlKey) && e.key === ",") {
+        e.preventDefault();
+        setSettingsInitialPersonalTab("general");
+        setSettingsInitialServerSection("general");
+        setActivePage((prev) => (prev === "settings" || prev === "server-settings" ? "agents" : "settings"));
       } else if (e.key === "Escape") {
         setGlobalSearchOpen(false);
         setSideQuestionOpen(false);
@@ -319,8 +327,20 @@ export function App() {
         setConfirmClearThread(false);
       }
     };
+    const onUnhandledRejection = (event: PromiseRejectionEvent) => {
+      event.preventDefault();
+      const reason = event.reason;
+      const msg = reason instanceof Error ? reason.message : typeof reason === "string" ? reason : null;
+      if (msg?.trim()) {
+        setBannerError(msg);
+      }
+    };
     window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
+    window.addEventListener("unhandledrejection", onUnhandledRejection);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("unhandledrejection", onUnhandledRejection);
+    };
   }, []);
 
   useEffect(() => {
@@ -837,6 +857,7 @@ export function App() {
           ? err.message
           : t("Failed to update personal settings", "Gagal memperbarui pengaturan pribadi"),
       );
+      throw err;
     }
   };
 
@@ -878,6 +899,7 @@ export function App() {
       setBannerError(
         err instanceof Error ? err.message : t("Failed to apply theme", "Gagal menerapkan tema"),
       );
+      throw err;
     }
   };
 
@@ -891,6 +913,7 @@ export function App() {
           ? err.message
           : t("Failed to update server settings", "Gagal memperbarui pengaturan server"),
       );
+      throw err;
     }
   };
 
@@ -902,6 +925,7 @@ export function App() {
       setBannerError(
         err instanceof Error ? err.message : t("Failed to update agent", "Gagal memperbarui agen"),
       );
+      throw err;
     }
   };
 
@@ -915,6 +939,7 @@ export function App() {
       setBannerError(
         err instanceof Error ? err.message : t("Failed to duplicate agent", "Gagal menggandakan agen"),
       );
+      throw err;
     }
   };
 
@@ -965,6 +990,7 @@ export function App() {
       setBannerError(
         err instanceof Error ? err.message : t("Failed to delete agent", "Gagal menghapus agen"),
       );
+      throw err;
     }
   };
 
@@ -983,6 +1009,7 @@ export function App() {
       setBannerError(
         err instanceof Error ? err.message : t("Failed to create channel", "Gagal membuat kanal"),
       );
+      throw err;
     }
   };
 
@@ -1008,6 +1035,7 @@ export function App() {
       setBannerError(
         err instanceof Error ? err.message : t("Failed to delete channel", "Gagal menghapus kanal"),
       );
+      throw err;
     }
   };
 
@@ -2652,12 +2680,30 @@ export function App() {
             </div>
           )}
 
+          {bannerError && (
+            <div
+              role="alert"
+              className="flex items-center justify-between gap-3 rounded-2xl border border-rose-500/40 bg-rose-950/75 px-4 py-2 text-xs text-rose-100 shadow-lg"
+            >
+              <span>{bannerError}</span>
+              <button
+                type="button"
+                aria-label={t("Dismiss error", "Tutup galat")}
+                onClick={() => setBannerError(null)}
+                className="shrink-0 rounded-lg p-1 text-rose-200 transition hover:bg-rose-900/60 hover:text-white"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          )}
+
           {/* Main Workspace Container (3 Floating Matte Cards or Settings View) */}
           <div className="flex min-h-0 flex-1 gap-3">
             {/* Full-Window Settings View (Personal Settings & Server Settings) */}
             {activePage === "settings" || activePage === "server-settings" ? (
               <SettingsPage
                 initialMode={activePage === "server-settings" ? "server" : "personal"}
+                initialPersonalTab={settingsInitialPersonalTab}
                 initialServerSection={settingsInitialServerSection}
                 personalSettings={personalSettings}
                 onUpdatePersonal={handleUpdatePersonal}
@@ -2879,8 +2925,6 @@ export function App() {
                     setInspectorOpen={setInspectorOpen}
                     confirmClearThread={confirmClearThread}
                     setConfirmClearThread={setConfirmClearThread}
-                    bannerError={bannerError}
-                    setBannerError={setBannerError}
                     showScrollToBottom={showScrollToBottom}
                     setShowScrollToBottom={setShowScrollToBottom}
                     teachingTaskActive={teachingTaskActive}
@@ -3279,6 +3323,7 @@ export function App() {
               <button
                 type="button"
                 onClick={() => {
+                  setSettingsInitialPersonalTab("general");
                   setSettingsInitialServerSection("general");
                   setActivePage(activePage === "settings" ? "agents" : "settings");
                 }}
@@ -3967,6 +4012,7 @@ export function App() {
           onClose={() => setReviewingGovernanceDraft(null)}
           onConfigureAdminPin={() => {
             setReviewingGovernanceDraft(null);
+            setSettingsInitialPersonalTab("mobile-connect");
             setActivePage("settings");
           }}
           onResolved={({ draft, agent }) => {

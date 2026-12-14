@@ -1,6 +1,6 @@
-import { createHmac, timingSafeEqual } from "node:crypto";
+import { createHmac, createPublicKey, timingSafeEqual, verify } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
-import { readFile, stat } from "node:fs/promises";
+import { readFile, rm, stat } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import type { MessagingBridge } from "@sapbot/contracts";
@@ -44,11 +44,65 @@ interface DiscordResumeInfo {
 }
 
 const BRIDGE_HTTP_TIMEOUT_MS = 15_000;
+const BRIDGE_TELEGRAM_LONG_POLL_TIMEOUT_SEC = 20;
+const BRIDGE_TELEGRAM_LONG_POLL_ABORT_MS = 26_000;
 const BRIDGE_MEDIA_TIMEOUT_MS = 30_000;
 const MAX_RECONNECT_BACKOFF_MS = 60_000;
 const MAX_TELEGRAM_MEDIA_BYTES = 50 * 1024 * 1024;
 const MAX_DISCORD_MEDIA_BYTES = 25 * 1024 * 1024;
 const MAX_SLACK_MEDIA_BYTES = 50 * 1024 * 1024;
+const ED25519_SPKI_PREFIX = Buffer.from("302a300506032b6570032100", "hex");
+
+export function normalizeBridgeSenderId(raw: string): string {
+  return raw.trim().replace(/^@/u, "").toLowerCase();
+}
+
+export function matchesAllowedSender(
+  allowedSenders: string[],
+  ...candidates: Array<string | null | undefined>
+): boolean {
+  const entries = allowedSenders.map(normalizeBridgeSenderId).filter(Boolean);
+  if (entries.length === 0) return true;
+  const cleanCandidates = candidates
+    .filter((v): v is string => typeof v === "string" && v.trim().length > 0)
+    .map(normalizeBridgeSenderId)
+    .filter(Boolean);
+  return cleanCandidates.some((c) => entries.includes(c));
+}
+
+export function verifyDiscordEd25519Signature(
+  candidateKeys: string[],
+  timestamp: string | null,
+  signatureHex: string | null,
+  rawBody: string,
+): boolean {
+  if (!timestamp || !signatureHex || !/^[0-9a-f]{128}$/i.test(signatureHex)) {
+    return false;
+  }
+  const message = Buffer.from(`${timestamp}${rawBody}`, "utf8");
+  const signature = Buffer.from(signatureHex, "hex");
+  for (const rawKey of candidateKeys) {
+    const trimmed = rawKey.trim();
+    if (!trimmed) continue;
+    try {
+      const keyObj = /^[0-9a-f]{64}$/i.test(trimmed)
+        ? createPublicKey({
+            key: Buffer.concat([ED25519_SPKI_PREFIX, Buffer.from(trimmed, "hex")]),
+            format: "der",
+            type: "spki",
+          })
+        : trimmed.includes("BEGIN PUBLIC KEY")
+          ? createPublicKey(trimmed)
+          : null;
+      if (keyObj && verify(null, message, keyObj, signature)) {
+        return true;
+      }
+    } catch {
+      // Ignore keys in other formats (e.g. bot token or shared secret in combined field)
+    }
+  }
+  return false;
+}
 
 async function readBoundedBridgeFile(
   filePath: string,
@@ -155,6 +209,9 @@ export class MessagingBridgeManager {
   private readonly slackConnecting = new Set<string>();
   private readonly slackBackoff = new Map<string, { failures: number; retryAfter: number }>();
   private readonly slackFatalErrors = new Map<string, string>();
+  private readonly slackRecentEventKeys = new Set<string>();
+  private readonly telegramWebhookCleared = new Map<string, string>();
+  private readonly pollingTelegramBridgeIds = new Set<string>();
   private readonly inboundChatQueues = new Map<string, Promise<void>>();
   private syncInFlight: Promise<void> | null = null;
   private pollTimer: ReturnType<typeof setInterval> | null = null;
@@ -181,6 +238,13 @@ export class MessagingBridgeManager {
       set: (bridgeId: string, offset: number) => void;
     },
     whatsappSessionFactory?: (authDir: string, callbacks: WhatsAppSessionCallbacks) => WhatsAppSessionLike,
+    private readonly onOutboundRetryEnqueue?: (input: {
+      bridgeId: string;
+      chatId: string;
+      content: string;
+      error: string;
+      attachmentPaths?: string[];
+    }) => void,
   ) {
     this.authRootDir = authRootDir ?? path.join(os.homedir(), ".sapbot", "bridges");
     this.whatsappSessionFactory =
@@ -238,6 +302,9 @@ export class MessagingBridgeManager {
     this.slackConnecting.clear();
     this.slackBackoff.clear();
     this.slackFatalErrors.clear();
+    this.slackRecentEventKeys.clear();
+    this.telegramWebhookCleared.clear();
+    this.pollingTelegramBridgeIds.clear();
     this.inboundChatQueues.clear();
   }
 
@@ -467,7 +534,21 @@ export class MessagingBridgeManager {
         },
         onErrorOrClosed: (msg, status) => {
           if (this.stopped) return;
+          if (msg && /logged out/i.test(msg)) {
+            if (this.whatsappSessions.get(bridgeId) === created) {
+              this.whatsappSessions.delete(bridgeId);
+            }
+            this.whatsappQrs.delete(bridgeId);
+            this.whatsappReconnectRetryAfter.delete(bridgeId);
+          }
           this.onBridgeStatus(bridgeId, status, msg);
+        },
+        onSessionTerminated: () => {
+          if (this.whatsappSessions.get(bridgeId) === created) {
+            this.whatsappSessions.delete(bridgeId);
+          }
+          this.whatsappQrs.delete(bridgeId);
+          this.whatsappReconnectRetryAfter.delete(bridgeId);
         },
         onIncomingMessage: async (msg) => {
           const latestBridge =
@@ -497,6 +578,10 @@ export class MessagingBridgeManager {
 
       this.whatsappSessions.set(bridgeId, created);
       void created.start().catch((err) => {
+        if (this.whatsappSessions.get(bridgeId) === created) {
+          this.whatsappSessions.delete(bridgeId);
+        }
+        this.whatsappQrs.delete(bridgeId);
         this.onBridgeStatus(
           bridgeId,
           "error",
@@ -528,8 +613,27 @@ export class MessagingBridgeManager {
       }
       this.whatsappQrs.delete(bridgeId);
       this.whatsappReconnectRetryAfter.delete(bridgeId);
+      await rm(path.join(this.authRootDir, "whatsapp", bridgeId), { recursive: true, force: true }).catch(
+        () => {},
+      );
       this.onBridgeStatus(bridgeId, "idle", null, null);
     });
+  }
+
+  /** Tears down all active/persisted runtime state for a deleted messaging bridge immediately. */
+  async purgeBridgeRuntime(bridgeId: string): Promise<void> {
+    await this.disconnectWhatsAppBridge(bridgeId).catch(() => {});
+    this.telegramOffsets.delete(bridgeId);
+    this.telegramUpdateStates.delete(bridgeId);
+    this.telegramBackoff.delete(bridgeId);
+    this.telegramWebhookCleared.delete(bridgeId);
+    this.pollingTelegramBridgeIds.delete(bridgeId);
+    this.discordFatalErrors.delete(bridgeId);
+    this.discordBackoff.delete(bridgeId);
+    this.discordResumeState.delete(bridgeId);
+    this.slackFatalErrors.delete(bridgeId);
+    this.slackBackoff.delete(bridgeId);
+    await this.syncLiveConnections().catch(() => {});
   }
 
   async sendOutbound(
@@ -547,6 +651,7 @@ export class MessagingBridgeManager {
         }
         if (bridge.mediaEnabled && attachmentPaths && attachmentPaths.length > 0) {
           let sent = 0;
+          const captionChunks = text.trim() ? splitBridgeMessageChunks(text.trim(), 1000) : [];
           for (let idx = 0; idx < attachmentPaths.length; idx += 1) {
             const mediaPath = attachmentPaths[idx];
             if (!mediaPath) continue;
@@ -556,8 +661,8 @@ export class MessagingBridgeManager {
             const endpoint = isPhoto ? "sendPhoto" : "sendDocument";
             const form = new FormData();
             form.append("chat_id", chatId);
-            if (idx === 0 && text.trim()) {
-              form.append("caption", text.slice(0, 1000));
+            if (idx === 0 && captionChunks[0]) {
+              form.append("caption", captionChunks[0]);
             }
             form.append(isPhoto ? "photo" : "document", new Blob([buf]), path.basename(mediaPath));
             const res = await fetch(`https://api.telegram.org/bot${botToken}/${endpoint}`, {
@@ -575,9 +680,8 @@ export class MessagingBridgeManager {
             sent += 1;
           }
           if (sent > 0) {
-            const overflow = text.trim().slice(1000);
-            if (overflow) {
-              for (const chunk of splitBridgeMessageChunks(overflow, 4000)) {
+            if (captionChunks.length > 1) {
+              for (const chunk of splitBridgeMessageChunks(captionChunks.slice(1).join("\n\n"), 4000)) {
                 const res = await fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
                   method: "POST",
                   headers: { "Content-Type": "application/json" },
@@ -1140,16 +1244,9 @@ export class MessagingBridgeManager {
             this.getActiveBridges().find((b) => b.bridge.id === bridge.id)?.bridge ?? bridge;
           if (!latestBridge.enabled) return;
           if (latestBridge.allowedChatId && latestBridge.allowedChatId.trim() !== channelId) return;
-          const allowedSenders = latestBridge.allowedSenders.map((s) => s.trim()).filter(Boolean);
           const authorId = author?.id?.trim() ?? "";
           const authorUsername = author?.username?.trim() ?? "";
-          if (
-            allowedSenders.length > 0 &&
-            !(
-              (authorId && allowedSenders.includes(authorId)) ||
-              (authorUsername && allowedSenders.includes(authorUsername))
-            )
-          ) {
+          if (!matchesAllowedSender(latestBridge.allowedSenders, authorId, authorUsername)) {
             return;
           }
           this.enqueueInboundChatTask(`discord:${bridge.id}:${channelId}`, async () => {
@@ -1363,6 +1460,7 @@ export class MessagingBridgeManager {
                 bot_id?: string;
                 text?: string;
                 channel?: string;
+                ts?: string;
               };
             };
           };
@@ -1384,19 +1482,32 @@ export class MessagingBridgeManager {
           }
           const ev = envelope.payload?.event;
           if (
-            ev?.type === "message" &&
+            ev &&
+            (ev.type === "message" || ev.type === "app_mention") &&
             (!ev.subtype || ev.subtype === "file_share") &&
             !ev.bot_id &&
             ev.text &&
             ev.channel
           ) {
+            if (ev.ts) {
+              const dedupeKey = `${bridge.id}:${ev.channel}:${ev.ts}`;
+              if (this.slackRecentEventKeys.has(dedupeKey)) {
+                return;
+              }
+              this.slackRecentEventKeys.add(dedupeKey);
+              if (this.slackRecentEventKeys.size > 500) {
+                const oldest = this.slackRecentEventKeys.values().next().value;
+                if (oldest !== undefined) {
+                  this.slackRecentEventKeys.delete(oldest);
+                }
+              }
+            }
             const latestBridge =
               this.getActiveBridges().find((b) => b.bridge.id === bridge.id)?.bridge ?? bridge;
             if (!latestBridge.enabled) return;
             if (latestBridge.allowedChatId && latestBridge.allowedChatId.trim() !== ev.channel) return;
-            const allowedSenders = latestBridge.allowedSenders.map((s) => s.trim()).filter(Boolean);
             const slackUser = ev.user?.trim() ?? "";
-            if (allowedSenders.length > 0 && !(slackUser && allowedSenders.includes(slackUser))) {
+            if (!matchesAllowedSender(latestBridge.allowedSenders, slackUser)) {
               return;
             }
             const slackChannel = ev.channel;
@@ -1474,7 +1585,10 @@ export class MessagingBridgeManager {
     }
   }
 
-  private readonly telegramUpdateStates = new Map<string, Map<number, "pending" | "done" | "failed">>();
+  private readonly telegramUpdateStates = new Map<
+    string,
+    Map<number, "pending" | "done" | "failed" | "hold">
+  >();
 
   private flushTelegramPersistedOffset(bridgeId: string): void {
     const states = this.telegramUpdateStates.get(bridgeId);
@@ -1515,6 +1629,7 @@ export class MessagingBridgeManager {
     try {
       const bridges = this.getActiveBridges();
       const now = Date.now();
+      const tasks: Array<Promise<void>> = [];
       for (const { bridge, botToken } of bridges) {
         if (this.stopped) break;
         if (
@@ -1526,10 +1641,18 @@ export class MessagingBridgeManager {
           continue;
         }
         const retryAfter = this.telegramBackoff.get(bridge.id)?.retryAfter ?? 0;
-        if (now < retryAfter) {
+        if (now < retryAfter || this.pollingTelegramBridgeIds.has(bridge.id)) {
           continue;
         }
-        await this.pollSingleTelegram(bridge, botToken);
+        this.pollingTelegramBridgeIds.add(bridge.id);
+        tasks.push(
+          this.pollSingleTelegram(bridge, botToken).finally(() => {
+            this.pollingTelegramBridgeIds.delete(bridge.id);
+          }),
+        );
+      }
+      if (tasks.length > 0) {
+        await Promise.allSettled(tasks);
       }
     } finally {
       this.telegramPolling = false;
@@ -1540,12 +1663,27 @@ export class MessagingBridgeManager {
     const storedOffset = this.offsetStore?.get(bridge.id);
     const offset = this.telegramOffsets.get(bridge.id) ?? storedOffset ?? 0;
     try {
+      if (this.telegramWebhookCleared.get(bridge.id) !== botToken) {
+        await fetch(`https://api.telegram.org/bot${botToken}/deleteWebhook?drop_pending_updates=false`, {
+          signal: AbortSignal.timeout(BRIDGE_HTTP_TIMEOUT_MS),
+        })
+          .then((r) => {
+            if (r.ok) {
+              this.telegramWebhookCleared.set(bridge.id, botToken);
+            }
+          })
+          .catch(() => {});
+      }
+      if (this.stopped) return;
       const res = await fetch(
-        `https://api.telegram.org/bot${botToken}/getUpdates?offset=${offset}&timeout=0&limit=10`,
-        { signal: AbortSignal.timeout(BRIDGE_HTTP_TIMEOUT_MS) },
+        `https://api.telegram.org/bot${botToken}/getUpdates?offset=${offset}&timeout=${BRIDGE_TELEGRAM_LONG_POLL_TIMEOUT_SEC}&limit=10`,
+        { signal: AbortSignal.timeout(BRIDGE_TELEGRAM_LONG_POLL_ABORT_MS) },
       );
       if (this.stopped) return;
       if (!res.ok) {
+        if (res.status === 409) {
+          this.telegramWebhookCleared.delete(bridge.id);
+        }
         this.recordTelegramFailure(bridge.id);
         this.onBridgeStatus(bridge.id, "error", `Telegram HTTP ${res.status}`);
         return;
@@ -1572,11 +1710,10 @@ export class MessagingBridgeManager {
       this.telegramBackoff.delete(bridge.id);
       this.onBridgeStatus(bridge.id, "active", null);
 
-      const allowedSenders = bridge.allowedSenders.map((s) => s.trim()).filter(Boolean);
       let highestUpdateId = offset - 1;
       let updateStates = this.telegramUpdateStates.get(bridge.id);
       if (!updateStates) {
-        updateStates = new Map<number, "pending" | "done" | "failed">();
+        updateStates = new Map<number, "pending" | "done" | "failed" | "hold">();
         this.telegramUpdateStates.set(bridge.id, updateStates);
       }
 
@@ -1605,13 +1742,7 @@ export class MessagingBridgeManager {
 
         const senderId = msg?.from?.id !== undefined ? String(msg.from.id).trim() : "";
         const username = msg?.from?.username?.trim() ?? "";
-        if (
-          allowedSenders.length > 0 &&
-          !(
-            (senderId && allowedSenders.includes(senderId)) ||
-            (username && allowedSenders.includes(username))
-          )
-        ) {
+        if (!matchesAllowedSender(bridge.allowedSenders, senderId, username)) {
           updateStates.set(update.update_id, "done");
           continue;
         }
@@ -1636,7 +1767,29 @@ export class MessagingBridgeManager {
               if (reply) {
                 const out = await this.sendOutbound(bridge, botToken, reply, chatId);
                 if (!out.ok && out.error) {
-                  updateStates.set(updateId, "failed");
+                  let enqueued = false;
+                  if (this.onOutboundRetryEnqueue) {
+                    try {
+                      this.onOutboundRetryEnqueue({
+                        bridgeId: bridge.id,
+                        chatId,
+                        content: reply,
+                        error: out.error,
+                      });
+                      enqueued = true;
+                    } catch {
+                      enqueued = false;
+                    }
+                  }
+                  if (enqueued) {
+                    updateStates.set(updateId, "done");
+                  } else {
+                    updateStates.set(updateId, "hold");
+                    const cur = this.telegramOffsets.get(bridge.id);
+                    if (cur === undefined || cur > updateId) {
+                      this.telegramOffsets.set(bridge.id, updateId);
+                    }
+                  }
                   this.flushTelegramPersistedOffset(bridge.id);
                   this.onBridgeStatus(bridge.id, "error", out.error);
                   return;
@@ -1797,22 +1950,24 @@ export class MessagingBridgeManager {
         verifySlackHmac() || matchesAnyToken(typeof parsedBody.token === "string" ? parsedBody.token : null);
     } else if (!authenticated && bridge.platform === "whatsapp") {
       authenticated = verifyMetaHmac();
+    } else if (!authenticated && bridge.platform === "discord") {
+      authenticated = verifyDiscordEd25519Signature(
+        tokens,
+        headerVal("x-signature-timestamp"),
+        headerVal("x-signature-ed25519"),
+        opts.rawBody,
+      );
     }
 
     if (!authenticated) {
       return { status: 401, body: { ok: false, message: "Invalid bridge webhook authentication" } };
     }
 
-    const allowedSenders = bridge.allowedSenders.map((s) => s.trim()).filter(Boolean);
     const dispatchAsync = (chatId: string, senderName: string, text: string, senderId?: string) => {
       if (bridge.allowedChatId && bridge.allowedChatId.trim() !== chatId) {
         return false;
       }
-      if (
-        allowedSenders.length > 0 &&
-        !(senderId && allowedSenders.includes(senderId)) &&
-        !allowedSenders.includes(senderName)
-      ) {
+      if (!matchesAllowedSender(bridge.allowedSenders, senderId, senderName)) {
         return false;
       }
       this.enqueueInboundChatTask(`${bridge.platform}:wh:${bridge.id}:${chatId}`, async () => {
@@ -1827,6 +1982,12 @@ export class MessagingBridgeManager {
           if (reply && !this.stopped) {
             const out = await this.sendOutbound(bridge, botToken, reply, chatId);
             if (!out.ok && out.error) {
+              this.onOutboundRetryEnqueue?.({
+                bridgeId: bridge.id,
+                chatId,
+                content: reply,
+                error: out.error,
+              });
               this.onBridgeStatus(bridge.id, "error", out.error);
             }
           }

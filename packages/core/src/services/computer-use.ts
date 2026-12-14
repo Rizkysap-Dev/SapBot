@@ -566,6 +566,18 @@ export class ComputerUseController {
       right: 124,
       down: 125,
       up: 126,
+      f1: 122,
+      f2: 120,
+      f3: 99,
+      f4: 118,
+      f5: 96,
+      f6: 97,
+      f7: 98,
+      f8: 100,
+      f9: 101,
+      f10: 109,
+      f11: 103,
+      f12: 111,
     };
 
     const targetKey = regularKeys[0] ?? "return";

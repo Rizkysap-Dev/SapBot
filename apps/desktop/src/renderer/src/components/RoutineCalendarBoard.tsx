@@ -187,6 +187,8 @@ export function RoutineCalendarBoard({
   const [routineAgentId, setRoutineAgentId] = useState(agents[0]?.id ?? "");
   const [routineName, setRoutineName] = useState("");
   const [routineCron, setRoutineCron] = useState("45 6 * * *");
+  const [routineMinutes, setRoutineMinutes] = useState(60);
+  const [routineCatchUp, setRoutineCatchUp] = useState(true);
   const [routinePrompt, setRoutinePrompt] = useState("");
   const [startPaused, setStartPaused] = useState(true);
   const [pendingActivation, setPendingActivation] = useState<PendingCalendarActivation | null>(null);
@@ -473,8 +475,9 @@ export function RoutineCalendarBoard({
                       agentId: routineAgentId,
                       name: routineName.trim(),
                       prompt: routinePrompt.trim(),
-                      intervalMinutes: 60,
+                      intervalMinutes: Math.max(1, Number(routineMinutes) || 60),
                       cronExpression: routineCron.trim() || null,
+                      catchUpMissed: routineCatchUp,
                     };
                     try {
                       if (!startPaused) {
@@ -509,15 +512,38 @@ export function RoutineCalendarBoard({
                   {t("Save", "Simpan")}
                 </button>
               </div>
-              <K3Checkbox
-                checked={startPaused}
-                onChange={setStartPaused}
-                label={t(
-                  "Create staged inactive until impact preview is approved",
-                  "Buat nonaktif bertahap hingga pratinjau dampak disetujui",
-                )}
-                className="text-[11px] text-[var(--k3-text-secondary)]"
-              />
+              <div className="flex flex-wrap items-center gap-3">
+                <label className="flex items-center gap-1.5 text-[11px] text-[var(--k3-text-secondary)]">
+                  <span>{t("Interval (min)", "Interval (menit)")}</span>
+                  <input
+                    type="number"
+                    min={1}
+                    max={43200}
+                    value={routineMinutes}
+                    onChange={(e) => setRoutineMinutes(Math.max(1, Number(e.target.value) || 60))}
+                    aria-label={t("Interval in minutes", "Interval dalam menit")}
+                    className="k3-input w-20 rounded-lg px-2 py-1 text-right font-mono text-xs"
+                  />
+                </label>
+                <K3Checkbox
+                  checked={routineCatchUp}
+                  onChange={setRoutineCatchUp}
+                  label={t(
+                    "Catch up missed runs once after sleep/downtime",
+                    "Susul eksekusi terlewat setelah tidur/offline",
+                  )}
+                  className="text-[11px] text-[var(--k3-text-secondary)]"
+                />
+                <K3Checkbox
+                  checked={startPaused}
+                  onChange={setStartPaused}
+                  label={t(
+                    "Create staged inactive until impact preview is approved",
+                    "Buat nonaktif bertahap hingga pratinjau dampak disetujui",
+                  )}
+                  className="text-[11px] text-[var(--k3-text-secondary)]"
+                />
+              </div>
             </div>
           ) : null}
 

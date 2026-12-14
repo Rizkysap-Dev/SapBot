@@ -160,9 +160,11 @@ export function EmbeddedBrowserSubPage({
     }
   };
 
-  const handleCaptureDomSnapshot = async () => {
+  const handleCaptureDomSnapshot = async (options?: { preserveError?: boolean }) => {
     try {
-      onChangeBrowserError(null);
+      if (!options?.preserveError) {
+        onChangeBrowserError(null);
+      }
       const res = await window.sapbot.browserAction({
         action: "snapshot",
         tabId: activeBrowserTab?.tabId,
@@ -197,8 +199,9 @@ export function EmbeddedBrowserSubPage({
         tabId: activeBrowserTab?.tabId,
         selector: automationSelector.trim(),
       });
-      if (res.error) onChangeBrowserError(String(res.error));
-      await handleCaptureDomSnapshot();
+      const clickFailed = Boolean(res.error);
+      if (clickFailed) onChangeBrowserError(String(res.error));
+      await handleCaptureDomSnapshot({ preserveError: clickFailed });
     } catch (err) {
       onChangeBrowserError(err instanceof Error ? err.message : t("Click action failed", "Aksi klik gagal"));
     }
@@ -656,32 +659,6 @@ export function EmbeddedBrowserSubPage({
           t("Browser attached", "Peramban terpasang")
         )}
       </div>
-
-      {isRemoteHost && browserActive && activeBrowserTab?.pipOpen ? (
-        <div
-          role="dialog"
-          aria-label={t("VPS Browser Pop-out Viewer", "Penampil Browser VPS Mengambang")}
-          className="k3-pane fixed right-6 bottom-6 z-50 flex h-[420px] w-[620px] max-w-[90vw] flex-col overflow-hidden rounded-2xl shadow-2xl"
-        >
-          <RemoteBrowserViewport
-            browserActive={browserActive}
-            browserState={browserState}
-            activeTabId={activeBrowserTab.tabId}
-            takeoverActive={Boolean(activeBrowserTab.takeoverActive)}
-            recording={Boolean(activeBrowserTab.recording)}
-            pipModal
-            onClosePip={() => {
-              void window.sapbot.browserTogglePip(activeBrowserTab.tabId).catch(() => {});
-            }}
-            onStateUpdated={(next) => {
-              onChangeBrowserState(next);
-              onChangeBrowserActive(next.open);
-              if (next.url) onChangeBrowserUrl(next.url);
-            }}
-            onError={(msg) => onChangeBrowserError(msg)}
-          />
-        </div>
-      ) : null}
     </div>
   );
 }

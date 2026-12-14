@@ -102,6 +102,7 @@ export function RoutinesSubPage({
       prompt: routinePrompt.trim(),
       intervalMinutes: Math.max(1, Number(routineMinutes) || 60),
       cronExpression: routineCron.trim() || null,
+      catchUpMissed: routineCatchUp,
     };
     try {
       onSetError(null);
@@ -112,7 +113,6 @@ export function RoutinesSubPage({
       }
       await window.sapbot.createRoutine({
         ...draft,
-        catchUpMissed: routineCatchUp,
         enabled: false,
       });
       setRoutineName("");

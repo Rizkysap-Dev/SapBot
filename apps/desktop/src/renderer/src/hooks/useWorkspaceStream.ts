@@ -428,7 +428,18 @@ export function useWorkspaceStream({
                 window.dispatchEvent(new CustomEvent("sapbot:live-voice-rearm"));
               }
             });
+          } else if (isLiveVoiceTurn && personalSettingsRef.current.liveVoiceMode) {
+            if (!event.message.content.trim()) {
+              setBannerError(
+                currentPersonal.language === "id"
+                  ? "Mode Suara Langsung menerima balasan kosong; mikrofon kembali mendengarkan."
+                  : "Live Voice received an empty reply; microphone re-armed.",
+              );
+            }
+            window.dispatchEvent(new CustomEvent("sapbot:live-voice-rearm"));
           }
+        } else if (isLiveVoiceTurn && personalSettingsRef.current.liveVoiceMode) {
+          window.dispatchEvent(new CustomEvent("sapbot:live-voice-rearm"));
         }
         if (event.message.threadId === currentThreadId) {
           setMessages((prev) => {
@@ -567,6 +578,10 @@ export function useWorkspaceStream({
       if (event.type === "turn.error" && event.agentId === currentAgentId) {
         flushPendingDeltas();
         setBannerError(event.error);
+        if (personalSettingsRef.current.liveVoiceMode && liveVoiceUserMessageIdsRef.current.size > 0) {
+          liveVoiceUserMessageIdsRef.current.clear();
+          window.dispatchEvent(new CustomEvent("sapbot:live-voice-rearm"));
+        }
       }
     });
     return () => {

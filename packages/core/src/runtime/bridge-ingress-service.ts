@@ -62,7 +62,7 @@ export class BridgeIngressService {
 
   async drainOutboundDeliveries(now: Date = new Date()): Promise<number> {
     if (this.deps.isDisposed() || this.deps.isEstopEngaged?.()) return 0;
-    const due = this.deps.db.listDueOutboundDeliveries(now.toISOString(), 25);
+    const due = this.deps.db.claimDueOutboundDeliveries(now.toISOString(), 25);
     let deliveredCount = 0;
     for (const item of due) {
       if (this.deps.isDisposed()) break;
@@ -113,6 +113,28 @@ export class BridgeIngressService {
       this.deps.db.markOutboundDeliveryFailed(queued.id, err instanceof Error ? err.message : String(err));
       return { deliveredImmediately: false, deliveryId: queued.id };
     }
+  }
+
+  enqueueFailedBridgeOutbound(input: {
+    bridgeId: string;
+    chatId: string;
+    content: string;
+    error: string;
+    attachmentPaths?: string[];
+  }): string {
+    const queued = this.deps.db.enqueueOutboundDelivery({
+      targetType: "bridge",
+      targetId: input.bridgeId,
+      payload: {
+        content: input.content,
+        overrideChatId: input.chatId,
+        ...(input.attachmentPaths && input.attachmentPaths.length > 0
+          ? { attachmentPaths: input.attachmentPaths }
+          : {}),
+      },
+    });
+    this.deps.db.markOutboundDeliveryFailed(queued.id, input.error);
+    return queued.id;
   }
 
   async #executeSingleOutboundDelivery(
@@ -348,8 +370,9 @@ export class BridgeIngressService {
         this.bridgeChatTurnTimestamps.delete(key);
       }
     }
-    void this.deps.bridgeManager.disconnectWhatsAppBridge(id).catch(() => {});
-    return this.deps.db.deleteMessagingBridge(id);
+    const deleted = this.deps.db.deleteMessagingBridge(id);
+    void this.deps.bridgeManager.purgeBridgeRuntime(id).catch(() => {});
+    return deleted;
   }
 
   async connectWhatsAppBridge(id: string): Promise<{ qrDataUrl: string | null; status: string }> {

@@ -141,6 +141,7 @@ export class RemoteDesktopService {
   private readonly runExec: RemoteDesktopExecRunner;
   private readonly linuxStreams: LinuxCaptureStreamManager;
   private readonly sessions = new Map<string, RemoteDesktopSession>();
+  private pendingSessionReservations = 0;
   private cachedDisplays: { fetchedAt: number; items: RemoteDisplayInfo[] } | null = null;
   private lastWakeAt = 0;
 
@@ -307,6 +308,20 @@ export class RemoteDesktopService {
     this.deps.onSessionUpdated?.(session);
   }
 
+  /** Synchronously reserves a concurrent session slot to avoid TOCTOU races across awaits. */
+  reserveSessionSlot(maxSessions: number): (() => void) | null {
+    if (this.sessions.size + this.pendingSessionReservations >= maxSessions) {
+      return null;
+    }
+    this.pendingSessionReservations += 1;
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      this.pendingSessionReservations = Math.max(0, this.pendingSessionReservations - 1);
+    };
+  }
+
   async getStatus(): Promise<RemoteDesktopStatus> {
     const settings = this.deps.getServerSettings();
     const displays = await this.listDisplays();
@@ -429,7 +444,11 @@ export class RemoteDesktopService {
       if (!/^[a-zA-Z0-9_-]{1,64}$/.test(candidateId)) {
         throw new Error(`Invalid displayId "${patch.displayId}".`);
       }
-      if (this.cachedDisplays && !this.cachedDisplays.items.some((d) => d.id === candidateId)) {
+      if (
+        session.target !== "mac-node" &&
+        this.cachedDisplays &&
+        !this.cachedDisplays.items.some((d) => d.id === candidateId)
+      ) {
         throw new Error(`Unknown display "${candidateId}".`);
       }
       nextDisplayId = candidateId;
@@ -592,7 +611,7 @@ export class RemoteDesktopService {
 
       // Resize cleanly with macOS sips when backing pixels exceed requested maxWidth.
       if (maxWidth < Math.round(display.width * display.scaleFactor)) {
-        await this.runExec("/usr/bin/sips", ["-Z", String(maxWidth), tmpFile], {
+        await this.runExec("/usr/bin/sips", ["--resampleWidth", String(maxWidth), tmpFile], {
           timeout: 5000,
         }).catch(() => {});
       }
@@ -615,9 +634,9 @@ export class RemoteDesktopService {
   }
 
   private async captureLinuxFrame(display: RemoteDisplayInfo, maxWidth: number): Promise<RemoteDesktopFrame> {
-    // Reuse recent in-memory frame when a persistent MJPEG stream is already active for this display.
+    // Reuse recent in-memory frame when a persistent MJPEG stream is already active at >= requested width.
     const cachedSnap = this.linuxStreams.getLatestJpegSnapshot(display.id);
-    if (cachedSnap && maxWidth >= cachedSnap.width) {
+    if (cachedSnap && cachedSnap.width >= maxWidth) {
       return {
         displayId: display.id,
         width: cachedSnap.width,

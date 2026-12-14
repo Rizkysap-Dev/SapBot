@@ -60,6 +60,7 @@ export type { PersonalTabId, ServerSectionId };
 
 interface SettingsPageProps {
   initialMode: "personal" | "server";
+  initialPersonalTab?: PersonalTabId;
   initialServerSection?: ServerSectionId;
   personalSettings: PersonalSettings;
   onUpdatePersonal: (patch: Partial<PersonalSettings>) => Promise<void>;
@@ -107,6 +108,7 @@ interface SettingsPageProps {
 
 export function SettingsPage({
   initialMode,
+  initialPersonalTab,
   initialServerSection,
   personalSettings,
   onUpdatePersonal,
@@ -170,7 +172,7 @@ export function SettingsPage({
         : "komputer";
   const rdTarget = isRemote ? ("host" as const) : undefined;
   const [mode, setMode] = useState<"personal" | "server">(initialMode);
-  const [personalTab, setPersonalTab] = useState<PersonalTabId>("general");
+  const [personalTab, setPersonalTab] = useState<PersonalTabId>(initialPersonalTab ?? "general");
   const [serverSection, setServerSection] = useState<ServerSectionId>(initialServerSection ?? "general");
   const [searchQuery, setSearchQuery] = useState("");
   const [statusBanner, setStatusBanner] = useState<string | null>(null);
@@ -182,12 +184,18 @@ export function SettingsPage({
   });
   const [localMacPersonal, setLocalMacPersonal] = useState<PersonalSettings | null>(null);
   const [macNodeStatus, setMacNodeStatus] = useState<MacNodeStatus | null>(null);
-  const debounceTimersRef = useRef<Record<string, number>>({});
+  const debounceTimersRef = useRef<Record<string, { timer: number; fn: () => void }>>({});
   const notifyTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     setMode(initialMode);
   }, [initialMode]);
+
+  useEffect(() => {
+    if (initialPersonalTab) {
+      setPersonalTab(initialPersonalTab);
+    }
+  }, [initialPersonalTab]);
 
   useEffect(() => {
     if (initialServerSection) {
@@ -248,10 +256,16 @@ export function SettingsPage({
 
   useEffect(() => {
     return () => {
-      for (const timer of Object.values(debounceTimersRef.current)) {
-        window.clearTimeout(timer);
-      }
+      const pending = Object.values(debounceTimersRef.current);
       debounceTimersRef.current = {};
+      for (const entry of pending) {
+        window.clearTimeout(entry.timer);
+        try {
+          entry.fn();
+        } catch {
+          // Ignore unmount flush rejection
+        }
+      }
       if (notifyTimerRef.current !== null) {
         window.clearTimeout(notifyTimerRef.current);
         notifyTimerRef.current = null;
@@ -272,18 +286,19 @@ export function SettingsPage({
   const scheduleDebouncedUpdate = (key: string, fn: () => void, delayMs = 300) => {
     const existing = debounceTimersRef.current[key];
     if (existing !== undefined) {
-      window.clearTimeout(existing);
+      window.clearTimeout(existing.timer);
     }
-    debounceTimersRef.current[key] = window.setTimeout(() => {
+    const timer = window.setTimeout(() => {
       delete debounceTimersRef.current[key];
       fn();
     }, delayMs);
+    debounceTimersRef.current[key] = { timer, fn };
   };
 
   const flushDebouncedUpdate = (key: string, fn: () => void) => {
     const existing = debounceTimersRef.current[key];
     if (existing !== undefined) {
-      window.clearTimeout(existing);
+      window.clearTimeout(existing.timer);
       delete debounceTimersRef.current[key];
     }
     fn();

@@ -34,6 +34,7 @@ import { FoldersSubPage } from "./inspector/FoldersSubPage.js";
 import { MemoriesSubPage } from "./inspector/MemoriesSubPage.js";
 import { MemoryTab } from "./inspector/MemoryTab.js";
 import { PermissionsSubPage } from "./inspector/PermissionsSubPage.js";
+import { RemoteBrowserViewport } from "./inspector/RemoteBrowserViewport.js";
 import { RoutinesSubPage } from "./inspector/RoutinesSubPage.js";
 import { SharedMailboxKvSubPage } from "./inspector/SharedMailboxKvSubPage.js";
 import { SkillsSubPage } from "./inspector/SkillsSubPage.js";
@@ -1080,6 +1081,32 @@ export const RightInspector = memo(function RightInspector({
           />
         ) : null}
       </div>
+
+      {isRemoteHost && browserActive && activeBrowserTab?.pipOpen ? (
+        <div
+          role="dialog"
+          aria-label={t("VPS Browser Pop-out Viewer", "Penampil Browser VPS Mengambang")}
+          className="k3-pane fixed right-6 bottom-6 z-50 flex h-[420px] w-[620px] max-w-[90vw] flex-col overflow-hidden rounded-2xl shadow-2xl"
+        >
+          <RemoteBrowserViewport
+            browserActive={browserActive}
+            browserState={browserState}
+            activeTabId={activeBrowserTab.tabId}
+            takeoverActive={Boolean(activeBrowserTab.takeoverActive)}
+            recording={Boolean(activeBrowserTab.recording)}
+            pipModal
+            onClosePip={() => {
+              void window.sapbot.browserTogglePip(activeBrowserTab.tabId).catch(() => {});
+            }}
+            onStateUpdated={(next) => {
+              setBrowserState(next);
+              setBrowserActive(next.open);
+              if (next.url) setBrowserUrl(next.url);
+            }}
+            onError={(msg) => setBrowserError(msg)}
+          />
+        </div>
+      ) : null}
 
       <RemoteFolderPickerModal
         open={remoteFolderOpen}

@@ -185,10 +185,24 @@ export function HostAgentDefaultsSection({
   const [confirmAgentId, setConfirmAgentId] = useState<string | null>(null);
   const [turboWarningOpen, setTurboWarningOpen] = useState(false);
   const [gitCoAuthorTrailerDraft, setGitCoAuthorTrailerDraft] = useState(serverSettings.gitCoAuthorTrailer);
+  const [monthlyBudgetDraft, setMonthlyBudgetDraft] = useState(() =>
+    String(serverSettings.monthlyBudgetUsd ?? 0),
+  );
+  const [budgetWarnPctDraft, setBudgetWarnPctDraft] = useState(() =>
+    String(serverSettings.budgetWarnPercent ?? 80),
+  );
 
   useEffect(() => {
     setGitCoAuthorTrailerDraft(serverSettings.gitCoAuthorTrailer);
   }, [serverSettings.gitCoAuthorTrailer]);
+
+  useEffect(() => {
+    setMonthlyBudgetDraft(String(serverSettings.monthlyBudgetUsd ?? 0));
+  }, [serverSettings.monthlyBudgetUsd]);
+
+  useEffect(() => {
+    setBudgetWarnPctDraft(String(serverSettings.budgetWarnPercent ?? 80));
+  }, [serverSettings.budgetWarnPercent]);
 
   return (
     <div className="space-y-6">
@@ -394,19 +408,34 @@ export function HostAgentDefaultsSection({
               min={0}
               max={1000000}
               step="1"
-              value={serverSettings.monthlyBudgetUsd ?? 0}
-              onChange={(e) =>
-                scheduleDebouncedUpdate(
-                  "monthlyBudgetUsd",
-                  () =>
-                    void onUpdateServer({
-                      monthlyBudgetUsd: Math.max(0, Math.min(1000000, Number(e.target.value) || 0)),
-                    }),
-                )
-              }
+              value={monthlyBudgetDraft}
+              onChange={(e) => {
+                const raw = e.target.value;
+                setMonthlyBudgetDraft(raw);
+                const numeric = Number(raw);
+                if (raw.trim() !== "" && Number.isFinite(numeric)) {
+                  const clamped = Math.max(0, Math.min(1000000, numeric));
+                  scheduleDebouncedUpdate("monthlyBudgetUsd", () => {
+                    void onUpdateServer({ monthlyBudgetUsd: clamped });
+                  });
+                }
+              }}
+              onBlur={() => {
+                const numeric = Number(monthlyBudgetDraft);
+                const clamped =
+                  monthlyBudgetDraft.trim() !== "" && Number.isFinite(numeric)
+                    ? Math.max(0, Math.min(1000000, numeric))
+                    : 0;
+                setMonthlyBudgetDraft(String(clamped));
+                flushDebouncedUpdate("monthlyBudgetUsd", () => {
+                  if (clamped !== (serverSettings.monthlyBudgetUsd ?? 0)) {
+                    void onUpdateServer({ monthlyBudgetUsd: clamped });
+                  }
+                });
+              }}
               className="k3-input w-24 rounded-lg px-2.5 py-1 text-right font-mono text-xs"
             />
-            {(serverSettings.monthlyBudgetUsd ?? 0) > 0 ? (
+            {(serverSettings.monthlyBudgetUsd ?? 0) > 0 || Number(monthlyBudgetDraft) > 0 ? (
               <>
                 <label className="flex items-center gap-1.5 text-[11px] text-[var(--k3-text-secondary)]">
                   <span>{t("Warn %", "Peringatan %")}</span>
@@ -414,12 +443,31 @@ export function HostAgentDefaultsSection({
                     type="number"
                     min={1}
                     max={100}
-                    value={serverSettings.budgetWarnPercent ?? 80}
-                    onChange={(e) =>
-                      void onUpdateServer({
-                        budgetWarnPercent: Math.max(1, Math.min(100, Number(e.target.value) || 80)),
-                      })
-                    }
+                    value={budgetWarnPctDraft}
+                    onChange={(e) => {
+                      const raw = e.target.value;
+                      setBudgetWarnPctDraft(raw);
+                      const numeric = Number(raw);
+                      if (raw.trim() !== "" && Number.isFinite(numeric)) {
+                        const clamped = Math.max(1, Math.min(100, numeric));
+                        scheduleDebouncedUpdate("budgetWarnPercent", () => {
+                          void onUpdateServer({ budgetWarnPercent: clamped });
+                        });
+                      }
+                    }}
+                    onBlur={() => {
+                      const numeric = Number(budgetWarnPctDraft);
+                      const clamped =
+                        budgetWarnPctDraft.trim() !== "" && Number.isFinite(numeric)
+                          ? Math.max(1, Math.min(100, numeric))
+                          : 80;
+                      setBudgetWarnPctDraft(String(clamped));
+                      flushDebouncedUpdate("budgetWarnPercent", () => {
+                        if (clamped !== (serverSettings.budgetWarnPercent ?? 80)) {
+                          void onUpdateServer({ budgetWarnPercent: clamped });
+                        }
+                      });
+                    }}
                     className="k3-input w-14 rounded-lg px-1.5 py-0.5 text-right font-mono text-xs"
                   />
                 </label>

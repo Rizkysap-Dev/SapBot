@@ -219,28 +219,36 @@ export function AdvancedSubPage({
           >
             {t("Manage computer providers...", "Kelola penyedia komputer...")}
           </button>
-          {onDeleteAgent && (
-            <button
-              type="button"
-              onClick={() => {
-                if (!confirmDeleteAgent) {
-                  setConfirmDeleteAgent(true);
-                  return;
-                }
-                setConfirmDeleteAgent(false);
-                void onDeleteAgent(agent.id);
-              }}
-              className={`w-full truncate rounded-xl border px-3 py-2 font-semibold transition ${
-                confirmDeleteAgent
-                  ? "sapbot-solid-accent border-rose-500 bg-rose-600 text-white hover:bg-rose-500"
-                  : "k3-cta-danger"
-              }`}
-            >
-              {confirmDeleteAgent
-                ? `${t("Confirm Delete", "Konfirmasi Hapus")} ${agent.name}`
-                : `${t("Delete Agent", "Hapus Agen")} (${agent.name})`}
-            </button>
-          )}
+          {onDeleteAgent &&
+            (confirmDeleteAgent ? (
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setConfirmDeleteAgent(false);
+                    void onDeleteAgent(agent.id);
+                  }}
+                  className="sapbot-solid-accent flex-1 truncate rounded-xl border border-rose-500 bg-rose-600 px-3 py-2 font-semibold text-white transition hover:bg-rose-500"
+                >
+                  {t("Confirm Delete", "Konfirmasi Hapus")} {agent.name}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConfirmDeleteAgent(false)}
+                  className="k3-cta-secondary rounded-xl px-3 py-2 text-xs font-medium"
+                >
+                  {t("Cancel", "Batal")}
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setConfirmDeleteAgent(true)}
+                className="k3-cta-danger w-full truncate rounded-xl border px-3 py-2 font-semibold transition"
+              >
+                {t("Delete Agent", "Hapus Agen")} ({agent.name})
+              </button>
+            ))}
         </div>
       </div>
     </div>
