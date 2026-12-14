@@ -1,10 +1,13 @@
 import type { Agent, MessageSearchHit } from "@sapbot/contracts";
+import { useEffect, useState } from "react";
 import { ActivityIndicator, Platform, Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import type { SapBotMobileStrings } from "../../i18n";
 import type { ChatStyles } from "../../styles/chatStyles";
 import type { HorizonPalette } from "../../theme";
-import type { FilePreviewState } from "../../utils/chatHelpers";
+import { type FilePreviewState, isMarkdownFile, isVideoAttachment } from "../../utils/chatHelpers";
 import { KeyboardSheetModal } from "../KeyboardSheetModal";
+import { MobileMarkdown } from "../MobileMarkdown";
+import { MobileVideoAttachmentCard } from "./MobileVideoAttachmentCard";
 
 export function SearchMessagesModal({
   visible,
@@ -114,6 +117,10 @@ export function FilePreviewModal({
   strings,
   styles,
   t,
+  resolveMediaUrl,
+  authHeaders,
+  onOpenLightbox,
+  onOpenWorkspaceFile,
   onClose,
   onDownloadOrShare,
 }: {
@@ -123,9 +130,21 @@ export function FilePreviewModal({
   strings: SapBotMobileStrings;
   styles: ChatStyles;
   t: (key: "chatBinaryFileType", params: { type: string }) => string;
+  resolveMediaUrl?: (relativePath: string) => string;
+  authHeaders?: Record<string, string>;
+  onOpenLightbox?: (uri: string) => void;
+  onOpenWorkspaceFile?: (relativePath: string, label: string) => void;
   onClose: () => void;
   onDownloadOrShare: (file: { name: string; path: string }) => void;
 }) {
+  const [mdViewMode, setMdViewMode] = useState<"preview" | "source">("preview");
+  useEffect(() => {
+    setMdViewMode("preview");
+  }, [previewFile?.path]);
+
+  const isMarkdown = isMarkdownFile(previewFile?.name, previewFile?.contentType, previewFile?.path);
+  const isVideo = isVideoAttachment(previewFile?.name, previewFile?.contentType);
+
   return (
     <KeyboardSheetModal
       visible={previewFile !== null}
@@ -136,9 +155,27 @@ export function FilePreviewModal({
           <Text style={styles.modalTitle} numberOfLines={1}>
             {previewFile?.name ?? strings.chatFilePreviewDefaultTitle}
           </Text>
-          <Pressable onPress={onClose} hitSlop={8} accessibilityLabel={strings.close} style={styles.mchPill}>
-            <Text style={styles.mchPillText}>{strings.close}</Text>
-          </Pressable>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+            {isMarkdown && !previewFile?.loading && !previewFile?.error && !previewFile?.isBinary ? (
+              <Pressable
+                onPress={() => setMdViewMode((m) => (m === "preview" ? "source" : "preview"))}
+                hitSlop={8}
+                style={styles.mchPill}
+              >
+                <Text style={styles.mchPillText}>
+                  {mdViewMode === "preview" ? strings.chatMarkdownViewRaw : strings.chatMarkdownViewRendered}
+                </Text>
+              </Pressable>
+            ) : null}
+            <Pressable
+              onPress={onClose}
+              hitSlop={8}
+              accessibilityLabel={strings.close}
+              style={styles.mchPill}
+            >
+              <Text style={styles.mchPillText}>{strings.close}</Text>
+            </Pressable>
+          </View>
         </View>
       }
     >
@@ -149,15 +186,25 @@ export function FilePreviewModal({
         </View>
       ) : previewFile?.isBinary ? (
         <View style={{ gap: 10 }}>
-          <View style={styles.htmlPreviewCard}>
-            <Text style={styles.htmlPreviewTitle}>{strings.chatBinaryFileTitle}</Text>
-            <Text style={styles.providerMeta}>
-              {t("chatBinaryFileType", {
-                type: previewFile.contentType || "application/octet-stream",
-              })}
-            </Text>
-            <Text style={styles.providerMeta}>{strings.chatBinaryFileDesc}</Text>
-          </View>
+          {isVideo && resolveMediaUrl ? (
+            <MobileVideoAttachmentCard
+              uri={resolveMediaUrl(previewFile.path)}
+              name={previewFile.name}
+              headers={authHeaders ?? {}}
+              downloading={previewFile.downloading}
+              onOpenVideo={() => onDownloadOrShare(previewFile)}
+            />
+          ) : (
+            <View style={styles.htmlPreviewCard}>
+              <Text style={styles.htmlPreviewTitle}>{strings.chatBinaryFileTitle}</Text>
+              <Text style={styles.providerMeta}>
+                {t("chatBinaryFileType", {
+                  type: previewFile.contentType || "application/octet-stream",
+                })}
+              </Text>
+              <Text style={styles.providerMeta}>{strings.chatBinaryFileDesc}</Text>
+            </View>
+          )}
           {previewFile.error ? <Text style={styles.errorLine}>{previewFile.error}</Text> : null}
           <Pressable
             disabled={previewFile.downloading}
@@ -184,9 +231,20 @@ export function FilePreviewModal({
             style={{ maxHeight: Math.min(380, Math.round(windowHeight * 0.5)) }}
             keyboardShouldPersistTaps="handled"
           >
-            <Text style={styles.inspectorCodeBlock} selectable>
-              {previewFile?.content ?? ""}
-            </Text>
+            {isMarkdown && mdViewMode === "preview" ? (
+              <MobileMarkdown
+                content={previewFile?.content ?? ""}
+                tone="default"
+                resolveMediaUrl={resolveMediaUrl}
+                authHeaders={authHeaders}
+                onOpenLightbox={onOpenLightbox}
+                onOpenWorkspaceFile={onOpenWorkspaceFile}
+              />
+            ) : (
+              <Text style={styles.inspectorCodeBlock} selectable>
+                {previewFile?.content ?? ""}
+              </Text>
+            )}
           </ScrollView>
         </View>
       )}

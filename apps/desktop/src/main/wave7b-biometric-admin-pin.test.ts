@@ -3,26 +3,14 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { describe, it } from "node:test";
+import { setupElectronMock } from "./test-electron-mock.js";
 
-// Provide lightweight electron stub if not already mocked when running standalone
+// Provide full canonical electron stub if not already mocked when running standalone
 if (!process.versions.electron) {
   const bunTest = (await import("bun:test" as string)) as {
     mock: { module: (name: string, factory: () => Record<string, unknown>) => void };
   };
-  bunTest.mock.module("electron", () => ({
-    app: { getPath: () => os.tmpdir() },
-    safeStorage: {
-      isEncryptionAvailable: () => false,
-      encryptString: (s: string) => Buffer.from(s, "utf8"),
-      decryptString: (b: Buffer) => b.toString("utf8"),
-    },
-    systemPreferences: {
-      canPromptTouchID: () => false,
-      promptTouchID: async () => {
-        throw new Error("Touch ID unavailable");
-      },
-    },
-  }));
+  setupElectronMock(bunTest.mock.module);
 }
 
 const { BiometricAdminPinStore } = await import("./biometric-admin-pin.js");

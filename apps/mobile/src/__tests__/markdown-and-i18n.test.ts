@@ -12,6 +12,7 @@ const mockPlatform = { OS: "ios" as "ios" | "android" | "web" };
 
 mock.module("react-native", () => ({
   Platform: mockPlatform,
+  Alert: { alert: () => {} },
   useColorScheme: () => "dark",
 }));
 

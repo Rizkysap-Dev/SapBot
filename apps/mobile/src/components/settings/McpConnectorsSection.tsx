@@ -7,8 +7,10 @@ import type {
 import { useCallback, useEffect, useState } from "react";
 import { Linking, Text, TextInput, View } from "react-native";
 import type { SapBotMobileClient } from "../../client";
+import { useI18n } from "../../i18n";
 import type { SettingsStyles } from "../../styles/settingsStyles";
 import type { HorizonPalette } from "../../theme";
+import { useOptionalAppPinLock } from "../AppPinLockGate";
 import { MotionPressable } from "../MobileMotion";
 
 interface RemoteMcpPreset {
@@ -38,11 +40,15 @@ export function McpConnectorsSection({
   palette: HorizonPalette;
   styles: SettingsStyles;
 }) {
+  const { strings, t } = useI18n();
   const [servers, setServers] = useState<McpServer[]>([]);
   const [ghStatus, setGhStatus] = useState<GitHubConnectorStatus | null>(null);
   const [bwStatus, setBwStatus] = useState<BitwardenConnectorStatus | null>(null);
   const [ghFlow, setGhFlow] = useState<GitHubDeviceFlowState | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const pinLock = useOptionalAppPinLock();
+  const guardOAuth = <T,>(fn: () => Promise<T>) =>
+    pinLock ? pinLock.runWithExternalAuthGuard(fn, 180_000) : fn();
   const [notice, setNotice] = useState<string | null>(null);
   const [bwEmail, setBwEmail] = useState("");
   const [bwPassword, setBwPassword] = useState("");
@@ -78,9 +84,9 @@ export function McpConnectorsSection({
           setGhFlow(latest);
           if (latest.status === "completed") {
             await loadData();
-            setNotice("GitHub terhubung lewat browser!");
+            setNotice(strings.mcpGitHubBrowserConnected);
           } else if (latest.status === "failed" || latest.status === "cancelled") {
-            setNotice(latest.error ?? "Login GitHub dibatalkan atau gagal.");
+            setNotice(latest.error ?? strings.mcpGitHubOAuthCancelled);
           }
         })
         .catch(() => {});
@@ -99,28 +105,30 @@ export function McpConnectorsSection({
     setBusyId(srv.id);
     setNotice(null);
     try {
-      const flow = await client.startMcpOAuth({ serverId: srv.id }, pin);
-      setNotice(`Membuka login browser untuk ${srv.name}...`);
-      await Linking.openURL(flow.authUrl);
+      await guardOAuth(async () => {
+        const flow = await client.startMcpOAuth({ serverId: srv.id }, pin);
+        setNotice(t("mcpOpeningOAuthBrowser", { name: srv.name }));
+        await Linking.openURL(flow.authUrl);
 
-      const deadline = Date.now() + 180_000;
-      while (Date.now() < deadline) {
-        await new Promise<void>((resolve) => setTimeout(() => resolve(), 1500));
-        const latest = await client.getMcpOAuthFlow(flow.flowId);
-        if (!latest) continue;
-        if (latest.status === "completed") {
-          await client.toggleMcpServer(srv.id, true, pin).catch(() => null);
-          await loadData();
-          setNotice(`${srv.name} berhasil terhubung lewat Browser OAuth!`);
-          return;
+        const deadline = Date.now() + 180_000;
+        while (Date.now() < deadline) {
+          await new Promise<void>((resolve) => setTimeout(() => resolve(), 1500));
+          const latest = await client.getMcpOAuthFlow(flow.flowId);
+          if (!latest) continue;
+          if (latest.status === "completed") {
+            await client.toggleMcpServer(srv.id, true, pin).catch(() => null);
+            await loadData();
+            setNotice(t("mcpOAuthConnectedSuccess", { name: srv.name }));
+            return;
+          }
+          if (latest.status === "failed" || latest.status === "cancelled") {
+            throw new Error(latest.error ?? strings.mcpOAuthSignInFailed);
+          }
         }
-        if (latest.status === "failed" || latest.status === "cancelled") {
-          throw new Error(latest.error ?? "OAuth sign-in failed.");
-        }
-      }
-      throw new Error("Waktu tunggu login browser habis.");
+        throw new Error(strings.mcpOAuthTimeout);
+      });
     } catch (err) {
-      setNotice(err instanceof Error ? err.message : "Gagal login OAuth.");
+      setNotice(err instanceof Error ? err.message : strings.mcpOAuthSignInFailed);
     } finally {
       setBusyId(null);
     }
@@ -150,7 +158,7 @@ export function McpConnectorsSection({
           await client.probeMcpServer(target.id);
         }
         await loadData();
-        setNotice(`${preset.name} siap disinkronkan.`);
+        setNotice(t("mcpPresetSyncReady", { name: preset.name }));
         return;
       }
 
@@ -186,7 +194,7 @@ export function McpConnectorsSection({
       }
       await startBrowserOAuthForServer(target);
     } catch (err) {
-      setNotice(err instanceof Error ? err.message : "Gagal menghubungkan MCP.");
+      setNotice(err instanceof Error ? err.message : strings.mcpConnectFailed);
       setBusyId(null);
     }
   };
@@ -195,11 +203,13 @@ export function McpConnectorsSection({
     setBusyId("github");
     setNotice(null);
     try {
-      const flow = await client.startGitHubDeviceFlow(pin);
-      setGhFlow(flow);
-      await Linking.openURL(flow.verificationUri);
+      await guardOAuth(async () => {
+        const flow = await client.startGitHubDeviceFlow(pin);
+        setGhFlow(flow);
+        await Linking.openURL(flow.verificationUri);
+      });
     } catch (err) {
-      setNotice(err instanceof Error ? err.message : "Gagal memulai login GitHub.");
+      setNotice(err instanceof Error ? err.message : strings.mcpGitHubStartFailed);
     } finally {
       setBusyId(null);
     }
@@ -207,7 +217,7 @@ export function McpConnectorsSection({
 
   const handleBitwardenUnlock = async () => {
     if (!bwPassword) {
-      setNotice("Masukkan master password Bitwarden terlebih dahulu.");
+      setNotice(strings.mcpBwEnterPasswordFirst);
       return;
     }
     setBusyId("bitwarden");
@@ -224,9 +234,9 @@ export function McpConnectorsSection({
       );
       setBwStatus(next);
       setBwShowUnlock(false);
-      setNotice(`Bitwarden terbuka (${next.itemCount} item).`);
+      setNotice(t("mcpBwUnlockedCount", { count: next.itemCount }));
     } catch (err) {
-      setNotice(err instanceof Error ? err.message : "Gagal membuka Bitwarden.");
+      setNotice(err instanceof Error ? err.message : strings.mcpConnectFailed);
     } finally {
       setBusyId(null);
     }
@@ -235,16 +245,23 @@ export function McpConnectorsSection({
   return (
     <View style={styles.card}>
       <View style={styles.rowBetween}>
-        <Text style={styles.cardEyebrow}>MCP & KONEKTOR APLIKASI (1-KLIK)</Text>
+        <Text style={styles.cardEyebrow}>
+          {t("MCP & APP CONNECTORS (1-CLICK)", "MCP & KONEKTOR APLIKASI (1-KLIK)")}
+        </Text>
         <MotionPressable haptic="light" onPress={() => void loadData()} style={styles.policyBadge}>
-          <Text style={styles.policyBadgeText}>Segarkan</Text>
+          <Text style={styles.policyBadgeText}>{t("Refresh", "Segarkan")}</Text>
         </MotionPressable>
       </View>
 
       {notice ? <Text style={styles.policyNotice}>{notice}</Text> : null}
 
       <View style={{ gap: 6 }}>
-        <Text style={styles.muted}>Tambah & login langsung lewat Browser (OAuth 2.1):</Text>
+        <Text style={styles.muted}>
+          {t(
+            "Add & sign in directly via Browser (OAuth 2.1):",
+            "Tambah & login langsung lewat Browser (OAuth 2.1):",
+          )}
+        </Text>
         <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
           {REMOTE_OAUTH_PRESETS.filter((p) => !servers.some((s) => s.name === p.name)).map((preset) => (
             <MotionPressable
@@ -255,7 +272,7 @@ export function McpConnectorsSection({
               style={[styles.pillBtn, busyId !== null && styles.disabled]}
             >
               <Text style={styles.pillBtnText}>
-                {busyId === preset.name ? "Menyiapkan..." : `+ ${preset.name}`}
+                {busyId === preset.name ? t("Preparing...", "Menyiapkan...") : `+ ${preset.name}`}
               </Text>
             </MotionPressable>
           ))}
@@ -289,10 +306,12 @@ export function McpConnectorsSection({
                     }}
                   >
                     {srv.status === "connected"
-                      ? `Terhubung · ${srv.tools.length} alat`
+                      ? t("Connected · {count} tools", "Terhubung · {count} alat", {
+                          count: srv.tools.length,
+                        })
                       : srv.oauthConnected
-                        ? "OAuth Aktif"
-                        : "Perlu Login"}
+                        ? t("OAuth Active", "OAuth Aktif")
+                        : t("Sign-in Needed", "Perlu Login")}
                   </Text>
                 </View>
                 {srv.lastError ? (
@@ -309,7 +328,9 @@ export function McpConnectorsSection({
                       style={styles.pillBtn}
                     >
                       <Text style={[styles.pillBtnText, { color: "#2CE58B" }]}>
-                        {busyId === preset.name ? "Membuka..." : "Upgrade Browser OAuth"}
+                        {busyId === preset.name
+                          ? t("Opening...", "Membuka...")
+                          : t("Upgrade Browser OAuth", "Upgrade Browser OAuth")}
                       </Text>
                     </MotionPressable>
                   ) : canOAuth ? (
@@ -320,7 +341,7 @@ export function McpConnectorsSection({
                       style={styles.pillBtn}
                     >
                       <Text style={[styles.pillBtnText, { color: "#2CE58B" }]}>
-                        {busyId === srv.id ? "Menunggu Browser..." : "Login via Browser"}
+                        {busyId === srv.id ? strings.waitingBrowserLogin : strings.signInBrowserOAuth}
                       </Text>
                     </MotionPressable>
                   ) : null}
@@ -333,7 +354,7 @@ export function McpConnectorsSection({
                     }}
                     style={styles.pillBtn}
                   >
-                    <Text style={styles.pillBtnText}>Uji</Text>
+                    <Text style={styles.pillBtnText}>{t("Test", "Uji")}</Text>
                   </MotionPressable>
                 </View>
               </View>
@@ -349,8 +370,14 @@ export function McpConnectorsSection({
           <Text style={styles.kvTitle}>GitHub Connector</Text>
           <Text style={styles.muted}>
             {ghStatus?.ghAuthenticated || ghStatus?.patConfigured
-              ? `Terhubung sebagai @${ghStatus.login ?? "github"} (${ghStatus.reposCount} repo)`
-              : "Belum login — otomatis dipakai juga oleh GitHub MCP"}
+              ? t("Connected as @{login} ({repos} repos)", "Terhubung sebagai @{login} ({repos} repo)", {
+                  login: ghStatus.login ?? "github",
+                  repos: ghStatus.reposCount,
+                })
+              : t(
+                  "Not signed in — also automatically used by GitHub MCP",
+                  "Belum login — otomatis dipakai juga oleh GitHub MCP",
+                )}
           </Text>
         </View>
         <MotionPressable
@@ -360,7 +387,9 @@ export function McpConnectorsSection({
           style={styles.pillBtn}
         >
           <Text style={styles.pillBtnText}>
-            {ghStatus?.ghAuthenticated ? "Login Ulang" : "Login Browser"}
+            {ghStatus?.ghAuthenticated
+              ? t("Re-authenticate", "Login Ulang")
+              : t("Browser Login", "Login Browser")}
           </Text>
         </MotionPressable>
       </View>
@@ -368,9 +397,14 @@ export function McpConnectorsSection({
       {ghFlow && ghFlow.status === "pending" && ghFlow.userCode ? (
         <View style={styles.accountRow}>
           <Text style={styles.accountEmail} selectable>
-            Kode GitHub: {ghFlow.userCode}
+            {t("GitHub Code: {code}", "Kode GitHub: {code}", { code: ghFlow.userCode })}
           </Text>
-          <Text style={styles.muted}>Tekan tahan kode untuk menyalin, lalu tempel di GitHub browser.</Text>
+          <Text style={styles.muted}>
+            {t(
+              "Long-press code to copy, then paste in GitHub browser.",
+              "Tekan tahan kode untuk menyalin, lalu tempel di GitHub browser.",
+            )}
+          </Text>
         </View>
       ) : null}
 
@@ -379,10 +413,13 @@ export function McpConnectorsSection({
           <Text style={styles.kvTitle}>Bitwarden Vault</Text>
           <Text style={styles.muted}>
             {bwStatus?.unlocked
-              ? `Terbuka (${bwStatus.itemCount} login)`
+              ? t("Unlocked ({count} login(s))", "Terbuka ({count} login)", { count: bwStatus.itemCount })
               : bwStatus?.cliAvailable
-                ? "Terkunci — buka langsung pakai email & password"
-                : "bw CLI belum terpasang di host"}
+                ? t(
+                    "Locked — unlock directly with email & password",
+                    "Terkunci — buka langsung pakai email & password",
+                  )
+                : t("bw CLI not installed on host", "bw CLI belum terpasang di host")}
           </Text>
         </View>
         {bwStatus?.cliAvailable ? (
@@ -391,7 +428,9 @@ export function McpConnectorsSection({
             onPress={() => setBwShowUnlock((prev) => !prev)}
             style={styles.pillBtn}
           >
-            <Text style={styles.pillBtnText}>{bwShowUnlock ? "Tutup" : "Buka Vault"}</Text>
+            <Text style={styles.pillBtnText}>
+              {bwShowUnlock ? strings.close : t("Unlock Vault", "Buka Vault")}
+            </Text>
           </MotionPressable>
         ) : null}
       </View>
@@ -401,7 +440,7 @@ export function McpConnectorsSection({
           <TextInput
             value={bwEmail}
             onChangeText={setBwEmail}
-            placeholder="Email Bitwarden"
+            placeholder={t("Bitwarden Email", "Email Bitwarden")}
             placeholderTextColor={palette.textMuted}
             autoCapitalize="none"
             keyboardType="email-address"
@@ -444,7 +483,9 @@ export function McpConnectorsSection({
             style={styles.pillBtn}
           >
             <Text style={styles.pillBtnText}>
-              {busyId === "bitwarden" ? "Membuka..." : "Login & Buka Bitwarden"}
+              {busyId === "bitwarden"
+                ? t("Unlocking...", "Membuka...")
+                : t("Sign In & Unlock Bitwarden", "Login & Buka Bitwarden")}
             </Text>
           </MotionPressable>
         </View>

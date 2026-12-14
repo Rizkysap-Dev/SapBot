@@ -5,6 +5,7 @@ import type { SapBotMobileClient } from "../../client";
 import { useHost } from "../../context/HostContext";
 import { useI18n } from "../../i18n";
 import { useHorizonPalette } from "../../theme";
+import { BiometricRemotePinButton } from "../BiometricRemotePinButton";
 import { KeyboardSheetModal } from "../KeyboardSheetModal";
 import { createAgentsSharedStyles, isAdminPinRequiredError, isAdminPinUnconfiguredError } from "./shared";
 
@@ -165,18 +166,27 @@ export function CreateChannelModal({ visible, client, agents, onClose, onCreated
               {isVpsHost ? strings.hubBotPinUnsetVps : strings.hubBotPinUnsetMac}
             </Text>
           ) : (
-            <TextInput
-              value={sessionAdminPin}
-              onChangeText={setSessionAdminPin}
-              secureTextEntry
-              keyboardType="default"
-              autoCapitalize="none"
-              autoCorrect={false}
-              maxLength={32}
-              placeholder={strings.hubBotPinPlaceholder}
-              placeholderTextColor={palette.textSubtle}
-              style={styles.modalInput}
-            />
+            <>
+              <BiometricRemotePinButton
+                disabled={creatingChannel}
+                onUnlocked={(unlockedPin) => {
+                  setSessionAdminPin(unlockedPin);
+                  setCreateChannelError(null);
+                }}
+              />
+              <TextInput
+                value={sessionAdminPin}
+                onChangeText={setSessionAdminPin}
+                secureTextEntry
+                keyboardType="default"
+                autoCapitalize="none"
+                autoCorrect={false}
+                maxLength={32}
+                placeholder={strings.hubBotPinPlaceholder}
+                placeholderTextColor={palette.textSubtle}
+                style={styles.modalInput}
+              />
+            </>
           )}
         </View>
       ) : null}

@@ -24,7 +24,9 @@ import {
 import type { SapBotMobileClient } from "../../client";
 import { useI18n } from "../../i18n";
 import { type HorizonPalette, MOBILE_ACCENT_HEX, useHorizonPalette } from "../../theme";
+import { isMarkdownFile, isVideoAttachment } from "../../utils/chatHelpers";
 import { AuthenticatedImage } from "../chat/AuthenticatedImage";
+import { MobileVideoAttachmentCard } from "../chat/MobileVideoAttachmentCard";
 import { MobileChannelCluster } from "../MobileBotAvatar";
 import { MobileIcon } from "../MobileIcons";
 import { MobileInteractionCard } from "../MobileInteractionCard";
@@ -105,9 +107,11 @@ export function ChannelsTabView({
     isBinary?: boolean;
     error: string | null;
   } | null>(null);
+  const [channelMdMode, setChannelMdMode] = useState<"preview" | "source">("preview");
 
   const handleOpenChannelFilePreview = async (att: AttachmentRef) => {
     if (!client) return;
+    setChannelMdMode("preview");
     setPreviewFile({
       name: att.name,
       path: att.path,
@@ -269,6 +273,15 @@ export function ChannelsTabView({
                               resolveMediaUrl={client ? (rel) => client.getMediaUrl(rel) : undefined}
                               authHeaders={client?.getAuthHeaders()}
                               onOpenLightbox={(uri) => setLightboxUri(uri)}
+                              onOpenWorkspaceFile={(relPath, label) =>
+                                void handleOpenChannelFilePreview({
+                                  id: relPath,
+                                  name: label || relPath.split("/").pop() || relPath,
+                                  path: relPath,
+                                  mimeType: "text/plain",
+                                  sizeBytes: 0,
+                                })
+                              }
                             />
                           ) : null}
                           {msg.attachments && msg.attachments.length > 0 ? (
@@ -289,6 +302,17 @@ export function ChannelsTabView({
                                         style={styles.channelInlineImage}
                                       />
                                     </Pressable>
+                                  );
+                                }
+                                if (client && isVideoAttachment(att.name, att.mimeType)) {
+                                  return (
+                                    <MobileVideoAttachmentCard
+                                      key={att.id}
+                                      uri={client.getMediaUrl(att.path)}
+                                      name={att.name}
+                                      headers={client.getAuthHeaders()}
+                                      onOpenVideo={() => void handleOpenChannelFilePreview(att)}
+                                    />
                                   );
                                 }
                                 return (
@@ -446,6 +470,22 @@ export function ChannelsTabView({
                 {previewFile?.name ?? strings.chatFilePreviewDefaultTitle}
               </Text>
               <View style={styles.previewActions}>
+                {previewFile &&
+                isMarkdownFile(previewFile.name, previewFile.contentType, previewFile.path) &&
+                !previewFile.loading &&
+                !previewFile.error &&
+                !previewFile.isBinary ? (
+                  <Pressable
+                    onPress={() => setChannelMdMode((m) => (m === "preview" ? "source" : "preview"))}
+                    style={styles.previewBtn}
+                  >
+                    <Text style={styles.previewBtnText}>
+                      {channelMdMode === "preview"
+                        ? strings.chatMarkdownViewRaw
+                        : strings.chatMarkdownViewRendered}
+                    </Text>
+                  </Pressable>
+                ) : null}
                 {previewFile && !previewFile.loading && !previewFile.error && !previewFile.isBinary ? (
                   <Pressable onPress={() => void handleShareOrCopyPreviewText()} style={styles.previewBtn}>
                     <Text style={styles.previewBtnText}>
@@ -467,22 +507,96 @@ export function ChannelsTabView({
             ) : previewFile?.error ? (
               <Text style={styles.previewError}>{previewFile.error}</Text>
             ) : previewFile?.isBinary ? (
-              <View style={styles.previewBinaryBox}>
-                <Text style={styles.previewBinaryTitle}>{strings.chatBinaryFileTitle}</Text>
-                <Text style={styles.previewMeta}>
-                  {t("chatBinaryFileType", { type: previewFile.contentType || "application/octet-stream" })}
-                </Text>
-                <Text style={styles.previewMeta}>{strings.chatBinaryFileDesc}</Text>
-              </View>
+              client && isVideoAttachment(previewFile.name, previewFile.contentType) ? (
+                <MobileVideoAttachmentCard
+                  uri={client.getMediaUrl(previewFile.path)}
+                  name={previewFile.name}
+                  headers={client.getAuthHeaders()}
+                  onOpenVideo={() => {
+                    void (async () => {
+                      try {
+                        const url = client.getMediaUrl(previewFile.path, { download: true });
+                        if (Platform.OS === "web") {
+                          const res = await fetch(url, { headers: client.getAuthHeaders() });
+                          if (!res.ok) return;
+                          const blob = await res.blob();
+                          const webG = globalThis as unknown as {
+                            URL?: {
+                              createObjectURL?: (b: Blob) => string;
+                              revokeObjectURL?: (u: string) => void;
+                            };
+                            document?: {
+                              createElement: (tag: string) => {
+                                href: string;
+                                download: string;
+                                click: () => void;
+                                remove?: () => void;
+                              };
+                              body?: { appendChild?: (n: unknown) => void };
+                            };
+                          };
+                          const objUrl = webG.URL?.createObjectURL?.(blob);
+                          if (!objUrl || !webG.document) return;
+                          const a = webG.document.createElement("a");
+                          a.href = objUrl;
+                          a.download = previewFile.name || "video.mp4";
+                          webG.document.body?.appendChild?.(a);
+                          a.click();
+                          a.remove?.();
+                          setTimeout(() => webG.URL?.revokeObjectURL?.(objUrl), 2_000);
+                          return;
+                        }
+                        const res = await fetch(url, { headers: client.getAuthHeaders() });
+                        if (!res.ok) return;
+                        const { File: ExpoFile, Paths } = await import("expo-file-system");
+                        const safeName = previewFile.name.replace(/[^a-zA-Z0-9._-]+/g, "_") || "video.mp4";
+                        const cacheFile = new ExpoFile(Paths.cache, `${Date.now()}-${safeName}`);
+                        cacheFile.write(new Uint8Array(await res.arrayBuffer()));
+                        await Share.share({ url: cacheFile.uri, title: previewFile.name });
+                      } catch {
+                        // Ignore user cancel or transient share failure
+                      }
+                    })();
+                  }}
+                />
+              ) : (
+                <View style={styles.previewBinaryBox}>
+                  <Text style={styles.previewBinaryTitle}>{strings.chatBinaryFileTitle}</Text>
+                  <Text style={styles.previewMeta}>
+                    {t("chatBinaryFileType", { type: previewFile.contentType || "application/octet-stream" })}
+                  </Text>
+                  <Text style={styles.previewMeta}>{strings.chatBinaryFileDesc}</Text>
+                </View>
+              )
             ) : (
               <View style={styles.previewTextWrap}>
                 {previewFile?.truncated ? (
                   <Text style={styles.previewMeta}>{strings.chatTruncatedNotice}</Text>
                 ) : null}
                 <ScrollView style={styles.previewScroll}>
-                  <Text style={styles.previewCodeText} selectable>
-                    {previewFile?.content ?? ""}
-                  </Text>
+                  {isMarkdownFile(previewFile?.name, previewFile?.contentType, previewFile?.path) &&
+                  channelMdMode === "preview" ? (
+                    <MobileMarkdown
+                      content={previewFile?.content ?? ""}
+                      tone="default"
+                      resolveMediaUrl={client ? (rel) => client.getMediaUrl(rel) : undefined}
+                      authHeaders={client?.getAuthHeaders()}
+                      onOpenLightbox={(uri) => setLightboxUri(uri)}
+                      onOpenWorkspaceFile={(relPath, label) =>
+                        void handleOpenChannelFilePreview({
+                          id: relPath,
+                          name: label || relPath.split("/").pop() || relPath,
+                          path: relPath,
+                          mimeType: "text/plain",
+                          sizeBytes: 0,
+                        })
+                      }
+                    />
+                  ) : (
+                    <Text style={styles.previewCodeText} selectable>
+                      {previewFile?.content ?? ""}
+                    </Text>
+                  )}
                 </ScrollView>
               </View>
             )}

@@ -4,6 +4,7 @@ import { type ComponentRef, useMemo, useRef, useState } from "react";
 import { ActivityIndicator, Image, Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Svg, { Path } from "react-native-svg";
+import { BiometricRemotePinButton } from "../src/components/BiometricRemotePinButton";
 import { useMeasuredKeyboardPadding } from "../src/components/KeyboardSheetModal";
 import { MobileIcon } from "../src/components/MobileIcons";
 import { MotionPressable, triggerHaptic } from "../src/components/MobileMotion";
@@ -365,6 +366,13 @@ export default function RemoteDesktopScreen() {
             ) : null}
             {client && !(activeTarget === "mac-node" && macNodeStatus && !macNodeStatus.connected) ? (
               <View style={{ gap: 10, width: "100%" }}>
+                <BiometricRemotePinButton
+                  disabled={enablingRd}
+                  onUnlocked={(unlockedPin) => {
+                    setEnableRdPin(unlockedPin);
+                    setErrorText(null);
+                  }}
+                />
                 <TextInput
                   style={[styles.input, { flex: 0, width: "100%" }]}
                   placeholder={

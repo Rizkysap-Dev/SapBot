@@ -576,17 +576,12 @@ export function HostProvider({ children }: PropsWithChildren) {
     let cancelled = false;
     setAuthError(null);
     let hasConnectedOnce = false;
-    let initialHydrated = false;
     void Promise.all([
       refreshAgents(),
       refreshInteractions(),
       refreshEstopStatus(),
       refreshGovernanceDrafts().catch(() => {}),
-    ])
-      .then(() => {
-        if (!cancelled) initialHydrated = true;
-      })
-      .catch(() => {});
+    ]).catch(() => {});
     void refreshPersonalSettings().catch(() => {});
     void client
       .getDescriptor()
@@ -653,14 +648,15 @@ export function HostProvider({ children }: PropsWithChildren) {
           setConnectionState(state);
           if (state === "connected") {
             setAuthError(null);
-            if (hasConnectedOnce || !initialHydrated) {
-              initialHydrated = true;
+            if (!cancelled) {
+              setWsConnectedEpoch((e) => e + 1);
+            }
+            if (hasConnectedOnce && !cancelled) {
               void refreshAgents().catch(() => {});
               void refreshInteractions().catch(() => {});
               void refreshGovernanceDrafts().catch(() => {});
               void refreshEstopStatus().catch(() => {});
               void refreshPersonalSettings().catch(() => {});
-              setWsConnectedEpoch((e) => e + 1);
             }
             hasConnectedOnce = true;
           }

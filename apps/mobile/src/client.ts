@@ -449,34 +449,86 @@ export class SapBotMobileClient {
       if (!response.ok) {
         throw new Error(`HTTP ${response.status} saat membuka pratinjau file.`);
       }
-      const contentType = response.headers.get("content-type") ?? "application/octet-stream";
-      if (
-        !contentType.startsWith("text/") &&
-        !contentType.includes("json") &&
-        !contentType.includes("xml") &&
-        !contentType.includes("javascript") &&
-        !contentType.includes("typescript") &&
-        !contentType.includes("yaml") &&
-        !contentType.includes("markdown")
-      ) {
+      const rawContentType = response.headers.get("content-type") ?? "application/octet-stream";
+      const normalizedType = rawContentType.split(";")[0]?.trim().toLowerCase() ?? "application/octet-stream";
+      const extMatch = /\.([a-z0-9]+)(?:$|\?)/i.exec(filePath.trim());
+      const ext = extMatch?.[1]?.toLowerCase() ?? "";
+      const inferredExtMime =
+        ext === "md" || ext === "markdown" || ext === "mdx"
+          ? "text/markdown; charset=utf-8"
+          : ext === "json"
+            ? "application/json"
+            : ext === "csv"
+              ? "text/csv; charset=utf-8"
+              : [
+                    "txt",
+                    "log",
+                    "yaml",
+                    "yml",
+                    "toml",
+                    "ini",
+                    "env",
+                    "xml",
+                    "svg",
+                    "html",
+                    "htm",
+                    "css",
+                    "js",
+                    "mjs",
+                    "cjs",
+                    "ts",
+                    "tsx",
+                    "jsx",
+                    "py",
+                    "sh",
+                    "sql",
+                    "go",
+                    "rs",
+                    "java",
+                    "c",
+                    "cpp",
+                    "h",
+                  ].includes(ext)
+                ? "text/plain; charset=utf-8"
+                : null;
+      const isDeclaredText =
+        normalizedType.startsWith("text/") ||
+        normalizedType.includes("json") ||
+        normalizedType.includes("xml") ||
+        normalizedType.includes("javascript") ||
+        normalizedType.includes("typescript") ||
+        normalizedType.includes("yaml") ||
+        normalizedType.includes("markdown");
+      if (!isDeclaredText && !(normalizedType === "application/octet-stream" && inferredExtMime)) {
         return {
           content: "",
           truncated: false,
-          contentType,
+          contentType: rawContentType,
         };
       }
       const rawText = await response.text();
+      if (!isDeclaredText && rawText.includes("\u0000")) {
+        return {
+          content: "",
+          truncated: false,
+          contentType: rawContentType,
+        };
+      }
+      const resolvedMime =
+        inferredExtMime && (normalizedType === "application/octet-stream" || normalizedType === "text/plain")
+          ? inferredExtMime
+          : rawContentType;
       if (rawText.length > maxChars) {
         return {
           content: rawText.slice(0, maxChars),
           truncated: true,
-          contentType,
+          contentType: resolvedMime,
         };
       }
       return {
         content: rawText,
         truncated: false,
-        contentType,
+        contentType: resolvedMime,
       };
     } finally {
       clearTimeout(timer);
@@ -968,12 +1020,14 @@ export class SapBotMobileClient {
       socket = currentSocket;
 
       currentSocket.onopen = () => {
+        if (closedByCaller || socket !== currentSocket) return;
         if (!ticket && currentSocket.readyState === WebSocket.OPEN) {
           currentSocket.send(JSON.stringify({ type: "auth", token: this.token }));
         }
       };
 
       currentSocket.onmessage = (msg) => {
+        if (closedByCaller || socket !== currentSocket) return;
         clearPongWatchdog();
         if (typeof msg.data !== "string" || msg.data === "pong") return;
         try {
@@ -988,7 +1042,11 @@ export class SapBotMobileClient {
                 currentSocket.send("ping");
                 clearPongWatchdog();
                 pongWatchdogTimer = setTimeout(() => {
-                  if (!closedByCaller && currentSocket.readyState === WebSocket.OPEN) {
+                  if (
+                    !closedByCaller &&
+                    socket === currentSocket &&
+                    currentSocket.readyState === WebSocket.OPEN
+                  ) {
                     currentSocket.close(4000, "Heartbeat timeout");
                   }
                 }, 12_000);
@@ -1004,12 +1062,15 @@ export class SapBotMobileClient {
       };
 
       currentSocket.onerror = () => {
+        if (closedByCaller || socket !== currentSocket) return;
         onStateChange?.("error");
       };
 
       currentSocket.onclose = (ev) => {
-        clearHeartbeat();
-        if (closedByCaller) {
+        if (socket === currentSocket) {
+          clearHeartbeat();
+        }
+        if (closedByCaller || socket !== currentSocket) {
           return;
         }
         const reason = typeof ev.reason === "string" ? ev.reason : "";

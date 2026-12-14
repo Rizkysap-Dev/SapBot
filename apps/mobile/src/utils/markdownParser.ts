@@ -528,3 +528,17 @@ export function parseInlineTokens(text: string, depth = 0): InlineToken[] {
   flushPlain(text.length);
   return tokens;
 }
+
+export function isVideoAttachment(name?: string, mimeType?: string): boolean {
+  const mime = mimeType?.trim().toLowerCase() ?? "";
+  if (mime.startsWith("video/")) return true;
+  const cleanName = name?.trim().toLowerCase() ?? "";
+  return /\.(?:mp4|m4v|mov|webm|mkv|ogv)$/iu.test(cleanName);
+}
+
+export function isMarkdownFile(name?: string, contentType?: string, pathStr?: string): boolean {
+  const mime = contentType?.trim().toLowerCase() ?? "";
+  if (mime.includes("markdown")) return true;
+  const target = (name || pathStr || "").trim().toLowerCase();
+  return /\.(?:md|markdown|mdx)$/iu.test(target);
+}

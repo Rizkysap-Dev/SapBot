@@ -1354,6 +1354,9 @@ export default function AgentChatScreen() {
                   onInspectTool={setInspectedTool}
                   onInspectBlock={setInspectedBlock}
                   onOpenFilePreview={(name, path) => void handleOpenFilePreview(name, path)}
+                  onDownloadVideo={(att) =>
+                    void handleDownloadOrShareFile({ name: att.name, path: att.path })
+                  }
                   onCopyCode={(text) => {
                     void copyTextOut(text);
                   }}
@@ -1689,6 +1692,10 @@ export default function AgentChatScreen() {
         strings={strings}
         styles={styles}
         t={t}
+        resolveMediaUrl={(rel) => client.getMediaUrl(rel)}
+        authHeaders={client.getAuthHeaders()}
+        onOpenLightbox={setLightboxUrl}
+        onOpenWorkspaceFile={(relativePath, label) => void handleOpenFilePreview(label, relativePath)}
         onClose={() => setPreviewFile(null)}
         onDownloadOrShare={(file) => void handleDownloadOrShareFile(file)}
       />
