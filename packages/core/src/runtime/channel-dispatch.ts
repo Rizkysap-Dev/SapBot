@@ -19,6 +19,7 @@ import {
 import type { TurnHistoryEntry } from "../providers/driver.js";
 import { BotLoopGuard } from "../providers/loop-guard.js";
 import type { MacNodeTriggerOrigin } from "../services/mac-node-hub.js";
+import { formatUserErrorWithReference } from "../services/user-errors.js";
 import type { SapBotDatabase } from "../storage/database.js";
 import {
   assertAuthorizedChannelAttachmentPaths,
@@ -83,6 +84,8 @@ export interface ChannelDispatchDeps {
       minimalContext?: boolean;
       disableTools?: boolean;
       attachments?: AttachmentRef[];
+      queuedAtMs?: number;
+      onActivity?: () => void;
       onAttachment?: (attachment: AttachmentRef) => void;
       onTextDelta?: (textDelta: string) => void;
       onStatusChange?: (status: { stage: "thinking" | "tool"; toolName?: string }) => void;
@@ -433,6 +436,7 @@ export class ChannelDispatchService {
       return;
     }
     const visitedEdges = options?.visitedEdges ?? new Set<string>();
+    const dispatchedAtMs = Date.now();
     const allAgents = this.deps.db.listAgents();
     const queuedTargets = targets.map((target) => ({
       ...target,
@@ -456,6 +460,8 @@ export class ChannelDispatchService {
       processId: string;
       stage: ChannelAgentActivityStage;
       toolName?: string;
+      lastStage?: ChannelAgentActivityStage;
+      error?: string;
       guest?: boolean;
     }) => {
       if (params.stage === "completed" || params.stage === "failed" || params.stage === "aborted") {
@@ -470,6 +476,8 @@ export class ChannelDispatchService {
         processId: params.processId,
         stage: params.stage,
         ...(params.toolName ? { toolName: params.toolName } : {}),
+        ...(params.lastStage ? { lastStage: params.lastStage } : {}),
+        ...(params.error ? { error: params.error } : {}),
         ...(params.guest ? { guest: true } : {}),
         updatedAt: new Date().toISOString(),
       });
@@ -513,7 +521,22 @@ export class ChannelDispatchService {
           }
 
           let terminalEmitted = false;
+          let lastActiveStage: "queued" | "thinking" | "tool" = "queued";
+          let lastToolName: string | undefined;
+          let lastActivityAtIso = new Date().toISOString();
+          const markAgentStatus = (nextStatus: "idle" | "error") => {
+            if (guest || this.deps.isDisposed()) return;
+            const current = this.deps.db.getAgent(agent.id);
+            if (!current || current.status === nextStatus) return;
+            const updated = this.deps.db.setAgentStatus(agent.id, nextStatus);
+            if (updated) {
+              this.deps.emit({ type: "agent.upserted", agent: updated });
+            }
+          };
+
           try {
+            lastActiveStage = "thinking";
+            lastActivityAtIso = new Date().toISOString();
             emitStatus({
               agentId: agent.id,
               agentName: agent.name,
@@ -614,9 +637,17 @@ export class ChannelDispatchService {
               ...(guest ? {} : { channelId: channel.id }),
               signal: controller.signal,
               nonInteractive: options?.nonInteractive,
+              queuedAtMs: dispatchedAtMs,
               ...(inboundAttachments.length > 0 ? { attachments: inboundAttachments } : {}),
-              onAttachment: (att) => agentAttachments.push(att),
+              onAttachment: (att) => {
+                lastActivityAtIso = new Date().toISOString();
+                agentAttachments.push(att);
+              },
+              onActivity: () => {
+                lastActivityAtIso = new Date().toISOString();
+              },
               onTextDelta: (textDelta) => {
+                lastActivityAtIso = new Date().toISOString();
                 if (!terminalEmitted && !this.deps.isDisposed() && !controller.signal.aborted) {
                   this.deps.emit({
                     type: "channel.agent.delta",
@@ -631,6 +662,11 @@ export class ChannelDispatchService {
                 }
               },
               onStatusChange: (status) => {
+                lastActiveStage = status.stage;
+                if (status.toolName) {
+                  lastToolName = status.toolName;
+                }
+                lastActivityAtIso = new Date().toISOString();
                 if (!terminalEmitted && !this.deps.isDisposed() && !controller.signal.aborted) {
                   emitStatus({
                     agentId: agent.id,
@@ -655,10 +691,35 @@ export class ChannelDispatchService {
               attachments: agentAttachments,
               isGuest: guest,
             });
-            if (!responseText && authorizedAgentAttachments.length === 0) {
+            if (!responseText.trim() && authorizedAgentAttachments.length === 0) {
+              const stageSummary = lastToolName ? `${lastActiveStage}:${lastToolName}` : lastActiveStage;
+              const emptyFailureMsg = `${agent.name} berhenti tanpa menghasilkan respons (tahap terakhir: ${stageSummary}, aktivitas terakhir: ${lastActivityAtIso}). Periksa kuota/koneksi provider atau ulangi tugas ini.`;
               terminalEmitted = true;
-              emitStatus({ agentId: agent.id, agentName: agent.name, processId, stage: "completed", guest });
+              emitStatus({
+                agentId: agent.id,
+                agentName: agent.name,
+                processId,
+                stage: "failed",
+                lastStage: lastActiveStage,
+                ...(lastToolName ? { toolName: lastToolName } : {}),
+                error: emptyFailureMsg,
+                guest,
+              });
+              markAgentStatus("error");
+              const errMsg = this.deps.db.createChannelMessage({
+                channelId: channel.id,
+                senderType: "system",
+                senderId: "system",
+                senderName: "System",
+                content: emptyFailureMsg,
+                replyToId,
+              });
+              this.deps.emit({ type: "channel.message", message: errMsg });
               return;
+            }
+
+            if (agent.status === "error") {
+              markAgentStatus("idle");
             }
 
             const priorityIds = new Set<string>([
@@ -726,23 +787,37 @@ export class ChannelDispatchService {
             }
           } catch (err) {
             const message = err instanceof Error ? err.message : "Turn failed";
-            const isAbort =
-              controller.signal.aborted || this.deps.isDisposed() || /abort|stopped by user/i.test(message);
+            const isIntentionalAbort =
+              controller.signal.aborted ||
+              this.deps.isDisposed() ||
+              /stopped by user|orchestrator run aborted/i.test(message);
+            const stageSummary = lastToolName ? `${lastActiveStage}:${lastToolName}` : lastActiveStage;
+            const formattedFailure = isIntentionalAbort
+              ? message
+              : `${formatUserErrorWithReference(message)} (tahap terakhir: ${stageSummary}, aktivitas terakhir: ${lastActivityAtIso})`;
             terminalEmitted = true;
             emitStatus({
               agentId: agent.id,
               agentName: agent.name,
               processId,
-              stage: isAbort ? "aborted" : "failed",
+              stage: isIntentionalAbort ? "aborted" : "failed",
+              ...(!isIntentionalAbort
+                ? {
+                    lastStage: lastActiveStage,
+                    error: formattedFailure,
+                  }
+                : {}),
+              ...(lastToolName ? { toolName: lastToolName } : {}),
               guest,
             });
-            if (this.deps.isDisposed() || isAbort) return;
+            if (this.deps.isDisposed() || isIntentionalAbort) return;
+            markAgentStatus("error");
             const errMsg = this.deps.db.createChannelMessage({
               channelId: channel.id,
               senderType: "system",
               senderId: "system",
               senderName: "System",
-              content: `${agent.name} error: ${message}`,
+              content: `${agent.name} error: ${formattedFailure}`,
               replyToId,
             });
             this.deps.emit({ type: "channel.message", message: errMsg });

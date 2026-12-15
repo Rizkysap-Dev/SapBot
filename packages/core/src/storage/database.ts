@@ -1528,6 +1528,9 @@ export class SapBotDatabase {
     inputTokens: number;
     outputTokens: number;
     durationMs: number;
+    queueMs?: number;
+    llmMs?: number;
+    toolMs?: number;
   }): UsageRecord {
     return this.#accountPoolStore.recordUsageEvent(params);
   }

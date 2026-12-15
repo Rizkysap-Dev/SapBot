@@ -1166,6 +1166,11 @@ export function WindowPagesView({
                               ? `${rec.inputTokens ?? 0}+${rec.outputTokens ?? 0}`
                               : "0"}{" "}
                             tok · ${(rec.estimatedCostUsd ?? 0).toFixed(4)} · {rec.durationMs ?? 0}ms
+                            {typeof rec.llmMs === "number" || typeof rec.toolMs === "number" ? (
+                              <span className="ml-1 text-[10px] text-[color:var(--k3-text-tertiary)]">
+                                (Q:{rec.queueMs ?? 0} AI:{rec.llmMs ?? 0} T:{rec.toolMs ?? 0}ms)
+                              </span>
+                            ) : null}
                           </span>
                         </div>
                       );
