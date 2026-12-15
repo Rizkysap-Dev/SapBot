@@ -178,12 +178,12 @@ function createStyles(palette: HorizonPalette) {
     },
     primaryPillBtn: {
       borderRadius: 99,
-      backgroundColor: palette.accent,
+      backgroundColor: palette.dockActiveBg,
       paddingHorizontal: 10,
       paddingVertical: 5,
     },
     primaryPillText: {
-      color: "#FFFFFF",
+      color: palette.dockActiveFg,
       fontSize: 11,
       fontWeight: "700",
     },

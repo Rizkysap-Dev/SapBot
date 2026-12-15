@@ -173,14 +173,18 @@ export function RoutinesTabView({
                           hasFailed
                             ? { backgroundColor: palette.danger }
                             : day.slots.length > 0
-                              ? { backgroundColor: active ? palette.accent : palette.surfaceActive }
+                              ? { backgroundColor: active ? palette.dockActiveBg : palette.surfaceActive }
                               : { backgroundColor: palette.surface },
                         ]}
                       >
                         <Text
                           style={[
                             styles.dayCountText,
-                            (hasFailed || (active && day.slots.length > 0)) && { color: "#FFFFFF" },
+                            hasFailed
+                              ? { color: "#FFFFFF" }
+                              : active && day.slots.length > 0
+                                ? { color: palette.dockActiveFg }
+                                : undefined,
                           ]}
                         >
                           {t("hubRoutinesCalendarAllCount", { count: day.slots.length })}

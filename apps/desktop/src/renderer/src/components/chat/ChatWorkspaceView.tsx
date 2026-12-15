@@ -15,6 +15,7 @@ import type {
   UpdateAgentInput,
 } from "@sapbot/contracts";
 import {
+  ArchiveRestore,
   ArrowDown,
   ArrowUp,
   Check,
@@ -297,6 +298,7 @@ export const ChatWorkspaceView = memo(function ChatWorkspaceView({
   const pinToBottomRef = useRef(true);
   const lastScrollTopRef = useRef(0);
   const activeAgentId = selectedAgent?.id ?? null;
+  const hiddenThreads = threads.filter((th) => th.isHidden);
   const [isDraggingFiles, setIsDraggingFiles] = useState(false);
   const rowHeightsRef = useRef<Map<string, number>>(new Map());
   const virtualScrollStateRef = useRef({ scrollTop: 0, viewportHeight: 900 });
@@ -586,6 +588,36 @@ export const ChatWorkspaceView = memo(function ChatWorkspaceView({
                         <Pin className="h-3.5 w-3.5 text-[color:var(--k3-text-secondary)]" />
                         <span>{t("All pins (across threads)", "Semua sematan (semua utas)")}</span>
                       </button>
+                      {hiddenThreads.length > 0 && (
+                        <>
+                          <div className="my-1 border-t border-[color:var(--k3-border-subtle)]" />
+                          <div className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wide text-[color:var(--k3-text-tertiary)]">
+                            {t("Hidden threads", "Utas tersembunyi")} ({hiddenThreads.length})
+                          </div>
+                          <div className="max-h-36 space-y-0.5 overflow-y-auto px-1">
+                            {hiddenThreads.map((th) => (
+                              <button
+                                key={th.id}
+                                type="button"
+                                onClick={() => {
+                                  void onSetThreadHidden(th.id, false);
+                                  onSelectThread(th.id);
+                                  setHeaderMenuOpen(false);
+                                }}
+                                className="k3-row-hover flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-[color:var(--k3-text-primary)]"
+                              >
+                                <span className="flex min-w-0 items-center gap-1.5">
+                                  <ArchiveRestore className="h-3 w-3 shrink-0 text-[color:var(--k3-text-secondary)]" />
+                                  <span className="truncate">{th.title}</span>
+                                </span>
+                                <span className="shrink-0 text-[10px] font-semibold text-sky-400">
+                                  {t("Restore", "Pulihkan")}
+                                </span>
+                              </button>
+                            ))}
+                          </div>
+                        </>
+                      )}
                       <div className="my-1 border-t border-[color:var(--k3-border-subtle)]" />
                       <button
                         type="button"

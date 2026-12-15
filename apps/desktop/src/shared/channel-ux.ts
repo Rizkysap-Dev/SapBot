@@ -40,6 +40,27 @@ function escapeRegexLiteral(value: string): string {
 }
 
 /**
+ * Formats verbose MCP or shell/ACP tool identifiers into a compact single-line UI label.
+ */
+export function formatCompactToolLabel(rawToolName?: string | null, maxChars = 40): string {
+  if (!rawToolName) return "";
+  const collapsed = rawToolName.replace(/\s+/g, " ").trim();
+  if (!collapsed) return "";
+  const strippedMcp = collapsed.replace(/^mcp_sapbot_mcp__/i, "").replace(/^mcp__[a-z0-9_-]+?__/i, "");
+  let clean = strippedMcp || collapsed;
+  if (rawToolName.includes("\n") || collapsed.length > maxChars) {
+    if (/\bffmpeg\b/i.test(clean)) clean = "Run ffmpeg";
+    else if (/\bedge-tts\b/i.test(clean)) clean = "Run edge-tts";
+    else if (/\bpython(?:3)?\b|\bfrom PIL\b|\bimport Path\b/i.test(clean)) clean = "Run Python script";
+    else if (/^\/(?:usr|bin|data|opt|Users|home|var|tmp)\//.test(clean)) {
+      const bin = clean.split(/\s+/)[0]?.split("/").filter(Boolean).pop();
+      clean = bin ? `Run ${bin}` : clean;
+    }
+  }
+  return clean.length > maxChars ? `${clean.slice(0, Math.max(8, maxChars - 1))}…` : clean;
+}
+
+/**
  * Detects an active `@query` mention token immediately preceding the caret.
  * Triggers after start-of-string, whitespace, newlines, or opening punctuation.
  */

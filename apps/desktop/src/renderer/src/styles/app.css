@@ -459,6 +459,7 @@
 }
 
 .sapbot-root[data-theme="light"] .bg-rose-500.text-white,
+.sapbot-root[data-theme="light"] .bg-rose-500\/25.text-white,
 .sapbot-root[data-theme="light"] .bg-rose-600.text-white,
 .sapbot-root[data-theme="light"] .bg-emerald-600.text-white,
 .sapbot-root[data-theme="light"] .bg-sky-600.text-white,
@@ -509,18 +510,8 @@
   color: #ffffff;
 }
 
-.sapbot-root[data-theme="light"] .sapbot-always-dark .text-white,
-.sapbot-root[data-theme="light"] .sapbot-always-dark .text-slate-100,
-.sapbot-root[data-theme="light"] .sapbot-always-dark .text-\[\#F4F4F5\] {
-  color: #f4f4f5;
-}
-
-.sapbot-root[data-theme="light"] .sapbot-always-dark .text-slate-200 {
-  color: #e4e4e7;
-}
-
-.sapbot-root[data-theme="light"] .sapbot-always-dark .text-slate-400 {
-  color: #93959d;
+.sapbot-root[data-theme="light"] .bg-rose-500\/25 {
+  background-color: #e11d48;
 }
 
 .sapbot-root[data-theme="light"] .bg-amber-950\/20,
@@ -553,6 +544,7 @@
 .sapbot-root[data-theme="light"] .bg-rose-950\/30,
 .sapbot-root[data-theme="light"] .bg-rose-950\/35,
 .sapbot-root[data-theme="light"] .bg-rose-950\/40,
+.sapbot-root[data-theme="light"] .bg-rose-950\/45,
 .sapbot-root[data-theme="light"] .bg-rose-950\/50,
 .sapbot-root[data-theme="light"] .bg-rose-950\/60,
 .sapbot-root[data-theme="light"] .bg-rose-950\/70 {
@@ -577,6 +569,7 @@
 .sapbot-root[data-theme="light"] .text-sky-100,
 .sapbot-root[data-theme="light"] .text-sky-100\/80,
 .sapbot-root[data-theme="light"] .text-sky-200,
+.sapbot-root[data-theme="light"] .hover\:text-sky-200:hover,
 .sapbot-root[data-theme="light"] .text-sky-200\/80,
 .sapbot-root[data-theme="light"] .text-sky-300,
 .sapbot-root[data-theme="light"] .text-sky-400,
@@ -682,6 +675,36 @@
 .sapbot-root[data-theme="light"] .hover\:bg-slate-900\/60:hover,
 .sapbot-root[data-theme="light"] .hover\:bg-slate-900:hover {
   background-color: #eaecef;
+}
+
+.sapbot-root[data-theme="light"] .sapbot-always-dark .text-white,
+.sapbot-root[data-theme="light"] .sapbot-always-dark .text-slate-100,
+.sapbot-root[data-theme="light"] .sapbot-always-dark .text-\[\#F4F4F5\] {
+  color: #f4f4f5;
+}
+
+.sapbot-root[data-theme="light"] .sapbot-always-dark .text-slate-200 {
+  color: #e4e4e7;
+}
+
+.sapbot-root[data-theme="light"] .sapbot-always-dark .text-slate-400 {
+  color: #93959d;
+}
+
+.sapbot-root[data-theme="light"] .sapbot-always-dark .text-cyan-300 {
+  color: #67e8f9;
+}
+
+.sapbot-root[data-theme="light"] .sapbot-always-dark .text-amber-300 {
+  color: #fcd34d;
+}
+
+.sapbot-root[data-theme="light"] .sapbot-always-dark .text-emerald-300 {
+  color: #6ee7b7;
+}
+
+.sapbot-root[data-theme="light"] .sapbot-always-dark .text-rose-200 {
+  color: #fecdd3;
 }
 
 .sapbot-root .sapbot-solid-accent,

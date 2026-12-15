@@ -25,6 +25,7 @@ import {
 } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { memo, useEffect, useRef, useState } from "react";
+import { formatCompactToolLabel } from "../../../../shared/channel-ux.js";
 import { createRafScrollScheduler } from "../../../../shared/composer-perf.js";
 import {
   reduceStepsAutoExpand,
@@ -199,7 +200,10 @@ export function StepsDrawerCard({
             className="space-y-1 border-b border-[color:var(--k3-border-subtle)] pb-2 last:border-b-0 last:pb-0"
           >
             <div className="flex items-center justify-between gap-2">
-              <span className="inline-flex items-center gap-2 font-mono text-[11.5px] font-medium text-[color:var(--k3-text-primary)]">
+              <span
+                title={tool.name}
+                className="inline-flex min-w-0 flex-1 items-center gap-2 font-mono text-[11.5px] font-medium text-[color:var(--k3-text-primary)]"
+              >
                 <span
                   className={`h-1.5 w-1.5 shrink-0 rounded-full ${
                     tool.status === "error"
@@ -209,10 +213,10 @@ export function StepsDrawerCard({
                         : "bg-[#F59312]"
                   }`}
                 />
-                {tool.name}
+                <span className="min-w-0 truncate">{formatCompactToolLabel(tool.name, 48)}</span>
               </span>
               <span
-                className={`font-mono text-[10px] ${
+                className={`shrink-0 font-mono text-[10px] ${
                   tool.status === "error" ? "text-rose-400" : "text-[color:var(--k3-text-tertiary)]"
                 }`}
               >
@@ -746,9 +750,15 @@ export function MessageCard({
                       <span className="sapbot-typing-dot h-1.5 w-1.5 rounded-full bg-emerald-400" />
                     </span>
                   )}
-                  <span className="truncate font-medium text-[color:var(--k3-text-primary)]">
+                  <span
+                    title={activeToolName || undefined}
+                    className="truncate font-medium text-[color:var(--k3-text-primary)]"
+                  >
                     {streamingStage === "tool" && activeToolName
-                      ? t(`Running ${activeToolName}...`, `Menjalankan ${activeToolName}...`)
+                      ? (() => {
+                          const compact = formatCompactToolLabel(activeToolName, 36);
+                          return t(`Running ${compact}...`, `Menjalankan ${compact}...`);
+                        })()
                       : streamingStage === "writing"
                         ? t("Writing response...", "Sedang menulis respons...")
                         : t("Thinking...", "Sedang berpikir...")}

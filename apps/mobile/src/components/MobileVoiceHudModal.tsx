@@ -258,14 +258,14 @@ export function MobileVoiceHudTrigger({ disabled = false }: MobileVoiceHudTrigge
             : isLight
               ? "#F5F6F8"
               : "#0E0F12",
-          borderColor: standbyEnabled ? "#2CE58B" : isLight ? "#D1D5DB" : "#24252B",
+          borderColor: standbyEnabled ? (isLight ? "#059669" : "#2CE58B") : isLight ? "#D1D5DB" : "#24252B",
         },
       ]}
     >
       <MobileIcon
         name="mic"
         size={13.5}
-        color={standbyEnabled ? "#2CE58B" : isLight ? "#3B53E8" : "#00E5FF"}
+        color={standbyEnabled ? (isLight ? "#059669" : "#2CE58B") : isLight ? "#3B53E8" : "#00E5FF"}
       />
       <Text
         numberOfLines={1}
@@ -278,7 +278,7 @@ export function MobileVoiceHudTrigger({ disabled = false }: MobileVoiceHudTrigge
       >
         Hai Sap
       </Text>
-      {standbyEnabled ? <MotionPulseDot color="#2CE58B" size={6} active /> : null}
+      {standbyEnabled ? <MotionPulseDot color={isLight ? "#059669" : "#2CE58B"} size={6} active /> : null}
     </MotionPressable>
   );
 }
@@ -1366,7 +1366,7 @@ export function MobileVoiceHudProvider({ children }: PropsWithChildren) {
 
                 {answerContent ? (
                   <View style={styles.answerZone}>
-                    <MobileMarkdown content={answerContent} />
+                    <MobileMarkdown content={answerContent} tone="onDarkBubble" />
                     {coordinatorAgent ? (
                       <Pressable
                         onPress={() => {

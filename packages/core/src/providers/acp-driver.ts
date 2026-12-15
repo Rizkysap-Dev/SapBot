@@ -39,6 +39,36 @@ import { syncProviderModels } from "./model-sync.js";
 import { extractAcpElicitationUrl, parseAcpAuthMethods } from "./provider-auth-flow.js";
 import { bindWatchdogActivity, ProviderIdleWatchdog } from "./provider-idle-watchdog.js";
 
+/**
+ * Turns verbose ACP `update.title` payloads (such as multi-line Python/shell scripts) into a
+ * concise, single-line tool label so UI status pills stay compact while full args remain in `input`.
+ */
+export function sanitizeAcpToolDisplayName(rawTitle: unknown, fallback = "tool"): string {
+  if (typeof rawTitle !== "string") return fallback;
+  const trimmed = rawTitle.trim();
+  if (!trimmed) return fallback;
+  const collapsed = trimmed.replace(/\s+/g, " ").trim();
+  const isMultilineOrLong = trimmed.includes("\n") || collapsed.length > 56;
+  const startsWithPath = /^\/(?:usr|bin|data|opt|Users|home|var|tmp|etc)\//i.test(collapsed);
+  if (!isMultilineOrLong && !startsWithPath) {
+    return collapsed;
+  }
+  if (/\bffmpeg\b/i.test(collapsed)) return "Run ffmpeg";
+  if (/\bedge-tts\b/i.test(collapsed)) return "Run edge-tts";
+  if (/\bpython(?:3)?\b|\bfrom PIL\b|\bimport Path\b/i.test(collapsed)) return "Run Python script";
+  if (startsWithPath) {
+    const firstToken = collapsed.split(/\s+/)[0] ?? "";
+    const binName = firstToken.split("/").filter(Boolean).pop() ?? "";
+    if (binName && binName.length <= 32) {
+      return `Run ${binName}`;
+    }
+  }
+  if (/^(?:bash|sh|zsh)\b|<<\s*['"]?[A-Za-z0-9_]+/i.test(collapsed)) {
+    return "Run shell script";
+  }
+  return collapsed.length > 56 ? `${collapsed.slice(0, 55)}…` : collapsed;
+}
+
 function parseCommandSpec(
   descriptor: ProviderDescriptor,
   customCommand?: string | null,
@@ -1033,11 +1063,14 @@ export class AcpDriver implements ProviderDriver {
                   : "running";
             const callId = typeof update.toolCallId === "string" ? update.toolCallId : `acp-${Date.now()}`;
             const prevMeta = toolInfoById.get(callId);
-            const name =
-              typeof update.title === "string" && update.title.trim().length > 0
-                ? update.title
-                : (prevMeta?.name ?? "tool");
-            const formattedInput = stringifyToolPayload(update.rawInput) ?? prevMeta?.input;
+            const rawTitle =
+              typeof update.title === "string" && update.title.trim().length > 0 ? update.title : "";
+            const name = rawTitle
+              ? sanitizeAcpToolDisplayName(rawTitle, prevMeta?.name ?? "tool")
+              : (prevMeta?.name ?? "tool");
+            const formattedInput =
+              stringifyToolPayload(update.rawInput) ??
+              (rawTitle && rawTitle !== name ? rawTitle : prevMeta?.input);
             toolInfoById.set(callId, { name, input: formattedInput });
             pushEvent({
               type: "tool-call",

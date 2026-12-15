@@ -88,14 +88,14 @@ function createStyles(palette: HorizonPalette) {
     btn: {
       borderRadius: 10,
       borderWidth: 1,
-      borderColor: palette.accent,
-      backgroundColor: palette.accentSoft,
+      borderColor: palette.dockActiveBg,
+      backgroundColor: palette.dockActiveBg,
       paddingHorizontal: 12,
-      paddingVertical: 9,
+      paddingVertical: 10,
       alignItems: "center",
     },
     btnText: {
-      color: palette.accent,
+      color: palette.dockActiveFg,
       fontSize: 12.5,
       fontWeight: "600",
     },

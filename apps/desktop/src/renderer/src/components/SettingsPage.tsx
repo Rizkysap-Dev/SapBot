@@ -175,7 +175,10 @@ export function SettingsPage({
   const [personalTab, setPersonalTab] = useState<PersonalTabId>(initialPersonalTab ?? "general");
   const [serverSection, setServerSection] = useState<ServerSectionId>(initialServerSection ?? "general");
   const [searchQuery, setSearchQuery] = useState("");
-  const [statusBanner, setStatusBanner] = useState<string | null>(null);
+  const [statusBanner, setStatusBanner] = useState<{
+    type: "error" | "success" | "info";
+    text: string;
+  } | null>(null);
 
   const [metrics, setMetrics] = useState<SystemMetrics | null>(null);
   const [cuaStatus, setCuaStatus] = useState<{ enabled: boolean; platform: string }>({
@@ -304,12 +307,20 @@ export function SettingsPage({
     fn();
   };
 
-  const notify = (msg: string) => {
-    setStatusBanner(msg);
+  const notify = (msg: string, level?: "error" | "success" | "info") => {
+    const inferredLevel: "error" | "success" | "info" =
+      level ??
+      (/failed|error|denied|invalid|mismatch|required|must be|cannot|unable|timeout|timed out|gagal|ditolak|salah|tidak valid|tidak cocok|wajib|harus|tidak dapat/i.test(
+        msg,
+      )
+        ? "error"
+        : "success");
+    const nextBanner = { type: inferredLevel, text: msg };
+    setStatusBanner(nextBanner);
     if (notifyTimerRef.current !== null) window.clearTimeout(notifyTimerRef.current);
     notifyTimerRef.current = window.setTimeout(() => {
-      setStatusBanner((prev) => (prev === msg ? null : prev));
-    }, 3200);
+      setStatusBanner((prev) => (prev?.text === msg && prev?.type === inferredLevel ? null : prev));
+    }, 3600);
   };
 
   const { strings } = useI18n();
@@ -560,14 +571,24 @@ export function SettingsPage({
             </div>
             {statusBanner ? (
               <div
-                role="status"
-                className={`rounded-[9px] border px-3 py-1.5 text-xs font-medium ${
-                  /failed|error|denied|invalid|gagal|ditolak|salah|tidak valid/i.test(statusBanner)
+                role={statusBanner.type === "error" ? "alert" : "status"}
+                className={`flex max-w-md items-center gap-2 rounded-[9px] border px-3 py-1.5 text-xs font-medium ${
+                  statusBanner.type === "error"
                     ? "k3-badge-danger"
-                    : "k3-badge-safe"
+                    : statusBanner.type === "info"
+                      ? "border-sky-500/35 bg-sky-500/10 text-sky-200"
+                      : "k3-badge-safe"
                 }`}
               >
-                {statusBanner}
+                <span className="min-w-0 flex-1 break-words">{statusBanner.text}</span>
+                <button
+                  type="button"
+                  onClick={() => setStatusBanner(null)}
+                  aria-label={t("Dismiss notification", "Tutup notifikasi")}
+                  className="shrink-0 rounded p-0.5 opacity-80 transition hover:opacity-100"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
               </div>
             ) : null}
           </header>

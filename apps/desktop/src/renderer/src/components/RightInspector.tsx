@@ -931,6 +931,7 @@ export const RightInspector = memo(function RightInspector({
                   onOpenPage={setPage}
                   onLoadDataTables={loadAgentDataTables}
                   onFlashSave={flashSave}
+                  onSetError={setInspectorError}
                   governanceDrafts={governanceDrafts}
                   onReviewGovernanceDraft={onReviewGovernanceDraft}
                 />

@@ -198,7 +198,7 @@ export interface MobileConnectTabProps {
   onSetBridgeAdminPin: (pin: string, ownerPassword?: string, currentPin?: string) => Promise<void>;
   onClearBridgeAdminPin: (currentPin?: string) => Promise<void>;
   onInitOwnerAccount?: (input: InitOwnerAccountInput, adminPin?: string) => Promise<void>;
-  onNotify: (msg: string) => void;
+  onNotify: (msg: string, level?: "error" | "success" | "info") => void;
 }
 
 export function MobileConnectTab({
@@ -566,11 +566,14 @@ export function MobileConnectTab({
             const pin = adminPinDraft.trim();
             const confirmPin = adminPinConfirmDraft.trim();
             if (pin.length < 4 || pin.length > 32) {
-              onNotify(t("Admin PIN must be 4 to 32 characters.", "PIN Admin harus 4 sampai 32 karakter."));
+              onNotify(
+                t("Admin PIN must be 4 to 32 characters.", "PIN Admin harus 4 sampai 32 karakter."),
+                "error",
+              );
               return;
             }
             if (pin !== confirmPin) {
-              onNotify(t("Admin PIN confirmation does not match.", "Konfirmasi PIN tidak cocok."));
+              onNotify(t("Admin PIN confirmation does not match.", "Konfirmasi PIN tidak cocok."), "error");
               return;
             }
             setSavingAdminPin(true);

@@ -777,7 +777,7 @@ export function VoiceHandsFreeSection({
             <Text style={styles.switchTitle}>{strings.settingsWaveformTitle}</Text>
             <Text style={styles.muted}>{strings.settingsWaveformSub}</Text>
           </View>
-          <Text style={[styles.switchTitle, { color: "#2CE58B", fontSize: 12 }]}>{strings.active}</Text>
+          <Text style={[styles.switchTitle, { color: palette.emerald, fontSize: 12 }]}>{strings.active}</Text>
         </View>
       </View>
 

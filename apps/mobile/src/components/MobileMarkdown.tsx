@@ -177,10 +177,12 @@ function extractBlockImages(
 function CodeBlockView({
   block,
   styles,
+  copiedColor,
   onCopyCode,
 }: {
   block: Extract<MarkdownBlock, { type: "code" }>;
   styles: MarkdownStyles;
+  copiedColor: string;
   onCopyCode?: (code: string) => void | Promise<void>;
 }) {
   const { strings } = useI18n();
@@ -230,7 +232,7 @@ function CodeBlockView({
           onPress={() => void handleCopy()}
           style={styles.copyBtn}
         >
-          {copied ? <MobileIcon name="check" size={11} color="#2CE58B" strokeWidth={2.3} /> : null}
+          {copied ? <MobileIcon name="check" size={11} color={copiedColor} strokeWidth={2.3} /> : null}
           <Text style={[styles.copyBtnText, copied && styles.copyBtnTextCopied]}>
             {copied ? strings.copiedCode : strings.copyCode}
           </Text>
@@ -283,7 +285,15 @@ export function MobileMarkdown({
                 />
               );
             }
-            return <CodeBlockView key={key} block={block} styles={styles} onCopyCode={onCopyCode} />;
+            return (
+              <CodeBlockView
+                key={key}
+                block={block}
+                styles={styles}
+                copiedColor={palette.emerald}
+                onCopyCode={onCopyCode}
+              />
+            );
 
           case "heading": {
             const headingStyle =
@@ -575,7 +585,7 @@ function createStyles(palette: HorizonPalette, tone: "default" | "onAccent" | "o
       fontWeight: "600",
     },
     copyBtnTextCopied: {
-      color: "#2CE58B",
+      color: palette.emerald,
     },
     codeText: {
       fontFamily: monoFont,

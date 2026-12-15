@@ -112,6 +112,7 @@ export function AppPinLockGate({ children }: PropsWithChildren) {
   const [biometricReady, setBiometricReady] = useState(false);
   const [biometricLabel, setBiometricLabel] = useState("Face ID");
   const biometricAutoAttemptedRef = useRef(false);
+  const manualLockSuppressRef = useRef(false);
   const verifyingRef = useRef(false);
   const appStateRef = useRef<string | null | undefined>(AppState.currentState);
   const wentBackgroundAtRef = useRef<number | null>(null);
@@ -199,11 +200,13 @@ export function AppPinLockGate({ children }: PropsWithChildren) {
             setStorageReadError(null);
             setPinEnabled(enabled);
             if (!enabled) {
+              manualLockSuppressRef.current = false;
               setLocked(false);
               setErrorText(null);
               return;
             }
             if (shouldLock && prevState !== "active") {
+              manualLockSuppressRef.current = false;
               clearSessionAdminPins();
               setLocked(true);
               setPinInput("");
@@ -222,6 +225,7 @@ export function AppPinLockGate({ children }: PropsWithChildren) {
 
   const lockNow = useCallback(() => {
     if (!pinEnabled) return;
+    manualLockSuppressRef.current = true;
     clearSessionAdminPins();
     setPinInput("");
     setErrorText(null);
@@ -310,6 +314,7 @@ export function AppPinLockGate({ children }: PropsWithChildren) {
     try {
       const res = await runWithPickerGuard(() => authenticateBiometricUnlock());
       if (res.ok) {
+        manualLockSuppressRef.current = false;
         triggerHaptic("success");
         setLocked(false);
         setPinInput("");
@@ -326,6 +331,7 @@ export function AppPinLockGate({ children }: PropsWithChildren) {
   useEffect(() => {
     if (!locked || storageReadError) {
       biometricAutoAttemptedRef.current = false;
+      manualLockSuppressRef.current = false;
       return;
     }
     let active = true;
@@ -335,7 +341,7 @@ export function AppPinLockGate({ children }: PropsWithChildren) {
         const ready = Boolean(enabled && avail.supported && avail.enrolled);
         setBiometricReady(ready);
         setBiometricLabel(avail.label);
-        if (ready && !biometricAutoAttemptedRef.current) {
+        if (ready && !biometricAutoAttemptedRef.current && !manualLockSuppressRef.current) {
           biometricAutoAttemptedRef.current = true;
           void handleBiometricUnlock();
         }
@@ -353,6 +359,7 @@ export function AppPinLockGate({ children }: PropsWithChildren) {
     try {
       const result = await verifyAppPin(pinInput);
       if (result.ok) {
+        manualLockSuppressRef.current = false;
         triggerHaptic("success");
         setLocked(false);
         setPinInput("");
@@ -457,7 +464,7 @@ export function AppPinLockGate({ children }: PropsWithChildren) {
                         autoCorrect={false}
                         keyboardType="default"
                         maxLength={12}
-                        autoFocus
+                        autoFocus={!biometricReady}
                         placeholder={strings.pinRangePlaceholder}
                         placeholderTextColor={palette.textSubtle}
                         onSubmitEditing={() => void handleUnlock()}
