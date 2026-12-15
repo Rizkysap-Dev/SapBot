@@ -323,6 +323,8 @@ export function ChannelsTabView({
             <MotionPressable
               haptic="light"
               hitSlop={8}
+              accessibilityRole="button"
+              accessibilityLabel={strings.hubCreateChannelBtn}
               onPress={onOpenCreateChannel}
               style={shared.newBotPill}
             >
@@ -359,6 +361,9 @@ export function ChannelsTabView({
             <View style={shared.cardColumn}>
               <MotionPressable
                 haptic="selection"
+                accessibilityRole="button"
+                accessibilityLabel={item.name}
+                accessibilityState={{ expanded }}
                 style={styles.channelHeaderRow}
                 onPress={() => onSelectChannel(expanded && channels.length > 1 ? null : item.id)}
               >
@@ -679,6 +684,12 @@ export function ChannelsTabView({
                 !previewFile.error &&
                 !previewFile.isBinary ? (
                   <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={
+                      channelMdMode === "preview"
+                        ? strings.chatMarkdownViewRaw
+                        : strings.chatMarkdownViewRendered
+                    }
                     onPress={() => setChannelMdMode((m) => (m === "preview" ? "source" : "preview"))}
                     style={styles.previewBtn}
                   >
@@ -690,13 +701,26 @@ export function ChannelsTabView({
                   </Pressable>
                 ) : null}
                 {previewFile && !previewFile.loading && !previewFile.error && !previewFile.isBinary ? (
-                  <Pressable onPress={() => void handleShareOrCopyPreviewText()} style={styles.previewBtn}>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={
+                      Platform.OS === "web" ? strings.copy : language === "id" ? "Bagikan" : "Share"
+                    }
+                    onPress={() => void handleShareOrCopyPreviewText()}
+                    style={styles.previewBtn}
+                  >
                     <Text style={styles.previewBtnText}>
                       {Platform.OS === "web" ? strings.copy : language === "id" ? "Bagikan" : "Share"}
                     </Text>
                   </Pressable>
                 ) : null}
-                <Pressable onPress={() => setPreviewFile(null)} hitSlop={8} style={styles.previewBtn}>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={strings.close}
+                  onPress={() => setPreviewFile(null)}
+                  hitSlop={8}
+                  style={styles.previewBtn}
+                >
                   <Text style={styles.previewBtnText}>{strings.close}</Text>
                 </Pressable>
               </View>

@@ -1,4 +1,5 @@
 import type React from "react";
+import { useRef } from "react";
 
 export type K3StatusTone = "healthy" | "warning" | "danger" | "info" | "muted";
 
@@ -130,21 +131,48 @@ export function K3SegmentControl<T extends string>({
     : expandFull
       ? "grid w-full grid-flow-col auto-cols-fr"
       : "inline-flex items-center";
+  const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
+
+  const handleTabKeyDown = (event: React.KeyboardEvent<HTMLButtonElement>, idx: number) => {
+    if (options.length === 0) return;
+    let nextIndex = idx;
+    if (event.key === "ArrowRight" || event.key === "ArrowDown") {
+      nextIndex = (idx + 1) % options.length;
+    } else if (event.key === "ArrowLeft" || event.key === "ArrowUp") {
+      nextIndex = (idx - 1 + options.length) % options.length;
+    } else if (event.key === "Home") {
+      nextIndex = 0;
+    } else if (event.key === "End") {
+      nextIndex = options.length - 1;
+    } else {
+      return;
+    }
+    const nextOption = options[nextIndex];
+    if (!nextOption) return;
+    event.preventDefault();
+    onChange(nextOption.id);
+    tabRefs.current[nextIndex]?.focus();
+  };
 
   return (
     <div
       role="tablist"
       className={`${containerDisplay} gap-0.5 rounded-[10px] border border-[var(--k3-border-subtle)] bg-[var(--k3-bg-sidebar)] p-0.5 ${cleanedClassName}`}
     >
-      {options.map((opt) => {
+      {options.map((opt, idx) => {
         const active = opt.id === value;
         return (
           <button
             key={opt.id}
+            ref={(el) => {
+              tabRefs.current[idx] = el;
+            }}
             type="button"
             role="tab"
+            tabIndex={active ? 0 : -1}
             aria-selected={active}
             onClick={() => onChange(opt.id)}
+            onKeyDown={(event) => handleTabKeyDown(event, idx)}
             className={`inline-flex items-center justify-center gap-1.5 rounded-[7px] border px-3 py-1.5 text-center text-xs font-medium transition ${
               expandFull ? "w-full min-w-0" : ""
             } ${

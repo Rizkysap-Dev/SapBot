@@ -24,7 +24,12 @@ export function VoiceRecorderBar({
           </Text>
         </View>
         {dictating ? (
-          <Pressable onPress={onStopDictation} style={styles.voiceSheetDonePill}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={strings.chatUseVoiceBtn}
+            onPress={onStopDictation}
+            style={styles.voiceSheetDonePill}
+          >
             <Text style={styles.voiceSheetDoneText}>{strings.chatUseVoiceBtn}</Text>
           </Pressable>
         ) : (

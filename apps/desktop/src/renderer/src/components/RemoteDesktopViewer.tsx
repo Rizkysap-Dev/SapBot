@@ -1217,6 +1217,8 @@ export function RemoteDesktopViewer({
           <button
             type="button"
             onClick={() => setPaused((p) => !p)}
+            aria-label={paused ? t("Resume stream", "Lanjutkan stream") : t("Pause stream", "Jeda stream")}
+            aria-pressed={paused}
             title={paused ? t("Resume stream", "Lanjutkan stream") : t("Pause stream", "Jeda stream")}
             className="k3-cta-secondary rounded-xl px-2.5 py-1.5 text-xs"
           >
@@ -1229,6 +1231,7 @@ export function RemoteDesktopViewer({
               setPaused(false);
               setReconnectNonce((n) => n + 1);
             }}
+            aria-label={t("Reconnect stream", "Sambungkan ulang")}
             title={t("Reconnect stream", "Sambungkan ulang")}
             className="k3-cta-secondary rounded-xl px-2.5 py-1.5 text-xs"
           >
@@ -1238,6 +1241,11 @@ export function RemoteDesktopViewer({
           <button
             type="button"
             onClick={() => setShowToolsStrip((v) => !v)}
+            aria-label={t(
+              "Toggle keyboard & clipboard toolbar",
+              "Tampilkan/sembunyikan bilah keyboard & clipboard",
+            )}
+            aria-pressed={showToolsStrip}
             title={t(
               "Toggle keyboard & clipboard toolbar",
               "Tampilkan/sembunyikan bilah keyboard & clipboard",
@@ -1252,6 +1260,10 @@ export function RemoteDesktopViewer({
           <button
             type="button"
             onClick={() => setFullscreen((f) => !f)}
+            aria-label={
+              fullscreen ? t("Exit fullscreen", "Keluar layar penuh") : t("Fullscreen", "Layar penuh")
+            }
+            aria-pressed={fullscreen}
             title={fullscreen ? t("Exit fullscreen", "Keluar layar penuh") : t("Fullscreen", "Layar penuh")}
             className="k3-cta-secondary rounded-xl px-2.5 py-1.5 text-xs"
           >
@@ -1297,7 +1309,7 @@ export function RemoteDesktopViewer({
         onFocus={() => setCanvasFocused(true)}
         onBlur={() => setCanvasFocused(false)}
         onKeyDown={handleStageKeyDown}
-        className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden bg-[#05070b] p-3 outline-none"
+        className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden bg-[#05070b] p-3 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[#3b82f6] focus:outline-none"
       >
         {errorText && !pinRequired && hasMedia && (
           <div

@@ -1587,9 +1587,10 @@ function VoiceSpotlightHud() {
   return (
     <div className="h-screen w-screen bg-transparent select-none">
       <motion.div
+        data-theme="dark"
         initial={{ opacity: 0, y: -10, scale: 0.98 }}
         animate={{ opacity: 1, y: 0, scale: 1, transition: SAPBOT_FAST_SPRING }}
-        className="sapbot-always-dark flex h-full w-full flex-col overflow-hidden rounded-[24px] border border-white/15 bg-[#030408] text-[#F5F7FA]"
+        className="sapbot-root sapbot-always-dark flex h-full w-full flex-col overflow-hidden rounded-[24px] border border-white/15 bg-[#030408] text-[#F5F7FA]"
       >
         {/* Zone 1: Minimal Draggable Header (Zero Divider Clutter, Matching K2 · 07A) */}
         <div

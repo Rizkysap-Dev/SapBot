@@ -103,7 +103,12 @@ export function ChatMessageBubble({
 
         {!isUser && item.reasoning ? (
           <View style={styles.reasoningBox}>
-            <Pressable onPress={() => onToggleReasoning(item.id)} style={styles.reasoningHeader}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={isReasoningExpanded ? strings.chatHideReasoning : strings.chatShowReasoning}
+              onPress={() => onToggleReasoning(item.id)}
+              style={styles.reasoningHeader}
+            >
               <Text style={styles.reasoningLabel}>
                 {isReasoningExpanded ? strings.chatHideReasoning : strings.chatShowReasoning}
               </Text>
@@ -118,6 +123,8 @@ export function ChatMessageBubble({
               <MotionPressable
                 key={tc.id}
                 haptic="selection"
+                accessibilityRole="button"
+                accessibilityLabel={tc.name}
                 onPress={() => onInspectTool(tc)}
                 style={[
                   styles.toolCallPill,
@@ -168,6 +175,8 @@ export function ChatMessageBubble({
               <MotionPressable
                 key={blk.id}
                 haptic="light"
+                accessibilityRole="button"
+                accessibilityLabel={blk.title}
                 onPress={() => onInspectBlock(blk)}
                 style={styles.htmlCard}
               >
@@ -251,6 +260,8 @@ export function ChatMessageBubble({
               key={emoji}
               haptic="selection"
               hitSlop={6}
+              accessibilityRole="button"
+              accessibilityLabel={emoji}
               style={styles.reactBtn}
               onPress={() => onReactMessage(item.id, emoji)}
             >
@@ -263,6 +274,8 @@ export function ChatMessageBubble({
             <MotionPressable
               haptic="selection"
               hitSlop={6}
+              accessibilityRole="button"
+              accessibilityLabel={strings.chatQuoteBtn}
               style={styles.reactBtn}
               onPress={() => onQuoteReply(item)}
             >
@@ -272,6 +285,8 @@ export function ChatMessageBubble({
           <MotionPressable
             haptic="selection"
             hitSlop={6}
+            accessibilityRole="button"
+            accessibilityLabel={item.pinned ? strings.chatPinned : strings.chatPin}
             style={styles.reactBtn}
             onPress={() => onTogglePinMessage(item.id)}
           >
@@ -281,6 +296,8 @@ export function ChatMessageBubble({
             <MotionPressable
               haptic="light"
               hitSlop={6}
+              accessibilityRole="button"
+              accessibilityLabel={speakingMessageId === item.id ? strings.chatStopSpeak : strings.chatSpeak}
               style={styles.reactBtn}
               onPress={() => onSpeakMessage(item.id, item.content)}
             >

@@ -38,6 +38,7 @@ import {
 import { useI18n } from "../i18n";
 import { BotAvatar } from "./BotAvatar.js";
 import { BrandIcon } from "./BrandIcon.js";
+import { K3Skeleton } from "./K3Primitives.js";
 import { SkillStudioModal } from "./SkillStudioModal.js";
 import { McpConfigModal } from "./settings/server/McpConfigModal.js";
 import {
@@ -1104,7 +1105,14 @@ export function MarketplaceCatalogView({
                 {t("Refresh Catalog", "Muat Ulang")}
               </button>
             </div>
-            <div className="space-y-3">
+            <div className="space-y-3" aria-busy={loadingGovernance}>
+              {loadingGovernance && governanceItems.length === 0 ? (
+                <>
+                  <K3Skeleton className="h-16 w-full rounded-xl" />
+                  <K3Skeleton className="h-16 w-full rounded-xl" />
+                  <K3Skeleton className="h-16 w-full rounded-xl" />
+                </>
+              ) : null}
               {governanceItems
                 .filter((item) => {
                   if (!q) return true;
