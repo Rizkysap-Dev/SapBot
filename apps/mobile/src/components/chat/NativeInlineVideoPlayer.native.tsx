@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState } from "react";
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from "react-native";
 import { useI18n } from "../../i18n";
 import { type HorizonPalette, useHorizonPalette } from "../../theme";
+import { MobileIcon } from "../MobileIcons";
 import type { NativeInlineVideoPlayerProps } from "./NativeInlineVideoPlayer";
 
 /**
@@ -76,9 +77,12 @@ export function NativeInlineVideoPlayer({
       {errorMsg ? <Text style={styles.errorText}>{errorMsg}</Text> : null}
 
       <View style={styles.footerRow}>
-        <Text style={styles.fileName} numberOfLines={1}>
-          🎬 {name}
-        </Text>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flex: 1, minWidth: 0 }}>
+          <MobileIcon name="video" size={14} color={palette.textSecondary} />
+          <Text style={styles.fileName} numberOfLines={1}>
+            {name}
+          </Text>
+        </View>
         <View style={styles.actions}>
           <Pressable
             onPress={handleReload}

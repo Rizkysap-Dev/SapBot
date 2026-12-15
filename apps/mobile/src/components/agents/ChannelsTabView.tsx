@@ -53,6 +53,7 @@ interface ChannelsTabViewProps {
   channels: Channel[];
   agents: Agent[];
   client?: SapBotMobileClient | null;
+  adminPin?: string;
   expandedChannelId: string | null;
   channelMessagesById: Record<string, ChannelMessage[]>;
   expandedChannelHistoryIds: Record<string, boolean>;
@@ -78,6 +79,7 @@ export function ChannelsTabView({
   channels,
   agents,
   client,
+  adminPin,
   expandedChannelId,
   channelMessagesById,
   expandedChannelHistoryIds,
@@ -115,6 +117,90 @@ export function ChannelsTabView({
   } | null>(null);
   const [channelMdMode, setChannelMdMode] = useState<"preview" | "source">("preview");
   const [cursorByChannelId, setCursorByChannelId] = useState<Record<string, number>>({});
+  const [editingChannel, setEditingChannel] = useState<Channel | null>(null);
+  const [editChannelName, setEditChannelName] = useState("");
+  const [editChannelTopic, setEditChannelTopic] = useState("");
+  const [editMemberIds, setEditMemberIds] = useState<string[]>([]);
+  const [editLeadAgentId, setEditLeadAgentId] = useState<string | null>(null);
+  const [savingChannelEdit, setSavingChannelEdit] = useState(false);
+  const [confirmDeleteChannel, setConfirmDeleteChannel] = useState(false);
+  const [editChannelError, setEditChannelError] = useState<string | null>(null);
+
+  const openChannelEditor = (ch: Channel) => {
+    setEditingChannel(ch);
+    setEditChannelName(ch.name);
+    setEditChannelTopic(ch.topic ?? "");
+    setEditMemberIds([...ch.memberAgentIds]);
+    setEditLeadAgentId(ch.ownerAgentId ?? ch.memberAgentIds[0] ?? null);
+    setConfirmDeleteChannel(false);
+    setEditChannelError(null);
+  };
+
+  const handleSaveChannelEdit = async () => {
+    if (!client || !editingChannel || savingChannelEdit) return;
+    const trimmedName = editChannelName.trim();
+    if (!trimmedName || editMemberIds.length === 0) {
+      setEditChannelError(
+        language === "id"
+          ? "Nama kanal dan minimal satu anggota wajib dipilih."
+          : "Channel name and at least one member are required.",
+      );
+      return;
+    }
+    setSavingChannelEdit(true);
+    setEditChannelError(null);
+    try {
+      await client.updateChannel(
+        {
+          id: editingChannel.id,
+          name: trimmedName,
+          topic: editChannelTopic.trim(),
+          memberAgentIds: editMemberIds,
+          ownerAgentId:
+            editLeadAgentId && editMemberIds.includes(editLeadAgentId)
+              ? editLeadAgentId
+              : (editMemberIds[0] ?? null),
+        },
+        adminPin?.trim() || undefined,
+      );
+      setEditingChannel(null);
+      onRefresh();
+    } catch (err) {
+      setEditChannelError(
+        err instanceof Error
+          ? err.message
+          : language === "id"
+            ? "Gagal memperbarui atau menghapus kanal."
+            : "Failed to update or delete channel.",
+      );
+    } finally {
+      setSavingChannelEdit(false);
+    }
+  };
+
+  const handleDeleteChannel = async () => {
+    if (!client || !editingChannel || savingChannelEdit) return;
+    setSavingChannelEdit(true);
+    setEditChannelError(null);
+    try {
+      await client.deleteChannel(editingChannel.id, adminPin?.trim() || undefined);
+      if (expandedChannelId === editingChannel.id) {
+        onSelectChannel(null);
+      }
+      setEditingChannel(null);
+      onRefresh();
+    } catch (err) {
+      setEditChannelError(
+        err instanceof Error
+          ? err.message
+          : language === "id"
+            ? "Gagal memperbarui atau menghapus kanal."
+            : "Failed to update or delete channel.",
+      );
+    } finally {
+      setSavingChannelEdit(false);
+    }
+  };
 
   const downloadOrShareChannelMedia = async (file: { name: string; path: string }) => {
     if (!client) return;
@@ -286,17 +372,23 @@ export function ChannelsTabView({
                     {item.topic ? ` · ${item.topic}` : ""}
                   </Text>
                 </View>
+                <MotionPressable
+                  haptic="light"
+                  hitSlop={10}
+                  accessibilityLabel={
+                    language === "id" ? `Kelola kanal ${item.name}` : `Manage channel ${item.name}`
+                  }
+                  onPress={() => openChannelEditor(item)}
+                  style={styles.channelEditBtn}
+                >
+                  <MobileIcon name="settings" size={14} color={palette.textSecondary} />
+                </MotionPressable>
                 <MobileIcon name="chevron-right" size={16} color={palette.textMuted} />
               </MotionPressable>
 
               {expanded ? (
                 <>
-                  <ScrollView
-                    style={styles.channelFeedScroll}
-                    contentContainerStyle={styles.channelFeed}
-                    nestedScrollEnabled
-                    keyboardShouldPersistTaps="handled"
-                  >
+                  <View style={[styles.channelFeedScroll, styles.channelFeed]}>
                     {hasOlderChannelMsgs ? (
                       <MotionPressable
                         haptic="light"
@@ -389,7 +481,7 @@ export function ChannelsTabView({
                     ) : (
                       <Text style={styles.channelEmptyText}>{strings.hubNoChannelMessages}</Text>
                     )}
-                  </ScrollView>
+                  </View>
 
                   {(() => {
                     const channelPending = pendingInteractions.filter(
@@ -676,6 +768,133 @@ export function ChannelsTabView({
           </View>
         </View>
       </Modal>
+      <Modal
+        visible={Boolean(editingChannel)}
+        transparent
+        animationType="slide"
+        onRequestClose={() => {
+          if (!savingChannelEdit) setEditingChannel(null);
+        }}
+      >
+        <View style={styles.previewOverlay}>
+          <View style={[styles.previewSheet, { maxHeight: "82%" }]}>
+            <View style={styles.previewHeader}>
+              <Text style={styles.previewTitle} numberOfLines={1}>
+                {language === "id" ? "Pengaturan Kanal" : "Channel Settings"}
+              </Text>
+              <Pressable
+                hitSlop={10}
+                onPress={() => {
+                  if (!savingChannelEdit) setEditingChannel(null);
+                }}
+                style={styles.previewBtn}
+              >
+                <Text style={styles.previewBtnText}>{strings.close}</Text>
+              </Pressable>
+            </View>
+            <ScrollView contentContainerStyle={{ padding: 14, gap: 12 }} keyboardShouldPersistTaps="handled">
+              {editChannelError ? (
+                <Text style={{ color: palette.danger, fontSize: 12 }}>{editChannelError}</Text>
+              ) : null}
+              <View style={{ gap: 6 }}>
+                <Text style={shared.sectionHeader}>{strings.hubChannelNameLabel}</Text>
+                <TextInput
+                  value={editChannelName}
+                  onChangeText={setEditChannelName}
+                  placeholder={strings.hubChannelNameLabel}
+                  placeholderTextColor={palette.textSubtle}
+                  style={shared.inlineInput}
+                />
+              </View>
+              <View style={{ gap: 6 }}>
+                <Text style={shared.sectionHeader}>{strings.hubChannelTopicLabel}</Text>
+                <TextInput
+                  value={editChannelTopic}
+                  onChangeText={setEditChannelTopic}
+                  placeholder={strings.hubChannelTopicLabel}
+                  placeholderTextColor={palette.textSubtle}
+                  style={shared.inlineInput}
+                />
+              </View>
+              <View style={{ gap: 6 }}>
+                <Text style={shared.sectionHeader}>
+                  {language === "id"
+                    ? "Anggota & Ketua (Tekan lama untuk Ketua)"
+                    : "Members & Lead (Long-press for Lead)"}
+                </Text>
+                <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+                  {agents.map((ag) => {
+                    const selected = editMemberIds.includes(ag.id);
+                    const isLead = editLeadAgentId === ag.id;
+                    return (
+                      <MotionPressable
+                        key={ag.id}
+                        haptic="selection"
+                        hitSlop={4}
+                        onPress={() => {
+                          setEditMemberIds((prev) =>
+                            prev.includes(ag.id) ? prev.filter((id) => id !== ag.id) : [...prev, ag.id],
+                          );
+                        }}
+                        onLongPress={() => {
+                          if (!editMemberIds.includes(ag.id)) {
+                            setEditMemberIds((prev) => [...prev, ag.id]);
+                          }
+                          setEditLeadAgentId(ag.id);
+                        }}
+                        style={[
+                          styles.memberChip,
+                          selected && { borderColor: palette.accent, backgroundColor: palette.surfaceActive },
+                        ]}
+                      >
+                        <Text
+                          style={{ color: palette.text, fontSize: 12, fontWeight: selected ? "700" : "500" }}
+                        >
+                          {ag.name}
+                          {isLead ? ` · ${language === "id" ? "Ketua" : "Lead"}` : ""}
+                        </Text>
+                      </MotionPressable>
+                    );
+                  })}
+                </View>
+              </View>
+              <View style={{ flexDirection: "row", gap: 8, marginTop: 4 }}>
+                <MotionPressable
+                  disabled={savingChannelEdit}
+                  haptic="light"
+                  onPress={() => void handleSaveChannelEdit()}
+                  style={[styles.primaryActionBtn, savingChannelEdit && { opacity: 0.5 }]}
+                >
+                  <Text style={styles.primaryActionText}>{strings.save}</Text>
+                </MotionPressable>
+                {confirmDeleteChannel ? (
+                  <MotionPressable
+                    disabled={savingChannelEdit}
+                    haptic="warning"
+                    onPress={() => void handleDeleteChannel()}
+                    style={[styles.dangerActionBtn, savingChannelEdit && { opacity: 0.5 }]}
+                  >
+                    <Text style={styles.dangerActionText}>
+                      {language === "id" ? "Konfirmasi Hapus" : "Confirm Delete"}
+                    </Text>
+                  </MotionPressable>
+                ) : (
+                  <MotionPressable
+                    disabled={savingChannelEdit}
+                    haptic="warning"
+                    onPress={() => setConfirmDeleteChannel(true)}
+                    style={styles.secondaryActionBtn}
+                  >
+                    <Text style={styles.secondaryActionText}>
+                      {language === "id" ? "Hapus Kanal" : "Delete Channel"}
+                    </Text>
+                  </MotionPressable>
+                )}
+              </View>
+            </ScrollView>
+          </View>
+        </View>
+      </Modal>
     </>
   );
 }
@@ -685,15 +904,61 @@ function createStyles(palette: HorizonPalette) {
     channelHeaderRow: {
       flexDirection: "row",
       alignItems: "center",
-      gap: 12,
+      gap: 10,
+      minHeight: 44,
+    },
+    channelEditBtn: {
+      minWidth: 36,
+      minHeight: 36,
+      borderRadius: 10,
+      alignItems: "center",
+      justifyContent: "center",
     },
     channelFeedScroll: {
-      maxHeight: 260,
       backgroundColor: palette.surface,
       borderColor: palette.borderStrong,
       borderWidth: 1,
       borderRadius: 10,
     },
+    memberChip: {
+      borderRadius: 99,
+      borderWidth: 1,
+      borderColor: palette.borderStrong,
+      backgroundColor: palette.surface,
+      paddingHorizontal: 10,
+      paddingVertical: 6,
+      minHeight: 34,
+      justifyContent: "center",
+    },
+    primaryActionBtn: {
+      flex: 1,
+      minHeight: 42,
+      borderRadius: 12,
+      backgroundColor: palette.dockActiveBg,
+      alignItems: "center",
+      justifyContent: "center",
+    },
+    primaryActionText: { color: palette.dockActiveFg, fontSize: 13, fontWeight: "700" },
+    secondaryActionBtn: {
+      minHeight: 42,
+      paddingHorizontal: 14,
+      borderRadius: 12,
+      borderWidth: 1,
+      borderColor: palette.borderStrong,
+      backgroundColor: palette.surface,
+      alignItems: "center",
+      justifyContent: "center",
+    },
+    secondaryActionText: { color: palette.danger, fontSize: 13, fontWeight: "700" },
+    dangerActionBtn: {
+      minHeight: 42,
+      paddingHorizontal: 14,
+      borderRadius: 12,
+      backgroundColor: palette.danger,
+      alignItems: "center",
+      justifyContent: "center",
+    },
+    dangerActionText: { color: "#FFFFFF", fontSize: 13, fontWeight: "700" },
     channelFeed: {
       gap: 8,
       padding: 10,

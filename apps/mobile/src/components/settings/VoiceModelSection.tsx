@@ -519,9 +519,32 @@ export function VoiceHandsFreeSection({
   const activeVoiceId = personalSettings.speechVoiceId || "Damayanti";
   const activeVoiceEn = personalSettings.speechVoiceEn || "Samantha";
   const activeSpeed = personalSettings.speechSpeed ?? 1;
+  const [previewWaveActive, setPreviewWaveActive] = useState(false);
+  const [voiceSaveError, setVoiceSaveError] = useState<string | null>(null);
+
+  const updateVoiceSetting = (patch: Partial<PersonalSettings>) => {
+    setVoiceSaveError(null);
+    void onUpdatePersonalSettings(patch).catch((err) => {
+      setVoiceSaveError(err instanceof Error ? err.message : strings.settingsAppPinSaveFailed);
+    });
+  };
 
   return (
     <>
+      {voiceSaveError ? (
+        <View
+          style={{
+            borderRadius: 10,
+            borderWidth: 1,
+            borderColor: palette.danger,
+            paddingHorizontal: 12,
+            paddingVertical: 8,
+            marginBottom: 8,
+          }}
+        >
+          <Text style={{ color: palette.danger, fontSize: 12 }}>{voiceSaveError}</Text>
+        </View>
+      ) : null}
       <View style={styles.card}>
         <View style={styles.rowBetween}>
           <Text style={[styles.cardEyebrow, styles.rowTitleFlex]}>{strings.settingsVoiceEyebrow}</Text>
@@ -541,7 +564,7 @@ export function VoiceHandsFreeSection({
             accessibilityLabel={strings.settingsVoiceAutoSpeakTitle}
             onPress={() => {
               const nextVal = personalSettings.voiceAutoSpeak === false;
-              void onUpdatePersonalSettings({ voiceAutoSpeak: nextVal }).catch(() => {});
+              updateVoiceSetting({ voiceAutoSpeak: nextVal });
             }}
           />
         </View>
@@ -559,7 +582,7 @@ export function VoiceHandsFreeSection({
             accessibilityLabel={strings.settingsVoiceWakeTitle}
             onPress={() => {
               const nextVal = !personalSettings.voiceWakeWordEnabled;
-              void onUpdatePersonalSettings({ voiceWakeWordEnabled: nextVal }).catch(() => {});
+              updateVoiceSetting({ voiceWakeWordEnabled: nextVal });
             }}
           />
         </View>
@@ -579,7 +602,7 @@ export function VoiceHandsFreeSection({
                   accessibilityState={{ selected: coordinatorId === null }}
                   onPress={() => {
                     if (coordinatorId === null) return;
-                    void onUpdatePersonalSettings({ voiceCoordinatorAgentId: null }).catch(() => {});
+                    updateVoiceSetting({ voiceCoordinatorAgentId: null });
                   }}
                   style={[styles.agentChip, coordinatorId === null && styles.agentChipActive]}
                 >
@@ -597,7 +620,7 @@ export function VoiceHandsFreeSection({
                       accessibilityState={{ selected: active }}
                       onPress={() => {
                         if (active) return;
-                        void onUpdatePersonalSettings({ voiceCoordinatorAgentId: ag.id }).catch(() => {});
+                        updateVoiceSetting({ voiceCoordinatorAgentId: ag.id });
                       }}
                       style={[styles.agentChip, active && styles.agentChipActive]}
                     >
@@ -642,7 +665,7 @@ export function VoiceHandsFreeSection({
                 accessibilityState={{ selected: active }}
                 onPress={() => {
                   if (active) return;
-                  void onUpdatePersonalSettings({ speechModel: option.id }).catch(() => {});
+                  updateVoiceSetting({ speechModel: option.id });
                 }}
                 style={[styles.agentChip, active && styles.agentChipActive]}
               >
@@ -670,7 +693,7 @@ export function VoiceHandsFreeSection({
                 accessibilityState={{ selected: active }}
                 onPress={() => {
                   if (active) return;
-                  void onUpdatePersonalSettings({ speechVoiceId: voice }).catch(() => {});
+                  updateVoiceSetting({ speechVoiceId: voice });
                 }}
                 style={[styles.agentChip, active && styles.agentChipActive]}
               >
@@ -696,7 +719,7 @@ export function VoiceHandsFreeSection({
                 accessibilityState={{ selected: active }}
                 onPress={() => {
                   if (active) return;
-                  void onUpdatePersonalSettings({ speechVoiceEn: voice }).catch(() => {});
+                  updateVoiceSetting({ speechVoiceEn: voice });
                 }}
                 style={[styles.agentChip, active && styles.agentChipActive]}
               >
@@ -722,7 +745,7 @@ export function VoiceHandsFreeSection({
                 accessibilityState={{ selected: active }}
                 onPress={() => {
                   if (active) return;
-                  void onUpdatePersonalSettings({ speechSpeed: speed }).catch(() => {});
+                  updateVoiceSetting({ speechSpeed: speed });
                 }}
                 style={[styles.agentChip, active && styles.agentChipActive]}
               >
@@ -758,7 +781,7 @@ export function VoiceHandsFreeSection({
                 accessibilityState={{ selected: active }}
                 onPress={() => {
                   if (active) return;
-                  void onUpdatePersonalSettings({ dictationModel: option.id }).catch(() => {});
+                  updateVoiceSetting({ dictationModel: option.id });
                 }}
                 style={[styles.agentChip, active && styles.agentChipActive]}
               >
@@ -784,9 +807,32 @@ export function VoiceHandsFreeSection({
       <View style={styles.voicePreviewBox}>
         <View style={styles.voicePreviewHeader}>
           <Text style={styles.voicePreviewTitle}>{strings.settingsVoicePreviewTitle}</Text>
-          <Text style={styles.voicePreviewBadge}>{strings.settingsVoicePreviewBadge}</Text>
+          <MotionPressable
+            haptic="selection"
+            hitSlop={10}
+            accessibilityRole="button"
+            onPress={() => setPreviewWaveActive((prev) => !prev)}
+            style={{ paddingHorizontal: 8, paddingVertical: 4 }}
+          >
+            <Text style={styles.voicePreviewBadge}>
+              {previewWaveActive ? strings.active : strings.settingsVoicePreviewBadge}
+            </Text>
+          </MotionPressable>
         </View>
-        <SpectralHorizonMobile state="thinking" level={0.82} height={84} bgColor="#030408" />
+        {previewWaveActive ? (
+          <SpectralHorizonMobile state="thinking" level={0.82} height={84} bgColor="#030408" />
+        ) : (
+          <MotionPressable
+            haptic="light"
+            accessibilityRole="button"
+            onPress={() => setPreviewWaveActive(true)}
+            style={{ minHeight: 56, alignItems: "center", justifyContent: "center", paddingHorizontal: 14 }}
+          >
+            <Text style={{ color: "#9AA4B8", fontSize: 12, fontWeight: "600" }}>
+              {strings.settingsVoicePreviewBadge}
+            </Text>
+          </MotionPressable>
+        )}
       </View>
     </>
   );

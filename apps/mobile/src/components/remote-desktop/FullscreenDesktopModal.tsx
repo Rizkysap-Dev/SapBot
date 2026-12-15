@@ -206,7 +206,7 @@ export function FullscreenDesktopModal({
                 >
                   <MobileIcon name="monitor" size={12} color="#ECFDF5" />
                   <Text style={[styles.fsPillText, styles.fsPillTextActive]}>
-                    {activeTarget === "mac-node" ? "Mac ⇄ VPS" : "VPS ⇄ Mac"}
+                    {activeTarget === "mac-node" ? "Mac <-> VPS" : "VPS <-> Mac"}
                   </Text>
                 </MotionPressable>
               ) : null}

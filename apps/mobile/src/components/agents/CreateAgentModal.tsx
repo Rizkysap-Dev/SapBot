@@ -13,6 +13,7 @@ import { useI18n } from "../../i18n";
 import { useHorizonPalette } from "../../theme";
 import { BiometricRemotePinButton } from "../BiometricRemotePinButton";
 import { KeyboardSheetModal } from "../KeyboardSheetModal";
+import { MobileIcon } from "../MobileIcons";
 import { confirmTurboModeEnable } from "../turboWarning";
 import { createAgentsSharedStyles, isAdminPinRequiredError, isAdminPinUnconfiguredError } from "./shared";
 
@@ -279,7 +280,12 @@ export function CreateAgentModal({
           {selectedProvider.compatibilityNote &&
           (selectedProvider.compatibilityStatus === "broken" ||
             selectedProvider.compatibilityStatus === "unsupported") ? (
-            <Text style={[styles.cardSub, { color: "#F59E0B" }]}>⚠ {selectedProvider.compatibilityNote}</Text>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+              <MobileIcon name="alert-triangle" size={13} color={palette.amber} />
+              <Text style={[styles.cardSub, { color: palette.amber, flex: 1 }]}>
+                {selectedProvider.compatibilityNote}
+              </Text>
+            </View>
           ) : null}
           <TextInput
             value={modelQuery}

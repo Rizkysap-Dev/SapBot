@@ -259,9 +259,10 @@ export function UsageLimitsPanel({
                                       {resetStr && (
                                         <span
                                           title={resetClock ?? undefined}
-                                          className="text-[10px] text-[var(--k3-text-tertiary)]"
+                                          className="inline-flex items-center gap-1 text-[10px] text-[var(--k3-text-tertiary)]"
                                         >
-                                          ↻ {resetStr}
+                                          <RefreshCw className="h-2.5 w-2.5 shrink-0" />
+                                          <span>{resetStr}</span>
                                         </span>
                                       )}
                                       <K3EqualizerBar percent={leftPct} totalTicks={14} tone={eqTone} />

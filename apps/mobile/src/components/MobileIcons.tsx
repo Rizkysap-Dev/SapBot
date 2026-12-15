@@ -23,7 +23,11 @@ export type MobileIconName =
   | "keyboard"
   | "terminal"
   | "paperclip"
-  | "play";
+  | "play"
+  | "video"
+  | "file-text"
+  | "alert-triangle"
+  | "refresh-cw";
 
 interface MobileIconProps {
   name: MobileIconName;
@@ -396,6 +400,97 @@ export function MobileIcon({ name, size = 18, color = "#FFFFFF", strokeWidth = 1
         <Svg {...common}>
           <Path
             d="M7 5l12 7-12 7V5z"
+            stroke={color}
+            strokeWidth={strokeWidth}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </Svg>
+      );
+    case "video":
+      return (
+        <Svg {...common}>
+          <Path
+            d="M23 7l-7 5 7 5V7z"
+            stroke={color}
+            strokeWidth={strokeWidth}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+          <Rect x="1" y="5" width="15" height="14" rx="2" ry="2" stroke={color} strokeWidth={strokeWidth} />
+        </Svg>
+      );
+    case "file-text":
+      return (
+        <Svg {...common}>
+          <Path
+            d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"
+            stroke={color}
+            strokeWidth={strokeWidth}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+          <Polyline
+            points="14 2 14 8 20 8"
+            stroke={color}
+            strokeWidth={strokeWidth}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+          <Line
+            x1="16"
+            y1="13"
+            x2="8"
+            y2="13"
+            stroke={color}
+            strokeWidth={strokeWidth}
+            strokeLinecap="round"
+          />
+          <Line
+            x1="16"
+            y1="17"
+            x2="8"
+            y2="17"
+            stroke={color}
+            strokeWidth={strokeWidth}
+            strokeLinecap="round"
+          />
+        </Svg>
+      );
+    case "alert-triangle":
+      return (
+        <Svg {...common}>
+          <Path
+            d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"
+            stroke={color}
+            strokeWidth={strokeWidth}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+          <Line
+            x1="12"
+            y1="9"
+            x2="12"
+            y2="13"
+            stroke={color}
+            strokeWidth={strokeWidth}
+            strokeLinecap="round"
+          />
+          <Circle cx="12" cy="17" r="0.8" fill={color} />
+        </Svg>
+      );
+    case "refresh-cw":
+      return (
+        <Svg {...common}>
+          <Polyline
+            points="23 4 23 10 17 10"
+            stroke={color}
+            strokeWidth={strokeWidth}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+          <Path
+            d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"
             stroke={color}
             strokeWidth={strokeWidth}
             strokeLinecap="round"

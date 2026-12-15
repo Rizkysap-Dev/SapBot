@@ -4,6 +4,7 @@ import type { SapBotMobileClient } from "../../client";
 import type { MobileTranslator, SapBotMobileStrings } from "../../i18n";
 import type { SettingsStyles } from "../../styles/settingsStyles";
 import type { HorizonPalette } from "../../theme";
+import { MobileIcon } from "../MobileIcons";
 import { MotionPressable } from "../MobileMotion";
 
 export function UsageSummarySection({
@@ -99,10 +100,19 @@ export function UsageSummarySection({
                             <Text style={[styles.muted, { flex: 1, fontSize: 11 }]} numberOfLines={1}>
                               {w.label}
                             </Text>
-                            <Text style={{ color: fillColor, fontSize: 11, fontWeight: "700" }}>
-                              {t("settingsUsageRemaining", { pct: leftPct })}
-                              {resetTime ? ` · ↻ ${resetTime}` : ""}
-                            </Text>
+                            <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+                              <Text style={{ color: fillColor, fontSize: 11, fontWeight: "700" }}>
+                                {t("settingsUsageRemaining", { pct: leftPct })}
+                              </Text>
+                              {resetTime ? (
+                                <View style={{ flexDirection: "row", alignItems: "center", gap: 3 }}>
+                                  <MobileIcon name="refresh-cw" size={10} color={fillColor} />
+                                  <Text style={{ color: fillColor, fontSize: 11, fontWeight: "700" }}>
+                                    {resetTime}
+                                  </Text>
+                                </View>
+                              ) : null}
+                            </View>
                           </View>
                           <View style={styles.usageTrack}>
                             <View

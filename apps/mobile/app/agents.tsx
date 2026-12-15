@@ -1277,7 +1277,6 @@ export default function AgentsScreen() {
                   <View style={styles.pinnedRow}>
                     {pinnedList.map((item, idx) => {
                       const swatch = item.chatColor || MOBILE_ACCENT_HEX[item.accent] || "#3B9EFF";
-                      const shortName = item.name.split(" ")[0]?.slice(0, 8) || item.name;
                       return (
                         <MotionPressable
                           key={`pin-${item.id}`}
@@ -1298,8 +1297,8 @@ export default function AgentsScreen() {
                               </View>
                             ) : null}
                           </View>
-                          <Text style={styles.pinnedName} numberOfLines={1}>
-                            {shortName}
+                          <Text style={styles.pinnedName} numberOfLines={1} ellipsizeMode="tail">
+                            {item.name}
                           </Text>
                         </MotionPressable>
                       );
@@ -1423,6 +1422,7 @@ export default function AgentsScreen() {
           channels={channels}
           agents={agents}
           client={client}
+          adminPin={sessionAdminPin}
           expandedChannelId={expandedChannelId}
           channelMessagesById={channelMessagesById}
           expandedChannelHistoryIds={expandedChannelHistoryIds}
@@ -1706,8 +1706,8 @@ function createStyles(palette: HorizonPalette) {
       borderColor: palette.borderStrong,
       borderWidth: 1,
       borderRadius: 16,
-      padding: 14,
-      gap: 8,
+      padding: 11,
+      gap: 6,
     },
     perfTopRow: {
       flexDirection: "row",

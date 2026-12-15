@@ -483,9 +483,10 @@ export default function PairingScreen() {
               <View style={styles.inputGroup}>
                 <View style={styles.labelRow}>
                   <Text style={styles.inputLabel}>{strings.pairServerUrlLabel}</Text>
-                  <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                  <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 6 }}>
                     <MotionPressable
                       haptic="light"
+                      hitSlop={6}
                       onPress={() => {
                         if (scanning) {
                           setScanning(false);
@@ -502,6 +503,7 @@ export default function PairingScreen() {
                     </MotionPressable>
                     <MotionPressable
                       haptic="light"
+                      hitSlop={6}
                       disabled={probingServer || !serverUrlDraft.trim()}
                       onPress={() => void handleProbeServer()}
                       style={styles.probeBtn}
@@ -971,16 +973,20 @@ function createStyles(palette: HorizonPalette) {
     },
     labelRow: {
       flexDirection: "row",
+      flexWrap: "wrap",
       alignItems: "center",
       justifyContent: "space-between",
+      gap: 6,
     },
     probeBtn: {
       backgroundColor: palette.surface,
       borderColor: palette.borderStrong,
       borderWidth: 1,
       borderRadius: 99,
-      paddingHorizontal: 10,
-      paddingVertical: 4,
+      minHeight: 34,
+      justifyContent: "center",
+      paddingHorizontal: 11,
+      paddingVertical: 6,
     },
     probeBtnText: { color: palette.accentSoft, fontSize: 11, fontWeight: "700" },
     descriptorPill: {

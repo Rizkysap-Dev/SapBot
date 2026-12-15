@@ -64,8 +64,8 @@ export { computeDynamicInspectorMaxWidth };
 /** Shared resizable right inspector shell with minimum 262px width, drag handle, dynamic tab strip, '+' menu, and expand/restore toggle. */
 export function ResizableInspectorFrame({
   storageKey,
-  defaultWidth = 262,
-  minWidth = 262,
+  defaultWidth = 320,
+  minWidth = 280,
   maxWidth = 760,
   expandedWidth = 580,
   reservedHorizontalPx = 620,
@@ -84,17 +84,32 @@ export function ResizableInspectorFrame({
   onClosePanel,
   closePanelTitle = "Close inspector",
   expandTitle = "Expand inspector",
-  shrinkTitle = "Restore compact width (262px)",
+  shrinkTitle = "Restore compact width (320px)",
   resizeHandleTitle = "Drag left edge to resize inspector",
   children,
 }: ResizableInspectorFrameProps): React.JSX.Element {
   const getDynamicMaxWidth = useCallback(() => {
     if (typeof window === "undefined") return maxWidth;
+    let zoomFactor = 1;
+    try {
+      const rootEl = document.querySelector<HTMLElement>(".sapbot-root");
+      const rawZoom = rootEl?.style.zoom ?? "";
+      if (rawZoom.endsWith("%")) {
+        const pct = Number.parseFloat(rawZoom);
+        if (Number.isFinite(pct) && pct > 25) zoomFactor = pct / 100;
+      } else if (rawZoom) {
+        const scale = Number.parseFloat(rawZoom);
+        if (Number.isFinite(scale) && scale > 0.25) zoomFactor = scale;
+      }
+    } catch {
+      zoomFactor = 1;
+    }
     return computeDynamicInspectorMaxWidth({
       viewportWidth: window.innerWidth,
       minWidth,
       maxWidth,
       reservedHorizontalPx,
+      zoomFactor,
     });
   }, [maxWidth, minWidth, reservedHorizontalPx]);
 
@@ -303,10 +318,10 @@ export function ResizableInspectorFrame({
                         }}
                         aria-label={`Close ${tab.label}`}
                         title={`Close ${tab.label}`}
-                        className={`ml-0.5 shrink-0 rounded p-0.5 text-[var(--k3-text-tertiary)] transition hover:bg-[var(--k3-bg-elevated)] hover:text-[var(--k3-text-primary)] ${
+                        className={`ml-0.5 inline-flex shrink-0 rounded p-0.5 text-[var(--k3-text-tertiary)] transition hover:bg-[var(--k3-bg-elevated)] hover:text-[var(--k3-text-primary)] ${
                           active
                             ? "opacity-75 group-hover:opacity-100"
-                            : "hidden group-hover:inline-flex group-focus-within:inline-flex"
+                            : "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100"
                         }`}
                       >
                         <X className="h-2.5 w-2.5" />
