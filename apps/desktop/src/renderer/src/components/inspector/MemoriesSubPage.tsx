@@ -2,6 +2,7 @@ import type { Agent, Channel, MemoryAccessPreview, MemoryItem } from "@sapbot/co
 import { Plus, Share2, ShieldAlert, Trash2 } from "lucide-react";
 import { type FormEvent, useState } from "react";
 import { useI18n } from "../../i18n";
+import { K3Checkbox } from "../K3Primitives.js";
 
 export interface MemoriesSubPageProps {
   memories: MemoryItem[];
@@ -291,20 +292,18 @@ export function MemoriesSubPage({
                   </div>
                 ) : null}
 
-                <label className="flex cursor-pointer items-center gap-1.5 text-[11px] text-[var(--k3-text-primary)]">
-                  <input
-                    type="checkbox"
-                    checked={shareGlobal}
-                    onChange={(e) => setShareGlobal(e.target.checked)}
-                    className="rounded"
-                  />
-                  <span>
-                    {t(
-                      "Allow global cross-agent & cross-channel access",
-                      "Izinkan akses global lintas agen & kanal",
-                    )}
-                  </span>
-                </label>
+                <K3Checkbox
+                  checked={shareGlobal}
+                  onChange={setShareGlobal}
+                  label={
+                    <span className="text-[11px] text-[var(--k3-text-primary)]">
+                      {t(
+                        "Allow global cross-agent & cross-channel access",
+                        "Izinkan akses global lintas agen & kanal",
+                      )}
+                    </span>
+                  }
+                />
 
                 {allAgents.filter((a) => a.id !== mem.agentId).length > 0 && (
                   <div className="space-y-1">

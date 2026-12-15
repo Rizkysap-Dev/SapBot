@@ -17,23 +17,16 @@ import {
   ArrowUp,
   Bell,
   BellOff,
-  CalendarClock,
-  ChartArea,
   ChevronDown,
   ChevronRight,
   Copy,
   Edit3,
-  Ellipsis,
   Eye,
   EyeOff,
   FolderOpen,
   FolderPlus,
-  GalleryVerticalEnd,
-  Layers,
-  ListChecks,
   MessageSquare,
   Mic,
-  Monitor,
   MoreHorizontal,
   PanelLeftClose,
   PanelLeftOpen,
@@ -44,14 +37,11 @@ import {
   Settings,
   Smartphone,
   Star,
-  Store,
   Trash2,
-  Waypoints,
-  Workflow,
   X,
   Zap,
 } from "lucide-react";
-import { AnimatePresence, motion, useReducedMotion } from "motion/react";
+import { motion, useReducedMotion } from "motion/react";
 import { memo, useEffect, useMemo, useRef, useState } from "react";
 import type { RemoteConnectionState } from "../../../shared/desktop-api.js";
 import { useI18n } from "../i18n";
@@ -129,7 +119,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
   personalSettings,
   bridgeInfo,
   remoteState,
-  activePage = "agents",
+  activePage: _activePage = "agents",
   sidebarCollapsed = false,
   requestNewChannelNonce = 0,
   unreadAgentIds,
@@ -148,7 +138,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
   onCreateChannel,
   onDeleteChannel,
   onUpdatePersonal,
-  onOpenHub,
+  onOpenHub: _onOpenHub,
   onOpenPairModal,
   onOpenServerSettings,
   onOpenServerSwitcher,
@@ -157,7 +147,6 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
   const reducedMotion = useReducedMotion();
   const [sidebarSearch, setSidebarSearch] = useState("");
   const [searchOpen, setSearchOpen] = useState(false);
-  const [morePagesOpen, setMorePagesOpen] = useState(false);
   const [creatingChannel, setCreatingChannel] = useState(false);
   const [newChannelName, setNewChannelName] = useState("");
   const [creatingSection, setCreatingSection] = useState(false);
@@ -199,17 +188,15 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
   }, [openMenuKey]);
 
   useEffect(() => {
-    if (!openMenuKey && !morePagesOpen) return;
+    if (!openMenuKey) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         setOpenMenuKey(null);
-        setMorePagesOpen(false);
       }
     };
     const onPointerDown = (event: PointerEvent) => {
       const target = event.target as Element | null;
       if (!target?.closest("[data-agent-menu]")) setOpenMenuKey(null);
-      if (!target?.closest("[data-more-pages]")) setMorePagesOpen(false);
     };
     window.addEventListener("keydown", onKeyDown);
     window.addEventListener("pointerdown", onPointerDown);
@@ -217,7 +204,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("pointerdown", onPointerDown);
     };
-  }, [openMenuKey, morePagesOpen]);
+  }, [openMenuKey]);
 
   const layout = personalSettings.sidebarLayout;
   const sortMode = personalSettings.sidebarChatOrder;
@@ -274,11 +261,17 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
   );
 
   const unreadAgents = useMemo(
-    () => filteredAgents.filter((a) => !a.hidden && unreadAgentIds?.has(a.id)),
-    [filteredAgents, unreadAgentIds],
+    () =>
+      filteredAgents.filter(
+        (a) => !a.hidden && !waitingAgentIds.has(a.id) && !a.pinned && unreadAgentIds?.has(a.id),
+      ),
+    [filteredAgents, waitingAgentIds, unreadAgentIds],
   );
 
-  const pinnedAgents = useMemo(() => filteredAgents.filter((a) => !a.hidden && a.pinned), [filteredAgents]);
+  const pinnedAgents = useMemo(
+    () => filteredAgents.filter((a) => !a.hidden && a.pinned && !waitingAgentIds.has(a.id)),
+    [filteredAgents, waitingAgentIds],
+  );
 
   const hiddenAgents = useMemo(() => filteredAgents.filter((a) => a.hidden), [filteredAgents]);
 
@@ -290,7 +283,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
     const unassigned: Agent[] = [];
 
     for (const a of filteredAgents) {
-      if (a.hidden || a.pinned) continue;
+      if (a.hidden || a.pinned || waitingAgentIds.has(a.id) || unreadAgentIds?.has(a.id)) continue;
       const assigned = layout.agentAssignments[a.id];
       if (assigned && sectionIdsSet.has(assigned)) {
         groups.get(assigned)?.push(a);
@@ -299,7 +292,14 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
       }
     }
     return { groups, unassigned };
-  }, [filteredAgents, layout.sections, layout.agentAssignments, sectionIdsSet]);
+  }, [
+    filteredAgents,
+    layout.sections,
+    layout.agentAssignments,
+    sectionIdsSet,
+    waitingAgentIds,
+    unreadAgentIds,
+  ]);
 
   const cycleSortMode = () => {
     const next: PersonalSettings["sidebarChatOrder"] =
@@ -1042,135 +1042,6 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
         </div>
       )}
 
-      {/* Primary Workspace Mode Strip (Horizon Matte — Fits Cleanly Inside 246px Without Truncation) */}
-      {onSelectPage && (
-        <div className="relative px-2.5 pb-2">
-          <div className="k3-surface flex items-center gap-0.5 rounded-[10px] p-[3px]">
-            <button
-              type="button"
-              onClick={() => onSelectPage("agents")}
-              className={`sapbot-press inline-flex min-w-0 flex-1 items-center justify-center gap-1 whitespace-nowrap rounded-[7px] px-1.5 py-1 text-[10.5px] font-medium transition ${
-                activePage === "agents"
-                  ? "sapbot-active-chip font-semibold"
-                  : "text-[color:var(--k3-text-secondary)] hover:text-[color:var(--k3-text-primary)]"
-              }`}
-            >
-              <MessageSquare className="h-2.5 w-2.5 shrink-0" />
-              <span className="truncate">{t("Chats", "Obrolan")}</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => onSelectPage("workflows")}
-              className={`sapbot-press inline-flex min-w-0 flex-1 items-center justify-center gap-1 whitespace-nowrap rounded-[7px] px-1.5 py-1 text-[10.5px] font-medium transition ${
-                activePage === "workflows"
-                  ? "sapbot-active-chip font-semibold"
-                  : "text-[color:var(--k3-text-secondary)] hover:text-[color:var(--k3-text-primary)]"
-              }`}
-            >
-              <Waypoints className="h-2.5 w-2.5 shrink-0" />
-              <span className="truncate">{t("Flows", "Alur")}</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => onSelectPage("library")}
-              className={`sapbot-press inline-flex min-w-0 flex-1 items-center justify-center gap-1 whitespace-nowrap rounded-[7px] px-1.5 py-1 text-[10.5px] font-medium transition ${
-                activePage === "library"
-                  ? "sapbot-active-chip font-semibold"
-                  : "text-[color:var(--k3-text-secondary)] hover:text-[color:var(--k3-text-primary)]"
-              }`}
-            >
-              <GalleryVerticalEnd className="h-2.5 w-2.5 shrink-0" />
-              <span className="truncate">{strings.library}</span>
-            </button>
-
-            <div data-more-pages="true" className="relative shrink-0">
-              <button
-                type="button"
-                onClick={() => setMorePagesOpen((v) => !v)}
-                title={t("More workspace pages", "Halaman workspace lainnya")}
-                aria-label={t("More workspace pages", "Halaman workspace lainnya")}
-                aria-expanded={morePagesOpen}
-                className={`sapbot-press flex h-6 w-6 items-center justify-center rounded-[7px] border transition ${
-                  morePagesOpen
-                    ? "sapbot-linear-cta border-transparent"
-                    : "k3-cta-secondary text-[color:var(--k3-text-secondary)]"
-                }`}
-              >
-                <Ellipsis className="h-3.5 w-3.5" />
-              </button>
-              <AnimatePresence>
-                {morePagesOpen && (
-                  <motion.div
-                    initial={reducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.96, y: -4 }}
-                    animate={{ opacity: 1, scale: 1, y: 0 }}
-                    exit={reducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.96, y: -4 }}
-                    transition={SAPBOT_FAST_SPRING}
-                    className="k3-elevated absolute right-0 top-8 z-50 w-52 rounded-xl p-1.5 text-xs shadow-2xl"
-                  >
-                    {[
-                      {
-                        id: "remote-desktop" as const,
-                        label: t("Remote Screen", "Layar VPS"),
-                        icon: Monitor,
-                      },
-                      { id: "tasks" as const, label: strings.tasks, icon: ListChecks },
-                      { id: "routines" as const, label: strings.routines, icon: Workflow },
-                      { id: "schedule" as const, label: strings.schedule, icon: CalendarClock },
-                      { id: "usage" as const, label: strings.usage, icon: ChartArea },
-                      { id: "marketplace" as const, label: strings.marketplace, icon: Store },
-                    ].map((item) => {
-                      const Icon = item.icon;
-                      const isItemActive = activePage === item.id;
-                      return (
-                        <button
-                          key={item.id}
-                          type="button"
-                          onClick={() => {
-                            setMorePagesOpen(false);
-                            onSelectPage(item.id);
-                          }}
-                          className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left transition ${
-                            isItemActive
-                              ? "sapbot-active-chip font-semibold"
-                              : "k3-row-hover text-[color:var(--k3-text-primary)]"
-                          }`}
-                        >
-                          <Icon className="h-3.5 w-3.5 shrink-0 text-[color:var(--k3-text-secondary)]" />
-                          <span>{item.label}</span>
-                        </button>
-                      );
-                    })}
-                    <div className="my-1 border-t border-[color:var(--k3-border-subtle)]" />
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setMorePagesOpen(false);
-                        onOpenHub("mcp");
-                      }}
-                      className="k3-row-hover flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-emerald-400 transition"
-                    >
-                      <Layers className="h-3.5 w-3.5" />
-                      <span>{t("Automation, MCP & Vault", "Otomasi, MCP & Brankas")}</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setMorePagesOpen(false);
-                        onOpenGlobalSearch();
-                      }}
-                      className="k3-row-hover flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left text-[color:var(--k3-text-secondary)] transition hover:text-[color:var(--k3-text-primary)]"
-                    >
-                      <span>{t("Global Search", "Pencarian Global")}</span>
-                      <span className="font-mono text-[10px] text-[color:var(--k3-text-tertiary)]">⌘K</span>
-                    </button>
-                  </motion.div>
-                )}
-              </AnimatePresence>
-            </div>
-          </div>
-        </div>
-      )}
-
       {/* Expandable Filter & Section Controls */}
       {(searchOpen || sidebarSearch || creatingSection) && (
         <div className="border-b border-[color:var(--k3-border-subtle)] px-3 py-2.5">
@@ -1375,9 +1246,8 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
             const collapsed = layout.collapsedSectionIds.includes(section.id);
             const isConfirmingDelete = confirmDeleteSectionId === section.id;
             return (
-              <div
+              <section
                 key={section.id}
-                role="listbox"
                 aria-label={section.name}
                 onDragOver={(e) => {
                   if (dragAgentId) e.preventDefault();
@@ -1508,7 +1378,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
                     {depth < 2 && children.map((child) => renderSectionBranch(child, depth + 1))}
                   </>
                 )}
-              </div>
+              </section>
             );
           };
 

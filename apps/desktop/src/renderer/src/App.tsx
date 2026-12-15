@@ -44,6 +44,7 @@ import {
   FileText,
   FolderOpen,
   GitBranch,
+  Layers,
   LayoutGrid,
   ListChecks,
   MessageSquare,
@@ -2121,6 +2122,17 @@ export function App() {
               effectiveTheme?.colors.border ?? (effectiveAppearance === "light" ? "#E2E4E9" : "#1F2025"),
             "--sapbot-accent":
               effectiveTheme?.colors.accent ?? (effectiveAppearance === "light" ? "#111216" : "#F4F5F7"),
+            ...(effectiveTheme && !effectiveTheme.id.startsWith("horizon-matte")
+              ? {
+                  "--k3-bg-sidebar": effectiveTheme.colors.sidebar,
+                  "--k3-bg-pane": effectiveTheme.colors.frame,
+                  "--k3-bg-surface": effectiveTheme.colors.surface,
+                  "--k3-bg-elevated": effectiveTheme.colors.surface,
+                  "--k3-border-subtle": effectiveTheme.colors.border,
+                  "--k3-text-primary": effectiveTheme.colors.text,
+                  "--k3-text-secondary": effectiveTheme.colors.textMuted,
+                }
+              : {}),
             "--sapbot-code-font":
               personalSettings.codeFont === "SF Mono"
                 ? "'SF Mono', ui-monospace, Menlo, monospace"
@@ -2206,95 +2218,58 @@ export function App() {
             }
             className="app-drag-region flex h-10 shrink-0 items-center justify-between gap-3 pr-2 pl-3"
           >
-            <div className="app-no-drag flex items-center gap-2.5">
-              <SapBotMark className="h-6 w-6 shrink-0" accentColor={logoAccentHex} />
-              <span className="sapbot-display text-[15px] font-bold tracking-tight text-[color:var(--k3-text-primary)]">
-                SapBot
-              </span>
-            </div>
-
-            <nav className="app-no-drag no-scrollbar flex min-w-0 items-center gap-3 overflow-x-auto text-xs font-medium xl:gap-5">
+            <div className="app-no-drag flex min-w-0 items-center gap-2.5">
               <button
                 type="button"
-                aria-current={activePage === "agents" && !selectedChannel ? "page" : undefined}
                 onClick={() => {
                   setSelectedChannelId(null);
                   setActivePage("agents");
                 }}
-                className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap transition ${
-                  activePage === "agents" && !selectedChannel
-                    ? "font-semibold text-[color:var(--k3-text-primary)]"
-                    : "text-[color:var(--k3-text-secondary)] hover:text-[color:var(--k3-text-primary)]"
-                }`}
+                className="flex items-center gap-2 rounded-lg px-1 py-0.5 transition hover:opacity-90"
+                title={t("Return to Main Chat", "Kembali ke Obrolan Utama")}
               >
-                {activePage === "agents" && !selectedChannel && (
-                  <span className="h-1.5 w-1.5 rounded-full bg-[var(--sapbot-accent)]" />
-                )}
-                <span>{t("Workspace", "Ruang Kerja")}</span>
+                <SapBotMark className="h-6 w-6 shrink-0" accentColor={logoAccentHex} />
+                <span className="sapbot-display text-[15px] font-bold tracking-tight text-[color:var(--k3-text-primary)]">
+                  SapBot
+                </span>
               </button>
-              <button
-                type="button"
-                aria-current={activePage === "agents" && selectedChannel ? "page" : undefined}
-                onClick={handleOpenTeamChannels}
-                className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap transition ${
-                  activePage === "agents" && selectedChannel
-                    ? "font-semibold text-[color:var(--k3-text-primary)]"
-                    : "text-[color:var(--k3-text-secondary)] hover:text-[color:var(--k3-text-primary)]"
-                }`}
+              <span className="text-[color:var(--k3-border-strong)]">/</span>
+              <span
+                aria-current="page"
+                className="k3-surface inline-flex min-w-0 items-center gap-1.5 truncate rounded-full px-2.5 py-0.5 text-[11px] font-semibold text-[color:var(--k3-text-primary)]"
               >
-                {activePage === "agents" && selectedChannel && (
-                  <span className="h-1.5 w-1.5 rounded-full bg-[var(--sapbot-accent)]" />
-                )}
-                <span>{t("Team Channels", "Kanal Tim")}</span>
-              </button>
-              <button
-                type="button"
-                aria-current={activePage === "command-center" ? "page" : undefined}
-                onClick={() => setActivePage(activePage === "command-center" ? "agents" : "command-center")}
-                className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap transition ${
-                  activePage === "command-center"
-                    ? "font-semibold text-[color:var(--k3-text-primary)]"
-                    : "text-[color:var(--k3-text-secondary)] hover:text-[color:var(--k3-text-primary)]"
-                }`}
-              >
-                {activePage === "command-center" && (
-                  <span className="h-1.5 w-1.5 rounded-full bg-[var(--sapbot-accent)]" />
-                )}
-                <span>{t("Command Center", "Pusat Komando")}</span>
-              </button>
-              <button
-                type="button"
-                aria-current={activePage === "usage" ? "page" : undefined}
-                onClick={() => setActivePage(activePage === "usage" ? "agents" : "usage")}
-                className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap transition ${
-                  activePage === "usage"
-                    ? "font-semibold text-[color:var(--k3-text-primary)]"
-                    : "text-[color:var(--k3-text-secondary)] hover:text-[color:var(--k3-text-primary)]"
-                }`}
-              >
-                {activePage === "usage" && (
-                  <span className="h-1.5 w-1.5 rounded-full bg-[var(--sapbot-accent)]" />
-                )}
-                <span>{t("Usage & Host", "Penggunaan & Host")}</span>
-              </button>
-              <button
-                type="button"
-                aria-current={activePage === "remote-desktop" ? "page" : undefined}
-                onClick={() => setActivePage(activePage === "remote-desktop" ? "agents" : "remote-desktop")}
-                className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap transition ${
-                  activePage === "remote-desktop"
-                    ? "font-semibold text-[color:var(--k3-text-primary)]"
-                    : "text-[color:var(--k3-text-secondary)] hover:text-[color:var(--k3-text-primary)]"
-                }`}
-              >
-                {activePage === "remote-desktop" ? (
-                  <span className="h-1.5 w-1.5 rounded-full bg-[var(--sapbot-accent)]" />
-                ) : remoteState && remoteState.activeServerId !== "local" ? (
-                  <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
-                ) : null}
-                <span>{t("Remote Screen", "Layar VPS")}</span>
-              </button>
-            </nav>
+                <span
+                  className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                    activePage === "remote-desktop" && remoteState && remoteState.activeServerId !== "local"
+                      ? "bg-[var(--k3-status-safe)]"
+                      : "bg-[var(--sapbot-accent)]"
+                  }`}
+                />
+                <span className="truncate">
+                  {activePage === "settings" || activePage === "server-settings"
+                    ? t("Settings", "Pengaturan")
+                    : activePage === "command-center"
+                      ? t("Command Center", "Pusat Komando")
+                      : activePage === "remote-desktop"
+                        ? t("Remote Screen", "Layar VPS")
+                        : activePage === "workflows"
+                          ? t("Workflows", "Alur Kerja")
+                          : activePage === "usage"
+                            ? t("Usage & Host", "Penggunaan & Host")
+                            : activePage === "tasks"
+                              ? t("Tasks & Queue", "Tugas & Antrean")
+                              : activePage === "library"
+                                ? t("Library", "Pustaka")
+                                : activePage === "routines" || activePage === "schedule"
+                                  ? t("Schedule & Routines", "Jadwal & Rutinitas")
+                                  : activePage === "marketplace"
+                                    ? t("Marketplace", "Pasar & Hub")
+                                    : selectedChannel
+                                      ? `${t("Channel", "Kanal")} · #${selectedChannel.name}`
+                                      : t("Workspace", "Ruang Kerja")}
+                </span>
+              </span>
+            </div>
 
             <div className="app-no-drag flex shrink-0 items-center gap-2">
               {(() => {
@@ -3240,6 +3215,20 @@ export function App() {
                     );
                   })}
                   <div className="my-1 border-t border-[var(--k3-border-subtle)]" />
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setDockMoreOpen(false);
+                      onSidebarOpenHub("mcp");
+                    }}
+                    className="k3-row-hover flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-xs text-[color:var(--k3-text-primary)]"
+                  >
+                    <Layers className="h-3.5 w-3.5 shrink-0 text-[var(--k3-status-safe)]" />
+                    <span className="min-w-0 flex-1 truncate">
+                      {t("Automation, MCP & Vault", "Otomasi, MCP & Brankas")}
+                    </span>
+                  </button>
                   <button
                     type="button"
                     role="menuitem"

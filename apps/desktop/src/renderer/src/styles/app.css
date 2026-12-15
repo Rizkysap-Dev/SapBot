@@ -193,20 +193,8 @@
   padding: 0.25rem 0;
 }
 
-/* SapBot Design System Tokens — Linear Obsidian Monochrome (Zero Glass, Blue Horizon Backdrop) */
+/* SapBot Design System Tokens — Unified K3 Matte Scale & Alias Bridge (Zero Glass, Blue Horizon Backdrop) */
 :root {
-  --sapbot-canvas: #08090a;
-  --sapbot-frame: #0e0f12;
-  --sapbot-sidebar: #0e0f12;
-  --sapbot-surface: #141518;
-  --sapbot-text: #f4f4f5;
-  --sapbot-text-muted: #93959d;
-  --sapbot-border: #1f2025;
-  --sapbot-accent: #f4f5f7;
-  --sapbot-light-rim: transparent;
-  --sapbot-dark-rim: #3a3c44;
-  --sapbot-code-font: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
-
   /* Horizon Matte K3 — Surface Elevation Ladder & Hairline Tokens */
   --k3-bg-sidebar: #08090a;
   --k3-bg-pane: #0e0f12;
@@ -222,6 +210,19 @@
   --k3-status-warn: #ff9829;
   --k3-status-danger: #f05252;
   --k3-status-accent: #8a94e8;
+
+  /* Legacy --sapbot-* variables aliased to single K3 source of truth */
+  --sapbot-canvas: var(--k3-bg-sidebar);
+  --sapbot-frame: var(--k3-bg-pane);
+  --sapbot-sidebar: var(--k3-bg-sidebar);
+  --sapbot-surface: var(--k3-bg-surface);
+  --sapbot-text: var(--k3-text-primary);
+  --sapbot-text-muted: var(--k3-text-secondary);
+  --sapbot-border: var(--k3-border-subtle);
+  --sapbot-accent: var(--k3-text-primary);
+  --sapbot-light-rim: transparent;
+  --sapbot-dark-rim: #3a3c44;
+  --sapbot-code-font: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
 }
 
 /* Dark Theme Variable Remapping (Linear Obsidian Solid) */
@@ -712,44 +713,23 @@
   color: #ffffff;
 }
 
-/* Primary Monochrome Linear CTA: Crisp Off-White on Obsidian Dark, Crisp Obsidian on Light */
-.sapbot-root[data-theme="dark"] .sapbot-linear-cta {
-  background-color: #f4f5f7;
-  border-color: #ffffff;
-  color: #090a0c;
+/* Unified Primary Linear CTA — Single Token Source via --k3-text-primary / --k3-bg-sidebar */
+.sapbot-root .sapbot-linear-cta {
+  background-color: var(--k3-text-primary);
+  border-color: var(--k3-text-primary);
+  color: var(--k3-bg-sidebar);
+  font-weight: 600;
   transition:
-    background-color 140ms ease,
-    border-color 140ms ease,
-    transform 120ms ease,
-    opacity 140ms ease;
+    opacity 140ms ease,
+    transform 120ms ease;
 }
 
-.sapbot-root[data-theme="dark"] .sapbot-linear-cta:hover:not(:disabled) {
-  background-color: #ffffff;
+.sapbot-root .sapbot-linear-cta:hover:not(:disabled) {
+  opacity: 0.92;
 }
 
-.sapbot-root[data-theme="dark"] .sapbot-linear-cta:active:not(:disabled) {
-  background-color: #e5e7eb;
-  transform: scale(0.98);
-}
-
-.sapbot-root[data-theme="light"] .sapbot-linear-cta {
-  background-color: #111216;
-  border-color: #111216;
-  color: #ffffff;
-  transition:
-    background-color 140ms ease,
-    border-color 140ms ease,
-    transform 120ms ease,
-    opacity 140ms ease;
-}
-
-.sapbot-root[data-theme="light"] .sapbot-linear-cta:hover:not(:disabled) {
-  background-color: #20222a;
-}
-
-.sapbot-root[data-theme="light"] .sapbot-linear-cta:active:not(:disabled) {
-  background-color: #090a0c;
+.sapbot-root .sapbot-linear-cta:active:not(:disabled) {
+  opacity: 0.85;
   transform: scale(0.98);
 }
 

@@ -1,5 +1,6 @@
 import { AnimatePresence, MotionConfig, motion, useReducedMotion } from "motion/react";
 import { type PropsWithChildren, type ReactNode, useEffect, useId, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 
 export const SAPBOT_SPRING = { type: "spring", duration: 0.28, bounce: 0 } as const;
 export const SAPBOT_FAST_SPRING = { type: "spring", duration: 0.2, bounce: 0 } as const;
@@ -98,9 +99,16 @@ export function MotionDialog({
       const panel = panelRef.current;
       if (!panel) return;
       if (panel.contains(document.activeElement)) return;
-      const firstFocusable = panel.querySelector<HTMLElement>(FOCUSABLE_SELECTOR);
-      if (firstFocusable) {
-        firstFocusable.focus({ preventScroll: true });
+      const preferredInput = panel.querySelector<HTMLElement>(
+        "input:not([disabled]):not([type='hidden']), select:not([disabled]), textarea:not([disabled])",
+      );
+      const allFocusable = Array.from(panel.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR));
+      const nonCloseFocusable = allFocusable.find(
+        (el) => !/^(close|tutup)/i.test(el.getAttribute("aria-label") ?? ""),
+      );
+      const targetFocus = preferredInput ?? nonCloseFocusable ?? allFocusable[0];
+      if (targetFocus) {
+        targetFocus.focus({ preventScroll: true });
       } else {
         panel.focus({ preventScroll: true });
       }
@@ -165,7 +173,10 @@ export function MotionDialog({
     };
   }, [open, dialogId]);
 
-  return (
+  const portalTarget =
+    typeof document !== "undefined" ? (document.querySelector(".sapbot-root") ?? document.body) : null;
+
+  const dialogTree = (
     <AnimatePresence>
       {open ? (
         <motion.div
@@ -209,6 +220,8 @@ export function MotionDialog({
       ) : null}
     </AnimatePresence>
   );
+
+  return portalTarget ? createPortal(dialogTree, portalTarget) : dialogTree;
 }
 
 interface MotionRevealProps {

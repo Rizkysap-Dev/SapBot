@@ -3580,36 +3580,43 @@ export function ChannelWorkspaceView({
                       <Globe className="h-3.5 w-3.5 text-emerald-400" />
                       <span>{t("Launch Shared Browser", "Buka Peramban Bersama")}</span>
                     </div>
-                    <input
-                      type="url"
-                      value={browserUrlDraft}
-                      onChange={(e) => setBrowserUrlDraft(e.target.value)}
-                      placeholder="https://..."
-                      className="k3-input w-full rounded-lg px-2.5 py-1.5 text-xs"
-                    />
-                    <div className="flex flex-wrap items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => void handleOpenChannelBrowser()}
-                        className="k3-cta-secondary inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold"
-                      >
-                        <Globe className="h-3.5 w-3.5" />
-                        <span>
-                          {isRemote
-                            ? t("Open in VPS Browser", "Buka di Peramban VPS")
-                            : t("Open in Embedded Browser", "Buka di Peramban Tersemat")}
-                        </span>
-                      </button>
-                      {browserInfo?.open ? (
+                    <form
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        void handleOpenChannelBrowser();
+                      }}
+                      className="space-y-2"
+                    >
+                      <input
+                        type="url"
+                        value={browserUrlDraft}
+                        onChange={(e) => setBrowserUrlDraft(e.target.value)}
+                        placeholder="https://..."
+                        className="k3-input w-full rounded-lg px-2.5 py-1.5 text-xs"
+                      />
+                      <div className="flex flex-wrap items-center gap-2">
                         <button
-                          type="button"
-                          onClick={() => void handleCloseChannelBrowser()}
-                          className="k3-cta-secondary rounded-lg px-2.5 py-1.5 text-xs font-medium"
+                          type="submit"
+                          className="k3-cta-secondary inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold"
                         >
-                          {t("Close", "Tutup")}
+                          <Globe className="h-3.5 w-3.5" />
+                          <span>
+                            {isRemote
+                              ? t("Open in VPS Browser", "Buka di Peramban VPS")
+                              : t("Open in Embedded Browser", "Buka di Peramban Tersemat")}
+                          </span>
                         </button>
-                      ) : null}
-                    </div>
+                        {browserInfo?.open ? (
+                          <button
+                            type="button"
+                            onClick={() => void handleCloseChannelBrowser()}
+                            className="k3-cta-secondary rounded-lg px-2.5 py-1.5 text-xs font-medium"
+                          >
+                            {t("Close", "Tutup")}
+                          </button>
+                        ) : null}
+                      </div>
+                    </form>
                     {browserInfo?.open ? (
                       isRemote ? (
                         <div className="flex h-64 w-full flex-col overflow-hidden rounded-lg border border-[color:var(--k3-border-subtle)] bg-[var(--k3-bg-sidebar)]">
