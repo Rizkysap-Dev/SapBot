@@ -172,6 +172,93 @@ function toPublicProfile(stored: StoredServerProfile): DesktopServerProfile {
   };
 }
 
+const TRANSIENT_FETCH_CODES = new Set([
+  "ECONNRESET",
+  "ECONNABORTED",
+  "ECONNREFUSED",
+  "ETIMEDOUT",
+  "EPIPE",
+  "EHOSTUNREACH",
+  "ENETUNREACH",
+  "ENETDOWN",
+  "EAI_AGAIN",
+  "UND_ERR_CONNECT_TIMEOUT",
+  "UND_ERR_HEADERS_TIMEOUT",
+  "UND_ERR_BODY_TIMEOUT",
+  "UND_ERR_SOCKET",
+]);
+
+export function isIdempotentHttpMethod(method: string): boolean {
+  const upper = method.trim().toUpperCase();
+  return upper === "GET" || upper === "HEAD" || upper === "OPTIONS";
+}
+
+export function extractNetworkCauseCode(err: unknown): string | null {
+  if (!err || typeof err !== "object") return null;
+  const directCode = (err as { code?: unknown }).code;
+  if (typeof directCode === "string" && directCode.trim()) return directCode.trim();
+  const cause = (err as { cause?: unknown }).cause;
+  if (cause && typeof cause === "object") {
+    const causeCode = (cause as { code?: unknown }).code;
+    if (typeof causeCode === "string" && causeCode.trim()) return causeCode.trim();
+  }
+  return null;
+}
+
+export function isTransientFetchError(err: unknown): boolean {
+  if (!err || typeof err !== "object") return false;
+  const code = extractNetworkCauseCode(err);
+  if (code && TRANSIENT_FETCH_CODES.has(code)) {
+    return true;
+  }
+  const name = typeof (err as { name?: unknown }).name === "string" ? (err as { name: string }).name : "";
+  const msg =
+    typeof (err as { message?: unknown }).message === "string" ? (err as { message: string }).message : "";
+  if (name === "AbortError" || name === "TimeoutError") return true;
+  if (/fetch failed|socket hang up|network|timed out|timeout|econnreset|etimedout|epipe/i.test(msg)) {
+    return true;
+  }
+  const causeMsg =
+    (err as { cause?: { message?: unknown } }).cause &&
+    typeof (err as { cause: { message?: unknown } }).cause.message === "string"
+      ? (err as { cause: { message: string } }).cause.message
+      : "";
+  return /socket|timed out|timeout|econnreset|terminated|other side closed/i.test(causeMsg);
+}
+
+export async function executeWithTransientGetRetry<T>(
+  method: string,
+  fn: () => Promise<T>,
+  options?: { delaysMs?: readonly number[] },
+): Promise<T> {
+  const delays = options?.delaysMs ?? [250, 600];
+  const canRetry = isIdempotentHttpMethod(method);
+  const maxAttempts = canRetry ? 1 + delays.length : 1;
+  let lastError: unknown;
+  for (let idx = 0; idx < maxAttempts; idx += 1) {
+    try {
+      return await fn();
+    } catch (err) {
+      lastError = err;
+      if (!canRetry || idx >= delays.length || !isTransientFetchError(err)) {
+        throw err;
+      }
+      await new Promise((resolve) => setTimeout(resolve, delays[idx]));
+    }
+  }
+  throw lastError;
+}
+
+function formatRemoteNetworkError(err: unknown): Error {
+  if (!isTransientFetchError(err)) {
+    return err instanceof Error ? err : new Error(String(err));
+  }
+  const code = extractNetworkCauseCode(err);
+  const raw = err instanceof Error ? err.message : String(err);
+  const detail = code && !raw.includes(code) ? `${raw} (${code})` : raw;
+  return new Error(`Remote connection interrupted (${detail}). Retry in a moment.`);
+}
+
 async function fetchJsonWithTimeout(
   url: string,
   init: RequestInit,
@@ -2019,15 +2106,18 @@ export class DesktopRemoteManager {
       this.#state.activeServerId === profile.id && this.#activeUrl ? this.#activeUrl : profile.url,
     );
 
+    const upperMethod = input.method.toUpperCase();
     const attempt = async (url: string) =>
-      fetchJsonWithTimeout(
-        `${url}${targetPath}`,
-        {
-          method: input.method.toUpperCase(),
-          headers,
-          ...(requestBody !== undefined ? { body: requestBody } : {}),
-        },
-        input.timeoutMs ?? 20_000,
+      executeWithTransientGetRetry(upperMethod, () =>
+        fetchJsonWithTimeout(
+          `${url}${targetPath}`,
+          {
+            method: upperMethod,
+            headers,
+            ...(requestBody !== undefined ? { body: requestBody } : {}),
+          },
+          input.timeoutMs ?? 20_000,
+        ),
       );
 
     let res: Awaited<ReturnType<typeof fetchJsonWithTimeout>>;
@@ -2041,12 +2131,16 @@ export class DesktopRemoteManager {
             this.#activeUrl = route.url;
             this.#emitState();
           }
-          res = await attempt(route.url);
+          try {
+            res = await attempt(route.url);
+          } catch (retryErr) {
+            throw formatRemoteNetworkError(retryErr);
+          }
         } else {
-          throw firstErr;
+          throw formatRemoteNetworkError(firstErr);
         }
       } else {
-        throw firstErr;
+        throw formatRemoteNetworkError(firstErr);
       }
     }
 

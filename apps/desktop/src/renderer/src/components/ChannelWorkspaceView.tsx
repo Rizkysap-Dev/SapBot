@@ -654,6 +654,9 @@ export function ChannelWorkspaceView({
   const [copiedMessageId, setCopiedMessageId] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const loadFailedRef = useRef(false);
+  loadFailedRef.current = loadFailed;
   const [channelFailures, setChannelFailures] = useState<
     Record<
       string,
@@ -905,7 +908,12 @@ export function ChannelWorkspaceView({
       ]);
       setMessages(list);
       setSharedKv(kvList);
+      if (loadFailedRef.current) {
+        setLoadFailed(false);
+        setSendError(null);
+      }
     } catch (err) {
+      setLoadFailed(true);
       setSendError(
         err instanceof Error
           ? err.message
@@ -924,6 +932,7 @@ export function ChannelWorkspaceView({
     setConfirmDeleteMemoryId(null);
     setEditChannelOpen(false);
     setSendError(null);
+    setLoadFailed(false);
     setMentionPickerOpen(false);
     setDismissedMentionStart(null);
     setChannelSwitcherOpen(false);
@@ -961,6 +970,15 @@ export function ChannelWorkspaceView({
     dragDepthRef.current = 0;
     void loadMessages();
     const unsub = window.sapbot.onStreamEvent((event) => {
+      if (loadFailedRef.current) {
+        const matchesChannel =
+          (event.type === "channel.message" && event.message.channelId === channel.id) ||
+          ((event.type === "channel.agent.status" || event.type === "channel.agent.delta") &&
+            event.channelId === channel.id);
+        if (matchesChannel) {
+          void loadMessages();
+        }
+      }
       if (event.type === "channel.message" && event.message.channelId === channel.id) {
         setMessages((prev) => {
           const idx = prev.findIndex((m) => m.id === event.message.id);
@@ -1015,7 +1033,15 @@ export function ChannelWorkspaceView({
         }
       }
     });
-    return unsub;
+    const unsubConn = window.sapbot.remote?.onConnectionState((conn) => {
+      if (conn.status === "connected" && loadFailedRef.current) {
+        void loadMessages();
+      }
+    });
+    return () => {
+      unsub();
+      unsubConn?.();
+    };
   }, [channel.id, loadMessages]);
 
   useEffect(() => {
@@ -1983,15 +2009,29 @@ export function ChannelWorkspaceView({
             role="alert"
             className="mx-5 mt-2 flex items-center justify-between gap-2 rounded-xl border border-rose-500/40 bg-rose-950/35 px-3 py-1.5 text-xs text-rose-200"
           >
-            <span className="break-words">{sendError}</span>
-            <button
-              type="button"
-              onClick={() => setSendError(null)}
-              className="rounded p-0.5 text-rose-300 hover:bg-rose-500/20"
-              aria-label={t("Dismiss error", "Tutup error")}
-            >
-              <X className="h-3.5 w-3.5" />
-            </button>
+            <span className="min-w-0 flex-1 break-words">{sendError}</span>
+            <div className="flex shrink-0 items-center gap-1.5">
+              {loadFailed ? (
+                <button
+                  type="button"
+                  onClick={() => void loadMessages()}
+                  className="rounded-lg border border-rose-400/40 bg-rose-500/20 px-2 py-0.5 text-[11px] font-semibold text-rose-100 hover:bg-rose-500/35"
+                >
+                  {t("Retry", "Muat ulang")}
+                </button>
+              ) : null}
+              <button
+                type="button"
+                onClick={() => {
+                  setSendError(null);
+                  setLoadFailed(false);
+                }}
+                className="rounded p-0.5 text-rose-300 hover:bg-rose-500/20"
+                aria-label={t("Dismiss error", "Tutup error")}
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
           </div>
         )}
 
