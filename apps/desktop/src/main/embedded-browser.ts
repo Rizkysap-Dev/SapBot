@@ -328,6 +328,7 @@ export class EmbeddedBrowserManager {
   private readonly stateListeners = new Set<(state: EmbeddedBrowserState) => void>();
   private activeProxy: BrowserProxyResolution | null = null;
   private readonly profileProxies = new Map<string, BrowserProxyResolution | null>();
+  private readonly profileActionLocks = new Map<string, Promise<void>>();
 
   constructor(private readonly mainWindow: ElectronBrowserWindow) {}
 
@@ -1031,7 +1032,16 @@ export class EmbeddedBrowserManager {
   }
 
   private async ensureTab(rawUrl?: string, tabId?: string, profileId?: string): Promise<InternalTab> {
-    const existing = this.getTargetTab(tabId);
+    const cleanProf = profileId?.trim() || "default";
+    const existing =
+      (tabId ? this.tabs.get(tabId) : null) ??
+      (profileId
+        ? (() => {
+            const active = this.activeTabId ? this.tabs.get(this.activeTabId) : null;
+            if (active && active.profileId === cleanProf) return active;
+            return Array.from(this.tabs.values()).find((t) => t.profileId === cleanProf) ?? null;
+          })()
+        : this.getTargetTab());
     if (existing) {
       if (this.activeTabId !== existing.id) {
         this.activeTabId = existing.id;
@@ -1039,10 +1049,40 @@ export class EmbeddedBrowserManager {
       }
       return existing;
     }
-    return this.createTabInternal(rawUrl ?? DEFAULT_BROWSER_URL, profileId ?? "default");
+    return this.createTabInternal(rawUrl ?? DEFAULT_BROWSER_URL, cleanProf);
+  }
+
+  private async withProfileLock<T>(profileKey: string, fn: () => Promise<T>): Promise<T> {
+    const key = profileKey.trim() || "default";
+    const previous = this.profileActionLocks.get(key) ?? Promise.resolve();
+    let release!: () => void;
+    const current = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    this.profileActionLocks.set(key, current);
+    await previous.catch(() => {});
+    try {
+      return await fn();
+    } finally {
+      if (this.profileActionLocks.get(key) === current) {
+        this.profileActionLocks.delete(key);
+      }
+      release();
+    }
   }
 
   async executeAction(
+    input: BrowserActionInput,
+    lookupVaultSecret?: (
+      id: string,
+    ) => Promise<ResolvedBrowserVaultEntry | null> | ResolvedBrowserVaultEntry | null,
+  ): Promise<Record<string, unknown>> {
+    const resolvedTab = input.tabId ? this.tabs.get(input.tabId) : this.getTargetTab();
+    const lockProfile = input.profileId?.trim() || resolvedTab?.profileId || "default";
+    return this.withProfileLock(lockProfile, () => this.executeActionUnlocked(input, lookupVaultSecret));
+  }
+
+  private async executeActionUnlocked(
     input: BrowserActionInput,
     lookupVaultSecret?: (
       id: string,
@@ -1472,7 +1512,11 @@ export class EmbeddedBrowserManager {
         const tabKey = `desktop:${tab.id}`;
         const runRes = await runSandboxedBrowserScript(
           input.script,
-          async (step) => this.executeAction({ ...step, tabId: tab.id }, lookupVaultSecret),
+          async (step) =>
+            this.executeActionUnlocked(
+              { ...step, tabId: tab.id, profileId: tab.profileId },
+              lookupVaultSecret,
+            ),
           tabKey,
         );
         return {

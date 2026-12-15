@@ -116,13 +116,48 @@ export class ChannelDispatchService {
   private readonly deps: ChannelDispatchDeps;
   private readonly botLoopGuard = new BotLoopGuard({ maxHops: 12, maxEventsPerWindow: 24 });
   private readonly activeControllers = new Map<string, Map<string, AbortController>>();
+  private readonly activeChannelAgentRuns = new Map<string, string>();
+  private readonly pendingChannelAgentReruns = new Map<
+    string,
+    {
+      channelId: string;
+      agentId: string;
+      guest: boolean;
+      replyToId: string;
+      requestContent: string;
+      hop: number;
+      options?: {
+        nonInteractive?: boolean;
+        attachments?: AttachmentRef[];
+        visitedEdges?: Set<string>;
+        callerAgentId?: string;
+      };
+    }
+  >();
 
   constructor(deps: ChannelDispatchDeps) {
     this.deps = deps;
   }
 
+  #clearPendingRerunsForChannel(channelId: string): void {
+    for (const [key, entry] of this.pendingChannelAgentReruns.entries()) {
+      if (entry.channelId === channelId) {
+        this.pendingChannelAgentReruns.delete(key);
+      }
+    }
+  }
+
   /** Abort active agent turn(s) in a channel (all active turns, or a specific `processId`). */
   stopChannelDispatch(channelId: string, processId?: string): number {
+    if (!processId) {
+      this.#clearPendingRerunsForChannel(channelId);
+    } else {
+      for (const [key, activePid] of this.activeChannelAgentRuns.entries()) {
+        if (activePid === processId) {
+          this.pendingChannelAgentReruns.delete(key);
+        }
+      }
+    }
     const channelMap = this.activeControllers.get(channelId);
     if (!channelMap || channelMap.size === 0) return 0;
     let aborted = 0;
@@ -148,11 +183,15 @@ export class ChannelDispatchService {
 
   updateChannel(input: UpdateChannelInput): Channel {
     const channel = this.deps.db.updateChannel(input);
+    if (channel.status !== "active") {
+      this.#clearPendingRerunsForChannel(channel.id);
+    }
     this.deps.emit({ type: "channel.upserted", channel });
     return channel;
   }
 
   deleteChannel(channelId: string): boolean {
+    this.#clearPendingRerunsForChannel(channelId);
     const ok = this.deps.db.deleteChannel(channelId);
     if (ok) {
       this.deps.emit({ type: "channel.deleted", channelId });
@@ -274,9 +313,15 @@ export class ChannelDispatchService {
       return [{ agentId: targetAgentId, guest: !isMember(targetAgentId) }];
     }
     if (mentions.length > 0) {
-      return mentions
-        .filter((agentId) => isMember(agentId) || ownerAuthenticated)
-        .map((agentId) => ({ agentId, guest: !isMember(agentId) }));
+      const seen = new Set<string>();
+      const resolved: DispatchTarget[] = [];
+      for (const agentId of mentions) {
+        if (seen.has(agentId)) continue;
+        if (!isMember(agentId) && !ownerAuthenticated) continue;
+        seen.add(agentId);
+        resolved.push({ agentId, guest: !isMember(agentId) });
+      }
+      return resolved;
     }
     const fallback = channel.ownerAgentId ?? channel.memberAgentIds[0];
     return fallback ? [{ agentId: fallback, guest: false }] : [];
@@ -438,12 +483,45 @@ export class ChannelDispatchService {
     const visitedEdges = options?.visitedEdges ?? new Set<string>();
     const dispatchedAtMs = Date.now();
     const allAgents = this.deps.db.listAgents();
-    const queuedTargets = targets.map((target) => ({
-      ...target,
-      processId: randomUUID(),
-      agentName: allAgents.find((a) => a.id === target.agentId)?.name,
-      controller: new AbortController(),
-    }));
+    const dedupedTargets: DispatchTarget[] = [];
+    const seenBatchIds = new Set<string>();
+    for (const t of targets) {
+      if (seenBatchIds.has(t.agentId)) continue;
+      seenBatchIds.add(t.agentId);
+      dedupedTargets.push(t);
+    }
+
+    const immediateTargets: DispatchTarget[] = [];
+    for (const target of dedupedTargets) {
+      const runKey = `${channel.id}:${target.agentId}`;
+      if (this.activeChannelAgentRuns.has(runKey)) {
+        this.pendingChannelAgentReruns.set(runKey, {
+          channelId: channel.id,
+          agentId: target.agentId,
+          guest: target.guest,
+          replyToId,
+          requestContent,
+          hop,
+          options,
+        });
+      } else {
+        immediateTargets.push(target);
+      }
+    }
+    if (immediateTargets.length === 0) {
+      return;
+    }
+
+    const queuedTargets = immediateTargets.map((target) => {
+      const processId = randomUUID();
+      this.activeChannelAgentRuns.set(`${channel.id}:${target.agentId}`, processId);
+      return {
+        ...target,
+        processId,
+        agentName: allAgents.find((a) => a.id === target.agentId)?.name,
+        controller: new AbortController(),
+      };
+    });
     const finalizedProcesses = new Set<string>();
     let channelControllers = this.activeControllers.get(channel.id);
     if (!channelControllers) {
@@ -524,6 +602,10 @@ export class ChannelDispatchService {
           let lastActiveStage: "queued" | "thinking" | "tool" = "queued";
           let lastToolName: string | undefined;
           let lastActivityAtIso = new Date().toISOString();
+          let postedAgentMsg: ChannelMessage | null = null;
+          let authorizedAgentAttachments: AttachmentRef[] = [];
+          let nextMentions: string[] = [];
+          const runKey = `${channel.id}:${agent.id}`;
           const markAgentStatus = (nextStatus: "idle" | "error") => {
             if (guest || this.deps.isDisposed()) return;
             const current = this.deps.db.getAgent(agent.id);
@@ -683,106 +765,69 @@ export class ChannelDispatchService {
             if (controller.signal.aborted || this.deps.isDisposed()) {
               terminalEmitted = true;
               emitStatus({ agentId: agent.id, agentName: agent.name, processId, stage: "aborted", guest });
-              return;
-            }
-            const authorizedAgentAttachments = filterAuthorizedAttachmentsForAgent({
-              agent,
-              sharedRoot: this.deps.sharedRoot,
-              attachments: agentAttachments,
-              isGuest: guest,
-            });
-            if (!responseText.trim() && authorizedAgentAttachments.length === 0) {
-              const stageSummary = lastToolName ? `${lastActiveStage}:${lastToolName}` : lastActiveStage;
-              const emptyFailureMsg = `${agent.name} berhenti tanpa menghasilkan respons (tahap terakhir: ${stageSummary}, aktivitas terakhir: ${lastActivityAtIso}). Periksa kuota/koneksi provider atau ulangi tugas ini.`;
-              terminalEmitted = true;
-              emitStatus({
-                agentId: agent.id,
-                agentName: agent.name,
-                processId,
-                stage: "failed",
-                lastStage: lastActiveStage,
-                ...(lastToolName ? { toolName: lastToolName } : {}),
-                error: emptyFailureMsg,
-                guest,
+            } else {
+              authorizedAgentAttachments = filterAuthorizedAttachmentsForAgent({
+                agent,
+                sharedRoot: this.deps.sharedRoot,
+                attachments: agentAttachments,
+                isGuest: guest,
               });
-              markAgentStatus("error");
-              const errMsg = this.deps.db.createChannelMessage({
-                channelId: channel.id,
-                senderType: "system",
-                senderId: "system",
-                senderName: "System",
-                content: emptyFailureMsg,
-                replyToId,
-              });
-              this.deps.emit({ type: "channel.message", message: errMsg });
-              return;
-            }
-
-            if (agent.status === "error") {
-              markAgentStatus("idle");
-            }
-
-            const priorityIds = new Set<string>([
-              ...(currentChannel.ownerAgentId ? [currentChannel.ownerAgentId] : []),
-              ...currentChannel.memberAgentIds,
-            ]);
-            const nextMentions = findMentionedAgentIds(responseText, allAgents, agent.id, priorityIds);
-
-            const agentMsg = this.deps.db.createChannelMessage({
-              channelId: channel.id,
-              senderType: "agent",
-              senderId: agent.id,
-              senderName: agent.name,
-              content: responseText,
-              replyToId,
-              mentions: nextMentions,
-              attachments: authorizedAgentAttachments,
-            });
-            this.deps.emit({ type: "channel.message", message: agentMsg });
-            collected?.push(agentMsg);
-            terminalEmitted = true;
-            emitStatus({ agentId: agent.id, agentName: agent.name, processId, stage: "completed", guest });
-
-            if (
-              !guest &&
-              nextMentions.length > 0 &&
-              hop < MAX_CHANNEL_HOPS &&
-              !this.deps.isDisposed() &&
-              !this.deps.isEstopEngaged?.() &&
-              !controller.signal.aborted
-            ) {
-              const memberMentions = nextMentions.filter((id) => {
-                if (id !== currentChannel.ownerAgentId && !currentChannel.memberAgentIds.includes(id)) {
-                  return false;
+              if (!responseText.trim() && authorizedAgentAttachments.length === 0) {
+                const stageSummary = lastToolName ? `${lastActiveStage}:${lastToolName}` : lastActiveStage;
+                const emptyFailureMsg = `${agent.name} berhenti tanpa menghasilkan respons (tahap terakhir: ${stageSummary}, aktivitas terakhir: ${lastActivityAtIso}). Periksa kuota/koneksi provider atau ulangi tugas ini.`;
+                terminalEmitted = true;
+                emitStatus({
+                  agentId: agent.id,
+                  agentName: agent.name,
+                  processId,
+                  stage: "failed",
+                  lastStage: lastActiveStage,
+                  ...(lastToolName ? { toolName: lastToolName } : {}),
+                  error: emptyFailureMsg,
+                  guest,
+                });
+                markAgentStatus("error");
+                const errMsg = this.deps.db.createChannelMessage({
+                  channelId: channel.id,
+                  senderType: "system",
+                  senderId: "system",
+                  senderName: "System",
+                  content: emptyFailureMsg,
+                  replyToId,
+                });
+                this.deps.emit({ type: "channel.message", message: errMsg });
+              } else {
+                if (agent.status === "error") {
+                  markAgentStatus("idle");
                 }
-                const edgeKey = `${agent.id}->${id}`;
-                if (visitedEdges.has(edgeKey)) {
-                  return false;
-                }
-                visitedEdges.add(edgeKey);
-                return true;
-              });
-              if (memberMentions.length > 0) {
-                const loopCheck = this.botLoopGuard.checkAndRecordAutomatedTurn(
-                  `channel:${channel.id}`,
-                  responseText,
-                );
-                if (loopCheck.allowed) {
-                  await this.#dispatchChannelAgentResponses(
-                    channel,
-                    memberMentions.map((id) => ({ agentId: id, guest: false })),
-                    agentMsg.id,
-                    agentMsg.content,
-                    hop + 1,
-                    collected,
-                    {
-                      ...options,
-                      attachments: authorizedAgentAttachments,
-                      visitedEdges,
-                      callerAgentId: agent.id,
-                    },
-                  );
-                }
+
+                const priorityIds = new Set<string>([
+                  ...(currentChannel.ownerAgentId ? [currentChannel.ownerAgentId] : []),
+                  ...currentChannel.memberAgentIds,
+                ]);
+                nextMentions = findMentionedAgentIds(responseText, allAgents, agent.id, priorityIds);
+
+                const agentMsg = this.deps.db.createChannelMessage({
+                  channelId: channel.id,
+                  senderType: "agent",
+                  senderId: agent.id,
+                  senderName: agent.name,
+                  content: responseText,
+                  replyToId,
+                  mentions: nextMentions,
+                  attachments: authorizedAgentAttachments,
+                });
+                postedAgentMsg = agentMsg;
+                this.deps.emit({ type: "channel.message", message: agentMsg });
+                collected?.push(agentMsg);
+                terminalEmitted = true;
+                emitStatus({
+                  agentId: agent.id,
+                  agentName: agent.name,
+                  processId,
+                  stage: "completed",
+                  guest,
+                });
               }
             }
           } catch (err) {
@@ -810,19 +855,23 @@ export class ChannelDispatchService {
               ...(lastToolName ? { toolName: lastToolName } : {}),
               guest,
             });
-            if (this.deps.isDisposed() || isIntentionalAbort) return;
-            markAgentStatus("error");
-            const errMsg = this.deps.db.createChannelMessage({
-              channelId: channel.id,
-              senderType: "system",
-              senderId: "system",
-              senderName: "System",
-              content: `${agent.name} error: ${formattedFailure}`,
-              replyToId,
-            });
-            this.deps.emit({ type: "channel.message", message: errMsg });
+            if (!this.deps.isDisposed() && !isIntentionalAbort) {
+              markAgentStatus("error");
+              const errMsg = this.deps.db.createChannelMessage({
+                channelId: channel.id,
+                senderType: "system",
+                senderId: "system",
+                senderName: "System",
+                content: `${agent.name} error: ${formattedFailure}`,
+                replyToId,
+              });
+              this.deps.emit({ type: "channel.message", message: errMsg });
+            }
           } finally {
             channelControllers?.delete(processId);
+            if (this.activeChannelAgentRuns.get(runKey) === processId) {
+              this.activeChannelAgentRuns.delete(runKey);
+            }
             if (!terminalEmitted) {
               emitStatus({
                 agentId: agent.id,
@@ -831,6 +880,73 @@ export class ChannelDispatchService {
                 stage: "aborted",
                 guest,
               });
+            }
+          }
+
+          if (
+            postedAgentMsg &&
+            !guest &&
+            nextMentions.length > 0 &&
+            hop < MAX_CHANNEL_HOPS &&
+            !this.deps.isDisposed() &&
+            !this.deps.isEstopEngaged?.() &&
+            !controller.signal.aborted
+          ) {
+            const memberMentions = nextMentions.filter((id) => {
+              if (id !== currentChannel.ownerAgentId && !currentChannel.memberAgentIds.includes(id)) {
+                return false;
+              }
+              const edgeKey = `${agent.id}->${id}`;
+              if (visitedEdges.has(edgeKey)) {
+                return false;
+              }
+              visitedEdges.add(edgeKey);
+              return true;
+            });
+            if (memberMentions.length > 0) {
+              const loopCheck = this.botLoopGuard.checkAndRecordAutomatedTurn(
+                `channel:${channel.id}`,
+                postedAgentMsg.content,
+              );
+              if (loopCheck.allowed) {
+                await this.#dispatchChannelAgentResponses(
+                  channel,
+                  memberMentions.map((id) => ({ agentId: id, guest: false })),
+                  postedAgentMsg.id,
+                  postedAgentMsg.content,
+                  hop + 1,
+                  collected,
+                  {
+                    ...options,
+                    attachments: authorizedAgentAttachments,
+                    visitedEdges,
+                    callerAgentId: agent.id,
+                  },
+                );
+              }
+            }
+          }
+
+          const trailing = this.pendingChannelAgentReruns.get(runKey);
+          if (
+            trailing &&
+            !this.activeChannelAgentRuns.has(runKey) &&
+            !controller.signal.aborted &&
+            !this.deps.isDisposed() &&
+            !this.deps.isEstopEngaged?.()
+          ) {
+            this.pendingChannelAgentReruns.delete(runKey);
+            const refreshedChannel = this.deps.db.getChannel(channel.id);
+            if (refreshedChannel?.status === "active") {
+              await this.#dispatchChannelAgentResponses(
+                refreshedChannel,
+                [{ agentId: trailing.agentId, guest: trailing.guest }],
+                trailing.replyToId,
+                trailing.requestContent,
+                trailing.hop,
+                collected,
+                trailing.options,
+              );
             }
           }
         }),

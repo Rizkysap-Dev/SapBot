@@ -93,6 +93,31 @@ async function readResponseTextCapped(res: Response, maxBytes: number): Promise<
   }
 }
 
+const browserProfileLocks = new Map<string, Promise<void>>();
+
+/** Serializes concurrent browser operations targeting the same `profileId` while keeping separate profiles parallel. */
+export async function withBrowserProfileLock<T>(
+  profileId: string | undefined,
+  fn: () => Promise<T>,
+): Promise<T> {
+  const key = profileId?.trim() || "default";
+  const previous = browserProfileLocks.get(key) ?? Promise.resolve();
+  let release!: () => void;
+  const current = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  browserProfileLocks.set(key, current);
+  await previous.catch(() => {});
+  try {
+    return await fn();
+  } finally {
+    if (browserProfileLocks.get(key) === current) {
+      browserProfileLocks.delete(key);
+    }
+    release();
+  }
+}
+
 export function createInteractiveAndWebTools(deps: BuiltinToolDeps): BuiltinTool[] {
   return [
     {
@@ -606,13 +631,15 @@ export function createInteractiveAndWebTools(deps: BuiltinToolDeps): BuiltinTool
         const handler = deps.getBrowserHandler();
         if (!handler) throw new Error("Embedded browser handler is not active.");
         const { effectiveProfileId } = resolveChannelBrowserPolicy(deps, ctx, undefined);
-        const res = await handler(
-          {
-            action: "navigate",
-            url: String(args.url ?? ""),
-            profileId: effectiveProfileId,
-          },
-          ctx.agent.id,
+        const res = await withBrowserProfileLock(effectiveProfileId, () =>
+          handler(
+            {
+              action: "navigate",
+              url: String(args.url ?? ""),
+              profileId: effectiveProfileId,
+            },
+            ctx.agent.id,
+          ),
         );
         return JSON.stringify(res, null, 2);
       },
@@ -667,7 +694,7 @@ export function createInteractiveAndWebTools(deps: BuiltinToolDeps): BuiltinTool
           ...(args as unknown as BrowserActionInput),
           profileId: effectiveProfileId,
         };
-        const res = await handler(payload, ctx.agent.id);
+        const res = await withBrowserProfileLock(effectiveProfileId, () => handler(payload, ctx.agent.id));
         return JSON.stringify(res, null, 2);
       },
     },
