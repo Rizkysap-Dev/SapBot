@@ -227,6 +227,8 @@ export const WsServerEventSchema = z.discriminatedUnion("type", [
     processId: z.string(),
     stage: ChannelAgentActivityStageSchema,
     toolName: z.string().optional(),
+    lastStage: ChannelAgentActivityStageSchema.optional(),
+    error: z.string().optional(),
     guest: z.boolean().optional(),
     updatedAt: z.string(),
   }),

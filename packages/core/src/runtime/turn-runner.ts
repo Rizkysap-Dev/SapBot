@@ -31,7 +31,7 @@ import type { DelegateToAgentInput, DelegateToAgentResult } from "../tools/built
 import type { ShadowCheckpointManager } from "../tools/checkpoint-manager.js";
 import type { InteractionManager } from "../tools/interaction-manager.js";
 import type { McpBridgeServer } from "../tools/mcp-bridge-server.js";
-import { extractMcpServerPermissionScope } from "../tools/mcp-permission-helpers.js";
+import { extractMcpServerPermissionScope, isReadOnlyMcpToolName } from "../tools/mcp-permission-helpers.js";
 import {
   finalizeSubagentWorktree,
   prepareSubagentWorktree,
@@ -175,15 +175,191 @@ interface ActiveSteerableRunMeta {
   reasoningEffort: Agent["reasoningEffort"];
 }
 
-function classifyPotentialSideEffect(toolName: string): boolean {
-  const isReadToolName = /^(read|list|get|grep|search|find|inspect|view|fetch_status|memory_search)/i.test(
-    toolName,
-  );
+function parseToolArgsRecord(rawArgs: unknown): Record<string, unknown> | undefined {
+  if (!rawArgs) return undefined;
+  if (typeof rawArgs === "object" && !Array.isArray(rawArgs)) {
+    return rawArgs as Record<string, unknown>;
+  }
+  if (typeof rawArgs === "string") {
+    const trimmed = rawArgs.trim();
+    if (!trimmed.startsWith("{")) return undefined;
+    try {
+      const parsed: unknown = JSON.parse(trimmed);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        return parsed as Record<string, unknown>;
+      }
+    } catch {
+      return undefined;
+    }
+  }
+  return undefined;
+}
+
+export function classifyPotentialSideEffect(toolName: string, rawArgs?: unknown): boolean {
+  const args = parseToolArgsRecord(rawArgs);
+  const lower = toolName.toLowerCase();
+  const browserAction = typeof args?.action === "string" ? args.action.toLowerCase() : "";
+  const isReadOnlyBrowser =
+    (lower === "browser_action" || lower === "mac_node_browser_action") &&
+    (browserAction === "snapshot" ||
+      browserAction === "extract_text" ||
+      browserAction === "screenshot" ||
+      browserAction === "wait" ||
+      browserAction === "tabs" ||
+      browserAction === "list_tabs" ||
+      browserAction === "status");
+  const isReadOnlyMcp = lower.startsWith("mcp__") && isReadOnlyMcpToolName(toolName);
+  const isReadToolName =
+    /^(read|list|get|grep|search|find|inspect|view|fetch_status|memory_search)/i.test(toolName) ||
+    isReadOnlyBrowser ||
+    isReadOnlyMcp;
   const categories = classifyToolActionCategories({
     toolName,
     toolRisk: isReadToolName ? "read" : "write",
+    args,
   });
-  return categories.some((category) => category !== "read");
+  return categories.some((category) => category !== "read" && category !== "browser");
+}
+
+const MIN_QUOTA_COOLDOWN_SECONDS = 30;
+const MAX_QUOTA_COOLDOWN_SECONDS = 14 * 86_400;
+
+/**
+ * Extracts a realistic cooldown duration (seconds) from provider rate-limit / quota error text,
+ * supporting ISO reset timestamps, composite durations (`131h`, `4h 30m`, `131 jam`), and Retry-After hints.
+ */
+export function parseQuotaResetSeconds(
+  errorMessage: string,
+  defaultSeconds = 120,
+  nowMs = Date.now(),
+): number {
+  const clampCooldown = (seconds: number): number =>
+    Math.max(MIN_QUOTA_COOLDOWN_SECONDS, Math.min(MAX_QUOTA_COOLDOWN_SECONDS, Math.ceil(seconds)));
+
+  const text = errorMessage.trim();
+  if (!text) return defaultSeconds;
+
+  const isoMatch =
+    /(?:resets?\s*(?:at|on|after)?|until|available\s*(?:at|after)|retry[-_\s]?at)[:\s=]*([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+(?:Z|[+-][0-9]{2}:?[0-9]{2})?)/i.exec(
+      text,
+    );
+  if (isoMatch?.[1]) {
+    const parsedMs = Date.parse(isoMatch[1]);
+    if (Number.isFinite(parsedMs) && parsedMs > nowMs) {
+      return clampCooldown((parsedMs - nowMs) / 1000);
+    }
+  }
+
+  const durationPhraseMatch =
+    /(?:resets?\s*(?:in|after)?|try\s*again\s*in|available\s*(?:in|after)|retry[-_\s]?after|cooldown|quota[^\n.]{0,40}reset)[^0-9a-zA-Z]{0,8}((?:\d+(?:\.\d+)?\s*(?:d|days?|hari|h|hrs?|hours?|jam|m|mins?|minutes?|menit|s|secs?|seconds?|detik)\b[\s,]*)+)/i.exec(
+      text,
+    ) ??
+    /\b(\d+(?:\.\d+)?\s*(?:d|days?|hari|h|hrs?|hours?|jam)\b(?:\s*,?\s*\d+(?:\.\d+)?\s*(?:h|hrs?|hours?|jam|m|mins?|minutes?|menit|s|secs?|seconds?|detik)\b)*)/i.exec(
+      text,
+    );
+
+  if (durationPhraseMatch?.[1]) {
+    let totalSeconds = 0;
+    const unitRx =
+      /(\d+(?:\.\d+)?)\s*(days?|hari|d|hours?|hrs?|jam|h|minutes?|mins?|menit|m|seconds?|secs?|detik|s)\b/gi;
+    let part = unitRx.exec(durationPhraseMatch[1]);
+    while (part) {
+      const value = Number.parseFloat(part[1] ?? "");
+      const unit = (part[2] ?? "").toLowerCase();
+      if (Number.isFinite(value) && value > 0) {
+        if (unit === "d" || unit.startsWith("day") || unit === "hari") {
+          totalSeconds += value * 86_400;
+        } else if (unit === "h" || unit.startsWith("hr") || unit.startsWith("hour") || unit === "jam") {
+          totalSeconds += value * 3600;
+        } else if (unit === "m" || unit.startsWith("min") || unit === "menit") {
+          totalSeconds += value * 60;
+        } else {
+          totalSeconds += value;
+        }
+      }
+      part = unitRx.exec(durationPhraseMatch[1]);
+    }
+    if (totalSeconds > 0) {
+      return clampCooldown(totalSeconds);
+    }
+  }
+
+  const bareRetryAfter = /retry[-_\s]?after[:\s=]+(\d+)(?!\s*[a-zA-Z])/i.exec(text);
+  if (bareRetryAfter?.[1]) {
+    const secs = Number.parseInt(bareRetryAfter[1], 10);
+    if (Number.isFinite(secs) && secs > 0) {
+      return clampCooldown(secs);
+    }
+  }
+
+  return defaultSeconds;
+}
+
+interface ToolDurationTracker {
+  beginDirect: () => void;
+  endDirect: () => void;
+  startTool: (toolCallId: string) => void;
+  finishTool: (toolCallId: string) => void;
+  finalize: (totalDurationMs: number) => { toolMs: number; llmMs: number };
+}
+
+function createToolDurationTracker(): ToolDurationTracker {
+  let activeCount = 0;
+  let spanStartedAt: number | null = null;
+  let accumulatedToolMs = 0;
+  const openDirectCount = { count: 0 };
+  const openToolIds = new Set<string>();
+
+  const enter = () => {
+    if (activeCount === 0) {
+      spanStartedAt = Date.now();
+    }
+    activeCount += 1;
+  };
+
+  const leave = () => {
+    if (activeCount <= 0) return;
+    activeCount -= 1;
+    if (activeCount === 0 && spanStartedAt !== null) {
+      accumulatedToolMs += Math.max(0, Date.now() - spanStartedAt);
+      spanStartedAt = null;
+    }
+  };
+
+  return {
+    beginDirect: () => {
+      openDirectCount.count += 1;
+      enter();
+    },
+    endDirect: () => {
+      if (openDirectCount.count > 0) {
+        openDirectCount.count -= 1;
+        leave();
+      }
+    },
+    startTool: (toolCallId: string) => {
+      if (!toolCallId || openToolIds.has(toolCallId)) return;
+      openToolIds.add(toolCallId);
+      enter();
+    },
+    finishTool: (toolCallId: string) => {
+      if (!openToolIds.delete(toolCallId)) return;
+      leave();
+    },
+    finalize: (totalDurationMs: number) => {
+      if (activeCount > 0 && spanStartedAt !== null) {
+        accumulatedToolMs += Math.max(0, Date.now() - spanStartedAt);
+        spanStartedAt = null;
+        activeCount = 0;
+        openDirectCount.count = 0;
+        openToolIds.clear();
+      }
+      const boundedTotal = Math.max(0, Math.round(totalDurationMs));
+      const toolMs = Math.min(boundedTotal, Math.max(0, Math.round(accumulatedToolMs)));
+      const llmMs = Math.max(0, boundedTotal - toolMs);
+      return { toolMs, llmMs };
+    },
+  };
 }
 
 /**
@@ -776,6 +952,9 @@ export class TurnRunner {
     inputTokens: number;
     outputTokens: number;
     durationMs: number;
+    queueMs?: number;
+    llmMs?: number;
+    toolMs?: number;
   }): void {
     const record = this.deps.db.recordUsageEvent(params);
     this.deps.emit({ type: "usage.recorded", record });
@@ -1070,6 +1249,9 @@ export class TurnRunner {
     this.activeRuns.set(agent.id, controller);
 
     const turnStartedAt = Date.now();
+    const itemQueuedAtMs = Date.parse(item.createdAt);
+    const turnQueueMs = Number.isFinite(itemQueuedAtMs) ? Math.max(0, turnStartedAt - itemQueuedAtMs) : 0;
+    const turnToolTimer = createToolDurationTracker();
     let textContent = "";
     let reasoningContent = "";
     const toolCalls: ToolCallRecord[] = [];
@@ -1112,15 +1294,20 @@ export class TurnRunner {
     };
 
     let hasPotentialSideEffects = false;
-    const recordPotentialSideEffect = (toolName: string) => {
-      if (classifyPotentialSideEffect(toolName)) {
+    const recordPotentialSideEffect = (toolName: string, rawArgs?: unknown) => {
+      if (classifyPotentialSideEffect(toolName, rawArgs)) {
         hasPotentialSideEffects = true;
       }
     };
     const upsertToolCall = (nextRecord: ToolCallRecord) => {
       // Include MCP bridge callbacks, even if a driver omits its own tool events.
       // Errors may occur after a partial external effect, so they also block replay.
-      recordPotentialSideEffect(nextRecord.name);
+      recordPotentialSideEffect(nextRecord.name, nextRecord.input);
+      if (nextRecord.status === "running") {
+        turnToolTimer.startTool(nextRecord.id);
+      } else {
+        turnToolTimer.finishTool(nextRecord.id);
+      }
       const existingIdx = toolCalls.findIndex((t) => t.id === nextRecord.id);
       if (existingIdx >= 0) {
         toolCalls[existingIdx] = nextRecord;
@@ -1330,13 +1517,18 @@ export class TurnRunner {
                 additionalMcpServers: mcpServers.filter((s) => s.enabled),
                 openAiTools,
                 getOpenAiTools,
-                executeTool: (name, rawArgs) => {
-                  recordPotentialSideEffect(name);
+                executeTool: async (name, rawArgs) => {
+                  recordPotentialSideEffect(name, rawArgs);
                   const liveContext = {
                     ...candContext,
                     agent: this.#resolveRefreshedTurnAgent(candidateAgent),
                   };
-                  return this.deps.toolEngine.executeTool(name, rawArgs, liveContext);
+                  turnToolTimer.beginDirect();
+                  try {
+                    return await this.deps.toolEngine.executeTool(name, rawArgs, liveContext);
+                  } finally {
+                    turnToolTimer.endDirect();
+                  }
                 },
                 requestPermission: this.#createPermissionRequester({
                   agentId: candidateAgent.id,
@@ -1473,6 +1665,8 @@ export class TurnRunner {
 
           const recordIntermediateAttemptUsage = () => {
             if (attemptInputTokens > 0 || attemptOutputTokens > 0) {
+              const durationMs = Date.now() - turnStartedAt;
+              const { toolMs, llmMs } = turnToolTimer.finalize(durationMs);
               this.#recordUsageEvent({
                 agentId: agent.id,
                 agentName: agent.name,
@@ -1482,7 +1676,10 @@ export class TurnRunner {
                 model: usedModel,
                 inputTokens: attemptInputTokens,
                 outputTokens: attemptOutputTokens,
-                durationMs: Date.now() - turnStartedAt,
+                durationMs,
+                queueMs: turnQueueMs,
+                llmMs,
+                toolMs,
               });
             }
           };
@@ -1555,13 +1752,15 @@ export class TurnRunner {
             continue;
           }
 
-          const isRateLimit = /(rate.?limit|\b429\b|quota|too many requests|overloaded|capacity)/i.test(
-            turnError,
-          );
+          const isRateLimit =
+            /(rate.?limit|\b429\b|quota|too many requests|overloaded|capacity|resource_exhausted)/i.test(
+              turnError,
+            );
           if (pickedAccount.accountId && isRateLimit) {
             recordIntermediateAttemptUsage();
-            this.deps.db.markProviderAccountRateLimited(pickedAccount.accountId, 120, turnError);
-            const rotateNotice = `\n[Account Pool Rotation → rate limit on ${pickedAccount.label ?? pickedAccount.accountId}]\n`;
+            const cooldownSeconds = parseQuotaResetSeconds(turnError, 120);
+            this.deps.db.markProviderAccountRateLimited(pickedAccount.accountId, cooldownSeconds, turnError);
+            const rotateNotice = `\n[Account Pool Rotation → rate limit on ${pickedAccount.label ?? pickedAccount.accountId} (${cooldownSeconds}s cooldown)]\n`;
             reasoningContent += rotateNotice;
             this.deps.emit({
               type: "message.delta",
@@ -1665,6 +1864,8 @@ export class TurnRunner {
       !controller.signal.aborted &&
       (textContent.length > 0 || totalInputTokens > 0 || totalOutputTokens > 0)
     ) {
+      const durationMs = Date.now() - turnStartedAt;
+      const { toolMs, llmMs } = turnToolTimer.finalize(durationMs);
       this.#recordUsageEvent({
         agentId: agent.id,
         agentName: agent.name,
@@ -1674,7 +1875,10 @@ export class TurnRunner {
         model: usedModel,
         inputTokens: recordedInput,
         outputTokens: recordedOutput,
-        durationMs: Date.now() - turnStartedAt,
+        durationMs,
+        queueMs: turnQueueMs,
+        llmMs,
+        toolMs,
       });
     }
 
@@ -1782,6 +1986,7 @@ export class TurnRunner {
       historyKeepFullCount?: number;
       workspacePathOverride?: string;
       checkpointRunKey?: string;
+      queuedAtMs?: number;
       onActivity?: () => void;
       onTextDelta?: (textDelta: string) => void;
       onStatusChange?: (status: { stage: "thinking" | "tool"; toolName?: string }) => void;
@@ -1871,6 +2076,11 @@ export class TurnRunner {
     }
     this.ephemeralRuns.set(controller, agentId);
     const startedAt = Date.now();
+    const quickQueueMs =
+      typeof overrides?.queuedAtMs === "number" && Number.isFinite(overrides.queuedAtMs)
+        ? Math.max(0, startedAt - overrides.queuedAtMs)
+        : 0;
+    const quickToolTimer = createToolDurationTracker();
     let output = "";
     let errText = "";
     let inputTokens = 0;
@@ -1906,6 +2116,13 @@ export class TurnRunner {
           );
           if (pickedAccount.accountId && poolStrategy === "round-robin") {
             this.deps.db.markProviderAccountUsed(pickedAccount.accountId);
+          }
+          if (!(minimalContext && disableTools) && pickedAccount.allAccountsLimited) {
+            const resetSuffix = pickedAccount.nextResetAt
+              ? ` (next reset: ${pickedAccount.nextResetAt})`
+              : "";
+            errText = `All accounts for ${candidate.providerId} are currently in cooldown or near quota limit${resetSuffix}.`;
+            break;
           }
           const agent: Agent = resolveEffectiveTurnAgent(
             {
@@ -2022,7 +2239,7 @@ export class TurnRunner {
                         isError: true,
                       };
                     }
-                    if (classifyPotentialSideEffect(name)) {
+                    if (classifyPotentialSideEffect(name, rawArgs)) {
                       quickHasSideEffects = true;
                     }
                     const liveCtx = {
@@ -2034,9 +2251,11 @@ export class TurnRunner {
                     };
                     overrides?.onActivity?.();
                     overrides?.onStatusChange?.({ stage: "tool", toolName: name });
+                    quickToolTimer.beginDirect();
                     try {
                       return await this.deps.toolEngine.executeTool(name, rawArgs, liveCtx);
                     } finally {
+                      quickToolTimer.endDirect();
                       if (!controller.signal.aborted && !this.deps.isDisposed()) {
                         overrides?.onStatusChange?.({ stage: "thinking" });
                       }
@@ -2062,12 +2281,14 @@ export class TurnRunner {
                 output += event.text;
                 overrides?.onTextDelta?.(event.text);
               } else if (event.type === "tool-call") {
-                if (classifyPotentialSideEffect(event.name)) {
+                if (classifyPotentialSideEffect(event.name, event.input)) {
                   quickHasSideEffects = true;
                 }
                 if (event.status === "running") {
+                  quickToolTimer.startTool(event.id);
                   overrides?.onStatusChange?.({ stage: "tool", toolName: event.name });
                 } else {
+                  quickToolTimer.finishTool(event.id);
                   overrides?.onStatusChange?.({ stage: "thinking" });
                 }
               } else if (event.type === "usage") {
@@ -2109,16 +2330,15 @@ export class TurnRunner {
             break outer;
           }
 
-          if (quickHasSideEffects) {
-            break outer;
-          }
-
-          const isRateLimit = /(rate.?limit|\b429\b|quota|too many requests|overloaded|capacity)/i.test(
-            errText,
-          );
+          const isRateLimit =
+            /(rate.?limit|\b429\b|quota|too many requests|overloaded|capacity|resource_exhausted)/i.test(
+              errText,
+            );
           const hasMoreCandidates = candidate !== candidates[candidates.length - 1];
-          if (pickedAccount.accountId && isRateLimit) {
+          const recordQuickPartialUsage = () => {
             if (inputTokens > 0 || outputTokens > 0) {
+              const durationMs = Date.now() - startedAt;
+              const { toolMs, llmMs } = quickToolTimer.finalize(durationMs);
               this.#recordUsageEvent({
                 agentId: baseAgent.id,
                 agentName: baseAgent.name,
@@ -2128,24 +2348,29 @@ export class TurnRunner {
                 model: usedModel,
                 inputTokens,
                 outputTokens,
-                durationMs: Date.now() - startedAt,
+                durationMs,
+                queueMs: quickQueueMs,
+                llmMs,
+                toolMs,
               });
             }
-            this.deps.db.markProviderAccountRateLimited(pickedAccount.accountId, 120, errText);
+          };
+
+          if (pickedAccount.accountId && isRateLimit) {
+            recordQuickPartialUsage();
+            const cooldownSeconds = parseQuotaResetSeconds(errText, 120);
+            this.deps.db.markProviderAccountRateLimited(pickedAccount.accountId, cooldownSeconds, errText);
+            if (quickHasSideEffects) {
+              break outer;
+            }
             continue;
           }
-          if (hasMoreCandidates && (inputTokens > 0 || outputTokens > 0)) {
-            this.#recordUsageEvent({
-              agentId: baseAgent.id,
-              agentName: baseAgent.name,
-              threadId: `ephemeral-${startedAt}`,
-              providerId: usedProviderId,
-              accountId: usedAccountId,
-              model: usedModel,
-              inputTokens,
-              outputTokens,
-              durationMs: Date.now() - startedAt,
-            });
+          if (quickHasSideEffects) {
+            recordQuickPartialUsage();
+            break outer;
+          }
+          if (hasMoreCandidates) {
+            recordQuickPartialUsage();
           }
           break;
         }
@@ -2163,7 +2388,9 @@ export class TurnRunner {
       throw new Error(errText);
     }
 
-    if (output.trim()) {
+    if (output.trim() || inputTokens > 0 || outputTokens > 0) {
+      const durationMs = Date.now() - startedAt;
+      const { toolMs, llmMs } = quickToolTimer.finalize(durationMs);
       this.#recordUsageEvent({
         agentId: baseAgent.id,
         agentName: baseAgent.name,
@@ -2173,7 +2400,10 @@ export class TurnRunner {
         model: usedModel,
         inputTokens: inputTokens || Math.ceil((effectiveSystemPrompt.length + prompt.length) / 4),
         outputTokens: outputTokens || Math.ceil(output.length / 4),
-        durationMs: Date.now() - startedAt,
+        durationMs,
+        queueMs: quickQueueMs,
+        llmMs,
+        toolMs,
       });
     }
 

@@ -949,4 +949,23 @@ export const MIGRATIONS: readonly Migration[] = [
       }
     },
   },
+  {
+    version: 29,
+    name: "wave12b_usage_phase_telemetry",
+    sql: "",
+    run: (db) => {
+      const usageCols = db.prepare("PRAGMA table_info(usage_events)").all() as Array<{
+        name?: string;
+      }>;
+      if (!usageCols.some((c) => c.name === "queue_ms")) {
+        db.exec("ALTER TABLE usage_events ADD COLUMN queue_ms INTEGER;");
+      }
+      if (!usageCols.some((c) => c.name === "llm_ms")) {
+        db.exec("ALTER TABLE usage_events ADD COLUMN llm_ms INTEGER;");
+      }
+      if (!usageCols.some((c) => c.name === "tool_ms")) {
+        db.exec("ALTER TABLE usage_events ADD COLUMN tool_ms INTEGER;");
+      }
+    },
+  },
 ];

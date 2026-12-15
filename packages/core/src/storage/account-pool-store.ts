@@ -714,6 +714,9 @@ export class AccountPoolStore {
     inputTokens: number;
     outputTokens: number;
     durationMs: number;
+    queueMs?: number;
+    llmMs?: number;
+    toolMs?: number;
   }): UsageRecord {
     const id = randomUUID();
     const createdAt = nowIso();
@@ -729,12 +732,17 @@ export class AccountPoolStore {
       params.outputTokens,
       accountRow?.auth_type ?? null,
     );
+    const normPhaseMs = (val: number | undefined): number | null =>
+      typeof val === "number" && Number.isFinite(val) ? Math.max(0, Math.round(val)) : null;
+    const queueMs = normPhaseMs(params.queueMs);
+    const llmMs = normPhaseMs(params.llmMs);
+    const toolMs = normPhaseMs(params.toolMs);
     this.#db
       .prepare(
         `INSERT INTO usage_events (
           id, agent_id, agent_name, thread_id, provider_id, account_id, model,
-          input_tokens, output_tokens, estimated_cost_usd, duration_ms, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          input_tokens, output_tokens, estimated_cost_usd, duration_ms, queue_ms, llm_ms, tool_ms, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         id,
@@ -748,6 +756,9 @@ export class AccountPoolStore {
         Math.max(0, Math.round(params.outputTokens)),
         estimatedCostUsd,
         Math.max(0, Math.round(params.durationMs)),
+        queueMs,
+        llmMs,
+        toolMs,
         createdAt,
       );
     return {
@@ -762,6 +773,9 @@ export class AccountPoolStore {
       outputTokens: Math.max(0, Math.round(params.outputTokens)),
       estimatedCostUsd,
       durationMs: Math.max(0, Math.round(params.durationMs)),
+      ...(queueMs !== null ? { queueMs } : {}),
+      ...(llmMs !== null ? { llmMs } : {}),
+      ...(toolMs !== null ? { toolMs } : {}),
       createdAt,
     };
   }
@@ -912,6 +926,9 @@ export class AccountPoolStore {
         output_tokens: number;
         estimated_cost_usd: number;
         duration_ms: number;
+        queue_ms: number | null;
+        llm_ms: number | null;
+        tool_ms: number | null;
         created_at: string;
       }>
     ).map((r) => ({
@@ -926,6 +943,9 @@ export class AccountPoolStore {
       outputTokens: r.output_tokens,
       estimatedCostUsd: Number(r.estimated_cost_usd.toFixed(6)),
       durationMs: r.duration_ms,
+      ...(typeof r.queue_ms === "number" ? { queueMs: r.queue_ms } : {}),
+      ...(typeof r.llm_ms === "number" ? { llmMs: r.llm_ms } : {}),
+      ...(typeof r.tool_ms === "number" ? { toolMs: r.tool_ms } : {}),
       createdAt: r.created_at,
     }));
 

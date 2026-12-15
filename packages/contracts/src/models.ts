@@ -2278,6 +2278,9 @@ export const UsageRecordSchema = z.object({
   outputTokens: z.number().int().nonnegative(),
   estimatedCostUsd: z.number().nonnegative(),
   durationMs: z.number().int().nonnegative(),
+  queueMs: z.number().int().nonnegative().optional(),
+  llmMs: z.number().int().nonnegative().optional(),
+  toolMs: z.number().int().nonnegative().optional(),
   createdAt: z.string(),
 });
 export type UsageRecord = z.infer<typeof UsageRecordSchema>;

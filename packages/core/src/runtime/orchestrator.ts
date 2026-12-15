@@ -2023,6 +2023,7 @@ export class SapBotOrchestrator {
       checkpointRunKey?: string;
       historyKeepFullCount?: number;
       workspacePathOverride?: string;
+      queuedAtMs?: number;
       onActivity?: () => void;
       onTextDelta?: (textDelta: string) => void;
       onStatusChange?: (status: { stage: "thinking" | "tool"; toolName?: string }) => void;

@@ -654,6 +654,19 @@ export function ChannelWorkspaceView({
   const [copiedMessageId, setCopiedMessageId] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
+  const [channelFailures, setChannelFailures] = useState<
+    Record<
+      string,
+      {
+        agentId: string;
+        agentName: string;
+        lastStage?: string;
+        toolName?: string;
+        error: string;
+        updatedAt: string;
+      }
+    >
+  >({});
   const [channelSwitcherOpen, setChannelSwitcherOpen] = useState(false);
   const channelSwitcherRef = useRef<HTMLDivElement | null>(null);
   const channelSwitcherTriggerRef = useRef<HTMLButtonElement | null>(null);
@@ -943,6 +956,7 @@ export function ChannelWorkspaceView({
     setIsDraggingFiles(false);
     setPreviewChip(null);
     setStreamingDrafts({});
+    setChannelFailures({});
     setConfirmCompactChannel(false);
     dragDepthRef.current = 0;
     void loadMessages();
@@ -970,17 +984,35 @@ export function ChannelWorkspaceView({
             },
           };
         });
-      } else if (
-        event.type === "channel.agent.status" &&
-        event.channelId === channel.id &&
-        (event.stage === "completed" || event.stage === "failed" || event.stage === "aborted")
-      ) {
-        setStreamingDrafts((prev) => {
-          if (!(event.processId in prev)) return prev;
-          const next = { ...prev };
-          delete next[event.processId];
-          return next;
-        });
+      } else if (event.type === "channel.agent.status" && event.channelId === channel.id) {
+        if (event.stage === "failed") {
+          setChannelFailures((prev) => ({
+            ...prev,
+            [event.agentId]: {
+              agentId: event.agentId,
+              agentName: event.agentName || event.agentId,
+              lastStage: event.lastStage,
+              toolName: event.toolName,
+              error: event.error || t("Execution failed", "Eksekusi gagal"),
+              updatedAt: event.updatedAt,
+            },
+          }));
+        } else if (event.stage === "queued" || event.stage === "thinking" || event.stage === "completed") {
+          setChannelFailures((prev) => {
+            if (!(event.agentId in prev)) return prev;
+            const next = { ...prev };
+            delete next[event.agentId];
+            return next;
+          });
+        }
+        if (event.stage === "completed" || event.stage === "failed" || event.stage === "aborted") {
+          setStreamingDrafts((prev) => {
+            if (!(event.processId in prev)) return prev;
+            const next = { ...prev };
+            delete next[event.processId];
+            return next;
+          });
+        }
       }
     });
     return unsub;
@@ -2132,6 +2164,42 @@ export function ChannelWorkspaceView({
                 {t("Stop all", "Hentikan semua")}
               </button>
             ) : null}
+          </div>
+        )}
+
+        {Object.values(channelFailures).length > 0 && (
+          <div role="alert" className="mx-auto flex w-full max-w-3xl flex-col gap-1.5 px-5 pt-1.5">
+            {Object.values(channelFailures).map((fail) => (
+              <div
+                key={fail.agentId}
+                className="flex items-start justify-between gap-2 rounded-xl border border-rose-500/35 bg-rose-500/10 px-3 py-1.5 text-xs text-rose-200"
+              >
+                <div className="min-w-0">
+                  <span className="font-semibold text-rose-300">{fail.agentName}</span>
+                  {fail.lastStage ? (
+                    <span className="ml-1.5 font-mono text-[10.5px] text-rose-300/80">
+                      ({fail.lastStage}
+                      {fail.toolName ? `:${fail.toolName}` : ""})
+                    </span>
+                  ) : null}
+                  <span className="ml-1.5 break-words">{fail.error}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setChannelFailures((prev) => {
+                      const next = { ...prev };
+                      delete next[fail.agentId];
+                      return next;
+                    })
+                  }
+                  aria-label={t(`Dismiss error for ${fail.agentName}`, `Tutup error ${fail.agentName}`)}
+                  className="shrink-0 rounded p-0.5 text-rose-300/80 hover:bg-rose-500/20 hover:text-rose-100"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            ))}
           </div>
         )}
 
