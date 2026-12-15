@@ -486,7 +486,7 @@ const ChannelMessagesStream = memo(function ChannelMessagesStream({
   }, [agents]);
 
   return (
-    <div className="mx-auto max-w-3xl space-y-10">
+    <div className="mx-auto max-w-3xl space-y-6">
       {compactedSummary?.trim() ? (
         <div className="k3-surface rounded-xl border border-[color:var(--k3-border-subtle)] px-3.5 py-2.5 text-xs">
           <button
@@ -2643,8 +2643,8 @@ export function ChannelWorkspaceView({
       {panelOpen && (
         <ResizableInspectorFrame
           storageKey="sapbot.inspector.width.channel"
-          defaultWidth={262}
-          minWidth={262}
+          defaultWidth={320}
+          minWidth={280}
           maxWidth={760}
           expandedWidth={580}
           reservedHorizontalPx={sidebarCollapsed ? 442 : 626}
@@ -2665,8 +2665,8 @@ export function ChannelWorkspaceView({
           onClosePanel={() => setPanelOpen(false)}
           closePanelTitle={t("Close Inspector", "Tutup Inspektor")}
           expandTitle={t("Expand inspector", "Perluas inspektor")}
-          shrinkTitle={t("Compact inspector (262px)", "Kembalikan ukuran minimal (262px)")}
-          resizeHandleTitle={t("Drag edge to resize (min 262px)", "Seret tepi untuk atur lebar (min 262px)")}
+          shrinkTitle={t("Compact inspector (320px)", "Kembalikan ukuran ringkas (320px)")}
+          resizeHandleTitle={t("Drag edge to resize (min 280px)", "Seret tepi untuk atur lebar (min 280px)")}
         >
           {openPanelTabs.length === 0 ? (
             <InspectorLauncher
@@ -3027,7 +3027,7 @@ export function ChannelWorkspaceView({
                                   ) : (
                                     <span
                                       aria-hidden="true"
-                                      className={`h-2 w-2 shrink-0 rounded-full group-hover:hidden group-focus-within:hidden ${
+                                      className={`h-2 w-2 shrink-0 rounded-full ${
                                         agentLiveProc
                                           ? agentLiveProc.stage === "tool"
                                             ? "bg-amber-400 animate-pulse"
@@ -3058,7 +3058,7 @@ export function ChannelWorkspaceView({
                                       </button>
                                     </div>
                                   ) : (
-                                    <div className="hidden items-center gap-0.5 group-hover:flex group-focus-within:flex">
+                                    <div className="flex items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100">
                                       {!isLead && (
                                         <button
                                           type="button"

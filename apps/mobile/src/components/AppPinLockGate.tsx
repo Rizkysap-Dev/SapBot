@@ -96,7 +96,7 @@ function mapPinVerifyError(
 
 export function AppPinLockGate({ children }: PropsWithChildren) {
   const palette = useHorizonPalette();
-  const { strings, t } = useI18n();
+  const { language, strings, t } = useI18n();
   const styles = useMemo(() => createStyles(palette), [palette]);
   const { clearSessionAdminPins, clearAllHosts } = useHost();
   const reducedMotion = useReducedMotion();
@@ -492,7 +492,9 @@ export function AppPinLockGate({ children }: PropsWithChildren) {
                           style={[styles.resetBtn, (verifying || resetting) && styles.unlockBtnDisabled]}
                         >
                           <Text style={[styles.resetBtnText, { color: palette.accent }]}>
-                            {`Buka dengan ${biometricLabel}`}
+                            {language === "en"
+                              ? `Unlock with ${biometricLabel}`
+                              : `Buka dengan ${biometricLabel}`}
                           </Text>
                         </MotionPressable>
                       ) : null}

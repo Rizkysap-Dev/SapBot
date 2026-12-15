@@ -27,7 +27,8 @@ import {
   Cpu,
   Database,
   Download,
-  FolderOpen,
+  FileText,
+  Folder,
   GalleryVerticalEnd,
   HardDrive,
   Image,
@@ -37,6 +38,7 @@ import {
   Send,
   Square,
   Trash2,
+  X,
 } from "lucide-react";
 import type React from "react";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -46,6 +48,7 @@ import { formatFileSize } from "../utils/account-format";
 import { buildPreviewAttachmentFromFilePreview } from "../utils/attachmentStaging.js";
 import { AttachmentPreviewModal } from "./AttachmentPreviewModal";
 import { CommandCenterView } from "./CommandCenterView";
+import { K3Skeleton } from "./K3Primitives.js";
 import { MarketplaceCatalogView } from "./MarketplaceCatalogView";
 import { RemoteDesktopViewer } from "./RemoteDesktopViewer";
 import { RichTextFilePreview } from "./RichTextFilePreview";
@@ -849,51 +852,62 @@ export function WindowPagesView({
               </div>
 
               <div className="grid grid-cols-1 gap-3 md:grid-cols-4">
-                <div className="k3-surface rounded-xl p-3.5">
-                  <div className="text-[11px] text-[color:var(--k3-text-secondary)]">
-                    {t("Total Tokens", "Total Token")}
-                  </div>
-                  <div className="mt-1 text-xl font-bold text-[var(--k3-text-primary)]">
-                    {(usageSummary?.totalTokens ?? 0).toLocaleString()}
-                  </div>
-                  <div className="mt-0.5 text-[10px] text-sky-400">
-                    {(usageSummary?.totalInputTokens ?? 0).toLocaleString()} {t("in", "masuk")} ·{" "}
-                    {(usageSummary?.totalOutputTokens ?? 0).toLocaleString()} {t("out", "keluar")}
-                  </div>
-                </div>
-                <div className="k3-surface rounded-xl p-3.5">
-                  <div className="text-[11px] text-[color:var(--k3-text-secondary)]">
-                    {t("Estimated Cost", "Estimasi Biaya")}
-                  </div>
-                  <div className="mt-1 text-xl font-bold text-emerald-400">
-                    ${(usageSummary?.totalCostUsd ?? 0).toFixed(4)}
-                  </div>
-                  <div className="mt-0.5 text-[10px] text-[color:var(--k3-text-tertiary)]">
-                    {t("Across all models", "Di semua model")}
-                  </div>
-                </div>
-                <div className="k3-surface rounded-xl p-3.5">
-                  <div className="text-[11px] text-[color:var(--k3-text-secondary)]">
-                    {t("Completed Turns", "Giliran Selesai")}
-                  </div>
-                  <div className="mt-1 text-xl font-bold text-[var(--k3-text-primary)]">
-                    {usageSummary?.totalTurns ?? 0}
-                  </div>
-                  <div className="mt-0.5 text-[10px] text-[color:var(--k3-text-tertiary)]">
-                    {usageSummary?.byProvider.length ?? 0} {t("providers used", "penyedia digunakan")}
-                  </div>
-                </div>
-                <div className="k3-surface rounded-xl p-3.5">
-                  <div className="text-[11px] text-[color:var(--k3-text-secondary)]">
-                    {t("Active Agents", "Agen Aktif")}
-                  </div>
-                  <div className="mt-1 text-xl font-bold text-[var(--k3-text-primary)]">
-                    {usageSummary?.byAgent.length ?? 0}
-                  </div>
-                  <div className="mt-0.5 text-[10px] text-[color:var(--k3-text-tertiary)]">
-                    {agents.length} {t("total on host", "total di host")}
-                  </div>
-                </div>
+                {!usageSummary ? (
+                  <>
+                    <K3Skeleton className="h-20 rounded-xl" />
+                    <K3Skeleton className="h-20 rounded-xl" />
+                    <K3Skeleton className="h-20 rounded-xl" />
+                    <K3Skeleton className="h-20 rounded-xl" />
+                  </>
+                ) : (
+                  <>
+                    <div className="k3-surface rounded-xl p-3.5">
+                      <div className="text-[11px] text-[color:var(--k3-text-secondary)]">
+                        {t("Total Tokens", "Total Token")}
+                      </div>
+                      <div className="mt-1 text-xl font-bold text-[var(--k3-text-primary)]">
+                        {usageSummary.totalTokens.toLocaleString()}
+                      </div>
+                      <div className="mt-0.5 text-[10px] text-sky-400">
+                        {usageSummary.totalInputTokens.toLocaleString()} {t("in", "masuk")} ·{" "}
+                        {usageSummary.totalOutputTokens.toLocaleString()} {t("out", "keluar")}
+                      </div>
+                    </div>
+                    <div className="k3-surface rounded-xl p-3.5">
+                      <div className="text-[11px] text-[color:var(--k3-text-secondary)]">
+                        {t("Estimated Cost", "Estimasi Biaya")}
+                      </div>
+                      <div className="mt-1 text-xl font-bold text-emerald-400">
+                        ${usageSummary.totalCostUsd.toFixed(4)}
+                      </div>
+                      <div className="mt-0.5 text-[10px] text-[color:var(--k3-text-tertiary)]">
+                        {t("Across all models", "Di semua model")}
+                      </div>
+                    </div>
+                    <div className="k3-surface rounded-xl p-3.5">
+                      <div className="text-[11px] text-[color:var(--k3-text-secondary)]">
+                        {t("Completed Turns", "Giliran Selesai")}
+                      </div>
+                      <div className="mt-1 text-xl font-bold text-[var(--k3-text-primary)]">
+                        {usageSummary.totalTurns}
+                      </div>
+                      <div className="mt-0.5 text-[10px] text-[color:var(--k3-text-tertiary)]">
+                        {usageSummary.byProvider.length} {t("providers used", "penyedia digunakan")}
+                      </div>
+                    </div>
+                    <div className="k3-surface rounded-xl p-3.5">
+                      <div className="text-[11px] text-[color:var(--k3-text-secondary)]">
+                        {t("Active Agents", "Agen Aktif")}
+                      </div>
+                      <div className="mt-1 text-xl font-bold text-[var(--k3-text-primary)]">
+                        {usageSummary.byAgent.length}
+                      </div>
+                      <div className="mt-0.5 text-[10px] text-[color:var(--k3-text-tertiary)]">
+                        {agents.length} {t("total on host", "total di host")}
+                      </div>
+                    </div>
+                  </>
+                )}
               </div>
 
               {usageSummary?.budget ||
@@ -1008,12 +1022,9 @@ export function WindowPagesView({
                     <div className="mb-2 text-xs font-semibold text-[color:var(--k3-text-primary)]">
                       {t("By Provider", "Berdasarkan Penyedia")}
                     </div>
-                    <div className="space-y-1.5 text-xs">
+                    <div className="divide-y divide-[color:var(--k3-border-subtle)] text-xs">
                       {usageSummary.byProvider.map((row) => (
-                        <div
-                          key={row.providerId}
-                          className="k3-elevated flex items-center justify-between rounded-lg px-2.5 py-1.5"
-                        >
+                        <div key={row.providerId} className="flex items-center justify-between py-1.5">
                           <span className="font-medium text-[color:var(--k3-text-primary)]">
                             {row.providerId}
                           </span>
@@ -1029,12 +1040,9 @@ export function WindowPagesView({
                     <div className="mb-2 text-xs font-semibold text-[color:var(--k3-text-primary)]">
                       {t("By Agent", "Berdasarkan Agen")}
                     </div>
-                    <div className="space-y-1.5 text-xs">
+                    <div className="divide-y divide-[color:var(--k3-border-subtle)] text-xs">
                       {usageSummary.byAgent.map((row) => (
-                        <div
-                          key={row.agentId}
-                          className="k3-elevated flex items-center justify-between rounded-lg px-2.5 py-1.5"
-                        >
+                        <div key={row.agentId} className="flex items-center justify-between py-1.5">
                           <span className="font-medium text-[color:var(--k3-text-primary)]">
                             {row.agentName}
                           </span>
@@ -1524,19 +1532,33 @@ export function WindowPagesView({
                         }`}
                       >
                         <span className="flex w-full items-center gap-2 truncate font-mono text-[color:var(--k3-text-primary)]">
-                          <FolderOpen className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
+                          {file.isDirectory ? (
+                            <Folder className="h-3.5 w-3.5 shrink-0 text-amber-400" />
+                          ) : (
+                            <FileText className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
+                          )}
                           <span className="truncate">{file.relativePath}</span>
                         </span>
-                        <span className="text-[10px] text-[color:var(--k3-text-tertiary)]">
-                          {formatFileSize(file.sizeBytes)}
+                        <span className="shrink-0 text-[10px] text-[color:var(--k3-text-tertiary)]">
+                          {file.isDirectory ? t("Folder", "Folder") : formatFileSize(file.sizeBytes)}
                         </span>
                       </button>
                     ))}
                   </div>
                   {filePreview ? (
                     <div className="k3-surface mt-3 rounded-xl p-3">
-                      <div className="mb-1 font-mono text-[11px] font-semibold text-emerald-300">
-                        {filePreview.path}
+                      <div className="mb-1.5 flex items-center justify-between gap-2">
+                        <span className="min-w-0 truncate font-mono text-[11px] font-semibold text-emerald-300">
+                          {filePreview.path}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setFilePreview(null)}
+                          aria-label={t("Close preview", "Tutup pratinjau")}
+                          className="shrink-0 rounded p-0.5 text-[color:var(--k3-text-secondary)] hover:bg-[var(--k3-bg-hover)] hover:text-[color:var(--k3-text-primary)]"
+                        >
+                          <X className="h-3.5 w-3.5" />
+                        </button>
                       </div>
                       <div className="max-h-56 overflow-auto">
                         <RichTextFilePreview

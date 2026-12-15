@@ -473,7 +473,7 @@ export default function AgentChatScreen() {
       }
     } catch (err) {
       if (mountedRef.current) {
-        setSendError(err instanceof Error ? err.message : strings.chatOpenMsgFailed);
+        showActionNotice(err instanceof Error ? err.message : strings.chatOpenMsgFailed);
       }
     }
   };
@@ -1271,7 +1271,7 @@ export default function AgentChatScreen() {
         }
       })
       .catch((err) => {
-        setSendError(err instanceof Error ? err.message : strings.chatBranchFailed);
+        showActionNotice(err instanceof Error ? err.message : strings.chatBranchFailed);
       });
   };
 
@@ -1537,7 +1537,7 @@ export default function AgentChatScreen() {
                         }
                       })
                       .catch((err) => {
-                        setSendError(err instanceof Error ? err.message : strings.chatSendFailed);
+                        showActionNotice(err instanceof Error ? err.message : strings.chatSendFailed);
                       })
                   }
                   onTogglePinMessage={(msgId) =>
@@ -1549,7 +1549,7 @@ export default function AgentChatScreen() {
                         }
                       })
                       .catch((err) => {
-                        setSendError(err instanceof Error ? err.message : strings.chatUpdateAgentFailed);
+                        showActionNotice(err instanceof Error ? err.message : strings.chatUpdateAgentFailed);
                       })
                   }
                   onSpeakMessage={(msgId, content) => void handleSpeakMessage(msgId, content)}

@@ -31,6 +31,8 @@ export function CommandCenterView({
   const [activeTab, setActiveTab] = useState<"overview" | "memory-graph">("overview");
   const [overview, setOverview] = useState<CommandCenterOverview | null>(null);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [confirmEngageEstop, setConfirmEngageEstop] = useState(false);
   const [autoRefresh, setAutoRefresh] = useState(true);
   const [isVisible, setIsVisible] = useState(() =>
     typeof document !== "undefined" ? !document.hidden : true,
@@ -40,10 +42,13 @@ export function CommandCenterView({
 
   const loadOverview = useCallback(async () => {
     try {
+      setLoadError(null);
       const next = await window.sapbot.getCommandCenterOverview();
       setOverview(next);
     } catch (err) {
-      onFlash(err instanceof Error ? err.message : String(err));
+      const msg = err instanceof Error ? err.message : String(err);
+      setLoadError(msg);
+      onFlash(msg);
     } finally {
       setLoading(false);
     }
@@ -78,6 +83,7 @@ export function CommandCenterView({
         await window.sapbot.releaseEmergencyStop();
         onFlash(t("Emergency Stop released.", "Emergency Stop dinonaktifkan."));
       } else {
+        setConfirmEngageEstop(false);
         await window.sapbot.engageEmergencyStop({
           reason: "Triggered from Command Center",
           abortActiveRuns: true,
@@ -149,25 +155,46 @@ export function CommandCenterView({
               <span>{t("Refresh", "Muat Ulang")}</span>
             </button>
 
-            <button
-              type="button"
-              onClick={() => void handleToggleEstop()}
-              disabled={busyEstop || !overview}
-              className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold transition ${
-                overview?.estop.engaged ? "k3-cta-primary" : "k3-cta-danger"
-              }`}
-            >
-              {overview?.estop.engaged ? (
+            {overview?.estop.engaged ? (
+              <button
+                type="button"
+                onClick={() => void handleToggleEstop()}
+                disabled={busyEstop || !overview}
+                className="k3-cta-primary inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold transition"
+              >
                 <ShieldCheck className="h-3.5 w-3.5" />
-              ) : (
+                <span>{t("Release ESTOP", "Lepas ESTOP")}</span>
+              </button>
+            ) : confirmEngageEstop ? (
+              <div className="inline-flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => void handleToggleEstop()}
+                  disabled={busyEstop || !overview}
+                  className="k3-cta-danger inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold transition"
+                >
+                  <ShieldAlert className="h-3.5 w-3.5" />
+                  <span>{t("Confirm ESTOP", "Konfirmasi ESTOP")}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConfirmEngageEstop(false)}
+                  className="k3-cta-secondary px-2.5 py-1.5 text-xs"
+                >
+                  {t("Cancel", "Batal")}
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setConfirmEngageEstop(true)}
+                disabled={busyEstop || !overview}
+                className="k3-cta-danger inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold transition"
+              >
                 <ShieldAlert className="h-3.5 w-3.5" />
-              )}
-              <span>
-                {overview?.estop.engaged
-                  ? t("Release ESTOP", "Lepas ESTOP")
-                  : t("Engage ESTOP", "Aktifkan ESTOP")}
-              </span>
-            </button>
+                <span>{t("Engage ESTOP", "Aktifkan ESTOP")}</span>
+              </button>
+            )}
           </div>
         ) : null}
       </div>
@@ -175,9 +202,26 @@ export function CommandCenterView({
       {activeTab === "memory-graph" ? (
         <MemoryGraphPanel agents={agents} />
       ) : !overview ? (
-        <div className="k3-pane p-8 text-center text-xs text-[var(--k3-text-secondary)]">
-          {t("Loading Command Center overview...", "Memuat ringkasan Pusat Komando...")}
-        </div>
+        loadError ? (
+          <div role="alert" className="k3-pane space-y-3 p-6 text-center text-xs">
+            <p className="text-[var(--k3-status-danger)]">{loadError}</p>
+            <button
+              type="button"
+              onClick={() => {
+                setLoading(true);
+                void loadOverview();
+              }}
+              className="k3-cta-secondary inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium"
+            >
+              <RefreshCw className="h-3.5 w-3.5" />
+              <span>{t("Retry", "Coba Lagi")}</span>
+            </button>
+          </div>
+        ) : (
+          <div className="k3-pane p-8 text-center text-xs text-[var(--k3-text-secondary)]">
+            {t("Loading Command Center overview...", "Memuat ringkasan Pusat Komando...")}
+          </div>
+        )
       ) : (
         <div className="space-y-5">
           {/* Top Editorial Telemetry Bar */}

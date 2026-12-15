@@ -43,7 +43,7 @@ export function BackupModelsSubPage({
 
   return (
     <div className="space-y-4">
-      <div className="sapbot-matte-card rounded-2xl border p-3.5 space-y-3.5">
+      <div className="space-y-3.5">
         <div className="rounded-xl border border-emerald-500/20 bg-emerald-500/10 p-2.5">
           <div className="flex items-center justify-between gap-2">
             <span className="shrink-0 text-[10px] font-bold tracking-wider text-emerald-300 uppercase">

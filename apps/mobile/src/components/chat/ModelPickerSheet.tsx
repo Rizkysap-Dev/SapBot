@@ -190,7 +190,12 @@ export function ModelPickerSheet({
       {activeProvider?.compatibilityNote &&
       (activeProvider.compatibilityStatus === "broken" ||
         activeProvider.compatibilityStatus === "unsupported") ? (
-        <Text style={[styles.providerMeta, { color: "#F59E0B" }]}>⚠ {activeProvider.compatibilityNote}</Text>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+          <MobileIcon name="alert-triangle" size={13} color={palette.amber} />
+          <Text style={[styles.providerMeta, { color: palette.amber, flex: 1 }]}>
+            {activeProvider.compatibilityNote}
+          </Text>
+        </View>
       ) : null}
       <TextInput
         value={modelQuery}

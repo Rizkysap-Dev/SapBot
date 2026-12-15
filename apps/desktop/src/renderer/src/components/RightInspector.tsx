@@ -776,8 +776,8 @@ export const RightInspector = memo(function RightInspector({
   return (
     <ResizableInspectorFrame
       storageKey="sapbot.inspector.width.agent"
-      defaultWidth={262}
-      minWidth={262}
+      defaultWidth={320}
+      minWidth={280}
       maxWidth={760}
       expandedWidth={580}
       reservedHorizontalPx={sidebarCollapsed ? 442 : 626}
@@ -795,8 +795,8 @@ export const RightInspector = memo(function RightInspector({
       onClosePanel={onClose}
       closePanelTitle={t("Close Inspector", "Tutup Inspektor")}
       expandTitle={t("Expand inspector", "Perluas inspektor")}
-      shrinkTitle={t("Compact inspector (262px)", "Kembalikan ukuran minimal (262px)")}
-      resizeHandleTitle={t("Drag edge to resize (min 262px)", "Seret tepi untuk atur lebar (min 262px)")}
+      shrinkTitle={t("Compact inspector (320px)", "Kembalikan ukuran ringkas (320px)")}
+      resizeHandleTitle={t("Drag edge to resize (min 280px)", "Seret tepi untuk atur lebar (min 280px)")}
     >
       <div ref={bodyScrollRef} className="flex flex-1 flex-col overflow-y-auto px-3.5 pb-4 pt-2.5">
         {inspectorError ? (

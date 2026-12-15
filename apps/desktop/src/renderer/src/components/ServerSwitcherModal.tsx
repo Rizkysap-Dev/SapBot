@@ -957,8 +957,8 @@ export function ServerSwitcherModal({
                   </div>
                   <p className="text-[11px] text-[var(--k3-text-secondary)]">
                     {t(
-                      "Allow your 24/7 VPS agents & Mobile app (HP ⇄ VPS ⇄ Mac) to access this Mac while awake.",
-                      "Izinkan agen VPS 24/7 & aplikasi HP (HP ⇄ VPS ⇄ Mac) mengakses Mac ini saat menyala.",
+                      "Allow your 24/7 VPS agents & Mobile app (HP <-> VPS <-> Mac) to access this Mac while awake.",
+                      "Izinkan agen VPS 24/7 & aplikasi HP (HP <-> VPS <-> Mac) mengakses Mac ini saat menyala.",
                     )}
                   </p>
                 </div>
@@ -1137,7 +1137,7 @@ export function ServerSwitcherModal({
                     <K3Checkbox
                       checked={macNodeConfig.allowRemoteDesktopRelay}
                       onChange={(checked) => void handleUpdateMacNode({ allowRemoteDesktopRelay: checked })}
-                      label={t("Relay Monitor Mac to Phone (HP ⇄ VPS ⇄ Mac)", "Relay Monitor Mac ke HP")}
+                      label={t("Relay Monitor Mac to Phone (HP <-> VPS <-> Mac)", "Relay Monitor Mac ke HP")}
                       className="w-full justify-between flex-row-reverse text-[11px]"
                     />
                     <K3Checkbox

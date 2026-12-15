@@ -435,7 +435,7 @@ export function VoiceTab({
             },
             ...sortedVoiceProviders.map((p) => ({
               value: p.id,
-              label: `${p.available ? "🟢 " : ""}${p.displayName}${
+              label: `${p.displayName}${
                 p.available
                   ? t(" (Connected)", " (Terhubung)")
                   : t(" (Not configured)", " (Belum dikonfigurasi)")
@@ -748,12 +748,12 @@ export function VoiceTab({
             {
               value: "auto",
               label: t(
-                "🌐 Auto Bilingual (Indonesian + English + Mixed)",
-                "🌐 Otomatis 2 Bahasa (Indonesia + Inggris + Campuran)",
+                "Auto Bilingual (Indonesian + English + Mixed)",
+                "Otomatis 2 Bahasa (Indonesia + Inggris + Campuran)",
               ),
             },
-            { value: "id", label: "🇮🇩 Bahasa Indonesia (Fokus Akurasi Indonesia)" },
-            { value: "en", label: "🇺🇸 English (Fokus Bahasa Inggris)" },
+            { value: "id", label: "Bahasa Indonesia (Fokus Akurasi Indonesia)" },
+            { value: "en", label: "English (Fokus Bahasa Inggris)" },
           ]}
           onChange={(val) => void onUpdatePersonal({ spokenLanguage: val })}
         />

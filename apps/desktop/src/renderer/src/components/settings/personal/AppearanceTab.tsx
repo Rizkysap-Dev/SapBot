@@ -356,8 +356,8 @@ export function AppearanceTab({
           )}
           value={personalSettings.language === "id" ? "id" : "en"}
           options={[
-            { value: "id", label: "🇮🇩 Bahasa Indonesia" },
-            { value: "en", label: "🇺🇸 English" },
+            { value: "id", label: "Bahasa Indonesia" },
+            { value: "en", label: "English" },
           ]}
           onChange={(val) => void onUpdatePersonal({ language: val as PersonalSettings["language"] })}
         />
