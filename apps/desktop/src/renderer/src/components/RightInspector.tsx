@@ -3,6 +3,7 @@ import type {
   AgentDataTableSummary,
   AgentGovernanceDraft,
   AgentMailItem,
+  AttachmentRef,
   BrowserProfileItem,
   Channel,
   ConnectorVaultEntry,
@@ -21,6 +22,8 @@ import { Brain, Clock, FileText, Folder, Globe, Mic, PanelRightOpen, Settings2, 
 import { type FormEvent, type MutableRefObject, memo, useCallback, useEffect, useRef, useState } from "react";
 import type { EmbeddedBrowserState } from "../../../shared/desktop-api.js";
 import { useI18n } from "../i18n";
+import { buildPreviewAttachmentFromFilePreview } from "../utils/attachmentStaging.js";
+import { AttachmentPreviewModal } from "./AttachmentPreviewModal.js";
 import { resolveAgentAccentColor } from "./BotAvatar.js";
 import { ActivityTab } from "./inspector/ActivityTab.js";
 import { AdvancedSubPage } from "./inspector/AdvancedSubPage.js";
@@ -179,6 +182,7 @@ export const RightInspector = memo(function RightInspector({
   const [vaultItems, setVaultItems] = useState<VaultItem[]>([]);
   const [combinedVaultItems, setCombinedVaultItems] = useState<ConnectorVaultEntry[]>([]);
   const [selectedVaultId, setSelectedVaultId] = useState("");
+  const [mediaPreview, setMediaPreview] = useState<AttachmentRef | null>(null);
   const browserSlotRef = useRef<HTMLDivElement | null>(null);
   const bodyScrollRef = useRef<HTMLDivElement | null>(null);
 
@@ -452,12 +456,16 @@ export const RightInspector = memo(function RightInspector({
   useEffect(() => {
     if (!agent || !externalFileRequest) return;
     let cancelled = false;
-    setPage("files");
     void window.sapbot
       .readFilePreview(agent.id, externalFileRequest.path)
       .then((res) => {
         if (cancelled) return;
         setFilesError(null);
+        if (res.isBinary) {
+          setMediaPreview(buildPreviewAttachmentFromFilePreview(externalFileRequest.path, res));
+          return;
+        }
+        setPage("files");
         setPreview({ ...res, relativePath: externalFileRequest.path });
       })
       .catch((err) => {
@@ -556,6 +564,11 @@ export const RightInspector = memo(function RightInspector({
     }
     try {
       const res = await window.sapbot.readFilePreview(agent.id, entry.relativePath);
+      setFilesError(null);
+      if (res.isBinary) {
+        setMediaPreview(buildPreviewAttachmentFromFilePreview(entry.relativePath, res));
+        return;
+      }
       setPreview({ ...res, relativePath: entry.relativePath });
     } catch (err) {
       setFilesError(
@@ -1121,6 +1134,12 @@ export const RightInspector = memo(function RightInspector({
           }
         }}
         onClose={() => setRemoteFolderOpen(false)}
+      />
+
+      <AttachmentPreviewModal
+        attachment={mediaPreview}
+        isRemote={isRemoteHost}
+        onClose={() => setMediaPreview(null)}
       />
     </ResizableInspectorFrame>
   );

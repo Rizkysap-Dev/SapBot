@@ -206,6 +206,10 @@ export interface BrowserRecorderResult {
 export interface FilePreviewResult {
   content: string;
   truncated: boolean;
+  resolvedPath?: string;
+  mimeType?: string;
+  isBinary?: boolean;
+  sizeBytes?: number;
 }
 
 export interface BiometricAdminPinStatus {

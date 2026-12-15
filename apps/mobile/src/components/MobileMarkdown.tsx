@@ -8,6 +8,7 @@ import {
   parseInlineTokens,
   parseMarkdownBlocks,
 } from "../utils/markdownParser";
+import { tokenizeMentionSegments } from "../utils/mentionHelpers";
 import { AuthenticatedImage } from "./chat/AuthenticatedImage";
 import { MermaidBlockView } from "./chat/MermaidBlockView";
 import { MobileIcon } from "./MobileIcons";
@@ -15,6 +16,7 @@ import { MobileIcon } from "./MobileIcons";
 export interface MobileMarkdownProps {
   content: string;
   tone?: "default" | "onAccent" | "onDarkBubble";
+  mentionAgents?: ReadonlyArray<{ id: string; name: string }>;
   resolveMediaUrl?: (relativePath: string) => string;
   authHeaders?: Record<string, string>;
   onOpenLightbox?: (uri: string) => void;
@@ -26,6 +28,7 @@ type MarkdownStyles = ReturnType<typeof createStyles>;
 
 interface RenderInlineContext {
   styles: MarkdownStyles;
+  mentionAgents?: ReadonlyArray<{ id: string; name: string }>;
   onOpenWorkspaceFile?: (relativePath: string, label: string) => void;
 }
 
@@ -37,8 +40,22 @@ function renderInlineTokenList(
   return tokens.map((token, idx) => {
     const key = `${keyPrefix}-${idx}`;
     switch (token.type) {
-      case "text":
-        return token.text;
+      case "text": {
+        if (!ctx.mentionAgents || ctx.mentionAgents.length === 0 || !token.text.includes("@")) {
+          return token.text;
+        }
+        const segments = tokenizeMentionSegments(token.text, ctx.mentionAgents);
+        if (!segments.some((s) => s.isMention)) return token.text;
+        return segments.map((seg, sIdx) =>
+          seg.isMention ? (
+            <Text key={`${key}-m-${sIdx}`} style={ctx.styles.mentionText}>
+              {seg.text}
+            </Text>
+          ) : (
+            seg.text
+          ),
+        );
+      }
       case "code":
         return (
           <Text key={key} style={ctx.styles.inlineCode}>
@@ -229,6 +246,7 @@ function CodeBlockView({
 export function MobileMarkdown({
   content,
   tone = "default",
+  mentionAgents,
   resolveMediaUrl,
   authHeaders,
   onOpenLightbox,
@@ -239,8 +257,8 @@ export function MobileMarkdown({
   const styles = useMemo(() => createStyles(palette, tone), [palette, tone]);
   const blocks = useMemo(() => parseMarkdownBlocks(content), [content]);
   const ctx = useMemo<RenderInlineContext>(
-    () => ({ styles, onOpenWorkspaceFile }),
-    [styles, onOpenWorkspaceFile],
+    () => ({ styles, mentionAgents, onOpenWorkspaceFile }),
+    [styles, mentionAgents, onOpenWorkspaceFile],
   );
 
   return (
@@ -604,6 +622,11 @@ function createStyles(palette: HorizonPalette, tone: "default" | "onAccent" | "o
       color: palette.textSecondary,
       fontSize: 12.5,
       lineHeight: 18,
+    },
+    mentionText: {
+      color: tone === "onAccent" ? "#FFFFFF" : palette.sky,
+      backgroundColor: tone === "onAccent" ? "rgba(255,255,255,0.18)" : "rgba(56, 189, 248, 0.16)",
+      fontWeight: "700",
     },
   });
 }

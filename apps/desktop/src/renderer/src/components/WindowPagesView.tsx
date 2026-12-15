@@ -43,9 +43,12 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { RemoteConnectionState } from "../../../shared/desktop-api.js";
 import { useI18n } from "../i18n";
 import { formatFileSize } from "../utils/account-format";
+import { buildPreviewAttachmentFromFilePreview } from "../utils/attachmentStaging.js";
+import { AttachmentPreviewModal } from "./AttachmentPreviewModal";
 import { CommandCenterView } from "./CommandCenterView";
 import { MarketplaceCatalogView } from "./MarketplaceCatalogView";
 import { RemoteDesktopViewer } from "./RemoteDesktopViewer";
+import { RichTextFilePreview } from "./RichTextFilePreview";
 import { RoutineCalendarBoard } from "./RoutineCalendarBoard";
 import { UsageLimitsPanel } from "./UsageLimitsPanel";
 import { WorkflowGraphCanvas } from "./WorkflowGraphCanvas";
@@ -128,6 +131,7 @@ export function WindowPagesView({
   const [libraryAgentId, setLibraryAgentId] = useState(agents[0]?.id ?? "");
   const [libraryFiles, setLibraryFiles] = useState<WorkspaceFileEntry[]>([]);
   const [filePreview, setFilePreview] = useState<{ path: string; content: string } | null>(null);
+  const [mediaFilePreview, setMediaFilePreview] = useState<AttachmentRef | null>(null);
   const [kvNs, setKvNs] = useState("default");
   const [kvKey, setKvKey] = useState("");
   const [kvValue, setKvValue] = useState("");
@@ -1488,7 +1492,16 @@ export function WindowPagesView({
                               libraryAgentId,
                               file.relativePath,
                             );
-                            setFilePreview({ path: file.relativePath, content: res.content });
+                            if (res.isBinary) {
+                              setMediaFilePreview(
+                                buildPreviewAttachmentFromFilePreview(file.relativePath, res),
+                              );
+                              return;
+                            }
+                            setFilePreview({
+                              path: res.resolvedPath ?? file.relativePath,
+                              content: res.content,
+                            });
                           } catch (err) {
                             flash(
                               err instanceof Error
@@ -1516,9 +1529,13 @@ export function WindowPagesView({
                       <div className="mb-1 font-mono text-[11px] font-semibold text-emerald-300">
                         {filePreview.path}
                       </div>
-                      <pre className="max-h-56 overflow-auto font-mono text-[11px] text-[color:var(--k3-text-secondary)]">
-                        {filePreview.content}
-                      </pre>
+                      <div className="max-h-56 overflow-auto">
+                        <RichTextFilePreview
+                          filePath={filePreview.path}
+                          content={filePreview.content}
+                          rawClassName="whitespace-pre-wrap break-words font-mono text-[11px] text-[color:var(--k3-text-secondary)]"
+                        />
+                      </div>
                     </div>
                   ) : null}
                 </>
@@ -1741,6 +1758,12 @@ export function WindowPagesView({
           />
         ) : null}
       </div>
+
+      <AttachmentPreviewModal
+        attachment={mediaFilePreview}
+        isRemote={Boolean(remoteState && remoteState.activeServerId !== "local")}
+        onClose={() => setMediaFilePreview(null)}
+      />
     </div>
   );
 }

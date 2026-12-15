@@ -25,6 +25,11 @@ import type { SapBotMobileClient } from "../../client";
 import { useI18n } from "../../i18n";
 import { type HorizonPalette, MOBILE_ACCENT_HEX, useHorizonPalette } from "../../theme";
 import { isMarkdownFile, isPdfAttachment, isVideoAttachment } from "../../utils/chatHelpers";
+import {
+  filterChannelMentionAgents,
+  findAtMentionToken,
+  insertAtMentionText,
+} from "../../utils/mentionHelpers";
 import { AuthenticatedImage } from "../chat/AuthenticatedImage";
 import { MobilePdfAttachmentCard } from "../chat/MobilePdfAttachmentCard";
 import { MobileVideoAttachmentCard } from "../chat/MobileVideoAttachmentCard";
@@ -109,6 +114,7 @@ export function ChannelsTabView({
     error: string | null;
   } | null>(null);
   const [channelMdMode, setChannelMdMode] = useState<"preview" | "source">("preview");
+  const [cursorByChannelId, setCursorByChannelId] = useState<Record<string, number>>({});
 
   const downloadOrShareChannelMedia = async (file: { name: string; path: string }) => {
     if (!client) return;
@@ -315,6 +321,7 @@ export function ChannelsTabView({
                             <MobileMarkdown
                               content={msg.content}
                               tone="default"
+                              mentionAgents={agents}
                               resolveMediaUrl={client ? (rel) => client.getMediaUrl(rel) : undefined}
                               authHeaders={client?.getAuthHeaders()}
                               onOpenLightbox={(uri) => setLightboxUri(uri)}
@@ -433,6 +440,53 @@ export function ChannelsTabView({
                     </View>
                   ) : null}
 
+                  {(() => {
+                    const cursor = cursorByChannelId[item.id] ?? draftVal.length;
+                    const activeMention = findAtMentionToken(draftVal, cursor);
+                    if (!activeMention) return null;
+                    const candidates = filterChannelMentionAgents(agents, item, activeMention.query);
+                    if (candidates.length === 0) return null;
+                    return (
+                      <ScrollView
+                        horizontal
+                        showsHorizontalScrollIndicator={false}
+                        keyboardShouldPersistTaps="handled"
+                        contentContainerStyle={styles.mentionSuggestRow}
+                      >
+                        {candidates.map((cand) => {
+                          const isLead = cand.id === item.ownerAgentId;
+                          const slug = cand.name.replace(/\s+/g, "");
+                          return (
+                            <Pressable
+                              key={cand.id}
+                              onPress={() => {
+                                const { nextText, nextCursorIndex } = insertAtMentionText(
+                                  draftVal,
+                                  cursor,
+                                  cand.name,
+                                  activeMention,
+                                );
+                                onChangeDraft(item.id, nextText);
+                                setCursorByChannelId((prev) => ({
+                                  ...prev,
+                                  [item.id]: nextCursorIndex,
+                                }));
+                              }}
+                              style={styles.mentionSuggestChip}
+                            >
+                              <Text style={styles.mentionSuggestHandle}>@{slug}</Text>
+                              {isLead ? (
+                                <Text style={styles.mentionSuggestLead}>
+                                  {language === "id" ? "Ketua" : "Lead"}
+                                </Text>
+                              ) : null}
+                            </Pressable>
+                          );
+                        })}
+                      </ScrollView>
+                    );
+                  })()}
+
                   <View style={shared.inlineComposer}>
                     {onPickAttachment ? (
                       <MotionPressable
@@ -454,7 +508,19 @@ export function ChannelsTabView({
                     ) : null}
                     <TextInput
                       value={draftVal}
-                      onChangeText={(txt) => onChangeDraft(item.id, txt)}
+                      onChangeText={(txt) => {
+                        onChangeDraft(item.id, txt);
+                        const prevCursor = cursorByChannelId[item.id] ?? draftVal.length;
+                        const nextCursor =
+                          prevCursor === draftVal.length
+                            ? txt.length
+                            : Math.max(0, Math.min(txt.length, prevCursor + (txt.length - draftVal.length)));
+                        setCursorByChannelId((prev) => ({ ...prev, [item.id]: nextCursor }));
+                      }}
+                      onSelectionChange={(e) => {
+                        const end = e.nativeEvent.selection.end;
+                        setCursorByChannelId((prev) => ({ ...prev, [item.id]: end }));
+                      }}
                       placeholder={strings.hubChannelInputPlaceholder}
                       placeholderTextColor={palette.textSubtle}
                       style={shared.inlineInput}
@@ -770,6 +836,33 @@ function createStyles(palette: HorizonPalette) {
       color: palette.text,
       fontSize: 11.5,
       lineHeight: 17,
+    },
+    mentionSuggestRow: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 6,
+      paddingVertical: 4,
+    },
+    mentionSuggestChip: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 5,
+      borderRadius: 99,
+      borderWidth: 1,
+      borderColor: palette.sky,
+      backgroundColor: "rgba(56, 189, 248, 0.14)",
+      paddingHorizontal: 10,
+      paddingVertical: 5,
+    },
+    mentionSuggestHandle: {
+      color: palette.sky,
+      fontSize: 11.5,
+      fontWeight: "700",
+    },
+    mentionSuggestLead: {
+      color: palette.amber,
+      fontSize: 9.5,
+      fontWeight: "700",
     },
   });
 }

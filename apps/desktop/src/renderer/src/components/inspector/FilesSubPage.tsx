@@ -177,11 +177,20 @@ export function FilesSubPage({
             <span className="truncate font-mono text-[11px] text-emerald-300">{preview.relativePath}</span>
           </div>
           <div className="flex-1 overflow-auto p-3">
-            <RichTextFilePreview
-              filePath={preview.relativePath}
-              content={preview.content}
-              rawClassName="whitespace-pre-wrap break-words font-mono text-[11px] leading-relaxed text-[var(--k3-text-secondary)]"
-            />
+            {preview.isBinary ? (
+              <p className="text-[11px] text-[var(--k3-text-secondary)]">
+                {t(
+                  "Binary or media file opened in preview modal.",
+                  "Berkas biner / media dibuka di jendela pratinjau.",
+                )}
+              </p>
+            ) : (
+              <RichTextFilePreview
+                filePath={preview.relativePath}
+                content={preview.content}
+                rawClassName="whitespace-pre-wrap break-words font-mono text-[11px] leading-relaxed text-[var(--k3-text-secondary)]"
+              />
+            )}
           </div>
         </div>
       ) : null}

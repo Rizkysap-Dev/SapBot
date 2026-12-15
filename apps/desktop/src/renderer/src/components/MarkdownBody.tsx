@@ -1,7 +1,18 @@
 import "@speed-highlight/core/themes/github-dark.css";
 import "katex/dist/katex.min.css";
 import { FileText, X } from "lucide-react";
-import { type ComponentPropsWithoutRef, memo, useMemo, useState } from "react";
+import {
+  Children,
+  type ComponentPropsWithoutRef,
+  cloneElement,
+  createContext,
+  isValidElement,
+  memo,
+  type ReactNode,
+  useContext,
+  useMemo,
+  useState,
+} from "react";
 import Markdown, { type Components, defaultUrlTransform, type UrlTransform } from "react-markdown";
 import rehypeKatex from "rehype-katex";
 import remarkGfm from "remark-gfm";
@@ -11,6 +22,7 @@ import {
   resolveInlineFileChipTarget,
   resolveWorkspaceFileLinkHref,
 } from "../../../shared/attachment-helpers.js";
+import { tokenizeMentionSegments } from "../../../shared/channel-ux.js";
 import { partitionStreamingMarkdown, stripSpokenTags } from "../../../shared/streaming-markdown.js";
 import { useI18n } from "../i18n.js";
 import { MarkdownChartBlock } from "./MarkdownChartBlock.js";
@@ -35,12 +47,59 @@ const markdownUrlTransform: UrlTransform = (url, key, node) => {
 interface MarkdownBodyProps {
   content: string;
   isStreaming?: boolean;
+  mentionAgents?: ReadonlyArray<{ id: string; name: string }>;
   onOpenWorkspaceFile?: (relativePath: string) => void;
   onOpenExternalLink?: (url: string) => void;
 }
 
+function renderMentionNodes(
+  children: ReactNode,
+  mentionAgents?: ReadonlyArray<{ id: string; name: string }>,
+): ReactNode {
+  if (!mentionAgents || mentionAgents.length === 0) return children;
+  return Children.map(children, (child) => {
+    if (typeof child === "string") {
+      if (!child.includes("@")) return child;
+      const segments = tokenizeMentionSegments(child, mentionAgents);
+      if (!segments.some((s) => s.isMention)) return child;
+      return segments.map((seg, idx) =>
+        seg.isMention ? (
+          <span
+            key={`m-${idx}`}
+            className="inline-block rounded bg-sky-500/15 px-1 font-medium text-sky-400 ring-1 ring-inset ring-sky-500/30"
+          >
+            {seg.text}
+          </span>
+        ) : (
+          seg.text
+        ),
+      );
+    }
+    if (isValidElement<{ children?: ReactNode }>(child) && child.type !== "code" && child.type !== "a") {
+      if (child.props.children !== undefined) {
+        return cloneElement(child, undefined, renderMentionNodes(child.props.children, mentionAgents));
+      }
+    }
+    return child;
+  });
+}
+
 const REMARK_PLUGINS = [remarkGfm, remarkMath];
 const REHYPE_PLUGINS = [rehypeKatex];
+const MarkdownMentionContext = createContext<ReadonlyArray<{ id: string; name: string }> | undefined>(
+  undefined,
+);
+
+function MentionAwareBlock({
+  children,
+  Tag,
+}: {
+  children?: ReactNode;
+  Tag: "p" | "li" | "blockquote" | "td" | "th";
+}) {
+  const mentionAgents = useContext(MarkdownMentionContext);
+  return <Tag>{renderMentionNodes(children, mentionAgents)}</Tag>;
+}
 
 const MemoizedMarkdownBlock = memo(function MemoizedMarkdownBlock({
   block,
@@ -64,6 +123,7 @@ const MemoizedMarkdownBlock = memo(function MemoizedMarkdownBlock({
 export const MarkdownBody = memo(function MarkdownBody({
   content,
   isStreaming = false,
+  mentionAgents,
   onOpenWorkspaceFile,
   onOpenExternalLink,
 }: MarkdownBodyProps) {
@@ -114,6 +174,11 @@ export const MarkdownBody = memo(function MarkdownBody({
         return <HighlightedCodeBlock language={language} code={raw} />;
       },
       table: ({ children }) => <MarkdownDataTable>{children}</MarkdownDataTable>,
+      p: ({ children }) => <MentionAwareBlock Tag="p">{children}</MentionAwareBlock>,
+      li: ({ children }) => <MentionAwareBlock Tag="li">{children}</MentionAwareBlock>,
+      blockquote: ({ children }) => <MentionAwareBlock Tag="blockquote">{children}</MentionAwareBlock>,
+      td: ({ children }) => <MentionAwareBlock Tag="td">{children}</MentionAwareBlock>,
+      th: ({ children }) => <MentionAwareBlock Tag="th">{children}</MentionAwareBlock>,
       img: ({ src, alt }) => {
         if (!src || !isSafeMarkdownImageSrc(src)) return null;
         return (
@@ -169,44 +234,46 @@ export const MarkdownBody = memo(function MarkdownBody({
   );
 
   return (
-    <div className="sapbot-prose break-words">
-      {stableBlocks.map((block, idx) => (
-        <MemoizedMarkdownBlock key={idx} block={block} components={markdownComponents} />
-      ))}
-      {tailBlock ? (
-        <MarkdownStreamingContext.Provider value={isStreaming}>
-          <MemoizedMarkdownBlock block={tailBlock} components={markdownComponents} />
-        </MarkdownStreamingContext.Provider>
-      ) : null}
-
-      <MotionDialog
-        open={Boolean(lightboxImage && isSafeMarkdownImageSrc(lightboxImage.src))}
-        onClose={() => setLightboxImage(null)}
-        panelClassName="flex flex-col items-center max-w-[90vw]"
-        ariaLabel={lightboxImage?.alt ?? t("Image preview", "Pratinjau gambar")}
-      >
-        {lightboxImage && isSafeMarkdownImageSrc(lightboxImage.src) ? (
-          <div className="flex flex-col items-center">
-            <div className="mb-3 flex w-full max-w-4xl items-center justify-between gap-4">
-              <span className="truncate text-xs text-[var(--k3-text-secondary)]">{lightboxImage.alt}</span>
-              <button
-                type="button"
-                onClick={() => setLightboxImage(null)}
-                aria-label={t("Close image preview", "Tutup pratinjau gambar")}
-                className="sapbot-press k3-cta-secondary inline-flex items-center gap-1 rounded-lg px-3 py-1.5 text-xs"
-              >
-                <X className="h-3.5 w-3.5" />
-                {t("Close", "Tutup")}
-              </button>
-            </div>
-            <img
-              src={lightboxImage.src}
-              alt={lightboxImage.alt}
-              className="max-h-[85vh] max-w-[90vw] rounded-2xl border border-[var(--k3-border-subtle)] object-contain shadow-2xl"
-            />
-          </div>
+    <MarkdownMentionContext.Provider value={mentionAgents}>
+      <div className="sapbot-prose break-words">
+        {stableBlocks.map((block, idx) => (
+          <MemoizedMarkdownBlock key={idx} block={block} components={markdownComponents} />
+        ))}
+        {tailBlock ? (
+          <MarkdownStreamingContext.Provider value={isStreaming}>
+            <MemoizedMarkdownBlock block={tailBlock} components={markdownComponents} />
+          </MarkdownStreamingContext.Provider>
         ) : null}
-      </MotionDialog>
-    </div>
+
+        <MotionDialog
+          open={Boolean(lightboxImage && isSafeMarkdownImageSrc(lightboxImage.src))}
+          onClose={() => setLightboxImage(null)}
+          panelClassName="flex flex-col items-center max-w-[90vw]"
+          ariaLabel={lightboxImage?.alt ?? t("Image preview", "Pratinjau gambar")}
+        >
+          {lightboxImage && isSafeMarkdownImageSrc(lightboxImage.src) ? (
+            <div className="flex flex-col items-center">
+              <div className="mb-3 flex w-full max-w-4xl items-center justify-between gap-4">
+                <span className="truncate text-xs text-[var(--k3-text-secondary)]">{lightboxImage.alt}</span>
+                <button
+                  type="button"
+                  onClick={() => setLightboxImage(null)}
+                  aria-label={t("Close image preview", "Tutup pratinjau gambar")}
+                  className="sapbot-press k3-cta-secondary inline-flex items-center gap-1 rounded-lg px-3 py-1.5 text-xs"
+                >
+                  <X className="h-3.5 w-3.5" />
+                  {t("Close", "Tutup")}
+                </button>
+              </div>
+              <img
+                src={lightboxImage.src}
+                alt={lightboxImage.alt}
+                className="max-h-[85vh] max-w-[90vw] rounded-2xl border border-[var(--k3-border-subtle)] object-contain shadow-2xl"
+              />
+            </div>
+          ) : null}
+        </MotionDialog>
+      </div>
+    </MarkdownMentionContext.Provider>
   );
 });

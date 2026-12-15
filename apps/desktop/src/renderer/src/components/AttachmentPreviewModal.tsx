@@ -16,9 +16,11 @@ import { useEffect, useState } from "react";
 import { useI18n } from "../i18n.js";
 import {
   formatAttachmentSize,
+  isAudioAttachment,
   isPdfAttachment,
   isSafeInlineImageAttachment,
   isTextPreviewableAttachment,
+  isVideoAttachment,
   MAX_TEXT_PREVIEW_CHARS,
   mediaDownloadUrlForAttachment,
   mediaUrlForAttachment,
@@ -62,6 +64,8 @@ export function AttachmentPreviewModal({
   const [copied, setCopied] = useState(false);
 
   const isImage = attachment ? isSafeInlineImageAttachment(attachment) : false;
+  const isVideo = attachment ? isVideoAttachment(attachment) : false;
+  const isAudio = attachment ? isAudioAttachment(attachment) : false;
   const isPdf = attachment ? isPdfAttachment(attachment) : false;
   const isText = attachment ? initialText !== undefined || isTextPreviewableAttachment(attachment) : false;
 
@@ -88,7 +92,7 @@ export function AttachmentPreviewModal({
       return;
     }
 
-    if (isImage || (!isText && !isPdf)) {
+    if (isImage || isVideo || isAudio || (!isText && !isPdf)) {
       setLoading(false);
       setPdfBlobUrl(null);
       return;
@@ -331,6 +335,30 @@ export function AttachmentPreviewModal({
                   }}
                   className="relative z-10 m-auto max-h-full max-w-full rounded-[10px] object-contain transition-transform duration-150"
                 />
+              </div>
+            ) : isVideo ? (
+              <div className="flex flex-1 items-center justify-center p-2">
+                <video
+                  src={mediaUrlForAttachment(attachment)}
+                  controls
+                  playsInline
+                  preload="metadata"
+                  className="max-h-[72vh] max-w-full rounded-[10px] bg-black"
+                >
+                  <track kind="captions" />
+                </video>
+              </div>
+            ) : isAudio ? (
+              <div className="k3-surface flex flex-col items-center gap-3 rounded-[10px] p-6">
+                <span className="text-xs font-medium text-[var(--k3-text-primary)]">{attachment.name}</span>
+                <audio
+                  src={mediaUrlForAttachment(attachment)}
+                  controls
+                  preload="metadata"
+                  className="w-full max-w-md"
+                >
+                  <track kind="captions" />
+                </audio>
               </div>
             ) : loading ? (
               <div className="flex flex-1 flex-col items-center justify-center gap-2 text-xs text-[var(--k3-text-secondary)]">

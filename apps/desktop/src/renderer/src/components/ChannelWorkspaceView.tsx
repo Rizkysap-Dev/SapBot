@@ -60,6 +60,7 @@ import {
   filterChannelMentionAgents,
   findAtMentionToken,
   insertAtMentionText,
+  tokenizeMentionSegments,
 } from "../../../shared/channel-ux.js";
 import {
   createDebouncedDraftStorage,
@@ -69,6 +70,7 @@ import {
 import type { EmbeddedBrowserState } from "../../../shared/desktop-api.js";
 import { useI18n } from "../i18n.js";
 import {
+  buildPreviewAttachmentFromFilePreview,
   formatAttachmentSize,
   isBlockedStageAttachmentName,
   isSafeInlineImageAttachment,
@@ -191,6 +193,7 @@ function ChannelMessageAttachments({
 const ChannelMessageRow = memo(function ChannelMessageRow({
   msg,
   senderAgent,
+  mentionAgents,
   accentHex,
   isMsgSenderOwner,
   isMsgSenderGuest,
@@ -207,6 +210,7 @@ const ChannelMessageRow = memo(function ChannelMessageRow({
 }: {
   msg: ChannelMessage;
   senderAgent?: Agent;
+  mentionAgents: Agent[];
   accentHex: string;
   isMsgSenderOwner: boolean;
   isMsgSenderGuest: boolean;
@@ -296,7 +300,11 @@ const ChannelMessageRow = memo(function ChannelMessageRow({
               </div>
             )}
             {msg.content.trim().length > 0 ? (
-              <MarkdownBody content={msg.content} onOpenWorkspaceFile={handleRowWorkspaceFile} />
+              <MarkdownBody
+                content={msg.content}
+                mentionAgents={mentionAgents}
+                onOpenWorkspaceFile={handleRowWorkspaceFile}
+              />
             ) : null}
             <ChannelMessageAttachments
               msgAttachments={msg.attachments}
@@ -396,6 +404,7 @@ const ChannelMessageRow = memo(function ChannelMessageRow({
           {msg.content.trim().length > 0 ? (
             <MarkdownBody
               content={msg.content}
+              mentionAgents={mentionAgents}
               onOpenExternalLink={onOpenExternalLink}
               onOpenWorkspaceFile={handleRowWorkspaceFile}
             />
@@ -519,6 +528,7 @@ const ChannelMessagesStream = memo(function ChannelMessagesStream({
             key={msg.id}
             msg={msg}
             senderAgent={senderAgent}
+            mentionAgents={agents}
             accentHex={accentHex}
             isMsgSenderOwner={Boolean(senderAgent && senderAgent.id === ownerAgentId)}
             isMsgSenderGuest={Boolean(senderAgent && !isSenderMember)}
@@ -676,6 +686,7 @@ export function ChannelWorkspaceView({
   const isNearBottomRef = useRef(true);
   const composerBoxRef = useRef<HTMLDivElement | null>(null);
   const composerInputRef = useRef<HTMLTextAreaElement | null>(null);
+  const mentionBackdropRef = useRef<HTMLDivElement | null>(null);
   const [channelFiles, setChannelFiles] = useState<
     Array<{ agentId: string; agentName: string; entry: WorkspaceFileEntry }>
   >([]);
@@ -759,6 +770,14 @@ export function ChannelWorkspaceView({
   );
   const mentionListId = useId();
   const mentionListOpen = showMentionMenu && mentionOptions.length > 0;
+  const composerMentionSegments = useMemo(
+    () => tokenizeMentionSegments(composerText, agents),
+    [composerText, agents],
+  );
+  const hasComposerMention = useMemo(
+    () => composerMentionSegments.some((seg) => seg.isMention),
+    [composerMentionSegments],
+  );
 
   useEffect(() => {
     if (mentionListOpen) {
@@ -769,6 +788,9 @@ export function ChannelWorkspaceView({
   // Auto-resize composer textarea on animation frame
   useEffect(() => {
     textareaResizerRef.current?.schedule(composerInputRef.current, 144);
+    if (mentionBackdropRef.current && composerInputRef.current) {
+      mentionBackdropRef.current.scrollTop = composerInputRef.current.scrollTop;
+    }
   }, [composerText]);
 
   // Dismiss @mention popover on Escape or outside pointerdown
@@ -1518,9 +1540,13 @@ export function ChannelWorkspaceView({
           try {
             const res = await window.sapbot.readFilePreview(candidateAgent.id, relPath);
             setSendError(null);
+            if (res.isBinary) {
+              setPreviewChip({ att: buildPreviewAttachmentFromFilePreview(relPath, res) });
+              return;
+            }
             setChannelFilePreview({
               agentName: candidateAgent.name,
-              relativePath: relPath,
+              relativePath: res.resolvedPath ?? relPath,
               content: res.content,
             });
             setOpenPanelTabs((prev) => (prev.includes("berkas") ? prev : [...prev, "berkas"]));
@@ -2006,6 +2032,7 @@ export function ChannelWorkspaceView({
                     <MarkdownBody
                       content={draft.text}
                       isStreaming
+                      mentionAgents={agents}
                       onOpenExternalLink={handleOpenChannelExternalLink}
                       onOpenWorkspaceFile={(rel) => handleOpenChannelWorkspaceFile(rel, draft.agentId)}
                     />
@@ -2310,121 +2337,152 @@ export function ChannelWorkspaceView({
                 <Paperclip className="h-4 w-4" />
               </button>
 
-              <textarea
-                ref={composerInputRef}
-                aria-autocomplete="list"
-                aria-controls={mentionListOpen ? mentionListId : undefined}
-                aria-activedescendant={mentionListOpen ? `${mentionListId}-${mentionActiveIndex}` : undefined}
-                value={composerText}
-                onChange={(e) => {
-                  updateComposerText(e.target.value);
-                  setComposerCursor(e.target.selectionStart ?? e.target.value.length);
-                }}
-                onClick={(e) => setComposerCursor(e.currentTarget.selectionStart ?? composerText.length)}
-                onKeyUp={(e) => setComposerCursor(e.currentTarget.selectionStart ?? composerText.length)}
-                onSelect={(e) => setComposerCursor(e.currentTarget.selectionStart ?? composerText.length)}
-                onPaste={(e: ClipboardEvent<HTMLTextAreaElement>) => {
-                  const items = Array.from(e.clipboardData.items ?? []);
-                  const imgItem = items.find((i) => i.type.startsWith("image/"));
-                  if (imgItem) {
-                    const file = imgItem.getAsFile();
-                    if (file) {
-                      e.preventDefault();
-                      void handleDropChannelFiles([file]);
-                      return;
-                    }
+              <div className="relative min-w-0 flex-1">
+                {hasComposerMention ? (
+                  <div
+                    ref={mentionBackdropRef}
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-0 max-h-36 overflow-x-hidden overflow-y-auto whitespace-pre-wrap break-words py-1 text-sm text-[color:var(--k3-text-primary)]"
+                  >
+                    {composerMentionSegments.map((seg, idx) =>
+                      seg.isMention ? (
+                        <span key={`cm-${idx}`} className="rounded-[4px] bg-sky-500/20 text-sky-400">
+                          {seg.text}
+                        </span>
+                      ) : (
+                        <span key={`ct-${idx}`}>{seg.text}</span>
+                      ),
+                    )}
+                    {composerText.endsWith("\n") ? "\u200b" : null}
+                  </div>
+                ) : null}
+                <textarea
+                  ref={composerInputRef}
+                  aria-autocomplete="list"
+                  aria-controls={mentionListOpen ? mentionListId : undefined}
+                  aria-activedescendant={
+                    mentionListOpen ? `${mentionListId}-${mentionActiveIndex}` : undefined
                   }
-                  const pastedText = e.clipboardData.getData("text/plain");
-                  if (pastedText && pastedText.length > PASTE_AS_ATTACHMENT_THRESHOLD) {
-                    e.preventDefault();
-                    if (attachments.length >= MAX_COMPOSER_ATTACHMENTS) {
-                      setSendError(
-                        t(
-                          `Maximum ${MAX_COMPOSER_ATTACHMENTS} attachments per message.`,
-                          `Maksimal ${MAX_COMPOSER_ATTACHMENTS} lampiran per pesan.`,
-                        ),
-                      );
-                      return;
+                  value={composerText}
+                  onScroll={(e) => {
+                    if (mentionBackdropRef.current) {
+                      mentionBackdropRef.current.scrollTop = e.currentTarget.scrollTop;
                     }
-                    setStagingFiles(true);
-                    void window.sapbot
-                      .stageTempAttachment("pasted-text.txt", pastedText, true)
-                      .then((ref) => {
-                        stagedTextByIdRef.current[ref.id] = pastedText;
-                        setSendError(null);
-                        setAttachments((prev) => [...prev, ref].slice(0, MAX_COMPOSER_ATTACHMENTS));
-                      })
-                      .catch((err) => {
-                        setSendError(
-                          err instanceof Error
-                            ? err.message
-                            : t("Failed to attach pasted text.", "Gagal melampirkan teks."),
-                        );
-                      })
-                      .finally(() => setStagingFiles(false));
-                  }
-                }}
-                onKeyDown={(e) => {
-                  if (e.nativeEvent.isComposing) return;
-                  if (showMentionMenu && mentionOptions.length > 0) {
-                    if (e.key === "ArrowDown") {
-                      e.preventDefault();
-                      setMentionActiveIndex((idx) => (idx + 1) % mentionOptions.length);
-                      return;
-                    }
-                    if (e.key === "ArrowUp") {
-                      e.preventDefault();
-                      setMentionActiveIndex(
-                        (idx) => (idx - 1 + mentionOptions.length) % mentionOptions.length,
-                      );
-                      return;
-                    }
-                    if (e.key === "Enter" || e.key === "Tab") {
-                      e.preventDefault();
-                      const chosen = mentionOptions[mentionActiveIndex];
-                      if (chosen) insertMention(chosen.name);
-                      return;
-                    }
-                    if (e.key === "Escape") {
-                      e.preventDefault();
-                      e.stopPropagation();
-                      setMentionPickerOpen(false);
-                      if (activeCaretMention) {
-                        setDismissedMentionStart(activeCaretMention.tokenStart);
+                  }}
+                  onChange={(e) => {
+                    updateComposerText(e.target.value);
+                    setComposerCursor(e.target.selectionStart ?? e.target.value.length);
+                  }}
+                  onClick={(e) => setComposerCursor(e.currentTarget.selectionStart ?? composerText.length)}
+                  onKeyUp={(e) => setComposerCursor(e.currentTarget.selectionStart ?? composerText.length)}
+                  onSelect={(e) => setComposerCursor(e.currentTarget.selectionStart ?? composerText.length)}
+                  onPaste={(e: ClipboardEvent<HTMLTextAreaElement>) => {
+                    const items = Array.from(e.clipboardData.items ?? []);
+                    const imgItem = items.find((i) => i.type.startsWith("image/"));
+                    if (imgItem) {
+                      const file = imgItem.getAsFile();
+                      if (file) {
+                        e.preventDefault();
+                        void handleDropChannelFiles([file]);
+                        return;
                       }
-                      return;
                     }
-                  }
-                  if (personalSettings?.sendShortcut === "mod-enter") {
-                    if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+                    const pastedText = e.clipboardData.getData("text/plain");
+                    if (pastedText && pastedText.length > PASTE_AS_ATTACHMENT_THRESHOLD) {
+                      e.preventDefault();
+                      if (attachments.length >= MAX_COMPOSER_ATTACHMENTS) {
+                        setSendError(
+                          t(
+                            `Maximum ${MAX_COMPOSER_ATTACHMENTS} attachments per message.`,
+                            `Maksimal ${MAX_COMPOSER_ATTACHMENTS} lampiran per pesan.`,
+                          ),
+                        );
+                        return;
+                      }
+                      setStagingFiles(true);
+                      void window.sapbot
+                        .stageTempAttachment("pasted-text.txt", pastedText, true)
+                        .then((ref) => {
+                          stagedTextByIdRef.current[ref.id] = pastedText;
+                          setSendError(null);
+                          setAttachments((prev) => [...prev, ref].slice(0, MAX_COMPOSER_ATTACHMENTS));
+                        })
+                        .catch((err) => {
+                          setSendError(
+                            err instanceof Error
+                              ? err.message
+                              : t("Failed to attach pasted text.", "Gagal melampirkan teks."),
+                          );
+                        })
+                        .finally(() => setStagingFiles(false));
+                    }
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.nativeEvent.isComposing) return;
+                    if (showMentionMenu && mentionOptions.length > 0) {
+                      if (e.key === "ArrowDown") {
+                        e.preventDefault();
+                        setMentionActiveIndex((idx) => (idx + 1) % mentionOptions.length);
+                        return;
+                      }
+                      if (e.key === "ArrowUp") {
+                        e.preventDefault();
+                        setMentionActiveIndex(
+                          (idx) => (idx - 1 + mentionOptions.length) % mentionOptions.length,
+                        );
+                        return;
+                      }
+                      if (e.key === "Enter" || e.key === "Tab") {
+                        e.preventDefault();
+                        const chosen = mentionOptions[mentionActiveIndex];
+                        if (chosen) insertMention(chosen.name);
+                        return;
+                      }
+                      if (e.key === "Escape") {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        setMentionPickerOpen(false);
+                        if (activeCaretMention) {
+                          setDismissedMentionStart(activeCaretMention.tokenStart);
+                        }
+                        return;
+                      }
+                    }
+                    if (personalSettings?.sendShortcut === "mod-enter") {
+                      if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+                        e.preventDefault();
+                        void handleSend();
+                      }
+                    } else if (e.key === "Enter" && !e.shiftKey) {
                       e.preventDefault();
                       void handleSend();
                     }
-                  } else if (e.key === "Enter" && !e.shiftKey) {
-                    e.preventDefault();
-                    void handleSend();
+                  }}
+                  title={
+                    personalSettings?.sendShortcut === "mod-enter"
+                      ? t("⌘+Enter to send · Enter newline", "⌘+Enter untuk kirim · Enter baris baru")
+                      : t("Enter to send · Shift+Enter newline", "Enter untuk kirim · Shift+Enter baris baru")
                   }
-                }}
-                title={
-                  personalSettings?.sendShortcut === "mod-enter"
-                    ? t("⌘+Enter to send · Enter newline", "⌘+Enter untuk kirim · Enter baris baru")
-                    : t("Enter to send · Shift+Enter newline", "Enter untuk kirim · Shift+Enter baris baru")
-                }
-                rows={1}
-                disabled={channel.status !== "active"}
-                placeholder={
-                  channel.status === "active"
-                    ? t(
-                        `Message ${channel.name}... Type @AgentName to delegate`,
-                        `@NamaAgen tolong lanjutkan tugas di ${channel.name}...`,
-                      )
-                    : t(
-                        `Channel is ${channel.status}. Resume channel to post messages.`,
-                        `Channel sedang ${channel.status}. Lanjutkan di panel Antrean untuk mengirim pesan.`,
-                      )
-                }
-                className="max-h-36 min-h-[24px] flex-1 resize-none bg-transparent py-1 text-sm text-[color:var(--k3-text-primary)] placeholder:text-[color:var(--k3-text-tertiary)] focus:outline-none"
-              />
+                  rows={1}
+                  disabled={channel.status !== "active"}
+                  placeholder={
+                    channel.status === "active"
+                      ? t(
+                          `Message ${channel.name}... Type @AgentName to delegate`,
+                          `@NamaAgen tolong lanjutkan tugas di ${channel.name}...`,
+                        )
+                      : t(
+                          `Channel is ${channel.status}. Resume channel to post messages.`,
+                          `Channel sedang ${channel.status}. Lanjutkan di panel Antrean untuk mengirim pesan.`,
+                        )
+                  }
+                  className={`relative z-10 block max-h-36 min-h-[24px] w-full resize-none bg-transparent py-1 text-sm placeholder:text-[color:var(--k3-text-tertiary)] focus:outline-none ${
+                    hasComposerMention
+                      ? "text-transparent caret-[color:var(--k3-text-primary)] selection:bg-sky-500/30"
+                      : "text-[color:var(--k3-text-primary)]"
+                  }`}
+                />
+              </div>
 
               <button
                 type="button"
@@ -3202,9 +3260,15 @@ export function ChannelWorkspaceView({
                               try {
                                 setSendError(null);
                                 const res = await window.sapbot.readFilePreview(agentId, entry.relativePath);
+                                if (res.isBinary) {
+                                  setPreviewChip({
+                                    att: buildPreviewAttachmentFromFilePreview(entry.relativePath, res),
+                                  });
+                                  return;
+                                }
                                 setChannelFilePreview({
                                   agentName,
-                                  relativePath: entry.relativePath,
+                                  relativePath: res.resolvedPath ?? entry.relativePath,
                                   content: res.content,
                                 });
                               } catch (err) {

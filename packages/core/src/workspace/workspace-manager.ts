@@ -35,6 +35,64 @@ import { isMemoryVisibleInScope } from "../storage/row-mappers.js";
 const MAX_FILE_PREVIEW_BYTES = 128 * 1024;
 const IGNORED_DIRS = new Set(["node_modules", ".git", "dist", "out", ".next", ".turbo"]);
 
+const BINARY_PREVIEW_MIME_BY_EXT: Record<string, string> = {
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".webp": "image/webp",
+  ".gif": "image/gif",
+  ".bmp": "image/bmp",
+  ".avif": "image/avif",
+  ".ico": "image/x-icon",
+  ".tif": "image/tiff",
+  ".tiff": "image/tiff",
+  ".mp4": "video/mp4",
+  ".webm": "video/webm",
+  ".mov": "video/quicktime",
+  ".m4v": "video/x-m4v",
+  ".mkv": "video/x-matroska",
+  ".avi": "video/x-msvideo",
+  ".mp3": "audio/mpeg",
+  ".wav": "audio/wav",
+  ".ogg": "audio/ogg",
+  ".m4a": "audio/mp4",
+  ".aac": "audio/aac",
+  ".flac": "audio/flac",
+  ".pdf": "application/pdf",
+  ".zip": "application/zip",
+  ".tar": "application/x-tar",
+  ".gz": "application/gzip",
+  ".7z": "application/x-7z-compressed",
+  ".rar": "application/vnd.rar",
+  ".woff": "font/woff",
+  ".woff2": "font/woff2",
+  ".ttf": "font/ttf",
+  ".otf": "font/otf",
+  ".dmg": "application/x-apple-diskimage",
+  ".exe": "application/octet-stream",
+  ".pkg": "application/octet-stream",
+};
+
+const TEXT_PREVIEW_MIME_BY_EXT: Record<string, string> = {
+  ".md": "text/markdown; charset=utf-8",
+  ".markdown": "text/markdown; charset=utf-8",
+  ".mdx": "text/markdown; charset=utf-8",
+  ".json": "application/json; charset=utf-8",
+  ".csv": "text/csv; charset=utf-8",
+  ".svg": "image/svg+xml",
+  ".html": "text/html; charset=utf-8",
+  ".htm": "text/html; charset=utf-8",
+};
+
+export interface WorkspaceFilePreview {
+  content: string;
+  truncated: boolean;
+  resolvedPath: string;
+  mimeType: string;
+  isBinary: boolean;
+  sizeBytes: number;
+}
+
 const UNSAFE_WORKSPACE_ROOTS = new Set([
   "/",
   "/System",
@@ -271,23 +329,59 @@ export class WorkspaceManager {
     });
   }
 
-  readFilePreview(workspacePath: string, relativePath: string): { content: string; truncated: boolean } {
+  readFilePreview(workspacePath: string, relativePath: string): WorkspaceFilePreview {
     const filePath = this.resolveSafePath(workspacePath, relativePath);
     const stats = statSync(filePath);
     if (stats.isDirectory()) {
       throw new Error("Cannot read a directory as a file.");
     }
+    const ext = extname(filePath).toLowerCase();
+    const knownBinaryMime = BINARY_PREVIEW_MIME_BY_EXT[ext];
+    if (knownBinaryMime) {
+      return {
+        content: "",
+        truncated: false,
+        resolvedPath: filePath,
+        mimeType: knownBinaryMime,
+        isBinary: true,
+        sizeBytes: stats.size,
+      };
+    }
+
     const fd = openSync(filePath, "r");
     try {
       const buf = Buffer.allocUnsafe(MAX_FILE_PREVIEW_BYTES + 1);
       const bytesRead = readSync(fd, buf, 0, MAX_FILE_PREVIEW_BYTES + 1, 0);
+      const sample = buf.subarray(0, Math.min(bytesRead, 8192));
+      if (sample.includes(0)) {
+        return {
+          content: "",
+          truncated: false,
+          resolvedPath: filePath,
+          mimeType: "application/octet-stream",
+          isBinary: true,
+          sizeBytes: stats.size,
+        };
+      }
+      const textMime = TEXT_PREVIEW_MIME_BY_EXT[ext] ?? "text/plain; charset=utf-8";
       if (bytesRead > MAX_FILE_PREVIEW_BYTES) {
         return {
           content: buf.subarray(0, MAX_FILE_PREVIEW_BYTES).toString("utf8"),
           truncated: true,
+          resolvedPath: filePath,
+          mimeType: textMime,
+          isBinary: false,
+          sizeBytes: stats.size,
         };
       }
-      return { content: buf.subarray(0, bytesRead).toString("utf8"), truncated: false };
+      return {
+        content: buf.subarray(0, bytesRead).toString("utf8"),
+        truncated: false,
+        resolvedPath: filePath,
+        mimeType: textMime,
+        isBinary: false,
+        sizeBytes: stats.size,
+      };
     } finally {
       closeSync(fd);
     }
