@@ -1299,6 +1299,28 @@ export function RemoteDesktopViewer({
         onKeyDown={handleStageKeyDown}
         className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden bg-[#05070b] p-3 outline-none"
       >
+        {errorText && !pinRequired && hasMedia && (
+          <div
+            role="alert"
+            className="pointer-events-auto absolute top-2.5 left-1/2 z-20 flex max-w-lg -translate-x-1/2 items-center gap-2 rounded-xl border border-rose-500/45 bg-rose-950/90 px-3 py-1.5 text-[11px] text-rose-100 shadow-lg backdrop-blur-md"
+          >
+            <ShieldAlert className="h-3.5 w-3.5 shrink-0 text-rose-300" />
+            <span className="min-w-0 flex-1 truncate" title={errorText}>
+              {errorText}
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                setPaused(false);
+                setReconnectNonce((n) => n + 1);
+              }}
+              className="shrink-0 rounded-md border border-rose-300/40 bg-rose-500/20 px-2 py-0.5 text-[10px] font-semibold text-rose-100 hover:bg-rose-500/30"
+            >
+              {t("Reconnect", "Hubungkan Ulang")}
+            </button>
+          </div>
+        )}
+
         {ackBanner && (
           <div className="pointer-events-none absolute top-2.5 right-3 z-20 flex flex-wrap items-center justify-end gap-2">
             <span

@@ -35,7 +35,7 @@ export function createSettingsStyles(palette: HorizonPalette) {
       fontWeight: "600",
     },
     voicePreviewBadge: {
-      color: "#2CE58B",
+      color: palette.emerald,
       fontSize: 11,
       fontWeight: "600",
     },

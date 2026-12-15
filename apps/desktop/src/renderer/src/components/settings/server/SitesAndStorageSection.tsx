@@ -124,7 +124,7 @@ export function StorageSection({
 export interface HostedSitesSectionProps {
   appInfo: AppInfo | null;
   isRemote: boolean;
-  onNotify: (msg: string) => void;
+  onNotify: (msg: string, level?: "error" | "success" | "info") => void;
 }
 
 export function HostedSitesSection({
@@ -224,6 +224,7 @@ export function HostedSitesSection({
                       "Port must be an integer between 1 and 65535.",
                       "Port harus bilangan bulat 1 hingga 65535.",
                     ),
+                    "error",
                   );
                   return;
                 }

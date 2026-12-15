@@ -95,6 +95,7 @@ export interface AgentSettingsTabProps {
   onOpenPage: (page: InspectorSubPage) => void;
   onLoadDataTables: () => Promise<void>;
   onFlashSave: (text: string) => void;
+  onSetError?: (err: string | null) => void;
   governanceDrafts?: AgentGovernanceDraft[];
   onReviewGovernanceDraft?: (draft: AgentGovernanceDraft) => void;
 }
@@ -120,10 +121,25 @@ export function AgentSettingsTab({
   onOpenPage,
   onLoadDataTables,
   onFlashSave,
+  onSetError,
   governanceDrafts = [],
   onReviewGovernanceDraft,
 }: AgentSettingsTabProps) {
   const { language, t } = useI18n();
+
+  const saveAgentPatch = async (patch: UpdateAgentInput, flashLabel?: string) => {
+    try {
+      onSetError?.(null);
+      await onUpdateAgent(patch);
+      if (flashLabel) onFlashSave(flashLabel);
+    } catch (err) {
+      onSetError?.(
+        err instanceof Error
+          ? err.message
+          : t("Failed to save agent changes.", "Gagal menyimpan perubahan agen."),
+      );
+    }
+  };
   const [nameDraft, setNameDraft] = useState(agent.name);
   const [roleDraft, setRoleDraft] = useState(agent.role);
   const [descriptionDraft, setDescriptionDraft] = useState(agent.description ?? "");
@@ -188,8 +204,7 @@ export function AgentSettingsTab({
               onChange={(e) => setNameDraft(e.target.value)}
               onBlur={() => {
                 if (nameDraft.trim() && nameDraft.trim() !== agent.name) {
-                  void onUpdateAgent({ id: agent.id, name: nameDraft.trim() });
-                  onFlashSave(t("Saved", "Disimpan"));
+                  void saveAgentPatch({ id: agent.id, name: nameDraft.trim() }, t("Saved", "Disimpan"));
                 }
               }}
               placeholder={t("Agent Name", "Nama Agen")}
@@ -211,8 +226,7 @@ export function AgentSettingsTab({
               onChange={(e) => setRoleDraft(e.target.value)}
               onBlur={() => {
                 if (roleDraft.trim() !== agent.role) {
-                  void onUpdateAgent({ id: agent.id, role: roleDraft.trim() });
-                  onFlashSave(t("Saved", "Disimpan"));
+                  void saveAgentPatch({ id: agent.id, role: roleDraft.trim() }, t("Saved", "Disimpan"));
                 }
               }}
               placeholder={t(
@@ -237,8 +251,10 @@ export function AgentSettingsTab({
               onChange={(e) => setDescriptionDraft(e.target.value)}
               onBlur={() => {
                 if (descriptionDraft !== (agent.description ?? "")) {
-                  void onUpdateAgent({ id: agent.id, description: descriptionDraft });
-                  onFlashSave(t("Saved", "Disimpan"));
+                  void saveAgentPatch(
+                    { id: agent.id, description: descriptionDraft },
+                    t("Saved", "Disimpan"),
+                  );
                 }
               }}
               placeholder={t(
@@ -261,11 +277,13 @@ export function AgentSettingsTab({
                 id="agent-settings-parent"
                 value={agent.parentAgentId ?? ""}
                 onChange={(e) => {
-                  void onUpdateAgent({
-                    id: agent.id,
-                    parentAgentId: e.target.value || null,
-                  });
-                  onFlashSave(t("Saved", "Disimpan"));
+                  void saveAgentPatch(
+                    {
+                      id: agent.id,
+                      parentAgentId: e.target.value || null,
+                    },
+                    t("Saved", "Disimpan"),
+                  );
                 }}
                 className="k3-input w-full rounded-xl px-3 py-2 text-xs"
               >
@@ -283,8 +301,7 @@ export function AgentSettingsTab({
           <GoalsEditor
             goals={agent.goals ?? []}
             onChange={(nextGoals) => {
-              void onUpdateAgent({ id: agent.id, goals: nextGoals });
-              onFlashSave(t("Saved", "Disimpan"));
+              void saveAgentPatch({ id: agent.id, goals: nextGoals }, t("Saved", "Disimpan"));
             }}
           />
         </div>
@@ -326,12 +343,14 @@ export function AgentSettingsTab({
                       resolvedColor;
                     const nextShape =
                       BOT_SHAPES[Math.floor(Math.random() * BOT_SHAPES.length)]?.id ?? "bulat";
-                    void onUpdateAgent({
-                      id: agent.id,
-                      avatarShape: nextShape,
-                      chatColor: nextColor,
-                    });
-                    onFlashSave(t("Shuffled", "Diacak"));
+                    void saveAgentPatch(
+                      {
+                        id: agent.id,
+                        avatarShape: nextShape,
+                        chatColor: nextColor,
+                      },
+                      t("Shuffled", "Diacak"),
+                    );
                   }}
                   title={t("Shuffle shape & color", "Acak bentuk & warna")}
                   className="k3-cta-secondary rounded-lg p-1"
@@ -346,9 +365,9 @@ export function AgentSettingsTab({
               language={language}
               shape={agent.avatarShape ?? "bulat"}
               color={colorThemeMode === "light" ? (agent.chatColorLight ?? resolvedColor) : resolvedColor}
-              onChangeShape={(nextShape) => void onUpdateAgent({ id: agent.id, avatarShape: nextShape })}
+              onChangeShape={(nextShape) => void saveAgentPatch({ id: agent.id, avatarShape: nextShape })}
               onChangeColor={(hex) =>
-                void onUpdateAgent(
+                void saveAgentPatch(
                   colorThemeMode === "light"
                     ? { id: agent.id, chatColorLight: hex }
                     : { id: agent.id, chatColor: hex },
@@ -425,8 +444,8 @@ export function AgentSettingsTab({
             type="button"
             onClick={() => {
               const nextLocked = !agent.systemPromptLocked;
-              void onUpdateAgent({ id: agent.id, systemPromptLocked: nextLocked });
-              onFlashSave(
+              void saveAgentPatch(
+                { id: agent.id, systemPromptLocked: nextLocked },
                 nextLocked
                   ? t("Instructions locked by Owner", "Instruksi dikunci Owner")
                   : t("Instructions lock disabled", "Kunci instruksi dimatikan"),
@@ -459,8 +478,10 @@ export function AgentSettingsTab({
           onBlur={() => {
             const clipped = mandateDraft.slice(0, 8000);
             if (clipped !== (agent.mandatePolicy ?? "")) {
-              void onUpdateAgent({ id: agent.id, mandatePolicy: clipped });
-              onFlashSave(t("Owner mandate saved", "Mandat Owner disimpan"));
+              void saveAgentPatch(
+                { id: agent.id, mandatePolicy: clipped },
+                t("Owner mandate saved", "Mandat Owner disimpan"),
+              );
             }
           }}
           placeholder={t(
@@ -491,8 +512,10 @@ export function AgentSettingsTab({
           onChange={(e) => setInstructionsDraft(e.target.value)}
           onBlur={() => {
             if (instructionsDraft !== agent.systemPrompt) {
-              void onUpdateAgent({ id: agent.id, systemPrompt: instructionsDraft });
-              onFlashSave(t("Instructions saved", "Instruksi disimpan"));
+              void saveAgentPatch(
+                { id: agent.id, systemPrompt: instructionsDraft },
+                t("Instructions saved", "Instruksi disimpan"),
+              );
             }
           }}
           placeholder={t(
@@ -529,20 +552,24 @@ export function AgentSettingsTab({
               accounts={accounts}
               selectedAccountId={agent.preferredAccountId ?? null}
               onSelect={(nextProv, nextMod) => {
-                void onUpdateAgent({
-                  id: agent.id,
-                  providerId: nextProv,
-                  model: nextMod,
-                  ...(nextProv !== agent.providerId ? { preferredAccountId: null } : {}),
-                });
-                onFlashSave(t("Model updated", "Model diperbarui"));
+                void saveAgentPatch(
+                  {
+                    id: agent.id,
+                    providerId: nextProv,
+                    model: nextMod,
+                    ...(nextProv !== agent.providerId ? { preferredAccountId: null } : {}),
+                  },
+                  t("Model updated", "Model diperbarui"),
+                );
               }}
               onSelectAccount={(nextAccountId) => {
-                void onUpdateAgent({
-                  id: agent.id,
-                  preferredAccountId: nextAccountId,
-                });
-                onFlashSave(t("Account updated", "Akun diperbarui"));
+                void saveAgentPatch(
+                  {
+                    id: agent.id,
+                    preferredAccountId: nextAccountId,
+                  },
+                  t("Account updated", "Akun diperbarui"),
+                );
               }}
               onOpenManageProviders={onOpenManageProviders}
               onRefreshProviders={onRefreshProviders}
@@ -563,8 +590,10 @@ export function AgentSettingsTab({
                   value={agent.preferredAccountId ?? ""}
                   onChange={(e) => {
                     const val = e.target.value.trim() || null;
-                    void onUpdateAgent({ id: agent.id, preferredAccountId: val });
-                    onFlashSave(t("Account updated", "Akun diperbarui"));
+                    void saveAgentPatch(
+                      { id: agent.id, preferredAccountId: val },
+                      t("Account updated", "Akun diperbarui"),
+                    );
                   }}
                   className="k3-input min-w-0 max-w-[126px] truncate rounded-lg px-2 py-1 text-[11px]"
                 >
@@ -602,7 +631,7 @@ export function AgentSettingsTab({
                 <button
                   key={level}
                   type="button"
-                  onClick={() => void onUpdateAgent({ id: agent.id, reasoningEffort: level })}
+                  onClick={() => void saveAgentPatch({ id: agent.id, reasoningEffort: level })}
                   className={`truncate rounded-md px-1.5 py-1 text-center font-semibold capitalize transition ${
                     agent.reasoningEffort === level
                       ? "sapbot-active-chip font-semibold"
@@ -622,7 +651,7 @@ export function AgentSettingsTab({
             </div>
             <button
               type="button"
-              onClick={() => void onUpdateAgent({ id: agent.id, fastMode: !agent.fastMode })}
+              onClick={() => void saveAgentPatch({ id: agent.id, fastMode: !agent.fastMode })}
               className={`rounded-lg px-2 py-0.5 text-[10px] font-semibold transition ${
                 agent.fastMode
                   ? "bg-amber-500/20 text-amber-300 ring-1 ring-amber-500/40"
@@ -741,7 +770,7 @@ export function AgentSettingsTab({
             aria-label={t("Notifications", "Notifikasi")}
             value={agent.notificationLevel}
             onChange={(e) =>
-              void onUpdateAgent({
+              void saveAgentPatch({
                 id: agent.id,
                 notificationLevel: e.target.value as Agent["notificationLevel"],
               })

@@ -311,7 +311,7 @@ export function McpConnectorsSection({
                       fontWeight: "700",
                       color:
                         srv.status === "connected"
-                          ? "#2CE58B"
+                          ? palette.emerald
                           : srv.status === "error"
                             ? palette.danger
                             : palette.textMuted,
@@ -339,7 +339,7 @@ export function McpConnectorsSection({
                       onPress={() => void handlePresetTap(preset)}
                       style={styles.pillBtn}
                     >
-                      <Text style={[styles.pillBtnText, { color: "#2CE58B" }]}>
+                      <Text style={[styles.pillBtnText, { color: palette.emerald }]}>
                         {busyId === preset.name
                           ? t("Opening...", "Membuka...")
                           : t("Upgrade Browser OAuth", "Upgrade Browser OAuth")}
@@ -352,7 +352,7 @@ export function McpConnectorsSection({
                       onPress={() => void startBrowserOAuthForServer(srv)}
                       style={styles.pillBtn}
                     >
-                      <Text style={[styles.pillBtnText, { color: "#2CE58B" }]}>
+                      <Text style={[styles.pillBtnText, { color: palette.emerald }]}>
                         {busyId === srv.id ? strings.waitingBrowserLogin : strings.signInBrowserOAuth}
                       </Text>
                     </MotionPressable>

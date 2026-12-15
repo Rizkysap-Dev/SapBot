@@ -120,7 +120,29 @@ export function AutomationHubModal({
 }: AutomationHubModalProps) {
   const { t } = useI18n();
   const [tab, setTab] = useState<HubTab>(initialTab);
-  const [statusNote, setStatusNote] = useState<string | null>(null);
+  const [statusNote, setStatusNoteState] = useState<{
+    type: "error" | "success" | "info";
+    text: string;
+  } | null>(null);
+
+  const setStatusNote = (msg: string | null, level?: "error" | "success" | "info") => {
+    if (!msg) {
+      setStatusNoteState(null);
+      return;
+    }
+    const inferredLevel: "error" | "success" | "info" =
+      level ??
+      (/failed|error|denied|invalid|mismatch|required|select a |gagal|ditolak|salah|tidak valid|wajib|pilih /i.test(
+        msg,
+      )
+        ? "error"
+        : /connected|saved|registered|stored|copied|created|deleted|enabled|started|stopped|terhubung|disimpan|didaftarkan|disalin|dibuat|dihapus/i.test(
+              msg,
+            )
+          ? "success"
+          : "info");
+    setStatusNoteState({ type: inferredLevel, text: msg });
+  };
 
   // 1. MCP Servers state
   const [mcpServers, setMcpServers] = useState<McpServer[]>([]);
@@ -565,12 +587,21 @@ export function AutomationHubModal({
         </div>
 
         {statusNote && (
-          <div className="flex items-center justify-between border-b border-[#5E6AD2]/30 bg-[#5E6AD2]/10 px-6 py-2 text-xs text-[var(--k3-text-primary)]">
-            <span>{statusNote}</span>
+          <div
+            role={statusNote.type === "error" ? "alert" : "status"}
+            className={`flex items-center justify-between gap-3 border-b px-6 py-2 text-xs ${
+              statusNote.type === "error"
+                ? "border-rose-500/35 bg-rose-500/12 text-rose-200"
+                : statusNote.type === "success"
+                  ? "border-emerald-500/35 bg-emerald-500/10 text-emerald-200"
+                  : "border-[#5E6AD2]/30 bg-[#5E6AD2]/10 text-[var(--k3-text-primary)]"
+            }`}
+          >
+            <span className="min-w-0 flex-1 break-words">{statusNote.text}</span>
             <button
               type="button"
               onClick={() => setStatusNote(null)}
-              className="text-[var(--k3-text-secondary)] hover:text-[var(--k3-text-primary)]"
+              className="shrink-0 opacity-80 transition hover:opacity-100"
             >
               {t("Dismiss", "Tutup")}
             </button>

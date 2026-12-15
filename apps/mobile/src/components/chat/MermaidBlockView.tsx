@@ -240,8 +240,8 @@ export function MermaidBlockView({ code, isStreaming, onCopyCode }: MermaidBlock
             </Pressable>
           ) : null}
           <Pressable hitSlop={8} onPress={() => void handleCopy()} style={styles.btn}>
-            {copied ? <MobileIcon name="check" size={11} color="#2CE58B" strokeWidth={2.3} /> : null}
-            <Text style={[styles.btnText, copied && { color: "#2CE58B" }]}>
+            {copied ? <MobileIcon name="check" size={11} color={palette.emerald} strokeWidth={2.3} /> : null}
+            <Text style={[styles.btnText, copied && { color: palette.emerald }]}>
               {copied ? strings.copiedCode : strings.copyCode}
             </Text>
           </Pressable>

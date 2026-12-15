@@ -59,6 +59,7 @@ import {
   type ChannelLiveActivityEntry,
   filterChannelMentionAgents,
   findAtMentionToken,
+  formatCompactToolLabel,
   insertAtMentionText,
   tokenizeMentionSegments,
 } from "../../../shared/channel-ux.js";
@@ -923,6 +924,8 @@ export function ChannelWorkspaceView({
     setConfirmRemoveMemberId(null);
     setConfirmDeleteMemoryId(null);
     setEditChannelOpen(false);
+    setSending(false);
+    setMessages([]);
     setSendError(null);
     setMentionPickerOpen(false);
     setDismissedMentionStart(null);
@@ -2101,18 +2104,20 @@ export function ChannelWorkspaceView({
           >
             {activeProcesses.map((proc) => {
               const ag = agents.find((a) => a.id === proc.agentId);
+              const compactTool = formatCompactToolLabel(proc.toolName, 32);
               const stageLabel =
                 proc.stage === "queued"
                   ? t("Queued", "Antre")
                   : proc.stage === "tool"
-                    ? proc.toolName
-                      ? t(`Tool: ${proc.toolName}`, `Alat: ${proc.toolName}`)
+                    ? compactTool
+                      ? t(`Tool: ${compactTool}`, `Alat: ${compactTool}`)
                       : t("Running tool...", "Menjalankan alat...")
                     : t("Thinking...", "Berpikir...");
               return (
                 <div
                   key={`${proc.agentId}:${proc.processId}`}
-                  className="k3-surface inline-flex items-center gap-2 rounded-full px-3 py-1 text-xs text-[color:var(--k3-text-primary)] shadow-sm"
+                  title={proc.toolName || stageLabel}
+                  className="k3-surface inline-flex max-w-[270px] min-w-0 items-center gap-2 overflow-hidden rounded-full px-3 py-1 text-xs text-[color:var(--k3-text-primary)] shadow-sm"
                 >
                   {ag ? (
                     <BotAvatar
@@ -2123,11 +2128,11 @@ export function ChannelWorkspaceView({
                       running={proc.stage !== "queued"}
                     />
                   ) : (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin text-emerald-400" />
+                    <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-emerald-400" />
                   )}
-                  <span className="font-semibold">{proc.agentName}</span>
+                  <span className="max-w-[110px] shrink-0 truncate font-semibold">{proc.agentName}</span>
                   <span
-                    className={`inline-flex items-center gap-1 text-[11px] ${
+                    className={`inline-flex min-w-0 items-center gap-1 text-[11px] ${
                       proc.stage === "queued"
                         ? "text-[color:var(--k3-text-secondary)]"
                         : proc.stage === "tool"
@@ -2136,18 +2141,18 @@ export function ChannelWorkspaceView({
                     }`}
                   >
                     {proc.stage === "queued" ? (
-                      <span className="h-1.5 w-1.5 rounded-full bg-[color:var(--k3-text-tertiary)]" />
+                      <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[color:var(--k3-text-tertiary)]" />
                     ) : (
-                      <Loader2 className="h-3 w-3 animate-spin" />
+                      <Loader2 className="h-3 w-3 shrink-0 animate-spin" />
                     )}
-                    <span>{stageLabel}</span>
+                    <span className="min-w-0 truncate">{stageLabel}</span>
                   </span>
                   <button
                     type="button"
                     onClick={() => void handleStopChannelDispatch(proc.processId)}
                     title={t(`Stop ${proc.agentName}`, `Hentikan ${proc.agentName}`)}
                     aria-label={t(`Stop ${proc.agentName}`, `Hentikan ${proc.agentName}`)}
-                    className="ml-0.5 rounded-full p-0.5 text-[color:var(--k3-text-tertiary)] hover:bg-rose-500/20 hover:text-rose-300"
+                    className="ml-0.5 shrink-0 rounded-full p-0.5 text-[color:var(--k3-text-tertiary)] hover:bg-rose-500/20 hover:text-rose-300"
                   >
                     <Square className="h-2.5 w-2.5 fill-current" />
                   </button>
@@ -2177,9 +2182,12 @@ export function ChannelWorkspaceView({
                 <div className="min-w-0">
                   <span className="font-semibold text-rose-300">{fail.agentName}</span>
                   {fail.lastStage ? (
-                    <span className="ml-1.5 font-mono text-[10.5px] text-rose-300/80">
+                    <span
+                      title={fail.toolName || fail.lastStage}
+                      className="ml-1.5 font-mono text-[10.5px] text-rose-300/80"
+                    >
                       ({fail.lastStage}
-                      {fail.toolName ? `:${fail.toolName}` : ""})
+                      {fail.toolName ? `:${formatCompactToolLabel(fail.toolName, 28)}` : ""})
                     </span>
                   ) : null}
                   <span className="ml-1.5 break-words">{fail.error}</span>
@@ -2923,14 +2931,16 @@ export function ChannelWorkspaceView({
                     <div className="space-y-1.5">
                       {memberAgents.map((a) => {
                         const isLead = a.id === channel.ownerAgentId;
-                        const agentLiveProc = activeProcesses.find((p) => p.agentId === a.id);
-                        const rawTool = agentLiveProc?.toolName?.replace(/^mcp__[^_]+__/, "").trim() || "";
+                        const agentLiveProcs = activeProcesses.filter((p) => p.agentId === a.id);
+                        const agentLiveProc = agentLiveProcs[0];
+                        const rawTool = formatCompactToolLabel(agentLiveProc?.toolName, 34);
+                        const countSuffix = agentLiveProcs.length > 1 ? ` (${agentLiveProcs.length})` : "";
                         const liveStatusLabel = agentLiveProc
                           ? agentLiveProc.stage === "queued"
-                            ? t("Queued in turn", "Mengantre giliran")
+                            ? t("Queued in turn", "Mengantre giliran") + countSuffix
                             : agentLiveProc.stage === "tool"
-                              ? rawTool || t("Running tool", "Menjalankan alat")
-                              : t("Thinking...", "Berpikir...")
+                              ? (rawTool || t("Running tool", "Menjalankan alat")) + countSuffix
+                              : t("Thinking...", "Berpikir...") + countSuffix
                           : null;
                         const idleLabel =
                           a.status === "running"

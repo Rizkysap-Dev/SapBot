@@ -112,7 +112,10 @@ export function FirstRunFlow({
   const [selectedModel, setSelectedModel] = useState(initialModel || "");
   const [apiKeyProviderId, setApiKeyProviderId] = useState<string | null>(null);
   const [apiKeyDraft, setApiKeyDraft] = useState("");
-  const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const [statusMessage, setStatusMessage] = useState<{
+    type: "error" | "success";
+    text: string;
+  } | null>(null);
   const [testingProvider, setTestingProvider] = useState(false);
   const [providerTestResult, setProviderTestResult] = useState<ProviderConnectionTestResult | null>(null);
   const [computerUseConsent, setComputerUseConsent] = useState(true);
@@ -283,12 +286,13 @@ export function FirstRunFlow({
         if (!hasAgents && firstAgentMode === "create" && onCreateAgent) {
           const trimmedName = agentNameDraft.trim();
           if (!trimmedName) {
-            setStatusMessage(
-              t(
+            setStatusMessage({
+              type: "error",
+              text: t(
                 "Please enter a name for your first bot, or choose 'Skip / Import Bundle'.",
                 "Masukkan nama bot pertama Anda, atau pilih 'Lewati / Impor Bundel'.",
               ),
-            );
+            });
             setFinishing(false);
             return;
           }
@@ -322,12 +326,18 @@ export function FirstRunFlow({
         onOpenBundleImport?.();
       }
     } catch (err) {
-      const msg =
+      setStatusMessage({
+        type: "error",
+        text:
+          err instanceof Error
+            ? err.message
+            : t("Failed to save onboarding settings.", "Gagal menyimpan pengaturan awal."),
+      });
+      setVpsError(
         err instanceof Error
           ? err.message
-          : t("Failed to save onboarding settings.", "Gagal menyimpan pengaturan awal.");
-      setStatusMessage(msg);
-      setVpsError(msg);
+          : t("Failed to save onboarding settings.", "Gagal menyimpan pengaturan awal."),
+      );
     } finally {
       setFinishing(false);
     }
@@ -340,11 +350,13 @@ export function FirstRunFlow({
       try {
         await onUpdatePersonal({ language });
       } catch (err) {
-        setStatusMessage(
-          err instanceof Error
-            ? err.message
-            : t("Failed to update language preference.", "Gagal memperbarui preferensi bahasa."),
-        );
+        setStatusMessage({
+          type: "error",
+          text:
+            err instanceof Error
+              ? err.message
+              : t("Failed to update language preference.", "Gagal memperbarui preferensi bahasa."),
+        });
         return;
       }
     }
@@ -383,18 +395,20 @@ export function FirstRunFlow({
       await onSaveCredential({ providerId: apiKeyProviderId, apiKey: apiKeyDraft.trim() });
       await onRefreshProviders(true);
       setSelectedProviderId(apiKeyProviderId);
-      setStatusMessage(
-        t(
+      setStatusMessage({
+        type: "success",
+        text: t(
           `Saved encrypted API key for ${getProviderDescriptor(apiKeyProviderId)?.displayName ?? apiKeyProviderId}. You can now test the connection below.`,
           `Kunci API terenkripsi untuk ${getProviderDescriptor(apiKeyProviderId)?.displayName ?? apiKeyProviderId} tersimpan. Anda sekarang bisa menguji koneksi di bawah.`,
         ),
-      );
+      });
       setApiKeyDraft("");
       setApiKeyProviderId(null);
     } catch (err) {
-      setStatusMessage(
-        err instanceof Error ? err.message : t("Failed to save API key.", "Gagal menyimpan kunci API."),
-      );
+      setStatusMessage({
+        type: "error",
+        text: err instanceof Error ? err.message : t("Failed to save API key.", "Gagal menyimpan kunci API."),
+      });
     }
   };
 
@@ -436,6 +450,17 @@ export function FirstRunFlow({
       setTestingProvider(false);
     }
   };
+
+  const statusBanner = statusMessage ? (
+    <div
+      role={statusMessage.type === "error" ? "alert" : "status"}
+      className={`rounded-[10px] border px-3 py-2 text-xs ${
+        statusMessage.type === "error" ? "k3-badge-danger" : "k3-badge-safe"
+      }`}
+    >
+      {statusMessage.text}
+    </div>
+  ) : null;
 
   return (
     <MotionDialog
@@ -704,11 +729,7 @@ export function FirstRunFlow({
                 )}
               </div>
 
-              {statusMessage && (
-                <div className="rounded-[10px] border border-[#2CE58B]/40 bg-[#2CE58B]/10 px-3 py-2 text-xs text-[#2CE58B]">
-                  {statusMessage}
-                </div>
-              )}
+              {statusBanner}
 
               <div className="k3-surface p-4">
                 <div className="mb-2 text-xs font-medium text-[var(--k3-text-primary)]">
@@ -789,6 +810,7 @@ export function FirstRunFlow({
                   const desc = getProviderDescriptor(prov.id);
                   const caps = getProviderCapabilities(prov.id);
                   const isConnected = prov.configured || prov.available || Boolean(cred?.hasApiKey);
+
                   return (
                     <div
                       key={prov.id}
@@ -822,15 +844,17 @@ export function FirstRunFlow({
                               setStatusMessage(null);
                               void onSignInProvider(prov.id)
                                 .then((res) => {
-                                  setStatusMessage(res.message);
+                                  setStatusMessage({ type: "success", text: res.message });
                                   void onRefreshProviders(true);
                                 })
                                 .catch((err) => {
-                                  setStatusMessage(
-                                    err instanceof Error
-                                      ? err.message
-                                      : t("Failed to start sign-in.", "Gagal memulai login."),
-                                  );
+                                  setStatusMessage({
+                                    type: "error",
+                                    text:
+                                      err instanceof Error
+                                        ? err.message
+                                        : t("Failed to start sign-in.", "Gagal memulai login."),
+                                  });
                                 });
                             }}
                             className="k3-cta-secondary inline-flex items-center gap-1 px-2 py-1 text-[11px]"
@@ -1152,6 +1176,8 @@ export function FirstRunFlow({
                 </div>
               </div>
 
+              {statusBanner}
+
               <label className="k3-surface flex cursor-pointer items-center justify-between p-4">
                 <div>
                   <div className="text-xs font-semibold text-[var(--k3-text-primary)]">
@@ -1195,11 +1221,13 @@ export function FirstRunFlow({
                           "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility",
                         )
                         .catch((err) => {
-                          setStatusMessage(
-                            err instanceof Error
-                              ? err.message
-                              : t("Failed to open System Settings.", "Gagal membuka Pengaturan Sistem."),
-                          );
+                          setStatusMessage({
+                            type: "error",
+                            text:
+                              err instanceof Error
+                                ? err.message
+                                : t("Failed to open System Settings.", "Gagal membuka Pengaturan Sistem."),
+                          });
                         })
                     }
                     className="k3-cta-secondary mt-3 px-3 py-1.5 text-[11px]"
@@ -1227,11 +1255,13 @@ export function FirstRunFlow({
                           "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture",
                         )
                         .catch((err) => {
-                          setStatusMessage(
-                            err instanceof Error
-                              ? err.message
-                              : t("Failed to open System Settings.", "Gagal membuka Pengaturan Sistem."),
-                          );
+                          setStatusMessage({
+                            type: "error",
+                            text:
+                              err instanceof Error
+                                ? err.message
+                                : t("Failed to open System Settings.", "Gagal membuka Pengaturan Sistem."),
+                          });
                         })
                     }
                     className="k3-cta-secondary mt-3 px-3 py-1.5 text-[11px]"
@@ -1267,11 +1297,7 @@ export function FirstRunFlow({
                 </div>
               </div>
 
-              {statusMessage && (
-                <div className="rounded-[10px] border border-[#FF9829]/40 bg-[#FF9829]/10 px-3 py-2 text-xs text-[#FF9829]">
-                  {statusMessage}
-                </div>
-              )}
+              {statusBanner}
 
               <div className="grid gap-2.5 sm:grid-cols-3">
                 <button

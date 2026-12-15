@@ -305,22 +305,34 @@ export function BackupModelsSubPage({
               </select>
               <button
                 type="button"
-                onClick={() => {
+                onClick={async () => {
                   const targetModel = customBackupModel.trim() || backupModel.trim();
                   if (!targetModel) return;
                   const exists = agent.backupModels.some(
                     (bm) => bm.providerId === backupProvider && bm.model === targetModel,
                   );
                   if (exists) {
-                    onFlashSave(t("Already in list", "Sudah ada di daftar"));
+                    onSetError(t("Already in list", "Sudah ada di daftar"));
                     return;
                   }
-                  void onUpdateAgent({
-                    id: agent.id,
-                    backupModels: [...agent.backupModels, { providerId: backupProvider, model: targetModel }],
-                  });
-                  setCustomBackupModel("");
-                  onFlashSave(t("Backup added", "Cadangan ditambahkan"));
+                  try {
+                    onSetError(null);
+                    await onUpdateAgent({
+                      id: agent.id,
+                      backupModels: [
+                        ...agent.backupModels,
+                        { providerId: backupProvider, model: targetModel },
+                      ],
+                    });
+                    setCustomBackupModel("");
+                    onFlashSave(t("Backup added", "Cadangan ditambahkan"));
+                  } catch (err) {
+                    onSetError(
+                      err instanceof Error
+                        ? err.message
+                        : t("Failed to add backup model.", "Gagal menambahkan model cadangan."),
+                    );
+                  }
                 }}
                 className="k3-cta-primary inline-flex shrink-0 items-center gap-1 rounded-xl px-3 py-1.5 text-xs font-semibold"
               >
