@@ -5,6 +5,7 @@ import {
   MAX_STAGE_BINARY_BYTES,
   MAX_STAGE_CONTENT_CHARS,
 } from "../../../shared/attachment-helpers.js";
+import type { FilePreviewResult } from "../../../shared/desktop-api.js";
 
 export {
   BLOCKED_STAGE_ATTACHMENT_EXTENSIONS,
@@ -125,4 +126,28 @@ export async function stageDroppedFiles(
   }
 
   return { staged, previews, errors };
+}
+
+export function isAudioAttachment(att: AttachmentRef): boolean {
+  const mime = att.mimeType.toLowerCase();
+  if (mime.startsWith("audio/")) return true;
+  return /\.(?:mp3|wav|ogg|m4a|aac|flac)$/i.test(att.name.trim());
+}
+
+/**
+ * Converts a binary/media `FilePreviewResult` into an `AttachmentRef` for `AttachmentPreviewModal`.
+ */
+export function buildPreviewAttachmentFromFilePreview(
+  relPath: string,
+  res: FilePreviewResult,
+): AttachmentRef {
+  const targetPath = (res.resolvedPath ?? relPath).trim();
+  const baseName = targetPath.split(/[\\/]/).filter(Boolean).pop() ?? targetPath;
+  return {
+    id: `preview-${baseName}-${targetPath.length}`,
+    name: baseName,
+    path: targetPath,
+    mimeType: res.mimeType ?? "application/octet-stream",
+    sizeBytes: res.sizeBytes ?? 0,
+  };
 }

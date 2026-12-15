@@ -28,21 +28,96 @@ export interface ChannelActivityStatusEventLike {
   updatedAt: string;
 }
 
+export interface MentionSegment {
+  text: string;
+  isMention: boolean;
+  agentId?: string;
+  agentName?: string;
+}
+
+function escapeRegexLiteral(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
 /**
  * Detects an active `@query` mention token immediately preceding the caret.
+ * Triggers after start-of-string, whitespace, newlines, or opening punctuation.
  */
 export function findAtMentionToken(text: string, cursorIndex: number): AtMentionTokenMatch | null {
   const safeCursor = Math.max(0, Math.min(cursorIndex, text.length));
   const before = text.slice(0, safeCursor);
-  const match = before.match(/(^|\s)@([^\s@]*)$/);
+  const match = before.match(/(?:^|[\s([{"',:;/-])@([^\s@]*)$/);
   if (!match) return null;
-  const query = match[2] ?? "";
+  const query = match[1] ?? "";
   const tokenStart = before.length - (1 + query.length);
   return {
     query: query.toLowerCase(),
     tokenStart,
     tokenEnd: safeCursor,
   };
+}
+
+/**
+ * Splits text into plain and highlighted `@AgentName` / `@AgentSlug` segments.
+ */
+export function tokenizeMentionSegments(
+  text: string,
+  agents: ReadonlyArray<Pick<Agent, "id" | "name">>,
+): MentionSegment[] {
+  if (!text?.includes("@") || agents.length === 0) {
+    return text ? [{ text, isMention: false }] : [];
+  }
+
+  const handleVariants: Array<{ handle: string; agent: Pick<Agent, "id" | "name"> }> = [];
+  for (const agent of agents) {
+    const clean = agent.name.trim();
+    if (!clean) continue;
+    handleVariants.push({ handle: clean, agent });
+    const compact = clean.replace(/\s+/g, "");
+    if (compact && compact !== clean) {
+      handleVariants.push({ handle: compact, agent });
+    }
+  }
+  if (handleVariants.length === 0) {
+    return [{ text, isMention: false }];
+  }
+
+  handleVariants.sort((a, b) => b.handle.length - a.handle.length);
+  const byLowerHandle = new Map<string, Pick<Agent, "id" | "name">>();
+  for (const variant of handleVariants) {
+    const key = variant.handle.toLowerCase();
+    if (!byLowerHandle.has(key)) {
+      byLowerHandle.set(key, variant.agent);
+    }
+  }
+
+  const alternation = handleVariants.map((v) => escapeRegexLiteral(v.handle)).join("|");
+  const rx = new RegExp(`(^|[^\\p{L}\\p{N}_])(@(?:${alternation}))(?=$|[^\\p{L}\\p{N}_])`, "giu");
+  const segments: MentionSegment[] = [];
+  let cursor = 0;
+
+  for (const match of text.matchAll(rx)) {
+    const fullIndex = match.index ?? 0;
+    const prefix = match[1] ?? "";
+    const mentionText = match[2] ?? "";
+    const mentionStart = fullIndex + prefix.length;
+    if (mentionStart > cursor) {
+      segments.push({ text: text.slice(cursor, mentionStart), isMention: false });
+    }
+    const matchedAgent = byLowerHandle.get(mentionText.slice(1).toLowerCase());
+    segments.push({
+      text: mentionText,
+      isMention: true,
+      agentId: matchedAgent?.id,
+      agentName: matchedAgent?.name,
+    });
+    cursor = mentionStart + mentionText.length;
+  }
+
+  if (cursor < text.length) {
+    segments.push({ text: text.slice(cursor), isMention: false });
+  }
+  return segments;
 }
 
 /**

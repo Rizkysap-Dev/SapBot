@@ -261,7 +261,7 @@ import {
   isWithinDir,
   realOrResolved,
 } from "../tools/tool-security.js";
-import type { WorkspaceManager } from "../workspace/workspace-manager.js";
+import type { WorkspaceFilePreview, WorkspaceManager } from "../workspace/workspace-manager.js";
 import { BridgeIngressService } from "./bridge-ingress-service.js";
 import { ChannelDispatchService } from "./channel-dispatch.js";
 import {
@@ -2054,7 +2054,7 @@ export class SapBotOrchestrator {
     return this.workspaceManager.listFiles(agent.workspacePath, subPath);
   }
 
-  readFilePreview(agentId: string, relativePath: string): { content: string; truncated: boolean } {
+  readFilePreview(agentId: string, relativePath: string): WorkspaceFilePreview {
     const agent = this.db.getAgent(agentId);
     if (!agent) {
       throw new Error(`Agent "${agentId}" not found`);
@@ -3771,7 +3771,7 @@ function readSafeSharedPreview(
   sharedRoot: string,
   relInShared: string,
   displayPath: string,
-): { content: string; truncated: boolean } {
+): WorkspaceFilePreview {
   const candidateInShared = path.join(sharedRoot, relInShared);
   if (
     isProtectedInternalPath(candidateInShared, sharedRoot) ||
