@@ -11,6 +11,7 @@ import { RefreshCw, Trash2 } from "lucide-react";
 import type React from "react";
 import { useEffect, useState } from "react";
 import { useI18n } from "../../../i18n";
+import { K3Skeleton } from "../../K3Primitives.js";
 import { PasswordInput } from "../../PasswordInput.js";
 import { K3MetricStrip, K3StatusDot } from "../../ui/HorizonPrimitives";
 import { SettingsCardGroup } from "../SettingsPrimitives.js";
@@ -334,7 +335,14 @@ export function AuditLogSection({ bridgeInfo, isRemote, onNotify }: AuditLogSect
             </div>
           ) : null}
 
-          {auditLogs.length === 0 && !auditLoading ? (
+          {auditLoading && auditLogs.length === 0 ? (
+            <div className="space-y-2" aria-busy="true">
+              <span className="sr-only">{t("Loading audit logs...", "Memuat log audit...")}</span>
+              <K3Skeleton className="h-12 w-full rounded-xl" />
+              <K3Skeleton className="h-12 w-full rounded-xl" />
+              <K3Skeleton className="h-12 w-full rounded-xl" />
+            </div>
+          ) : auditLogs.length === 0 ? (
             <div className="k3-surface px-3.5 py-5 text-center text-[11px] text-[var(--k3-text-tertiary)]">
               {t("No audit log entries recorded yet.", "Belum ada catatan log audit.")}
             </div>

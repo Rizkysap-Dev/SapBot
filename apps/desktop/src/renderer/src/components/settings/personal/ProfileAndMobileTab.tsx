@@ -15,7 +15,7 @@ import type { BiometricAdminPinStatus } from "../../../../../shared/desktop-api.
 import { useI18n } from "../../../i18n";
 import { detectDesktopPlatform } from "../../../utils/platform-labels.js";
 import { BiometricAdminPinControl } from "../../BiometricAdminPinControl.js";
-import { K3Checkbox } from "../../K3Primitives.js";
+import { K3Checkbox, K3Skeleton } from "../../K3Primitives.js";
 import { PasswordInput } from "../../PasswordInput.js";
 import { VpsConnectQrBox } from "../../VpsConnectQrBox.js";
 import { VpsOwnerSetupCard } from "../../VpsOwnerSetupCard.js";
@@ -888,8 +888,10 @@ export function MobileConnectTab({
           </div>
 
           {!devicesLoaded ? (
-            <div className="text-xs text-[var(--k3-text-tertiary)]">
-              {t("Loading device sessions...", "Memuat sesi perangkat...")}
+            <div className="space-y-2" aria-busy="true">
+              <span className="sr-only">{t("Loading device sessions...", "Memuat sesi perangkat...")}</span>
+              <K3Skeleton className="h-14 w-full rounded-xl" />
+              <K3Skeleton className="h-14 w-full rounded-xl" />
             </div>
           ) : authDevices.length === 0 ? (
             <div className="k3-surface rounded-xl border-dashed px-3 py-3 text-xs text-[var(--k3-text-tertiary)]">

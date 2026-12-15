@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { type LayoutChangeEvent, Platform, View } from "react-native";
+import { AccessibilityInfo, type LayoutChangeEvent, Platform, View } from "react-native";
 import Svg, { Defs, LinearGradient, Path, Rect, Stop } from "react-native-svg";
 
 export type MobileSpectralState = "standby" | "listening" | "thinking" | "speaking";
@@ -190,6 +190,7 @@ interface WebDomGlobals {
   devicePixelRatio?: number;
   requestAnimationFrame?: (cb: (now: number) => void) => number;
   cancelAnimationFrame?: (id: number) => void;
+  matchMedia?: (query: string) => { matches: boolean };
   performance?: { now: () => number };
   document?: { createElement: (tag: "canvas") => WebCanvasElementLike };
 }
@@ -258,6 +259,7 @@ function WebGlSpectralCanvas({ state, level, height, bgColor }: Required<Spectra
     const uBg = gl.getUniformLocation(prog, "u_bg");
     const bg = hexToRgbTuple(bgColor);
 
+    const prefersReducedMotion = Boolean(web.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches);
     let raf = 0;
     let curMode = modeRef.current;
     let curAmp = ampRef.current;
@@ -275,14 +277,20 @@ function WebGlSpectralCanvas({ state, level, height, bgColor }: Required<Spectra
       curMode += (modeRef.current - curMode) * 0.12;
       curAmp += (ampRef.current - curAmp) * 0.16;
       gl.uniform2f(uRes, canvas.width, canvas.height);
-      gl.uniform1f(uTime, (now - start) / 1000);
+      gl.uniform1f(uTime, prefersReducedMotion ? 0 : (now - start) / 1000);
       gl.uniform1f(uMode, curMode);
       gl.uniform1f(uAmp, curAmp);
       gl.uniform3f(uBg, bg[0], bg[1], bg[2]);
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-      raf = web.requestAnimationFrame?.(frame) ?? 0;
+      if (!prefersReducedMotion) {
+        raf = web.requestAnimationFrame?.(frame) ?? 0;
+      }
     };
-    raf = web.requestAnimationFrame(frame);
+    if (prefersReducedMotion) {
+      frame(start);
+    } else {
+      raf = web.requestAnimationFrame(frame);
+    }
 
     return () => {
       web.cancelAnimationFrame?.(raf);
@@ -313,9 +321,26 @@ export function SpectralHorizonMobile({
 }: SpectralHorizonMobileProps) {
   const [width, setWidth] = useState(340);
   const [phase, setPhase] = useState(0);
+  const [reduceMotion, setReduceMotion] = useState(false);
 
   useEffect(() => {
-    if (Platform.OS === "web") return;
+    let mounted = true;
+    AccessibilityInfo.isReduceMotionEnabled()
+      .then((enabled) => {
+        if (mounted) setReduceMotion(Boolean(enabled));
+      })
+      .catch(() => {});
+    const sub = AccessibilityInfo.addEventListener?.("reduceMotionChanged", (enabled) => {
+      if (mounted) setReduceMotion(Boolean(enabled));
+    });
+    return () => {
+      mounted = false;
+      sub?.remove?.();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (Platform.OS === "web" || reduceMotion) return;
     let alive = true;
     const timer = setInterval(() => {
       if (!alive) return;
@@ -325,7 +350,7 @@ export function SpectralHorizonMobile({
       alive = false;
       clearInterval(timer);
     };
-  }, []);
+  }, [reduceMotion]);
 
   const strands = useMemo(() => {
     const count = 15;

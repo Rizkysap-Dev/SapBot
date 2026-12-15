@@ -1,7 +1,7 @@
 import { LinearGradient } from "expo-linear-gradient";
 import { router, usePathname } from "expo-router";
 import { type ComponentRef, type PropsWithChildren, useRef } from "react";
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import { Platform, Pressable, StyleSheet, Text, useWindowDimensions, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useHost } from "../context/HostContext";
 import { useI18n } from "../i18n";
@@ -59,6 +59,8 @@ export function HorizonShell({
   } = useHost();
   const isLight = palette.mode === "light";
   const isVpsHost = host?.mode === "vps" || hostPlatform === "linux";
+  const { width: windowWidth } = useWindowDimensions();
+  const tabletMaxWidthStyle = windowWidth >= 768 || Platform.OS === "web" ? styles.tabletMaxWidth : undefined;
   const rootRef = useRef<ComponentRef<typeof View> | null>(null);
   const { keyboardVisible, keyboardPadding } = useMeasuredKeyboardPadding(rootRef, avoidKeyboard);
 
@@ -159,7 +161,7 @@ export function HorizonShell({
         >
           <SafeAreaView
             edges={hideDock && !keyboardVisible ? ["top", "bottom"] : ["top"]}
-            style={styles.safeTop}
+            style={[styles.safeTop, tabletMaxWidthStyle]}
           >
             <View style={styles.header}>
               <View style={styles.headerLeft}>
@@ -236,6 +238,8 @@ export function HorizonShell({
                   <View style={styles.authAlertActions}>
                     <MotionPressable
                       haptic="light"
+                      accessibilityRole="button"
+                      accessibilityLabel={strings.shellReconnectHostAction}
                       onPress={() => router.push("/?add=1")}
                       style={[
                         styles.authAlertBtn,
@@ -248,6 +252,8 @@ export function HorizonShell({
                     </MotionPressable>
                     <MotionPressable
                       haptic="warning"
+                      accessibilityRole="button"
+                      accessibilityLabel={strings.shellSignOutHostAction}
                       onPress={() => {
                         void unpair().then(() => router.replace("/"));
                       }}
@@ -314,7 +320,7 @@ export function HorizonShell({
             ) : null}
           </SafeAreaView>
 
-          <View style={styles.body}>{children}</View>
+          <View style={[styles.body, tabletMaxWidthStyle]}>{children}</View>
         </LinearGradient>
       </View>
 
@@ -329,7 +335,7 @@ export function HorizonShell({
             },
           ]}
         >
-          <View style={styles.dockInner}>
+          <View style={[styles.dockInner, tabletMaxWidthStyle]}>
             {DOCK_ITEMS.map((item) => {
               const active = activeDock === item.id;
               const disabled = !host && item.id !== "hub";
@@ -492,6 +498,11 @@ const styles = StyleSheet.create({
   },
   body: {
     flex: 1,
+  },
+  tabletMaxWidth: {
+    width: "100%",
+    maxWidth: 880,
+    alignSelf: "center",
   },
   dockBar: {
     borderTopWidth: 1,

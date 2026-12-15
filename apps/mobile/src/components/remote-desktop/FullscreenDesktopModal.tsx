@@ -236,6 +236,9 @@ export function FullscreenDesktopModal({
                   <MotionPressable
                     key={z}
                     haptic="selection"
+                    accessibilityRole="button"
+                    accessibilityLabel={`${z}x zoom`}
+                    accessibilityState={{ selected: isActive }}
                     onPress={() => onApplyFsZoom(z, { resetPan: z === 1 })}
                     style={[styles.fsPill, isActive && styles.fsPillActive]}
                   >
@@ -271,6 +274,9 @@ export function FullscreenDesktopModal({
               </MotionPressable>
               <MotionPressable
                 haptic="selection"
+                accessibilityRole="button"
+                accessibilityLabel={dragMode ? strings.rdFsDragActive : strings.rdFsDrag}
+                accessibilityState={{ selected: dragMode }}
                 onPress={onToggleDragMode}
                 style={[styles.fsPill, dragMode && styles.fsPillActive]}
               >
@@ -280,6 +286,9 @@ export function FullscreenDesktopModal({
               </MotionPressable>
               <MotionPressable
                 haptic="selection"
+                accessibilityRole="button"
+                accessibilityLabel={strings.rdAppsAction}
+                accessibilityState={{ selected: fsPanel === "apps" }}
                 onPress={() => {
                   const next = fsPanel === "apps" ? "none" : "apps";
                   onChangeFsPanel(next);
@@ -293,6 +302,9 @@ export function FullscreenDesktopModal({
               </MotionPressable>
               <MotionPressable
                 haptic="selection"
+                accessibilityRole="button"
+                accessibilityLabel={strings.rdKeyboardAction}
+                accessibilityState={{ selected: fsPanel === "keyboard" }}
                 onPress={() => onChangeFsPanel(fsPanel === "keyboard" ? "none" : "keyboard")}
                 style={[styles.fsPill, fsPanel === "keyboard" && styles.fsPillActive]}
               >
@@ -307,11 +319,18 @@ export function FullscreenDesktopModal({
                   onChangeFsHudHidden(true);
                 }}
                 style={styles.fsPill}
+                accessibilityRole="button"
                 accessibilityLabel={strings.rdFsHideA11y}
               >
                 <Text style={styles.fsPillText}>{strings.rdFsHideBtn}</Text>
               </MotionPressable>
-              <MotionPressable haptic="light" onPress={onClose} style={styles.fsPill}>
+              <MotionPressable
+                haptic="light"
+                accessibilityRole="button"
+                accessibilityLabel={strings.close}
+                onPress={onClose}
+                style={styles.fsPill}
+              >
                 <MobileIcon name="x" size={13} color="#F4F4F5" />
                 <Text style={styles.fsPillText}>{strings.close}</Text>
               </MotionPressable>

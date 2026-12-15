@@ -376,7 +376,10 @@ export function QuickSpotlightHud() {
   };
 
   return (
-    <div className="sapbot-always-dark flex h-screen w-screen items-start justify-center bg-transparent p-2 text-[var(--k3-text-primary)] select-none">
+    <div
+      data-theme="dark"
+      className="sapbot-root sapbot-always-dark flex h-screen w-screen items-start justify-center bg-transparent p-2 text-[var(--k3-text-primary)] select-none"
+    >
       <div className="k3-pane flex max-h-[456px] w-full flex-col overflow-hidden rounded-2xl shadow-2xl backdrop-blur-2xl">
         {/* Header Bar */}
         <div
@@ -398,7 +401,7 @@ export function QuickSpotlightHud() {
                 setSelectedAgentId(e.target.value);
                 setActiveThreadId(null);
               }}
-              className="k3-input rounded-lg px-2 py-0.5 text-[11px] outline-none"
+              className="k3-input rounded-lg px-2 py-0.5 text-[11px] focus-visible:outline-2 focus-visible:outline-[#3b82f6] focus:outline-none"
             >
               {agents.map((a) => (
                 <option key={a.id} value={a.id}>
@@ -409,6 +412,8 @@ export function QuickSpotlightHud() {
           </div>
 
           <div
+            role="tablist"
+            aria-label={isId ? "Mode Quick Spotlight" : "Quick Spotlight modes"}
             className="flex items-center gap-1"
             style={{ WebkitAppRegion: "no-drag" } as Record<string, string>}
           >
@@ -425,6 +430,8 @@ export function QuickSpotlightHud() {
                 <button
                   key={tab.id}
                   type="button"
+                  role="tab"
+                  aria-selected={active}
                   onClick={() => {
                     setMode(tab.id);
                     if (tab.id === "capture") void loadWindows();
@@ -533,7 +540,7 @@ export function QuickSpotlightHud() {
                     ? "Ketik pertanyaan atau suruh SapBot (Enter kirim, Esc tutup)..."
                     : "Ask SapBot anything (Enter to send, Esc to close)..."
                 }
-                className="k3-input flex-1 resize-none rounded-xl px-3 py-2 text-xs outline-none"
+                className="k3-input flex-1 resize-none rounded-xl px-3 py-2 text-xs focus-visible:outline-2 focus-visible:outline-[#3b82f6] focus:outline-none"
               />
               <button
                 type="button"
@@ -674,7 +681,7 @@ export function QuickSpotlightHud() {
                 value={meetingTitle}
                 onChange={(e) => setMeetingTitle(e.target.value)}
                 placeholder={isId ? "Judul rapat (opsional)..." : "Meeting title (optional)..."}
-                className="k3-input min-w-[180px] flex-1 rounded-xl px-3 py-1.5 text-xs outline-none"
+                className="k3-input min-w-[180px] flex-1 rounded-xl px-3 py-1.5 text-xs focus-visible:outline-2 focus-visible:outline-[#3b82f6] focus:outline-none"
               />
               <K3Checkbox
                 checked={includeSystemAudio}
@@ -723,7 +730,7 @@ export function QuickSpotlightHud() {
                     ? "Atau tempel transkrip rapat singkat untuk langsung diringkas..."
                     : "Or paste a short transcript to summarize..."
                 }
-                className="k3-input flex-1 rounded-xl px-3 py-1 text-[11px] outline-none"
+                className="k3-input flex-1 rounded-xl px-3 py-1 text-[11px] focus-visible:outline-2 focus-visible:outline-[#3b82f6] focus:outline-none"
               />
               <button
                 type="button"
@@ -786,17 +793,23 @@ export function NonFocusStatusPillHud() {
   const [agents, setAgents] = useState<Agent[]>([]);
   const [estop, setEstop] = useState<EstopStatus | null>(null);
   const [openInteractionsCount, setOpenInteractionsCount] = useState(0);
+  const [language, setLanguage] = useState<"en" | "id">("id");
+  const isId = language !== "en";
 
   const sync = useCallback(async () => {
     try {
-      const [list, estopStatus, interactions] = await Promise.all([
+      const [list, estopStatus, interactions, personal] = await Promise.all([
         window.sapbot.listAgents(),
         window.sapbot.getEstopStatus(),
         window.sapbot.listInteractions(),
+        window.sapbot.getPersonalSettings().catch(() => null),
       ]);
       setAgents(list);
       setEstop(estopStatus);
       setOpenInteractionsCount(interactions.length);
+      if (personal?.language === "en" || personal?.language === "id") {
+        setLanguage(personal.language);
+      }
     } catch {
       // Ignore sync race
     }
@@ -832,7 +845,10 @@ export function NonFocusStatusPillHud() {
   const primaryRunning = runningAgents[0] ?? null;
 
   return (
-    <div className="sapbot-always-dark flex h-screen w-screen items-center justify-center bg-transparent px-2 select-none">
+    <div
+      data-theme="dark"
+      className="sapbot-root sapbot-always-dark flex h-screen w-screen items-center justify-center bg-transparent px-2 select-none"
+    >
       <div
         className="k3-pane flex h-10 w-full items-center justify-between gap-2 rounded-full px-3 text-xs text-[var(--k3-text-primary)] shadow-xl backdrop-blur-xl"
         style={{ WebkitAppRegion: "drag" } as Record<string, string>}
@@ -840,27 +856,29 @@ export function NonFocusStatusPillHud() {
         {estop?.engaged ? (
           <div className="flex min-w-0 items-center gap-2">
             <OctagonAlert className="h-3.5 w-3.5 shrink-0 text-rose-400" />
-            <span className="truncate text-[11px] font-semibold text-rose-200">ESTOP Aktif</span>
+            <span className="truncate text-[11px] font-semibold text-rose-200">
+              {isId ? "ESTOP Aktif" : "ESTOP Active"}
+            </span>
           </div>
         ) : openInteractionsCount > 0 ? (
           <div className="flex min-w-0 items-center gap-2">
             <ShieldAlert className="h-3.5 w-3.5 shrink-0 animate-pulse text-amber-400" />
             <span className="truncate text-[11px] font-medium text-amber-200">
-              {openInteractionsCount} butuh persetujuan
+              {isId ? `${openInteractionsCount} butuh persetujuan` : `${openInteractionsCount} need approval`}
             </span>
           </div>
         ) : primaryRunning ? (
           <div className="flex min-w-0 items-center gap-2">
             <BotAvatar shape={primaryRunning.avatarShape} accent={primaryRunning.accent} size={18} />
             <span className="truncate text-[11px] font-medium text-sky-200">
-              {primaryRunning.name} berjalan…
+              {isId ? `${primaryRunning.name} berjalan…` : `${primaryRunning.name} running…`}
             </span>
           </div>
         ) : (
           <div className="flex min-w-0 items-center gap-2">
             <span className="h-2 w-2 rounded-full bg-emerald-400" />
             <span className="truncate text-[11px] font-medium text-[var(--k3-text-secondary)]">
-              SapBot Siap
+              {isId ? "SapBot Siap" : "SapBot Ready"}
             </span>
           </div>
         )}
@@ -876,7 +894,7 @@ export function NonFocusStatusPillHud() {
               className="inline-flex items-center gap-1 rounded-full bg-rose-500/20 px-2 py-0.5 text-[10px] font-semibold text-rose-200 hover:bg-rose-500/35"
             >
               <Play className="h-2.5 w-2.5" />
-              Resume
+              {isId ? "Lanjutkan" : "Resume"}
             </button>
           ) : (
             <>
@@ -884,6 +902,7 @@ export function NonFocusStatusPillHud() {
                 type="button"
                 onClick={() => void window.sapbot.spotlightShow("pill", "chat")}
                 title="Quick Spotlight"
+                aria-label="Quick Spotlight"
                 className="k3-cta-secondary inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-medium"
               >
                 <Sparkles className="h-2.5 w-2.5 text-sky-400" />
@@ -892,8 +911,8 @@ export function NonFocusStatusPillHud() {
               <button
                 type="button"
                 onClick={() => void window.sapbot.focusMainWindow(primaryRunning?.id)}
-                aria-label="Open Window"
-                title="Buka Jendela"
+                aria-label={isId ? "Buka Jendela" : "Open Window"}
+                title={isId ? "Buka Jendela" : "Open Window"}
                 className="rounded-full p-1 text-[var(--k3-text-tertiary)] hover:bg-[var(--k3-bg-elevated)] hover:text-[var(--k3-text-primary)]"
               >
                 <ArrowUpRight className="h-3 w-3" />
@@ -903,8 +922,8 @@ export function NonFocusStatusPillHud() {
           <button
             type="button"
             onClick={() => void window.sapbot.statusPillHide()}
-            aria-label="Hide Status Pill"
-            title="Sembunyikan"
+            aria-label={isId ? "Sembunyikan Bilah Status" : "Hide Status Pill"}
+            title={isId ? "Sembunyikan" : "Hide"}
             className="rounded-full p-1 text-[var(--k3-text-tertiary)] hover:bg-[var(--k3-bg-elevated)] hover:text-[var(--k3-text-primary)]"
           >
             <X className="h-3 w-3" />

@@ -114,14 +114,24 @@ export function RoutinesTabView({
             <Text style={shared.sectionHeader}>
               {t("hubRoutinesSection", { host: hostShortLabel.toUpperCase() })}
             </Text>
-            <MotionPressable haptic="light" hitSlop={8} onPress={onCreateRoutine} style={shared.newBotPill}>
+            <MotionPressable
+              haptic="light"
+              hitSlop={8}
+              accessibilityRole="button"
+              accessibilityLabel={strings.hubNewRoutineBtn}
+              onPress={onCreateRoutine}
+              style={shared.newBotPill}
+            >
               <MobileIcon name="plus" size={12} color={palette.text} />
               <Text style={shared.newBotPillText}>{strings.hubNewRoutineBtn}</Text>
             </MotionPressable>
           </View>
-          <View style={styles.viewToggleRow}>
+          <View style={styles.viewToggleRow} accessibilityRole="tablist">
             <MotionPressable
               haptic="selection"
+              accessibilityRole="tab"
+              accessibilityLabel={strings.hubRoutinesViewList}
+              accessibilityState={{ selected: viewMode === "list" }}
               onPress={() => setViewMode("list")}
               style={[styles.viewToggleBtn, viewMode === "list" && styles.viewToggleBtnActive]}
             >
@@ -131,6 +141,9 @@ export function RoutinesTabView({
             </MotionPressable>
             <MotionPressable
               haptic="selection"
+              accessibilityRole="tab"
+              accessibilityLabel={strings.hubRoutinesViewCalendar}
+              accessibilityState={{ selected: viewMode === "calendar" }}
               onPress={() => setViewMode("calendar")}
               style={[styles.viewToggleBtn, viewMode === "calendar" && styles.viewToggleBtnActive]}
             >
@@ -384,6 +397,8 @@ export function RoutinesTabView({
             <View style={styles.actionRow}>
               <MotionPressable
                 haptic="light"
+                accessibilityRole="button"
+                accessibilityLabel={isRunning ? strings.hubRunningBtn : strings.hubRunBtn}
                 disabled={Boolean(runningRoutineId) || isDeleting}
                 onPress={() => onRunRoutine(item.id)}
                 style={[shared.inlineSendBtn, (Boolean(runningRoutineId) || isDeleting) && { opacity: 0.45 }]}
@@ -395,6 +410,8 @@ export function RoutinesTabView({
 
               <MotionPressable
                 haptic="selection"
+                accessibilityRole="button"
+                accessibilityLabel={`${strings.hubEditBtn} ${item.name}`}
                 disabled={isDeleting}
                 onPress={() => onEditRoutine(item)}
                 style={shared.secondaryPillBtn}
@@ -404,6 +421,8 @@ export function RoutinesTabView({
 
               <MotionPressable
                 haptic="warning"
+                accessibilityRole="button"
+                accessibilityLabel={`${strings.deleteText} ${item.name}`}
                 disabled={isDeleting}
                 onPress={() =>
                   confirmDestructiveAction({
