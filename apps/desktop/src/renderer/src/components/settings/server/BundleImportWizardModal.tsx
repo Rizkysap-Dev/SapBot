@@ -59,15 +59,6 @@ export function BundleImportWizardModal({
   const [applying, setApplying] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  useEffect(() => {
-    if (!open) return;
-    const handleKey = (ev: KeyboardEvent) => {
-      if (ev.key === "Escape" && !applying) onClose();
-    };
-    window.addEventListener("keydown", handleKey);
-    return () => window.removeEventListener("keydown", handleKey);
-  }, [open, applying, onClose]);
-
   const buildOptions = useCallback(() => {
     return {
       include,
@@ -183,7 +174,7 @@ export function BundleImportWizardModal({
   return (
     <MotionDialog
       open={open}
-      onClose={onClose}
+      onClose={applying ? undefined : onClose}
       ariaLabel={t("Bundle Preview & Staged Import", "Pratinjau & Impor Bertahap Bundel")}
       panelClassName="sapbot-matte-panel k3-elevated flex max-h-[88vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl text-[color:var(--k3-text-primary)] shadow-2xl"
     >

@@ -471,15 +471,15 @@ export function HostAgentDefaultsSection({
                     className="k3-input w-14 rounded-lg px-1.5 py-0.5 text-right font-mono text-xs"
                   />
                 </label>
-                <label className="flex items-center gap-1.5 text-[11px] text-[var(--k3-text-secondary)]">
-                  <input
-                    type="checkbox"
-                    checked={Boolean(serverSettings.budgetHardStopEnabled)}
-                    onChange={(e) => void onUpdateServer({ budgetHardStopEnabled: e.target.checked })}
-                    className="h-3.5 w-3.5 accent-amber-500"
-                  />
-                  <span>{t("Hard stop", "Blokir 100%")}</span>
-                </label>
+                <K3Checkbox
+                  checked={Boolean(serverSettings.budgetHardStopEnabled)}
+                  onChange={(checked) => void onUpdateServer({ budgetHardStopEnabled: checked })}
+                  label={
+                    <span className="text-[11px] text-[var(--k3-text-secondary)]">
+                      {t("Hard stop", "Blokir 100%")}
+                    </span>
+                  }
+                />
               </>
             ) : null}
           </div>

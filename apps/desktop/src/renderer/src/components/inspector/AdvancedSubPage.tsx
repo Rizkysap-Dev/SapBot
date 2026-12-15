@@ -1,6 +1,7 @@
 import type { Agent, BrowserProfileItem, UpdateAgentInput } from "@sapbot/contracts";
 import { useState } from "react";
 import { useI18n } from "../../i18n";
+import { K3Checkbox } from "../K3Primitives.js";
 
 export interface AdvancedSubPageProps {
   agent: Agent;
@@ -118,7 +119,7 @@ export function AdvancedSubPage({
           </button>
         </div>
 
-        <label className="flex cursor-pointer items-start justify-between gap-2.5 border-t border-[var(--k3-border-subtle)] pt-2.5">
+        <div className="flex items-start justify-between gap-2.5 border-t border-[var(--k3-border-subtle)] pt-2.5">
           <div className="min-w-0 flex-1">
             <div className="font-semibold text-[var(--k3-text-primary)]">
               {t("Allow agent to start new chat", "Izinkan agen memulai obrolan baru")}
@@ -130,16 +131,15 @@ export function AdvancedSubPage({
               )}
             </div>
           </div>
-          <input
-            type="checkbox"
-            aria-label={t("Allow agent to start new chat", "Izinkan agen memulai obrolan baru")}
+          <K3Checkbox
+            ariaLabel={t("Allow agent to start new chat", "Izinkan agen memulai obrolan baru")}
             checked={agent.allowNewChat}
-            onChange={(e) => void onUpdateAgent({ id: agent.id, allowNewChat: e.target.checked })}
+            onChange={(checked) => void onUpdateAgent({ id: agent.id, allowNewChat: checked })}
             className="mt-0.5 shrink-0"
           />
-        </label>
+        </div>
 
-        <label className="flex cursor-pointer items-start justify-between gap-2.5 border-t border-[var(--k3-border-subtle)] pt-2.5">
+        <div className="flex items-start justify-between gap-2.5 border-t border-[var(--k3-border-subtle)] pt-2.5">
           <div className="min-w-0 flex-1">
             <div className="font-semibold text-[var(--k3-text-primary)]">
               {t("Quick acknowledgement", "Konfirmasi cepat")}
@@ -148,14 +148,13 @@ export function AdvancedSubPage({
               {t("Show plan before long tasks", "Tampilkan rencana sebelum tugas panjang")}
             </div>
           </div>
-          <input
-            type="checkbox"
-            aria-label={t("Quick acknowledgement", "Konfirmasi cepat")}
+          <K3Checkbox
+            ariaLabel={t("Quick acknowledgement", "Konfirmasi cepat")}
             checked={agent.quickAcknowledgement}
-            onChange={(e) => void onUpdateAgent({ id: agent.id, quickAcknowledgement: e.target.checked })}
+            onChange={(checked) => void onUpdateAgent({ id: agent.id, quickAcknowledgement: checked })}
             className="mt-0.5 shrink-0"
           />
-        </label>
+        </div>
 
         <div className="space-y-2 border-t border-[var(--k3-border-subtle)] pt-3">
           <button

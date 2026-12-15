@@ -8,6 +8,7 @@ import { useEffect, useRef, useState } from "react";
 import { isLoopbackHttpUrl, resolveRemoteOAuthRedirectUri } from "../../../shared/interaction-ux.js";
 import { useI18n } from "../i18n.js";
 import { runMcpBrowserOAuthFlow } from "../utils/mcp-oauth-browser.js";
+import { PasswordInput } from "./PasswordInput.js";
 
 type ConnectServiceRequest = Extract<InteractionRequest, { kind: "connect_service" }>;
 
@@ -321,18 +322,21 @@ export function ConnectServiceInteractionCard({
               {t("Bearer Token / API Key", "Token Bearer / Kunci API")}
             </label>
             <div className="flex flex-wrap gap-2">
-              <input
+              <PasswordInput
                 id={`manual-mcp-token-${item.id}`}
-                type="password"
                 value={manualToken}
                 onChange={(e) => setManualToken(e.target.value)}
+                aria-invalid={Boolean(displayError)}
+                wrapperClassName="min-w-0 flex-1"
                 placeholder="Bearer ntn_... / api_key..."
-                className="k3-input min-w-0 flex-1 rounded-lg px-3 py-1.5 font-mono text-xs"
+                className={`k3-input w-full rounded-lg px-3 py-1.5 font-mono text-xs ${
+                  displayError ? "k3-input-error" : ""
+                }`}
               />
               <button
                 type="submit"
                 disabled={combinedBusy || !manualToken.trim()}
-                className="sapbot-press shrink-0 rounded-lg bg-cyan-500 px-3 py-1.5 font-semibold text-[#090A0C] hover:bg-cyan-400 disabled:opacity-50"
+                className="k3-cta-primary sapbot-press shrink-0 rounded-lg px-3 py-1.5 text-xs disabled:opacity-50"
               >
                 {t("Save Token", "Simpan Token")}
               </button>

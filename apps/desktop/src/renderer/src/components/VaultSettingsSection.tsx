@@ -492,14 +492,6 @@ function VaultItemModal({
   const [agentPickerOpen, setAgentPickerOpen] = useState(false);
   const [saving, setSaving] = useState(false);
 
-  useEffect(() => {
-    const handleKey = (ev: KeyboardEvent) => {
-      if (ev.key === "Escape" && !saving) onClose();
-    };
-    window.addEventListener("keydown", handleKey);
-    return () => window.removeEventListener("keydown", handleKey);
-  }, [onClose, saving]);
-
   const Icon = itemTypeIcon(itemType);
 
   const modalTitle = useMemo(() => {
@@ -649,9 +641,6 @@ function VaultItemModal({
     >
       <form
         onSubmit={handleSubmit}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={`${baseId}-title`}
         data-testid="vault-item-modal"
         className="k3-elevated relative z-10 flex max-h-[90vh] w-full flex-col overflow-hidden rounded-2xl shadow-2xl"
       >

@@ -14,6 +14,7 @@ import type React from "react";
 import { useState } from "react";
 import { useI18n } from "../../../i18n";
 import { speakWithSafeFallback } from "../../../lib/voice-audio.js";
+import { K3Checkbox } from "../../K3Primitives.js";
 import { PasswordInput } from "../../PasswordInput.js";
 import {
   SettingsCardGroup,
@@ -715,20 +716,18 @@ export function VoiceTab({
                   </button>
                 </div>
                 {meta.syncProviderCredential ? (
-                  <label className="flex cursor-pointer items-center gap-2 text-[11px] text-[var(--k3-text-secondary)]">
-                    <input
-                      type="checkbox"
-                      checked={syncVoiceKeyToProvider}
-                      onChange={(e) => setSyncVoiceKeyToProvider(e.target.checked)}
-                      className="h-3.5 w-3.5 rounded accent-emerald-500"
-                    />
-                    <span>
-                      {t(
-                        `Also update my main ${meta.name} LLM provider credential with this key`,
-                        `Perbarui juga kredensial penyedia LLM ${meta.name} utama saya dengan kunci ini`,
-                      )}
-                    </span>
-                  </label>
+                  <K3Checkbox
+                    checked={syncVoiceKeyToProvider}
+                    onChange={setSyncVoiceKeyToProvider}
+                    label={
+                      <span className="text-[11px] text-[var(--k3-text-secondary)]">
+                        {t(
+                          `Also update my main ${meta.name} LLM provider credential with this key`,
+                          `Perbarui juga kredensial penyedia LLM ${meta.name} utama saya dengan kunci ini`,
+                        )}
+                      </span>
+                    }
+                  />
                 ) : null}
               </div>
             );

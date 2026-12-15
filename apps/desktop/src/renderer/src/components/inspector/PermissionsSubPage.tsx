@@ -9,7 +9,7 @@ import {
 } from "@sapbot/contracts";
 import { useEffect, useState } from "react";
 import { useI18n } from "../../i18n";
-import { K3Switch } from "../K3Primitives.js";
+import { K3Checkbox, K3Switch } from "../K3Primitives.js";
 import { TurboWarningModal } from "../TurboWarningModal.js";
 
 const ALL_HOSTS: Array<{ id: RuntimeHostTarget; labelEn: string; labelId: string }> = [
@@ -392,17 +392,15 @@ export function PermissionsSubPage({ agent, isRemoteHost, onUpdateAgent }: Permi
                   className="k3-input w-14 rounded-md px-1.5 py-0.5 text-right font-mono text-xs"
                 />
               </label>
-              <label className="flex items-center gap-2 text-[11px] text-[var(--k3-text-secondary)]">
-                <input
-                  type="checkbox"
-                  checked={Boolean(agent.budgetHardStopEnabled)}
-                  onChange={(e) =>
-                    void onUpdateAgent({ id: agent.id, budgetHardStopEnabled: e.target.checked })
-                  }
-                  className="h-3.5 w-3.5 accent-amber-500"
-                />
-                <span>{t("Block turns above 100%", "Hentikan putaran di atas 100%")}</span>
-              </label>
+              <K3Checkbox
+                checked={Boolean(agent.budgetHardStopEnabled)}
+                onChange={(checked) => void onUpdateAgent({ id: agent.id, budgetHardStopEnabled: checked })}
+                label={
+                  <span className="text-[11px] text-[var(--k3-text-secondary)]">
+                    {t("Block turns above 100%", "Hentikan putaran di atas 100%")}
+                  </span>
+                }
+              />
             </div>
           ) : null}
         </div>
@@ -432,23 +430,21 @@ export function PermissionsSubPage({ agent, isRemoteHost, onUpdateAgent }: Permi
             {ALL_HOSTS.map((host) => {
               const checked = runtimePolicy.allowedHosts.includes(host.id);
               return (
-                <label
+                <div
                   key={host.id}
-                  className="k3-elevated flex cursor-pointer items-center gap-1.5 rounded-lg px-2.5 py-1 text-[11px] text-[var(--k3-text-primary)]"
+                  className="k3-elevated flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-[11px] text-[var(--k3-text-primary)]"
                 >
-                  <input
-                    type="checkbox"
+                  <K3Checkbox
                     checked={checked}
-                    onChange={(e) => {
-                      const next = e.target.checked
+                    onChange={(nextChecked) => {
+                      const next = nextChecked
                         ? [...runtimePolicy.allowedHosts, host.id]
                         : runtimePolicy.allowedHosts.filter((h) => h !== host.id);
                       void patchPolicy({ allowedHosts: next });
                     }}
-                    className="accent-emerald-500"
+                    label={t(host.labelEn, host.labelId)}
                   />
-                  <span>{t(host.labelEn, host.labelId)}</span>
-                </label>
+                </div>
               );
             })}
           </div>
@@ -515,23 +511,21 @@ export function PermissionsSubPage({ agent, isRemoteHost, onUpdateAgent }: Permi
             {APPROVAL_CATEGORIES.map((cat) => {
               const checked = runtimePolicy.approvalRequiredActionCategories.includes(cat.id);
               return (
-                <label
+                <div
                   key={cat.id}
-                  className="k3-elevated flex cursor-pointer items-center gap-1.5 rounded-lg px-2 py-1 text-[11px] text-[var(--k3-text-primary)]"
+                  className="k3-elevated flex items-center gap-1.5 rounded-lg px-2 py-1 text-[11px] text-[var(--k3-text-primary)]"
                 >
-                  <input
-                    type="checkbox"
+                  <K3Checkbox
                     checked={checked}
-                    onChange={(e) => {
-                      const next = e.target.checked
+                    onChange={(nextChecked) => {
+                      const next = nextChecked
                         ? [...runtimePolicy.approvalRequiredActionCategories, cat.id]
                         : runtimePolicy.approvalRequiredActionCategories.filter((c) => c !== cat.id);
                       void patchPolicy({ approvalRequiredActionCategories: next });
                     }}
-                    className="accent-amber-400"
+                    label={t(cat.labelEn, cat.labelId)}
                   />
-                  <span>{t(cat.labelEn, cat.labelId)}</span>
-                </label>
+                </div>
               );
             })}
           </div>

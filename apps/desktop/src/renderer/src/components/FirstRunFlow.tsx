@@ -33,7 +33,7 @@ import {
 import { useState } from "react";
 import { useI18n } from "../i18n.js";
 import { BotAvatar, BotShapeAndColorPicker } from "./BotAvatar.js";
-import { isSubmitShortcut } from "./K3Primitives.js";
+import { isSubmitShortcut, K3Checkbox } from "./K3Primitives.js";
 import { MotionDialog } from "./MotionPrimitives.js";
 import { PasswordInput } from "./PasswordInput.js";
 import { ProviderModelPicker } from "./ProviderModelPicker.js";
@@ -1178,7 +1178,7 @@ export function FirstRunFlow({
 
               {statusBanner}
 
-              <label className="k3-surface flex cursor-pointer items-center justify-between p-4">
+              <div className="k3-surface flex items-center justify-between gap-3 p-4">
                 <div>
                   <div className="text-xs font-semibold text-[var(--k3-text-primary)]">
                     {t(
@@ -1193,13 +1193,15 @@ export function FirstRunFlow({
                     )}
                   </div>
                 </div>
-                <input
-                  type="checkbox"
+                <K3Checkbox
+                  ariaLabel={t(
+                    "Enable Computer Use capability on This Computer",
+                    "Aktifkan kemampuan Penggunaan Komputer di Komputer Ini",
+                  )}
                   checked={computerUseConsent}
-                  onChange={(e) => setComputerUseConsent(e.target.checked)}
-                  className="h-4 w-4 accent-[#2CE58B]"
+                  onChange={setComputerUseConsent}
                 />
-              </label>
+              </div>
 
               <div className="grid gap-3 sm:grid-cols-2">
                 <div className="k3-surface p-4">

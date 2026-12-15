@@ -15,6 +15,7 @@ import type { BiometricAdminPinStatus } from "../../../../../shared/desktop-api.
 import { useI18n } from "../../../i18n";
 import { detectDesktopPlatform } from "../../../utils/platform-labels.js";
 import { BiometricAdminPinControl } from "../../BiometricAdminPinControl.js";
+import { K3Checkbox } from "../../K3Primitives.js";
 import { PasswordInput } from "../../PasswordInput.js";
 import { VpsConnectQrBox } from "../../VpsConnectQrBox.js";
 import { VpsOwnerSetupCard } from "../../VpsOwnerSetupCard.js";
@@ -671,25 +672,39 @@ export function MobileConnectTab({
           ) : null}
 
           <div className="grid gap-2 sm:grid-cols-2">
-            <PasswordInput
-              aria-label={t("Remote Admin PIN", "PIN Admin Jarak Jauh")}
-              value={adminPinDraft}
-              onChange={(e) => setAdminPinDraft(e.target.value)}
-              placeholder={t(
-                bridgeInfo.adminPinConfigured ? "New Admin PIN (4-32 chars)" : "Set Admin PIN (4-32 chars)",
-                bridgeInfo.adminPinConfigured
-                  ? "PIN Admin baru (4-32 karakter)"
-                  : "Atur PIN Admin (4-32 karakter)",
-              )}
-              className="k3-input w-full rounded-xl px-3 py-2 text-xs"
-            />
-            <PasswordInput
-              aria-label={t("Confirm Admin PIN", "Konfirmasi PIN Admin")}
-              value={adminPinConfirmDraft}
-              onChange={(e) => setAdminPinConfirmDraft(e.target.value)}
-              placeholder={t("Confirm Admin PIN", "Konfirmasi PIN Admin")}
-              className="k3-input w-full rounded-xl px-3 py-2 text-xs"
-            />
+            {(() => {
+              const pinTrimmed = adminPinDraft.trim();
+              const pinInvalid = pinTrimmed.length > 0 && (pinTrimmed.length < 4 || pinTrimmed.length > 32);
+              const confirmInvalid =
+                adminPinConfirmDraft.length > 0 && pinTrimmed !== adminPinConfirmDraft.trim();
+              return (
+                <>
+                  <PasswordInput
+                    aria-label={t("Remote Admin PIN", "PIN Admin Jarak Jauh")}
+                    aria-invalid={pinInvalid}
+                    value={adminPinDraft}
+                    onChange={(e) => setAdminPinDraft(e.target.value)}
+                    placeholder={t(
+                      bridgeInfo.adminPinConfigured
+                        ? "New Admin PIN (4-32 chars)"
+                        : "Set Admin PIN (4-32 chars)",
+                      bridgeInfo.adminPinConfigured
+                        ? "PIN Admin baru (4-32 karakter)"
+                        : "Atur PIN Admin (4-32 karakter)",
+                    )}
+                    className={`k3-input w-full rounded-xl px-3 py-2 text-xs ${pinInvalid ? "k3-input-error" : ""}`}
+                  />
+                  <PasswordInput
+                    aria-label={t("Confirm Admin PIN", "Konfirmasi PIN Admin")}
+                    aria-invalid={confirmInvalid}
+                    value={adminPinConfirmDraft}
+                    onChange={(e) => setAdminPinConfirmDraft(e.target.value)}
+                    placeholder={t("Confirm Admin PIN", "Konfirmasi PIN Admin")}
+                    className={`k3-input w-full rounded-xl px-3 py-2 text-xs ${confirmInvalid ? "k3-input-error" : ""}`}
+                  />
+                </>
+              );
+            })()}
           </div>
 
           {isRemoteVps && !bridgeInfo.adminPinConfigured ? (
@@ -709,25 +724,23 @@ export function MobileConnectTab({
 
           {biometricPinStatus?.supported ? (
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--k3-border-subtle)] bg-[var(--k3-bg-pane)] px-3 py-2 text-[11px]">
-              <label className="flex cursor-pointer items-center gap-2 text-[var(--k3-text-secondary)]">
-                <input
-                  type="checkbox"
-                  checked={enableBiometricSave}
-                  onChange={(e) => setEnableBiometricSave(e.target.checked)}
-                  className="rounded border-[var(--k3-border-strong)] bg-[var(--k3-bg-surface)] accent-[#5E6AD2]"
-                />
-                <span>
-                  {biometricPinStatus.touchIdAvailable
-                    ? t(
-                        "Store encrypted Admin PIN in Mac Keychain (unlock with Touch ID or Mac password)",
-                        "Simpan PIN Admin di Keychain Mac (buka pakai Touch ID / Password Mac)",
-                      )
-                    : t(
-                        "Store encrypted Admin PIN in Mac Keychain (unlock with Mac login password)",
-                        "Simpan PIN Admin di Keychain Mac (buka pakai Password Login Mac)",
-                      )}
-                </span>
-              </label>
+              <K3Checkbox
+                checked={enableBiometricSave}
+                onChange={setEnableBiometricSave}
+                label={
+                  <span className="text-[11px] text-[var(--k3-text-secondary)]">
+                    {biometricPinStatus.touchIdAvailable
+                      ? t(
+                          "Store encrypted Admin PIN in Mac Keychain (unlock with Touch ID or Mac password)",
+                          "Simpan PIN Admin di Keychain Mac (buka pakai Touch ID / Password Mac)",
+                        )
+                      : t(
+                          "Store encrypted Admin PIN in Mac Keychain (unlock with Mac login password)",
+                          "Simpan PIN Admin di Keychain Mac (buka pakai Password Login Mac)",
+                        )}
+                  </span>
+                }
+              />
               {biometricPinStatus.hasStoredPin ? (
                 <button
                   type="button"

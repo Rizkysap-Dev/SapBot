@@ -406,7 +406,56 @@ export function RoutineCalendarBoard({
 
           {/* Inline Create Routine Drawer */}
           {createOpen ? (
-            <div className="k3-surface space-y-2.5 p-3.5">
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                if (!routineAgentId || !routineName.trim() || !routinePrompt.trim()) {
+                  onFlash(
+                    t(
+                      "Select an agent and enter a routine name and prompt.",
+                      "Pilih agen lalu isi nama dan prompt rutinitas.",
+                    ),
+                  );
+                  return;
+                }
+                const draft = {
+                  agentId: routineAgentId,
+                  name: routineName.trim(),
+                  prompt: routinePrompt.trim(),
+                  intervalMinutes: Math.max(1, Number(routineMinutes) || 60),
+                  cronExpression: routineCron.trim() || null,
+                  catchUpMissed: routineCatchUp,
+                };
+                try {
+                  if (!startPaused) {
+                    const preview = await window.sapbot.previewRoutineImpactDraft(draft);
+                    setPendingActivation({ mode: "create", draft, preview });
+                    return;
+                  }
+                  await window.sapbot.createRoutine({
+                    ...draft,
+                    enabled: false,
+                  });
+                  setRoutineName("");
+                  setRoutinePrompt("");
+                  setCreateOpen(false);
+                  await onRefreshData();
+                  onFlash(
+                    t(
+                      "Routine staged inactive for impact review.",
+                      "Rutinitas dibuat nonaktif untuk tinjauan dampak.",
+                    ),
+                  );
+                } catch (err) {
+                  onFlash(
+                    err instanceof Error
+                      ? err.message
+                      : t("Failed to schedule routine.", "Gagal menjadwalkan rutinitas."),
+                  );
+                }
+              }}
+              className="k3-surface space-y-2.5 p-3.5"
+            >
               <div className="flex items-center justify-between">
                 <span className="text-xs font-semibold text-[var(--k3-text-primary)]">
                   {t("Schedule New Cron / Interval Routine", "Jadwalkan Rutinitas Cron / Interval Baru")}
@@ -459,56 +508,7 @@ export function RoutineCalendarBoard({
                   placeholder={t("Prompt instructions when triggered...", "Instruksi prompt saat terpicu...")}
                   className="k3-input min-w-0 flex-1 px-2.5 py-1.5 text-xs"
                 />
-                <button
-                  type="button"
-                  onClick={async () => {
-                    if (!routineAgentId || !routineName.trim() || !routinePrompt.trim()) {
-                      onFlash(
-                        t(
-                          "Select an agent and enter a routine name and prompt.",
-                          "Pilih agen lalu isi nama dan prompt rutinitas.",
-                        ),
-                      );
-                      return;
-                    }
-                    const draft = {
-                      agentId: routineAgentId,
-                      name: routineName.trim(),
-                      prompt: routinePrompt.trim(),
-                      intervalMinutes: Math.max(1, Number(routineMinutes) || 60),
-                      cronExpression: routineCron.trim() || null,
-                      catchUpMissed: routineCatchUp,
-                    };
-                    try {
-                      if (!startPaused) {
-                        const preview = await window.sapbot.previewRoutineImpactDraft(draft);
-                        setPendingActivation({ mode: "create", draft, preview });
-                        return;
-                      }
-                      await window.sapbot.createRoutine({
-                        ...draft,
-                        enabled: false,
-                      });
-                      setRoutineName("");
-                      setRoutinePrompt("");
-                      setCreateOpen(false);
-                      await onRefreshData();
-                      onFlash(
-                        t(
-                          "Routine staged inactive for impact review.",
-                          "Rutinitas dibuat nonaktif untuk tinjauan dampak.",
-                        ),
-                      );
-                    } catch (err) {
-                      onFlash(
-                        err instanceof Error
-                          ? err.message
-                          : t("Failed to schedule routine.", "Gagal menjadwalkan rutinitas."),
-                      );
-                    }
-                  }}
-                  className="k3-cta-primary shrink-0 px-3.5 py-1.5 text-xs transition"
-                >
+                <button type="submit" className="k3-cta-primary shrink-0 px-3.5 py-1.5 text-xs transition">
                   {t("Save", "Simpan")}
                 </button>
               </div>
@@ -544,7 +544,7 @@ export function RoutineCalendarBoard({
                   className="text-[11px] text-[var(--k3-text-secondary)]"
                 />
               </div>
-            </div>
+            </form>
           ) : null}
 
           {pendingActivation ? (

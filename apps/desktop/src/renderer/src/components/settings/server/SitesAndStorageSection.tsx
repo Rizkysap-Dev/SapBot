@@ -166,7 +166,47 @@ export function HostedSitesSection({
     <div className="space-y-6">
       <SettingsCardGroup title={strings.hostedSites}>
         <div className="space-y-3 p-4">
-          <div className="flex flex-wrap gap-2">
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (!siteNameDraft.trim() || !siteDirDraft.trim()) return;
+              const port = Number(sitePortDraft);
+              if (!Number.isInteger(port) || port < 1 || port > 65535) {
+                onNotify(
+                  t(
+                    "Port must be an integer between 1 and 65535.",
+                    "Port harus bilangan bulat 1 hingga 65535.",
+                  ),
+                  "error",
+                );
+                return;
+              }
+              try {
+                const created = await window.sapbot.createHostedSite({
+                  name: siteNameDraft.trim(),
+                  localPort: port,
+                  directoryPath: siteDirDraft.trim(),
+                  autoStart: true,
+                });
+                setHostedSites((prev) => [created, ...prev]);
+                setSiteNameDraft("");
+                setSitePortDraft(String(Math.min(65535, port + 1)));
+                onNotify(
+                  t(
+                    `Hosting ${created.name} on http://127.0.0.1:${created.localPort}`,
+                    `Menjalankan ${created.name} di http://127.0.0.1:${created.localPort}`,
+                  ),
+                );
+              } catch (err) {
+                onNotify(
+                  err instanceof Error
+                    ? err.message
+                    : t("Failed to start hosted site", "Gagal menjalankan situs lokal"),
+                );
+              }
+            }}
+            className="flex flex-wrap gap-2"
+          >
             <input
               type="text"
               aria-label={t("Site name", "Nama situs")}
@@ -175,14 +215,25 @@ export function HostedSitesSection({
               placeholder={t("Site Name (e.g. Docs Preview)", "Nama Situs (mis. Pratinjau Dok)")}
               className="k3-input min-w-[160px] flex-1 rounded-xl px-3 py-1.5 text-xs"
             />
-            <input
-              type="number"
-              aria-label={t("Local port", "Port lokal")}
-              value={sitePortDraft}
-              onChange={(e) => setSitePortDraft(e.target.value)}
-              placeholder={t("Port (4880)", "Port (4880)")}
-              className="k3-input w-28 rounded-xl px-3 py-1.5 font-mono text-xs"
-            />
+            {(() => {
+              const parsedPort = Number(sitePortDraft);
+              const portInvalid =
+                sitePortDraft.trim().length > 0 &&
+                (!Number.isInteger(parsedPort) || parsedPort < 1 || parsedPort > 65535);
+              return (
+                <input
+                  type="number"
+                  aria-label={t("Local port", "Port lokal")}
+                  aria-invalid={portInvalid}
+                  value={sitePortDraft}
+                  onChange={(e) => setSitePortDraft(e.target.value)}
+                  placeholder={t("Port (4880)", "Port (4880)")}
+                  className={`k3-input w-28 rounded-xl px-3 py-1.5 font-mono text-xs ${
+                    portInvalid ? "k3-input-error" : ""
+                  }`}
+                />
+              );
+            })()}
             <input
               type="text"
               aria-label={t("Directory path", "Jalur direktori")}
@@ -214,49 +265,13 @@ export function HostedSitesSection({
               {t("Browse", "Telusuri")}
             </button>
             <button
-              type="button"
-              onClick={async () => {
-                if (!siteNameDraft.trim() || !siteDirDraft.trim()) return;
-                const port = Number(sitePortDraft);
-                if (!Number.isInteger(port) || port < 1 || port > 65535) {
-                  onNotify(
-                    t(
-                      "Port must be an integer between 1 and 65535.",
-                      "Port harus bilangan bulat 1 hingga 65535.",
-                    ),
-                    "error",
-                  );
-                  return;
-                }
-                try {
-                  const created = await window.sapbot.createHostedSite({
-                    name: siteNameDraft.trim(),
-                    localPort: port,
-                    directoryPath: siteDirDraft.trim(),
-                    autoStart: true,
-                  });
-                  setHostedSites((prev) => [created, ...prev]);
-                  setSiteNameDraft("");
-                  setSitePortDraft(String(Math.min(65535, port + 1)));
-                  onNotify(
-                    t(
-                      `Hosting ${created.name} on http://127.0.0.1:${created.localPort}`,
-                      `Menjalankan ${created.name} di http://127.0.0.1:${created.localPort}`,
-                    ),
-                  );
-                } catch (err) {
-                  onNotify(
-                    err instanceof Error
-                      ? err.message
-                      : t("Failed to start hosted site", "Gagal menjalankan situs lokal"),
-                  );
-                }
-              }}
-              className="rounded-xl bg-emerald-500 px-3.5 py-1.5 text-xs font-semibold text-[#090A0C] hover:bg-emerald-400"
+              type="submit"
+              disabled={!siteNameDraft.trim() || !siteDirDraft.trim()}
+              className="k3-cta-primary sapbot-press rounded-xl px-3.5 py-1.5 text-xs font-semibold"
             >
               {t("Host Site", "Jalankan Situs")}
             </button>
-          </div>
+          </form>
 
           {hostedSites.map((site) => (
             <div

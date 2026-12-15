@@ -36,7 +36,7 @@ export function K3Switch({
         checked
           ? activeColor
             ? "border-transparent"
-            : "border-[#2CE58B] bg-[#2CE58B]"
+            : "border-[var(--k3-status-safe)] bg-[var(--k3-status-safe)]"
           : "border-[var(--k3-border-strong)] bg-[var(--k3-bg-hover)] hover:border-[var(--k3-text-tertiary)]"
       } ${disabled ? "cursor-not-allowed opacity-45" : "cursor-pointer"} ${className}`}
     >

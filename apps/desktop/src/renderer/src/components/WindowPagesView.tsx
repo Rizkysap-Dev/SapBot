@@ -551,7 +551,28 @@ export function WindowPagesView({
                 <ListChecks className="h-4 w-4 text-emerald-400" />
                 <span>{t("Quick Task Dispatcher", "Pengirim Tugas Cepat")}</span>
               </div>
-              <div className="flex flex-wrap gap-2 sm:flex-nowrap">
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  if (!taskAgentId || !taskPrompt.trim()) return;
+                  try {
+                    await window.sapbot.sendMessage({
+                      agentId: taskAgentId,
+                      prompt: taskPrompt.trim(),
+                      attachmentPaths: [],
+                    });
+                    setTaskPrompt("");
+                    flash(t("Task dispatched to agent!", "Tugas dikirim ke agen!"));
+                  } catch (err) {
+                    flash(
+                      err instanceof Error
+                        ? err.message
+                        : t("Failed to dispatch task.", "Gagal mengirim tugas."),
+                    );
+                  }
+                }}
+                className="flex flex-wrap gap-2 sm:flex-nowrap"
+              >
                 <select
                   aria-label={t("Target agent", "Agen tujuan")}
                   value={taskAgentId}
@@ -576,31 +597,14 @@ export function WindowPagesView({
                   className="k3-input min-w-0 flex-1 rounded-xl px-3 py-2 text-xs"
                 />
                 <button
-                  type="button"
-                  onClick={async () => {
-                    if (!taskAgentId || !taskPrompt.trim()) return;
-                    try {
-                      await window.sapbot.sendMessage({
-                        agentId: taskAgentId,
-                        prompt: taskPrompt.trim(),
-                        attachmentPaths: [],
-                      });
-                      setTaskPrompt("");
-                      flash(t("Task dispatched to agent!", "Tugas dikirim ke agen!"));
-                    } catch (err) {
-                      flash(
-                        err instanceof Error
-                          ? err.message
-                          : t("Failed to dispatch task.", "Gagal mengirim tugas."),
-                      );
-                    }
-                  }}
-                  className="sapbot-linear-cta inline-flex shrink-0 items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold transition"
+                  type="submit"
+                  disabled={!taskAgentId || !taskPrompt.trim()}
+                  className="k3-cta-primary sapbot-press inline-flex shrink-0 items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold transition"
                 >
                   <Send className="h-3.5 w-3.5" />
                   <span>{t("Dispatch Task", "Kirim Tugas")}</span>
                 </button>
-              </div>
+              </form>
             </div>
 
             <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
@@ -1629,7 +1633,30 @@ export function WindowPagesView({
                 <Database className="h-4 w-4 text-sky-400" />
                 <span>{t("Shared Tables (Key-Value Store)", "Tabel Bersama (Penyimpanan Kunci-Nilai)")}</span>
               </div>
-              <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  if (!kvKey.trim()) return;
+                  try {
+                    await window.sapbot.setSharedKv({
+                      namespace: kvNs.trim() || "default",
+                      key: kvKey.trim(),
+                      value: kvValue,
+                    });
+                    setKvKey("");
+                    setKvValue("");
+                    await onRefreshData();
+                    flash(t("Saved to Shared Table!", "Disimpan ke Tabel Bersama!"));
+                  } catch (err) {
+                    flash(
+                      err instanceof Error
+                        ? err.message
+                        : t("Failed to save Shared Table entry.", "Gagal menyimpan entri Tabel Bersama."),
+                    );
+                  }
+                }}
+                className="grid grid-cols-1 gap-2 sm:grid-cols-3"
+              >
                 <input
                   type="text"
                   aria-label={t("Namespace", "Namespace")}
@@ -1656,33 +1683,14 @@ export function WindowPagesView({
                     className="k3-input min-w-0 flex-1 rounded-xl px-2.5 py-1.5 text-xs"
                   />
                   <button
-                    type="button"
-                    onClick={async () => {
-                      if (!kvKey.trim()) return;
-                      try {
-                        await window.sapbot.setSharedKv({
-                          namespace: kvNs.trim() || "default",
-                          key: kvKey.trim(),
-                          value: kvValue,
-                        });
-                        setKvKey("");
-                        setKvValue("");
-                        await onRefreshData();
-                        flash(t("Saved to Shared Table!", "Disimpan ke Tabel Bersama!"));
-                      } catch (err) {
-                        flash(
-                          err instanceof Error
-                            ? err.message
-                            : t("Failed to save Shared Table entry.", "Gagal menyimpan entri Tabel Bersama."),
-                        );
-                      }
-                    }}
-                    className="sapbot-linear-cta shrink-0 rounded-xl px-3.5 py-1.5 text-xs font-semibold transition"
+                    type="submit"
+                    disabled={!kvKey.trim()}
+                    className="k3-cta-primary sapbot-press shrink-0 rounded-xl px-3.5 py-1.5 text-xs font-semibold transition"
                   >
                     {t("Set", "Simpan")}
                   </button>
                 </div>
-              </div>
+              </form>
               <div className="mt-3 space-y-1.5">
                 {sharedKv.map((item) => {
                   const fullKey = `${item.namespace}:${item.key}`;
