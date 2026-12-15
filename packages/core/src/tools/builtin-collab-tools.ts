@@ -1171,6 +1171,186 @@ export function createCollabTools(deps: BuiltinToolDeps): BuiltinTool[] {
       },
     },
     {
+      name: "update_pipeline_checkpoint",
+      description:
+        "Save or update structured multi-stage production progress (e.g., raw -> Flow -> ffmpeg -> qa) in shared storage so retries resume cleanly from the last incomplete stage.",
+      risk: "write",
+      parameters: {
+        type: "object",
+        properties: {
+          pipelineId: {
+            type: "string",
+            description: "Unique pipeline identifier, e.g. 'product-ecoco-batch1'",
+          },
+          stage: {
+            type: "string",
+            description: "Stage name being updated, e.g. 'raw', 'Flow', 'ffmpeg', 'qa'",
+          },
+          status: {
+            type: "string",
+            enum: ["pending", "in_progress", "completed", "failed"],
+          },
+          namespace: {
+            type: "string",
+            description: "Coordination namespace (defaults to current channel or agent scope)",
+          },
+          title: { type: "string" },
+          profileId: {
+            type: "string",
+            description: "Optional dedicated browser profileId for this pipeline",
+          },
+          stagesOrder: {
+            type: "array",
+            items: { type: "string" },
+            description: "Optional ordered stage list to determine resumeStage",
+          },
+          artifacts: {
+            type: "array",
+            items: { type: "string" },
+            description: "File paths produced or verified in this stage",
+          },
+          note: { type: "string" },
+        },
+        required: ["pipelineId", "stage", "status"],
+      },
+      execute: async (args, ctx) => {
+        const defaultNs = ctx.channelId ? `channel:${ctx.channelId}` : `agent:${ctx.agent.id}`;
+        const ns =
+          typeof args.namespace === "string" && args.namespace.trim() ? args.namespace.trim() : defaultNs;
+        assertAccessibleSharedKvNamespace(deps, ns, ctx.agent.id);
+        const pipelineId = String(args.pipelineId ?? "").trim();
+        if (!pipelineId) throw new Error("pipelineId is required.");
+        const stage = String(args.stage ?? "").trim();
+        if (!stage) throw new Error("stage is required.");
+        const rawStatus = String(args.status ?? "in_progress");
+        const status: "pending" | "in_progress" | "completed" | "failed" =
+          rawStatus === "completed" || rawStatus === "failed" || rawStatus === "pending"
+            ? rawStatus
+            : "in_progress";
+        const kvKey = `pipeline:${pipelineId}`;
+        const existingItem = deps.db.listSharedKv(ns).find((entry) => entry.key === kvKey);
+
+        type StageRecord = {
+          status: "pending" | "in_progress" | "completed" | "failed";
+          artifacts: string[];
+          note?: string;
+          updatedByAgentId: string;
+          updatedByAgentName: string;
+          updatedAt: string;
+        };
+        let state: {
+          pipelineId: string;
+          title?: string;
+          profileId?: string;
+          stagesOrder: string[];
+          stages: Record<string, StageRecord>;
+          currentStage: string;
+          resumeStage: string | null;
+          updatedAt: string;
+        } = {
+          pipelineId,
+          stagesOrder: [],
+          stages: {},
+          currentStage: stage,
+          resumeStage: stage,
+          updatedAt: new Date().toISOString(),
+        };
+        if (existingItem) {
+          try {
+            const parsed = JSON.parse(existingItem.value) as typeof state;
+            if (parsed && typeof parsed === "object" && parsed.stages) {
+              state = parsed;
+            }
+          } catch {
+            // Reset corrupt JSON safely
+          }
+        }
+        if (typeof args.title === "string" && args.title.trim()) state.title = args.title.trim();
+        if (typeof args.profileId === "string" && args.profileId.trim()) {
+          state.profileId = args.profileId.trim();
+        }
+        if (Array.isArray(args.stagesOrder)) {
+          const cleanedOrder = args.stagesOrder
+            .filter((s): s is string => typeof s === "string" && s.trim().length > 0)
+            .map((s) => s.trim());
+          if (cleanedOrder.length > 0) state.stagesOrder = cleanedOrder;
+        }
+        if (!state.stagesOrder.includes(stage)) {
+          state.stagesOrder = [...state.stagesOrder, stage];
+        }
+        const incomingArtifacts = Array.isArray(args.artifacts)
+          ? args.artifacts.filter((a): a is string => typeof a === "string" && a.trim().length > 0)
+          : [];
+        const prevArtifacts = state.stages[stage]?.artifacts ?? [];
+        const mergedArtifacts = Array.from(new Set([...prevArtifacts, ...incomingArtifacts]));
+        const now = new Date().toISOString();
+        state.stages[stage] = {
+          status,
+          artifacts: mergedArtifacts,
+          ...(typeof args.note === "string" && args.note.trim() ? { note: args.note.trim() } : {}),
+          updatedByAgentId: ctx.agent.id,
+          updatedByAgentName: ctx.agent.name,
+          updatedAt: now,
+        };
+        state.currentStage = stage;
+        state.resumeStage = state.stagesOrder.find((s) => state.stages[s]?.status !== "completed") ?? null;
+        state.updatedAt = now;
+
+        deps.db.setSharedKv({
+          namespace: ns,
+          key: kvKey,
+          value: JSON.stringify(state),
+          updatedByAgentId: ctx.agent.id,
+        });
+        return JSON.stringify(state, null, 2);
+      },
+    },
+    {
+      name: "get_pipeline_checkpoint",
+      description:
+        "Inspect structured multi-stage pipeline checkpoint(s) in shared storage to see completed artifacts and which stage to resume next.",
+      risk: "read",
+      parameters: {
+        type: "object",
+        properties: {
+          pipelineId: {
+            type: "string",
+            description: "Optional specific pipelineId; omit to list all pipelines in namespace",
+          },
+          namespace: {
+            type: "string",
+            description: "Coordination namespace (defaults to current channel or agent scope)",
+          },
+        },
+      },
+      execute: async (args, ctx) => {
+        const defaultNs = ctx.channelId ? `channel:${ctx.channelId}` : `agent:${ctx.agent.id}`;
+        const ns =
+          typeof args.namespace === "string" && args.namespace.trim() ? args.namespace.trim() : defaultNs;
+        assertAccessibleSharedKvNamespace(deps, ns, ctx.agent.id);
+        const pipelineId =
+          typeof args.pipelineId === "string" && args.pipelineId.trim() ? args.pipelineId.trim() : "";
+        const items = deps.db
+          .listSharedKv(ns)
+          .filter((entry) =>
+            pipelineId ? entry.key === `pipeline:${pipelineId}` : entry.key.startsWith("pipeline:"),
+          );
+        const parsed = items.map((entry) => {
+          try {
+            return JSON.parse(entry.value);
+          } catch {
+            return { key: entry.key, raw: entry.value };
+          }
+        });
+        if (pipelineId) {
+          return parsed[0]
+            ? JSON.stringify(parsed[0], null, 2)
+            : `Pipeline "${pipelineId}" not found in ${ns}.`;
+        }
+        return JSON.stringify(parsed, null, 2);
+      },
+    },
+    {
       name: "delegate_to_agent",
       description:
         "Delegate a task or question to another specialized SapBot agent by agent ID or name (e.g. 'Researcher') and either wait synchronously for their full answer or queue it asynchronously in the background. Includes loop and recursion guards.",

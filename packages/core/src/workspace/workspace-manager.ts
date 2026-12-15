@@ -553,6 +553,8 @@ export class WorkspaceManager {
             `Execution parameters: Reasoning Effort=${agent.reasoningEffort}, Fast Mode=${agent.fastMode ? "on" : "off"}, Ultrafast=${agent.ultrafast ? "on" : "off"}, Permission=${agent.permissionMode}.`,
             "Inline Authentication & Setup Cards: When an interactive Owner turn requires installing/connecting an MCP server, Google Workspace, LinkedIn, or entering an API secret, invoke `mcp_manage_connections`, the Google/LinkedIn connector tools, or `request_api_key` directly so SapBot displays an inline login/credential card in chat instead of sending the user to Settings.",
             "Manager Delegation & Routines: When scheduling a routine for a reporting teammate during an interactive chat, prefer `create_routine({ targetAgentId, ... })` or synchronous `delegate_to_agent({ waitForCompletion: true })` rather than async `send_agent_mail`, because background mail turns cannot open interactive approval cards.",
+            'Browser Automation & Profile Isolation: For repetitive multi-step click/wait/poll loops (e.g., waiting for generation/render completion), batch steps inside `browser_action({ action: "run_script", profileId, script })` instead of calling single-step snapshots on every iteration. Always pass distinct `profileId` values when parallel teammates need separate browser sessions.',
+            "Structured Pipeline Checkpoints: For multi-stage production workflows (e.g., research -> raw assets -> render -> post-process -> QA), record stage status and output file paths via `update_pipeline_checkpoint` / `get_pipeline_checkpoint` so retries resume cleanly from the last incomplete stage.",
           ]),
     );
 

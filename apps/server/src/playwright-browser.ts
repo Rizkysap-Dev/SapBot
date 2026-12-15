@@ -203,6 +203,7 @@ export class PlaywrightBrowserManager {
   readonly #options: PlaywrightBrowserManagerOptions;
   readonly #contexts = new Map<string, BrowserContext>();
   readonly #contextLocks = new Map<string, Promise<BrowserContext>>();
+  readonly #profileActionLocks = new Map<string, Promise<void>>();
   readonly #tabs = new Map<string, ManagedTab>();
   readonly #stateListeners = new Set<(state: BrowserControlState) => void>();
   readonly #wiredPages = new WeakSet<Page>();
@@ -566,6 +567,16 @@ export class PlaywrightBrowserManager {
       }
     }
 
+    if (!createNew && profileId) {
+      const profileTab = Array.from(this.#tabs.values()).find(
+        (t) => !t.page.isClosed() && t.profileId === cleanProf,
+      );
+      if (profileTab) {
+        this.#activeTabId = profileTab.id;
+        return profileTab;
+      }
+    }
+
     const context = await this.getOrCreateContext(cleanProf);
     const existingPages = context.pages().filter((p) => !p.isClosed());
     const trackedPages = new Set(Array.from(this.#tabs.values()).map((t) => t.page));
@@ -834,7 +845,42 @@ export class PlaywrightBrowserManager {
     return { ok: true, state };
   }
 
+  async #withProfileLock<T>(profileKey: string, fn: () => Promise<T>): Promise<T> {
+    const key = cleanProfileId(profileKey);
+    const previous = this.#profileActionLocks.get(key) ?? Promise.resolve();
+    let release!: () => void;
+    const current = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    this.#profileActionLocks.set(key, current);
+    await previous.catch(() => {});
+    try {
+      return await fn();
+    } finally {
+      if (this.#profileActionLocks.get(key) === current) {
+        this.#profileActionLocks.delete(key);
+      }
+      release();
+    }
+  }
+
   async executeAction(input: BrowserActionInput, agentId?: string): Promise<Record<string, unknown>> {
+    const resolvedTab = input.tabId
+      ? this.#tabs.get(input.tabId)
+      : this.#activeTabId
+        ? this.#tabs.get(this.#activeTabId)
+        : undefined;
+    const lockProfile =
+      input.profileId ??
+      (resolvedTab && !resolvedTab.page.isClosed() ? resolvedTab.profileId : undefined) ??
+      "default";
+    return this.#withProfileLock(lockProfile, () => this.#executeActionUnlocked(input, agentId));
+  }
+
+  async #executeActionUnlocked(
+    input: BrowserActionInput,
+    agentId?: string,
+  ): Promise<Record<string, unknown>> {
     try {
       if (input.action === "close") {
         const lockedTab = agentId
@@ -1339,7 +1385,8 @@ export class PlaywrightBrowserManager {
           const tabKey = `playwright:${tab.id}`;
           const runRes = await runSandboxedBrowserScript(
             input.script,
-            async (step) => this.executeAction({ ...step, tabId: tab.id }, agentId),
+            async (step) =>
+              this.#executeActionUnlocked({ ...step, tabId: tab.id, profileId: tab.profileId }, agentId),
             tabKey,
           );
           const state = await this.emitState(tab);
