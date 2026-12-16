@@ -4,6 +4,19 @@ All notable changes to **SapBot** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.0] - 2026-12-16
+
+### Added & Improved
+- **VPS Browser Automation & Low-Latency H.264 Remote Desktop (Wave 9 · `#110`, `#111`, `#112`)**: Shipped official `google-chrome-stable` on amd64 Linux VPS with hardened automation flags, zero-latency single-slice H.264 level 4.1 (`avc1`) WebCodecs streaming, and persistent X11 input handling.
+- **Channel Overhaul & Rich Media Streaming (`#114`, `#122`)**: Added HTTP `Range` inline video streaming, clickable `.md` file previews, Channel Lead multi-hop coordination, parallel `@mention` execution with `@` auto-suggest & highlighted mention pills across Desktop & Mobile, and workspace binary/image previews inside `AttachmentPreviewModal`.
+- **Resilience, Quota Failover & Pipeline Coordination (Wave 12 · `#123`, `#124`)**: Enabled fail-loud channel error banners, dynamic provider quota cooldown parsing with tool-tolerant backup model failover, queue/LLM/tool phase telemetry, single-flight per-agent channel deduplication, FIFO `profileId` Playwright locks, and multi-stage `update_pipeline_checkpoint` / `get_pipeline_checkpoint` support.
+- **Full Mobile Companion Parity (Wave 11A–D · `#118`, `#119`, `#120`, `#121`)**: Added Mobile DM quote-reply, turn checkpoint undo, audit log viewer, messaging bridges, webhooks, routine calendar, inline PDF/video viewer, native H.264 Remote Desktop decoder, plus `fastMode`/policy CLI parity, Bitwarden 2FA, and async streaming backup.
+- **Comprehensive UI/UX & Accessibility Overhaul (Audit Phases 1–4 · `#113`, `#126`, `#127`, `#128`, `#129`)**: Unified Horizon Matte `--k3-*` design tokens and custom theme inheritance, simplified Bottom Dock + Topbar breadcrumb navigation, replaced UI emojis with vector icons, enforced `MotionDialog` portals and `<form onSubmit>` shortcuts, reduced 320px/280px zoom-aware Inspector widths, added `K3Skeleton` loading states, added keyboard `Arrow`/`Home`/`End` navigation on `K3SegmentControl`, wrapped overlays in `.sapbot-root`, respected OS Reduced Motion in `SpectralHorizonMobile`, and added `880px` tablet layout bounds on Mobile.
+
+### Fixed
+- **Core Permissions, Desktop Sync & Companion Hardening (Wave 10A–C · `#115`, `#116`, `#117`)**: Hardened Turbo/ESTOP/Admin PIN boundaries, backup integrity, Desktop HUD VPS sync, Mac Node remote desktop routing, Mobile Markdown/video/biometrics/WS parity, and EN/ID localization.
+- **Transient Remote Recovery & Stream Reconciliation (`#125`, `#130`)**: Retried idempotent transient remote `GET` failures, reconciled orphaned `"streaming"` bubbles automatically on WebSocket reconnect/turn completion with terminal server status precedence, and separated post-tool text deltas with paragraph breaks (`\n\n`) when text resumes without whitespace.
+
 ## [0.6.2] - 2026-12-12
 
 ### Fixed & Improved
