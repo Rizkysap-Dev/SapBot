@@ -180,6 +180,7 @@ describe("Streaming Markdown & Render Layout Performance", () => {
     const inspector = readFileSync(path.join(rendererRoot, "components/RightInspector.tsx"), "utf8");
     const appCss = readFileSync(path.join(rendererRoot, "styles/app.css"), "utf8");
     const streamHook = readFileSync(path.join(rendererRoot, "hooks/useWorkspaceStream.ts"), "utf8");
+    const composerPerf = readFileSync(path.resolve(rendererRoot, "../../shared/composer-perf.ts"), "utf8");
 
     assert.equal(
       appTsx.includes("new ResizeObserver"),
@@ -194,7 +195,8 @@ describe("Streaming Markdown & Render Layout Performance", () => {
     assert.ok(chatView.includes("resolveChatThinkingAndQueueState"));
     assert.ok(chatView.includes("showPreStreamThinking"));
     assert.ok(chatView.includes('data-thinking-fallback="true"'));
-    assert.ok(streamHook.includes("liveById"));
+    assert.ok(streamHook.includes("mergeLoadedThreadMessages"));
+    assert.ok(composerPerf.includes("liveById"));
     assert.ok(messageCard.includes("isStreaming={isStreamingMessage}"));
     assert.equal(
       messageCard.includes('height: "auto"'),

@@ -20,6 +20,28 @@ import {
   type WsServerEvent,
 } from "@sapbot/contracts";
 import type { ProviderDriver, TurnHistoryEntry } from "../providers/driver.js";
+
+/**
+ * Ensures text resumed after a tool-call boundary does not glue directly onto
+ * sentence punctuation or words from the pre-tool text block (e.g. `SapBot.Konfirmasi`).
+ */
+export function resolveTextDeltaAfterToolBoundary(
+  existingText: string,
+  incomingDelta: string,
+  hadToolCallSinceText: boolean,
+): string {
+  if (
+    !hadToolCallSinceText ||
+    existingText.length === 0 ||
+    incomingDelta.length === 0 ||
+    /\s$/.test(existingText) ||
+    /^\s/.test(incomingDelta)
+  ) {
+    return incomingDelta;
+  }
+  return `\n\n${incomingDelta}`;
+}
+
 import { pruneTurnHistoryForContext } from "../providers/loop-guard.js";
 import type { ProviderRegistry } from "../providers/registry.js";
 import type { MacNodeTriggerOrigin } from "../services/mac-node-hub.js";
@@ -1499,6 +1521,7 @@ export class TurnRunner {
                 !useNativeTurnContext && turnCtxForAttempt
                   ? `${turnCtxForAttempt}\n\n${turnPrompt}`
                   : turnPrompt;
+              let hadToolCallSinceText = false;
               for await (const event of driver.runTurn(descriptor, {
                 agent: candidateAgent,
                 getLiveAgent: () => this.#resolveRefreshedTurnAgent(candidateAgent),
@@ -1518,6 +1541,7 @@ export class TurnRunner {
                 openAiTools,
                 getOpenAiTools,
                 executeTool: async (name, rawArgs) => {
+                  hadToolCallSinceText = true;
                   recordPotentialSideEffect(name, rawArgs);
                   const liveContext = {
                     ...candContext,
@@ -1555,14 +1579,20 @@ export class TurnRunner {
                     pickedAccount.accountId,
                   );
                 } else if (event.type === "text-delta") {
-                  textContent += event.text;
+                  const separatedDelta = resolveTextDeltaAfterToolBoundary(
+                    textContent,
+                    event.text,
+                    hadToolCallSinceText,
+                  );
+                  hadToolCallSinceText = false;
+                  textContent += separatedDelta;
                   dirtySinceFlush = true;
                   this.deps.emit({
                     type: "message.delta",
                     agentId: agent.id,
                     threadId: item.threadId,
                     messageId: assistantMessage.id,
-                    textDelta: event.text,
+                    textDelta: separatedDelta,
                   });
                 } else if (event.type === "reasoning-delta") {
                   reasoningContent += event.text;
@@ -1575,6 +1605,7 @@ export class TurnRunner {
                     reasoningDelta: event.text,
                   });
                 } else if (event.type === "tool-call") {
+                  hadToolCallSinceText = true;
                   upsertToolCall({
                     id: event.id,
                     name: event.name,
@@ -2190,6 +2221,7 @@ export class TurnRunner {
           const useNativeTurnContext =
             descriptor.transport === "anthropic-api" || descriptor.transport === "openai-api";
           try {
+            let quickHadToolCallSinceText = false;
             for await (const event of driver.runTurn(descriptor, {
               agent,
               threadId: quickCtx.threadId,
@@ -2231,6 +2263,7 @@ export class TurnRunner {
               executeTool: disableTools
                 ? undefined
                 : async (name, rawArgs) => {
+                    quickHadToolCallSinceText = true;
                     if (allowedToolSet && !allowedToolSet.has(name)) {
                       return {
                         content: JSON.stringify({
@@ -2278,9 +2311,16 @@ export class TurnRunner {
             })) {
               overrides?.onActivity?.();
               if (event.type === "text-delta") {
-                output += event.text;
-                overrides?.onTextDelta?.(event.text);
+                const separatedDelta = resolveTextDeltaAfterToolBoundary(
+                  output,
+                  event.text,
+                  quickHadToolCallSinceText,
+                );
+                quickHadToolCallSinceText = false;
+                output += separatedDelta;
+                overrides?.onTextDelta?.(separatedDelta);
               } else if (event.type === "tool-call") {
+                quickHadToolCallSinceText = true;
                 if (classifyPotentialSideEffect(event.name, event.input)) {
                   quickHasSideEffects = true;
                 }

@@ -15,11 +15,13 @@ import type {
   WsServerEvent,
 } from "@sapbot/contracts";
 import type { Dispatch, MutableRefObject, SetStateAction } from "react";
-import { useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import {
   type AccumulatedMessageDelta,
   accumulateMessageDelta,
   applyAccumulatedMessageDeltas,
+  hasStaleStreamingMessage,
+  mergeLoadedThreadMessages,
 } from "../../../shared/composer-perf.js";
 import { mergeAgentPendingInteractions } from "../../../shared/interaction-ux.js";
 import { speakWithSafeFallback } from "../lib/voice-audio.js";
@@ -105,6 +107,76 @@ export function useWorkspaceStream({
   const usageRefreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pendingDeltasRef = useRef<Map<string, AccumulatedMessageDelta>>(new Map());
   const deltaFlushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const idleReconcileTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const reconcileInFlightRef = useRef<string | null>(null);
+
+  const reconcileThreadMessages = useCallback(
+    async (
+      targetThreadId: string,
+      options?: { soft?: boolean; activeSignal?: { cancelled: boolean } },
+    ): Promise<void> => {
+      if (!targetThreadId || !window.sapbot) return;
+      if (options?.soft && reconcileInFlightRef.current === targetThreadId) {
+        return;
+      }
+      if (options?.soft) {
+        reconcileInFlightRef.current = targetThreadId;
+      }
+      try {
+        const loaded = await window.sapbot.readMessageWindow(targetThreadId, { limit: 61 });
+        if (options?.activeSignal?.cancelled || selectedThreadIdRef.current !== targetThreadId) {
+          return;
+        }
+        const loadedSlice = loaded.length > 60 ? loaded.slice(loaded.length - 60) : loaded;
+        if (!options?.soft) {
+          setHasEarlierMessages(loaded.length > 60);
+        } else if (loaded.length > 60) {
+          setHasEarlierMessages((prev) => prev || loaded.length > 60);
+        }
+        setMessages((prev) => mergeLoadedThreadMessages(loadedSlice, prev, targetThreadId));
+        if (setThreadCheckpoints) {
+          void window.sapbot
+            .listThreadCheckpoints(targetThreadId)
+            .then((checkpoints) => {
+              if (options?.activeSignal?.cancelled || selectedThreadIdRef.current !== targetThreadId) {
+                return;
+              }
+              const byMsg: Record<string, TurnCheckpoint> = {};
+              for (const cp of checkpoints) {
+                if (!byMsg[cp.messageId]) {
+                  byMsg[cp.messageId] = cp;
+                }
+              }
+              setThreadCheckpoints(byMsg);
+            })
+            .catch(() => {});
+        }
+      } catch (err) {
+        if (!options?.activeSignal?.cancelled && !options?.soft) {
+          setBannerError(err instanceof Error ? err.message : String(err));
+        }
+      } finally {
+        if (reconcileInFlightRef.current === targetThreadId) {
+          reconcileInFlightRef.current = null;
+        }
+        if (
+          !options?.activeSignal?.cancelled &&
+          !options?.soft &&
+          selectedThreadIdRef.current === targetThreadId
+        ) {
+          setLoadingThreadMessages(false);
+        }
+      }
+    },
+    [
+      selectedThreadIdRef,
+      setHasEarlierMessages,
+      setMessages,
+      setThreadCheckpoints,
+      setBannerError,
+      setLoadingThreadMessages,
+    ],
+  );
 
   useEffect(() => {
     return () => {
@@ -115,6 +187,10 @@ export function useWorkspaceStream({
       if (deltaFlushTimerRef.current) {
         clearTimeout(deltaFlushTimerRef.current);
         deltaFlushTimerRef.current = null;
+      }
+      if (idleReconcileTimerRef.current) {
+        clearTimeout(idleReconcileTimerRef.current);
+        idleReconcileTimerRef.current = null;
       }
       pendingDeltasRef.current.clear();
     };
@@ -191,77 +267,77 @@ export function useWorkspaceStream({
       setLoadingThreadMessages(false);
       return;
     }
-    let cancelled = false;
+    const activeSignal = { cancelled: false };
     const targetThreadId = selectedThreadId;
     setLoadingThreadMessages(true);
-    if (setThreadCheckpoints) {
-      void window.sapbot
-        .listThreadCheckpoints(targetThreadId)
-        .then((checkpoints) => {
-          if (cancelled || selectedThreadIdRef.current !== targetThreadId) return;
-          const byMsg: Record<string, TurnCheckpoint> = {};
-          for (const cp of checkpoints) {
-            if (!byMsg[cp.messageId]) {
-              byMsg[cp.messageId] = cp;
-            }
-          }
-          setThreadCheckpoints(byMsg);
-        })
-        .catch(() => {});
-    }
-    void window.sapbot
-      .readMessageWindow(targetThreadId, { limit: 61 })
-      .then((loaded) => {
-        if (cancelled || selectedThreadIdRef.current !== targetThreadId) return;
-        const loadedSlice = loaded.length > 60 ? loaded.slice(loaded.length - 60) : loaded;
-        setHasEarlierMessages(loaded.length > 60);
-        setMessages((prev) => {
-          const liveById = new Map(prev.filter((m) => m.threadId === targetThreadId).map((m) => [m.id, m]));
-          if (liveById.size === 0) return loadedSlice;
-          const merged = loadedSlice.map((m) => {
-            const live = liveById.get(m.id);
-            if (
-              live &&
-              (live.content.length > m.content.length ||
-                live.reasoning.length > m.reasoning.length ||
-                live.toolCalls.length > m.toolCalls.length)
-            ) {
-              return live;
-            }
-            return m;
-          });
-          const seenIds = new Set(merged.map((m) => m.id));
-          for (const live of liveById.values()) {
-            if (!seenIds.has(live.id)) merged.push(live);
-          }
-          return merged;
-        });
-      })
-      .catch((err) => {
-        if (!cancelled) {
-          setBannerError(err instanceof Error ? err.message : String(err));
-        }
-      })
-      .finally(() => {
-        if (!cancelled && selectedThreadIdRef.current === targetThreadId) {
-          setLoadingThreadMessages(false);
-        }
-      });
+    void reconcileThreadMessages(targetThreadId, { activeSignal });
     return () => {
-      cancelled = true;
+      activeSignal.cancelled = true;
     };
   }, [
     selectedThreadId,
     activeServerId,
     isNearBottomRef,
-    selectedThreadIdRef,
+    reconcileThreadMessages,
     setShowScrollToBottom,
     setLoadingEarlier,
     setMessages,
     setHasEarlierMessages,
     setLoadingThreadMessages,
     setThreadCheckpoints,
-    setBannerError,
+  ]);
+
+  useEffect(() => {
+    const remote = window.sapbot?.remote;
+    if (!remote?.onConnectionState) return;
+    let prevStatus: string | null = null;
+    return remote.onConnectionState((conn) => {
+      const reconnected = prevStatus !== null && prevStatus !== "connected" && conn.status === "connected";
+      prevStatus = conn.status;
+      if (!reconnected) return;
+      const tid = selectedThreadIdRef.current;
+      if (tid) {
+        void reconcileThreadMessages(tid, { soft: true });
+      }
+      void window.sapbot
+        .listAgents()
+        .then((list) => {
+          if (!unmountedRef.current) setAgents(list);
+        })
+        .catch(() => {});
+      void window.sapbot
+        .listChannels()
+        .then((list) => {
+          if (!unmountedRef.current) setChannels(list);
+        })
+        .catch(() => {});
+      void window.sapbot
+        .listInteractions()
+        .then((list) => {
+          if (!unmountedRef.current) setPendingInteractions(list);
+        })
+        .catch(() => {});
+      const aid = selectedAgentIdRef.current;
+      if (aid) {
+        void window.sapbot
+          .listQueue(aid)
+          .then((list) => {
+            if (!unmountedRef.current && selectedAgentIdRef.current === aid) {
+              setQueueItems(list);
+            }
+          })
+          .catch(() => {});
+      }
+    });
+  }, [
+    reconcileThreadMessages,
+    selectedThreadIdRef,
+    selectedAgentIdRef,
+    unmountedRef,
+    setAgents,
+    setChannels,
+    setPendingInteractions,
+    setQueueItems,
   ]);
 
   useEffect(() => {
@@ -289,6 +365,24 @@ export function useWorkspaceStream({
             ? prev.map((a) => (a.id === event.agent.id ? event.agent : a))
             : [...prev, event.agent];
         });
+        if (event.agent.id === currentAgentId && event.agent.status !== "running" && currentThreadId) {
+          if (idleReconcileTimerRef.current) {
+            clearTimeout(idleReconcileTimerRef.current);
+          }
+          const checkThreadId = currentThreadId;
+          idleReconcileTimerRef.current = setTimeout(() => {
+            idleReconcileTimerRef.current = null;
+            if (unmountedRef.current || selectedThreadIdRef.current !== checkThreadId) return;
+            let staleDetected = false;
+            setMessages((prev) => {
+              staleDetected = hasStaleStreamingMessage(prev, checkThreadId);
+              return prev;
+            });
+            if (staleDetected) {
+              void reconcileThreadMessages(checkThreadId, { soft: true });
+            }
+          }, 150);
+        }
         return;
       }
 
@@ -442,12 +536,17 @@ export function useWorkspaceStream({
           window.dispatchEvent(new CustomEvent("sapbot:live-voice-rearm"));
         }
         if (event.message.threadId === currentThreadId) {
+          let needsStaleReconcile = false;
           setMessages((prev) => {
+            needsStaleReconcile = hasStaleStreamingMessage(prev, currentThreadId, event.message.id);
             const exists = prev.some((m) => m.id === event.message.id);
             return exists
               ? prev.map((m) => (m.id === event.message.id ? event.message : m))
               : [...prev, event.message];
           });
+          if (needsStaleReconcile) {
+            void reconcileThreadMessages(currentThreadId, { soft: true });
+          }
         }
         return;
       }
@@ -616,5 +715,6 @@ export function useWorkspaceStream({
     setWorkflowRuns,
     setRoutines,
     setBannerError,
+    reconcileThreadMessages,
   ]);
 }
