@@ -1036,8 +1036,15 @@ export function ChannelWorkspaceView({
         }
       }
     });
+    let prevConnStatus: string | null = null;
     const unsubConn = window.sapbot.remote?.onConnectionState((conn) => {
-      if (conn.status === "connected" && loadFailedRef.current) {
+      const transitionedToConnected =
+        prevConnStatus !== null && prevConnStatus !== "connected" && conn.status === "connected";
+      prevConnStatus = conn.status;
+      if (conn.status === "connected" && (loadFailedRef.current || transitionedToConnected)) {
+        if (transitionedToConnected) {
+          setStreamingDrafts({});
+        }
         void loadMessages();
       }
     });

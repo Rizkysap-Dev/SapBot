@@ -237,3 +237,57 @@ export function applyAccumulatedMessageDeltas(
   });
   return changed ? next : prev;
 }
+
+/**
+ * Merges a freshly fetched latest message window with live in-memory messages for a thread.
+ * Terminal server statuses (`completed`, `error`, `interrupted`) always override stale `streaming`
+ * rows even when in-memory buffers held more delta text before a missed WebSocket event.
+ */
+export function mergeLoadedThreadMessages(
+  loadedSlice: Message[],
+  prev: Message[],
+  targetThreadId: string,
+): Message[] {
+  const liveForThread = prev.filter((m) => m.threadId === targetThreadId);
+  if (liveForThread.length === 0) return loadedSlice;
+  const liveById = new Map(liveForThread.map((m) => [m.id, m]));
+  const merged = loadedSlice.map((m) => {
+    const live = liveById.get(m.id);
+    if (
+      m.status === "streaming" &&
+      live?.status === "streaming" &&
+      (live.content.length > m.content.length ||
+        live.reasoning.length > m.reasoning.length ||
+        live.toolCalls.length > m.toolCalls.length)
+    ) {
+      return live;
+    }
+    return m;
+  });
+  const seenIds = new Set(merged.map((m) => m.id));
+  const oldestLoadedCreatedAt = loadedSlice[0]?.createdAt;
+  const earlierPreserved: Message[] = [];
+  const trailingStreaming: Message[] = [];
+  for (const live of liveForThread) {
+    if (seenIds.has(live.id)) continue;
+    if (oldestLoadedCreatedAt && live.createdAt < oldestLoadedCreatedAt) {
+      earlierPreserved.push(live);
+    } else if (live.status === "streaming") {
+      trailingStreaming.push(live);
+    }
+  }
+  return earlierPreserved.length === 0 && trailingStreaming.length === 0
+    ? merged
+    : [...earlierPreserved, ...merged, ...trailingStreaming];
+}
+
+export function hasStaleStreamingMessage(
+  messages: readonly Message[],
+  threadId: string | null,
+  excludeMessageId?: string,
+): boolean {
+  if (!threadId) return false;
+  return messages.some(
+    (m) => m.threadId === threadId && m.id !== excludeMessageId && m.status === "streaming",
+  );
+}
