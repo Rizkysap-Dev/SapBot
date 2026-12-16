@@ -944,7 +944,7 @@ export class McpManager {
         params: {
           protocolVersion: "2024-11-05",
           capabilities: {},
-          clientInfo: { name: "SapBot", version: "0.6.2" },
+          clientInfo: { name: "SapBot", version: "0.7.0" },
         },
       },
       signal,

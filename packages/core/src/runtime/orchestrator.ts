@@ -348,7 +348,7 @@ export class SapBotOrchestrator {
     this.workspaceManager = options.workspaceManager;
     this.registry = options.registry ?? new ProviderRegistry();
     this.mode = options.mode ?? "local";
-    this.version = options.version ?? "0.6.2";
+    this.version = options.version ?? "0.7.0";
     const staleWaitMaxAgeMs = Math.max(1_000, options.staleWaitMaxAgeMs ?? 7 * 86_400_000);
     this.mcpManager = new McpManager({ defaultCwd: this.workspaceManager.sharedRoot });
     this.mcpOAuth = new McpOAuthManager(this.db, {
@@ -3152,7 +3152,7 @@ export class SapBotOrchestrator {
     });
   }
 
-  exportInstanceBundle(appVersion = "0.6.2"): InstanceBundle {
+  exportInstanceBundle(appVersion = "0.7.0"): InstanceBundle {
     return buildInstanceBundle(this.db, this.workspaceManager, appVersion);
   }
 
@@ -3173,7 +3173,7 @@ export class SapBotOrchestrator {
     return restoreInstanceBundle(this.db, this.workspaceManager, rawBundle, options);
   }
 
-  exportInstanceZip(appVersion = "0.6.2"): Buffer {
+  exportInstanceZip(appVersion = "0.7.0"): Buffer {
     return exportInstanceZipBuffer(this.db, this.workspaceManager, appVersion);
   }
 
