@@ -150,8 +150,10 @@ export class GoogleWorkspaceConnectorService {
           const info = (await res.json()) as { email?: string; name?: string };
           accountEmail = info.email ?? null;
           accountName = info.name ?? null;
+          // Re-read record AFTER authorizedFetch so a refreshed accessToken/expiresAt is never clobbered.
+          const latestStored = this.oauth.getStoredRecord(GOOGLE_WORKSPACE_OAUTH_SPEC) ?? stored;
           const updated: StoredExternalOAuthRecord = {
-            ...stored,
+            ...latestStored,
             accountEmail: accountEmail ?? undefined,
             accountName: accountName ?? undefined,
             updatedAt: new Date().toISOString(),
@@ -165,15 +167,16 @@ export class GoogleWorkspaceConnectorService {
       }
     }
 
+    const current = this.oauth.getStoredRecord(GOOGLE_WORKSPACE_OAUTH_SPEC) ?? stored;
     return {
-      configured: Boolean(stored.clientId),
-      connected: Boolean(stored.accessToken),
-      hasClientSecret: Boolean(stored.clientSecret),
-      clientIdPreview: maskClientId(stored.clientId),
+      configured: Boolean(current.clientId),
+      connected: Boolean(current.accessToken),
+      hasClientSecret: Boolean(current.clientSecret),
+      clientIdPreview: maskClientId(current.clientId),
       accountEmail,
       accountName,
-      scopes: stored.scopes.length > 0 ? stored.scopes : [...GOOGLE_WORKSPACE_DEFAULT_SCOPES],
-      expiresAt: stored.expiresAtMs ? new Date(stored.expiresAtMs).toISOString() : null,
+      scopes: current.scopes.length > 0 ? current.scopes : [...GOOGLE_WORKSPACE_DEFAULT_SCOPES],
+      expiresAt: current.expiresAtMs ? new Date(current.expiresAtMs).toISOString() : null,
       defaultRedirectUri,
       error,
     };
@@ -466,13 +469,40 @@ export class GoogleWorkspaceConnectorService {
         `Drive content read failed (HTTP ${contentRes.status}): ${(await contentRes.text()).slice(0, 300)}`,
       );
     }
-    const rawText = await contentRes.text();
+    const clampedMaxChars = Math.max(200, Math.min(32_000, maxChars));
+    const maxBytes = Math.min(512 * 1024, clampedMaxChars * 4 + 4096);
+    let rawText = "";
+    if (contentRes.body) {
+      const reader = contentRes.body.getReader();
+      const chunks: Uint8Array[] = [];
+      let totalBytes = 0;
+      try {
+        while (totalBytes < maxBytes) {
+          const { done, value } = await reader.read();
+          if (done || !value) break;
+          const remaining = maxBytes - totalBytes;
+          if (value.byteLength > remaining) {
+            chunks.push(value.subarray(0, remaining));
+            totalBytes += remaining;
+            await reader.cancel().catch(() => {});
+            break;
+          }
+          chunks.push(value);
+          totalBytes += value.byteLength;
+        }
+      } finally {
+        reader.releaseLock();
+      }
+      rawText = Buffer.concat(chunks).toString("utf8");
+    } else {
+      rawText = await contentRes.text();
+    }
     return {
       id: meta.id ?? fileId,
       name: meta.name ?? "",
       mimeType,
       webViewLink: meta.webViewLink,
-      content: rawText.slice(0, Math.max(200, Math.min(32_000, maxChars))),
+      content: rawText.slice(0, clampedMaxChars),
     };
   }
 
@@ -511,6 +541,12 @@ export class GoogleWorkspaceConnectorService {
           }),
         },
       );
+      if (!updateRes.ok) {
+        const errDetail = (await updateRes.text().catch(() => "")).slice(0, 300);
+        throw new Error(
+          `Google Docs content insert failed for document "${doc.documentId}" (HTTP ${updateRes.status}): ${errDetail}`,
+        );
+      }
       await updateRes.body?.cancel().catch(() => {});
     }
     return {

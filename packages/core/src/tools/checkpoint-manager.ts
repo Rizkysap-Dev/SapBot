@@ -107,13 +107,16 @@ function buildGitEnv(indexFile?: string): NodeJS.ProcessEnv {
   };
 }
 
-function parseNullDelimitedDiff(rawStdout: string): CheckpointChangedFile[] {
+function parseNullDelimitedDiff(
+  rawStdout: string,
+  maxFiles: number = MAX_FILES_RECORDED,
+): CheckpointChangedFile[] {
   if (!rawStdout) return [];
   const tokens = rawStdout.split("\0");
   const changed: CheckpointChangedFile[] = [];
   let idx = 0;
 
-  while (idx < tokens.length && changed.length < MAX_FILES_RECORDED) {
+  while (idx < tokens.length && changed.length < maxFiles) {
     const statusRaw = tokens[idx++] ?? "";
     if (!statusRaw) break;
     const code = statusRaw[0];
@@ -123,7 +126,7 @@ function parseNullDelimitedDiff(rawStdout: string): CheckpointChangedFile[] {
       if (code === "R" && oldPath) {
         changed.push({ path: oldPath, status: "deleted" });
       }
-      if (newPath && changed.length < MAX_FILES_RECORDED) {
+      if (newPath && changed.length < maxFiles) {
         changed.push({ path: newPath, status: "added" });
       }
       continue;
@@ -331,7 +334,11 @@ export class ShadowCheckpointManager {
     ]);
   }
 
-  async #diffTrees(fromTree: string, toTree: string): Promise<CheckpointChangedFile[]> {
+  async #diffTrees(
+    fromTree: string,
+    toTree: string,
+    maxFiles: number = MAX_FILES_RECORDED,
+  ): Promise<CheckpointChangedFile[]> {
     const raw = await this.#runGit([
       "--git-dir",
       this.#storeDir,
@@ -344,7 +351,7 @@ export class ShadowCheckpointManager {
       fromTree,
       toTree,
     ]);
-    return parseNullDelimitedDiff(raw);
+    return parseNullDelimitedDiff(raw, maxFiles);
   }
 
   /**
@@ -449,7 +456,12 @@ export class ShadowCheckpointManager {
     return await this.#withWorkspaceLock(workspaceHash, async () => {
       await this.#ensureStoreInitialized();
       const currentTreeHash = await this.#captureWorkspaceTree(workspacePath, workspaceHash);
-      const restorePlan = await this.#diffTrees(currentTreeHash, target.preTreeHash);
+      // Never truncate the restore plan at MAX_FILES_RECORDED so undoing >500 changed files is complete.
+      const restorePlan = await this.#diffTrees(
+        currentTreeHash,
+        target.preTreeHash,
+        Number.POSITIVE_INFINITY,
+      );
 
       if (restorePlan.length === 0) {
         const updated =
@@ -463,7 +475,8 @@ export class ShadowCheckpointManager {
         };
       }
 
-      // Anchor a pre-restore safety snapshot before touching workspace files so undo is itself reversible.
+      // Anchor a pre-restore safety snapshot before touching workspace files AND persist it in turn_checkpoints
+      // so the undo operation itself can be restored via restoreCheckpoint(safetyCheckpointId).
       let safetyCheckpointId: string | null = null;
       if (currentTreeHash !== target.preTreeHash) {
         safetyCheckpointId = randomUUID();
@@ -473,6 +486,18 @@ export class ShadowCheckpointManager {
           currentTreeHash,
           target.preTreeHash,
         );
+        this.#db.insertTurnCheckpoint({
+          id: safetyCheckpointId,
+          workspacePath,
+          threadId: target.threadId,
+          messageId: target.messageId,
+          agentId: target.agentId,
+          preTreeHash: currentTreeHash,
+          postTreeHash: target.preTreeHash,
+          filesChanged: restorePlan.slice(0, MAX_FILES_RECORDED),
+          restoredAt: null,
+          restoredSafetyCheckpointId: null,
+        });
       }
 
       const filesToDelete: string[] = [];

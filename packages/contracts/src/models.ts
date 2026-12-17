@@ -1524,6 +1524,7 @@ export const WorkflowStepResultSchema = z.object({
   completedAt: z.string().nullable(),
   sideEffectStatus: WorkflowStepSideEffectStatusSchema.optional(),
   deliveryKey: z.string().nullable().optional(),
+  conditionMatched: z.boolean().optional(),
 });
 export type WorkflowStepResult = z.infer<typeof WorkflowStepResultSchema>;
 

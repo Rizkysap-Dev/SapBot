@@ -580,12 +580,21 @@ export class BotLoopGuard {
   checkAndRecordAutomatedTurn(
     conversationKey: string,
     payloadText: string,
-    options?: { incrementHop?: boolean; now?: number },
+    options?: {
+      incrementHop?: boolean;
+      checkDuplicate?: boolean;
+      enforceRateLimit?: boolean;
+      duplicateWindowMs?: number;
+      now?: number;
+    },
   ): BotLoopCheckResult {
     const now = options?.now ?? Date.now();
     const win = this.#getWindow(conversationKey);
+    const shouldCheckDuplicate = options?.checkDuplicate ?? options?.incrementHop !== false;
+    const shouldEnforceRateLimit = options?.enforceRateLimit !== false;
+    const duplicateWindowMs = Math.max(1_000, options?.duplicateWindowMs ?? 60_000);
 
-    if (win.cooldownUntil > now) {
+    if (shouldEnforceRateLimit && win.cooldownUntil > now) {
       return {
         allowed: false,
         hops: win.hops,
@@ -595,13 +604,13 @@ export class BotLoopGuard {
 
     win.timestamps = win.timestamps.filter((t) => now - t <= this.#windowMs);
     for (const [hash, ts] of win.recentHashes.entries()) {
-      if (now - ts > this.#windowMs) {
+      if (now - ts > Math.max(this.#windowMs, duplicateWindowMs)) {
         win.recentHashes.delete(hash);
       }
     }
 
     const nextHops = options?.incrementHop === false ? win.hops : win.hops + 1;
-    if (nextHops > this.#maxHops) {
+    if (options?.incrementHop !== false && nextHops > this.#maxHops) {
       win.cooldownUntil = now + this.#cooldownMs;
       return {
         allowed: false,
@@ -612,15 +621,15 @@ export class BotLoopGuard {
 
     const digest = createHash("sha256").update(payloadText.trim()).digest("hex").slice(0, 24);
     const seenAt = win.recentHashes.get(digest);
-    if (seenAt !== undefined && now - seenAt <= 60_000 && options?.incrementHop !== false) {
+    if (seenAt !== undefined && now - seenAt <= duplicateWindowMs && shouldCheckDuplicate) {
       return {
         allowed: false,
         hops: win.hops,
-        reason: "Duplicate automated reply suppressed within 60s window.",
+        reason: `Duplicate automated reply suppressed within ${Math.round(duplicateWindowMs / 1000)}s window.`,
       };
     }
 
-    if (win.timestamps.length >= this.#maxEventsPerWindow) {
+    if (shouldEnforceRateLimit && win.timestamps.length >= this.#maxEventsPerWindow) {
       win.cooldownUntil = now + this.#cooldownMs;
       return {
         allowed: false,
@@ -629,7 +638,9 @@ export class BotLoopGuard {
       };
     }
 
-    win.timestamps.push(now);
+    if (shouldEnforceRateLimit) {
+      win.timestamps.push(now);
+    }
     win.recentHashes.set(digest, now);
     win.hops = nextHops;
     return { allowed: true, hops: win.hops };

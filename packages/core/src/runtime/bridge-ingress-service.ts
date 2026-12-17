@@ -25,6 +25,7 @@ export interface BridgeIngressServiceDeps {
     history?: TurnHistoryEntry[],
     overrides?: {
       nonInteractive?: boolean;
+      threadId?: string;
     },
   ) => Promise<string>;
   runWorkflow: (
@@ -204,10 +205,14 @@ export class BridgeIngressService {
     if (this.deps.isEstopEngaged?.()) {
       return "Emergency Stop (ESTOP) is active on this host. Background automations and bridge turns are paused.";
     }
-    // 1. Bot-to-bot / rapid-flood hop guard: max 12 messages per 60 seconds per (bridgeId, chatId)
+    // 1. Rapid duplicate echo guard (5s) + per-chat flood guard (max 12 messages per 60s).
+    // Keep enforceRateLimit: false on BotLoopGuard so normal human bridge chats can exceed 20 msgs/5min.
     const chatKey = `${incoming.bridge.id}:${incoming.chatId}`;
     const dupCheck = this.botLoopGuard.checkAndRecordAutomatedTurn(chatKey, incoming.text, {
       incrementHop: false,
+      checkDuplicate: true,
+      enforceRateLimit: false,
+      duplicateWindowMs: 5_000,
     });
     if (!dupCheck.allowed) {
       return dupCheck.reason ?? "Bridge loop guard triggered.";
@@ -310,6 +315,7 @@ export class BridgeIngressService {
 
     const reply = await this.deps.runQuickPrompt(agent.id, formattedUserPrompt, history, {
       nonInteractive: true,
+      threadId: thread.id,
     });
 
     if (reply.trim()) {

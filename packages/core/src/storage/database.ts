@@ -1510,6 +1510,10 @@ export class SapBotDatabase {
     return this.#accountPoolStore.pickAvailableAccount(providerId, preferredAccountId, agentId, poolStrategy);
   }
 
+  touchProviderAccountLastUsed(accountId: string): void {
+    this.#accountPoolStore.touchProviderAccountLastUsed(accountId);
+  }
+
   markProviderAccountUsed(accountId: string): void {
     this.#accountPoolStore.markProviderAccountUsed(accountId);
   }

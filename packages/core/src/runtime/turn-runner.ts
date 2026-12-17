@@ -499,6 +499,7 @@ export class TurnRunner {
 
   cancelQueueItem(itemId: string): boolean {
     const item = this.deps.db.getQueueItem(itemId);
+    const cancelledUserMessageId = this.queueItemOverrides.get(itemId)?.userMessageId;
     this.nonInteractiveQueueItemIds.delete(itemId);
     this.queueItemOrigins.delete(itemId);
     this.queueItemOverrides.delete(itemId);
@@ -508,6 +509,7 @@ export class TurnRunner {
         type: "queue.updated",
         agentId: item.agentId,
         items: this.deps.db.listPendingQueue(item.agentId),
+        ...(cancelledUserMessageId ? { cancelledUserMessageId } : {}),
       });
     }
     return ok;
@@ -728,6 +730,7 @@ export class TurnRunner {
 
     const canLiveSteer =
       !input.voiceTurn &&
+      options?.triggerOrigin !== "routine" &&
       this.#canLiveSteerWithRun(agent.id, thread.id, {
         nonInteractive: options?.nonInteractive,
         triggerOrigin: options?.triggerOrigin,
@@ -1141,23 +1144,43 @@ export class TurnRunner {
     }
 
     // Load prior messages BEFORE creating the streaming assistant placeholder.
+    // Filter out only the current prompt and any still-queued/steered future prompts by ID
+    // so completed assistant replies for earlier turns remain intact even if this prompt was queued early.
     const priorMessages = this.deps.db.listMessages(item.threadId, 60);
     const history: TurnHistoryEntry[] = [];
-    let currentPromptIndex = -1;
-    for (let i = priorMessages.length - 1; i >= 0; i -= 1) {
-      const candidate = priorMessages[i];
-      if (
-        candidate?.role === "user" &&
-        (turnOverrides?.userMessageId
-          ? candidate.id === turnOverrides.userMessageId
-          : candidate.content === item.prompt)
-      ) {
-        currentPromptIndex = i;
-        break;
+    const excludedMessageIds = new Set<string>();
+    if (turnOverrides?.userMessageId) {
+      excludedMessageIds.add(turnOverrides.userMessageId);
+    }
+    for (const queuedItem of this.deps.db.listPendingQueue(agent.id)) {
+      if (queuedItem.id === item.id || queuedItem.threadId !== item.threadId) continue;
+      if (queuedItem.status !== "queued") continue;
+      const queuedUserMsgId = this.queueItemOverrides.get(queuedItem.id)?.userMessageId;
+      if (queuedUserMsgId) {
+        excludedMessageIds.add(queuedUserMsgId);
       }
     }
-    const trimmedHistory =
-      currentPromptIndex >= 0 ? priorMessages.slice(0, currentPromptIndex) : priorMessages;
+    for (const steer of this.pendingSteers.get(agent.id) ?? []) {
+      if (steer.threadId === item.threadId && steer.userMessageId) {
+        excludedMessageIds.add(steer.userMessageId);
+      }
+    }
+    let fallbackExcludeIndex = -1;
+    if (!turnOverrides?.userMessageId) {
+      for (let i = priorMessages.length - 1; i >= 0; i -= 1) {
+        const candidate = priorMessages[i];
+        if (candidate?.role === "user" && candidate.content === item.prompt) {
+          fallbackExcludeIndex = i;
+          break;
+        }
+      }
+    }
+    const trimmedHistory = priorMessages.filter(
+      (msg, idx) =>
+        idx !== fallbackExcludeIndex &&
+        !excludedMessageIds.has(msg.id) &&
+        !(msg.role === "assistant" && msg.status === "streaming"),
+    );
 
     for (const msg of trimmedHistory) {
       if (msg.role === "user" || msg.role === "assistant" || msg.role === "system") {
@@ -1417,9 +1440,6 @@ export class TurnRunner {
             agent.id,
             poolStrategy,
           );
-          if (pickedAccount.accountId && poolStrategy === "round-robin") {
-            this.deps.db.markProviderAccountUsed(pickedAccount.accountId);
-          }
           usedProviderId = candidate.providerId;
           usedAccountId = pickedAccount.accountId;
           usedModel = candidate.model || pickedAccount.defaultModel || agent.model;
@@ -1441,6 +1461,9 @@ export class TurnRunner {
               reasoningDelta: limitedNotice,
             });
             break;
+          }
+          if (pickedAccount.accountId && poolStrategy === "round-robin") {
+            this.deps.db.touchProviderAccountLastUsed(pickedAccount.accountId);
           }
 
           const existingSession = this.deps.db.getProviderSession(
@@ -1716,7 +1739,8 @@ export class TurnRunner {
           };
 
           if (hasPotentialSideEffects) {
-            recordIntermediateAttemptUsage();
+            // Do not call recordIntermediateAttemptUsage() here because failover stops immediately
+            // and the final post-loop usage recorder records this attempt once.
             totalInputTokens = attemptInputTokens;
             totalOutputTokens = attemptOutputTokens;
             const sideEffectNotice =
@@ -1822,7 +1846,7 @@ export class TurnRunner {
       this.activeSteerableRuns.delete(agent.id);
       const unconsumedSteers = this.pendingSteers.get(agent.id) ?? [];
       this.pendingSteers.delete(agent.id);
-      if (unconsumedSteers.length > 0 && !this.deps.isDisposed() && !controller.signal.aborted) {
+      if (unconsumedSteers.length > 0 && !this.deps.isDisposed() && !this.deps.isEstopEngaged?.()) {
         for (const steer of unconsumedSteers) {
           try {
             const requeued = this.deps.db.enqueueMessage({
@@ -2012,6 +2036,7 @@ export class TurnRunner {
       attachments?: AttachmentRef[];
       minimalContext?: boolean;
       disableTools?: boolean;
+      internalSystemCall?: boolean;
       forkFromSystemPrefix?: string;
       allowedToolNames?: readonly string[];
       historyKeepFullCount?: number;
@@ -2145,15 +2170,16 @@ export class TurnRunner {
             baseAgent.id,
             poolStrategy,
           );
-          if (pickedAccount.accountId && poolStrategy === "round-robin") {
-            this.deps.db.markProviderAccountUsed(pickedAccount.accountId);
-          }
-          if (!(minimalContext && disableTools) && pickedAccount.allAccountsLimited) {
+          const isInternalUtilityCall = overrides?.internalSystemCall ?? (minimalContext && disableTools);
+          if (!isInternalUtilityCall && pickedAccount.allAccountsLimited) {
             const resetSuffix = pickedAccount.nextResetAt
               ? ` (next reset: ${pickedAccount.nextResetAt})`
               : "";
             errText = `All accounts for ${candidate.providerId} are currently in cooldown or near quota limit${resetSuffix}.`;
             break;
+          }
+          if (pickedAccount.accountId && poolStrategy === "round-robin") {
+            this.deps.db.touchProviderAccountLastUsed(pickedAccount.accountId);
           }
           const agent: Agent = resolveEffectiveTurnAgent(
             {

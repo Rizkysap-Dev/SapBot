@@ -20,28 +20,123 @@ import { getCachedAccountUsageLimits, pickPrimaryQuotaSummary } from "../provide
 import { type CredentialRow, nowIso, type ProviderAccountRow, type WithTransaction } from "./row-mappers.js";
 import type { VaultStore } from "./vault-store.js";
 
-// Standard API token rates only; estimates exclude caching, batch and service-tier adjustments.
+// Standard API token rates ($ per 1M tokens); estimates exclude caching, batch and service-tier adjustments.
 // Source: https://platform.claude.com/docs/en/about-claude/pricing (checked 2026-12-04).
 const STANDARD_TOKEN_RATES: Record<string, { input: number; output: number }> = {
   "anthropic:claude-sonnet-4-6": { input: 3, output: 15 },
-  "claude:claude-sonnet-4-6": { input: 3, output: 15 },
+  "anthropic:claude-sonnet-4-5": { input: 3, output: 15 },
+  "anthropic:claude-sonnet-4": { input: 3, output: 15 },
+  "anthropic:claude-3-7-sonnet": { input: 3, output: 15 },
+  "anthropic:claude-3-5-sonnet": { input: 3, output: 15 },
   "anthropic:claude-opus-4-6": { input: 15, output: 75 },
-  "claude:claude-opus-4-6": { input: 15, output: 75 },
+  "anthropic:claude-opus-4-5": { input: 15, output: 75 },
+  "anthropic:claude-opus-4-1": { input: 15, output: 75 },
+  "anthropic:claude-opus-4": { input: 15, output: 75 },
   "anthropic:claude-haiku-4-5": { input: 0.8, output: 4 },
+  "anthropic:claude-3-5-haiku": { input: 0.8, output: 4 },
+  "claude:claude-sonnet-4-6": { input: 3, output: 15 },
+  "claude:claude-sonnet-4-5": { input: 3, output: 15 },
+  "claude:claude-sonnet-4": { input: 3, output: 15 },
+  "claude:claude-opus-4-6": { input: 15, output: 75 },
+  "claude:claude-opus-4-5": { input: 15, output: 75 },
   "claude:claude-haiku-4-5": { input: 0.8, output: 4 },
   "openai:gpt-5.4": { input: 2.5, output: 10 },
   "openai:gpt-5.4-mini": { input: 0.4, output: 1.6 },
+  "openai:gpt-5.4-nano": { input: 0.1, output: 0.4 },
+  "openai:gpt-5.3-codex": { input: 2.5, output: 10 },
+  "openai:gpt-5.2-codex": { input: 2.5, output: 10 },
+  "openai:gpt-5.2": { input: 2.5, output: 10 },
+  "openai:gpt-5.1-codex": { input: 2.5, output: 10 },
+  "openai:gpt-5.1": { input: 2.5, output: 10 },
   "openai:gpt-5": { input: 2.5, output: 10 },
+  "openai:gpt-5-mini": { input: 0.25, output: 2 },
+  "openai:gpt-5-nano": { input: 0.05, output: 0.4 },
+  "openai:gpt-4.1": { input: 2, output: 8 },
+  "openai:gpt-4.1-mini": { input: 0.4, output: 1.6 },
+  "openai:gpt-4.1-nano": { input: 0.1, output: 0.4 },
   "openai:gpt-4o": { input: 2.5, output: 10 },
+  "openai:gpt-4o-mini": { input: 0.15, output: 0.6 },
+  "openai:o3": { input: 2, output: 8 },
+  "openai:o3-mini": { input: 1.1, output: 4.4 },
+  "openai:o4-mini": { input: 1.1, output: 4.4 },
+  "gemini:gemini-3.1-pro": { input: 1.25, output: 10 },
+  "gemini:gemini-3-pro": { input: 1.25, output: 10 },
+  "gemini:gemini-3-flash": { input: 0.15, output: 0.6 },
   "gemini:gemini-2.5-pro": { input: 1.25, output: 10 },
   "gemini:gemini-2.5-flash": { input: 0.15, output: 0.6 },
+  "gemini:gemini-2.5-flash-lite": { input: 0.075, output: 0.3 },
+  "gemini:gemini-2.0-flash": { input: 0.1, output: 0.4 },
+  "deepseek:deepseek-chat": { input: 0.27, output: 1.1 },
+  "deepseek:deepseek-reasoner": { input: 0.55, output: 2.19 },
+  "xai:grok-4": { input: 3, output: 15 },
+  "xai:grok-3": { input: 3, output: 15 },
+  "xai:grok-3-mini": { input: 0.3, output: 0.5 },
 };
+
+function normalizeModelIdForPricing(rawModel: string): string {
+  let clean = rawModel.trim().toLowerCase();
+  if (!clean) return "";
+  // Strip provider prefixes like "anthropic/", "openai/", "google/", "models/"
+  const slashIdx = clean.lastIndexOf("/");
+  if (slashIdx >= 0) {
+    clean = clean.slice(slashIdx + 1);
+  }
+  // Strip trailing date / release tags like "-20250514", "-2025-04-14", "-preview-05-06", "-preview", "-latest", "-exp"
+  clean = clean
+    .replace(/-preview(?:-\d{2}-\d{2})?$/i, "")
+    .replace(/-(?:\d{8}|\d{4}-\d{2}-\d{2})$/i, "")
+    .replace(/-(?:latest|exp|high|medium|low|minimal|thinking)$/i, "");
+  // Normalize claude dot versions (e.g. claude-sonnet-4.6 -> claude-sonnet-4-6)
+  if (clean.startsWith("claude-")) {
+    clean = clean.replace(/\./g, "-");
+  }
+  return clean;
+}
+
+function resolveStandardTokenRates(
+  providerId: string,
+  model: string,
+): { input: number; output: number } | undefined {
+  const provider = providerId.trim().toLowerCase();
+  const rawModel = model.trim().toLowerCase();
+  if (!rawModel) return undefined;
+
+  const exact = STANDARD_TOKEN_RATES[`${provider}:${rawModel}`];
+  if (exact) return exact;
+
+  const normalized = normalizeModelIdForPricing(rawModel);
+  if (!normalized) return undefined;
+
+  const normalizedDirect = STANDARD_TOKEN_RATES[`${provider}:${normalized}`];
+  if (normalizedDirect) return normalizedDirect;
+
+  // Map alias providers (claude <-> anthropic, codex -> openai, grok -> xai, antigravity/openrouter -> model family)
+  const providerFallbacks: string[] = [];
+  if (provider === "claude") providerFallbacks.push("anthropic");
+  else if (provider === "anthropic") providerFallbacks.push("claude");
+  else if (provider === "codex") providerFallbacks.push("openai");
+  else if (provider === "grok") providerFallbacks.push("xai");
+  else if (provider === "antigravity") {
+    if (normalized.startsWith("claude-")) providerFallbacks.push("anthropic");
+    else if (normalized.startsWith("gemini-")) providerFallbacks.push("gemini");
+    else if (normalized.startsWith("gpt-") || normalized.startsWith("o3") || normalized.startsWith("o4")) {
+      providerFallbacks.push("openai");
+    } else if (normalized.startsWith("deepseek-")) providerFallbacks.push("deepseek");
+    else if (normalized.startsWith("grok-")) providerFallbacks.push("xai");
+  }
+
+  for (const fallbackProvider of providerFallbacks) {
+    const rate = STANDARD_TOKEN_RATES[`${fallbackProvider}:${normalized}`];
+    if (rate) return rate;
+  }
+  return undefined;
+}
 
 export function hasKnownModelPricing(providerId: string, model: string): boolean {
   return (
     providerId === "ollama" ||
     providerId === "lmstudio" ||
-    Boolean(STANDARD_TOKEN_RATES[`${providerId}:${model}`])
+    Boolean(resolveStandardTokenRates(providerId, model))
   );
 }
 
@@ -59,7 +154,7 @@ export function estimateModelCostUsd(
     authType === "subscription"
   )
     return 0;
-  const rates = STANDARD_TOKEN_RATES[`${providerId}:${model}`];
+  const rates = resolveStandardTokenRates(providerId, model);
   if (!rates) return 0;
   return (inputTokens * rates.input + outputTokens * rates.output) / 1_000_000;
 }
@@ -685,6 +780,10 @@ export class AccountPoolStore {
       allAccountsLimited: false,
       nextResetAt: null,
     };
+  }
+
+  touchProviderAccountLastUsed(accountId: string): void {
+    this.#db.prepare("UPDATE provider_accounts SET last_used_at = ? WHERE id = ?").run(nowIso(), accountId);
   }
 
   markProviderAccountUsed(accountId: string): void {

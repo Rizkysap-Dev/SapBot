@@ -31,6 +31,8 @@ export interface LinuxStreamChild {
   stdout: NodeJS.ReadableStream | null;
   stderr: NodeJS.ReadableStream | null;
   killed: boolean;
+  exitCode?: number | null;
+  signalCode?: NodeJS.Signals | null;
   kill: (signal?: NodeJS.Signals | number) => boolean;
   on(event: "error", listener: (err: Error) => void): unknown;
   on(event: "exit", listener: (code: number | null, signal: NodeJS.Signals | null) => void): unknown;
@@ -506,13 +508,15 @@ class ActiveLinuxStream {
     }
     const child = this.proc;
     this.proc = null;
-    if (child && !child.killed) {
+    if (child && (child.exitCode ?? null) === null && (child.signalCode ?? null) === null) {
       try {
         child.kill("SIGTERM");
         this.forceKillTimer = setTimeout(() => {
           this.forceKillTimer = null;
           try {
-            if (!child.killed) child.kill("SIGKILL");
+            if ((child.exitCode ?? null) === null && (child.signalCode ?? null) === null) {
+              child.kill("SIGKILL");
+            }
           } catch {
             // Ignore exit race
           }

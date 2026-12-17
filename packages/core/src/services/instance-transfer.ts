@@ -1581,14 +1581,55 @@ export function restoreInstanceBundle(
       });
     }
 
+    const sourceAgentIdToTargetId = new Map<string, string>();
+    for (const bundleAgent of plan.bundle.agents) {
+      if (!bundleAgent.id) continue;
+      const targetId =
+        createdAgentsByName.get(normalizeKey(bundleAgent.name))?.id ??
+        existingAgentsByName.get(normalizeKey(bundleAgent.name));
+      if (targetId) {
+        sourceAgentIdToTargetId.set(bundleAgent.id, targetId);
+      }
+    }
+    const usedWebhookSlugs = new Set(
+      db
+        .listWorkflows()
+        .map((w) => w.webhookSlug?.trim())
+        .filter((s): s is string => Boolean(s)),
+    );
+    const allocateUniqueSlug = (rawSlug: string | null | undefined): string | null | undefined => {
+      const trimmed = rawSlug?.trim();
+      if (!trimmed) return rawSlug;
+      if (!usedWebhookSlugs.has(trimmed)) {
+        usedWebhookSlugs.add(trimmed);
+        return trimmed;
+      }
+      let suffix = 2;
+      let candidate = `${trimmed}-${suffix}`;
+      while (usedWebhookSlugs.has(candidate)) {
+        suffix += 1;
+        candidate = `${trimmed}-${suffix}`;
+      }
+      usedWebhookSlugs.add(candidate);
+      return candidate;
+    };
+
     for (const wf of plan.workflowsToCreate) {
+      const remappedSteps = wf.steps.map((step) => ({
+        ...step,
+        agentId: sourceAgentIdToTargetId.get(step.agentId) ?? step.agentId,
+      }));
+      const remappedNodes = wf.nodes.map((node) => ({
+        ...node,
+        ...(node.agentId ? { agentId: sourceAgentIdToTargetId.get(node.agentId) ?? node.agentId } : {}),
+      }));
       const created = db.createWorkflow({
         name: wf.name,
         description: wf.description,
-        steps: wf.steps,
-        nodes: wf.nodes,
+        steps: remappedSteps,
+        nodes: remappedNodes,
         edges: wf.edges,
-        webhookSlug: wf.webhookSlug,
+        webhookSlug: allocateUniqueSlug(wf.webhookSlug),
       });
       createdWorkflowSnapshots.push({
         id: created.id,

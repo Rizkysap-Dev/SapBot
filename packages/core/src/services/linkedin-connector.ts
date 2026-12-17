@@ -96,12 +96,14 @@ export class LinkedInConnectorService {
         picture?: string;
       };
       const memberUrn = info.sub ? `urn:li:person:${info.sub}` : undefined;
-      if (stored) {
+      // Re-read record AFTER authorizedFetch so refreshed OAuth tokens are never overwritten.
+      const latestStored = this.oauth.getStoredRecord(LINKEDIN_OAUTH_SPEC) ?? stored;
+      if (latestStored) {
         const updated: StoredExternalOAuthRecord = {
-          ...stored,
-          accountId: memberUrn ?? stored.accountId,
-          accountName: info.name ?? stored.accountName,
-          accountEmail: info.email ?? stored.accountEmail,
+          ...latestStored,
+          accountId: memberUrn ?? latestStored.accountId,
+          accountName: info.name ?? latestStored.accountName,
+          accountEmail: info.email ?? latestStored.accountEmail,
           updatedAt: new Date().toISOString(),
         };
         this.db.saveConnectorConfig(LINKEDIN_OAUTH_SPEC.storageKey, updated);
@@ -131,11 +133,12 @@ export class LinkedInConnectorService {
     const memberUrn = me.id ? `urn:li:person:${me.id}` : undefined;
     const displayName =
       [me.localizedFirstName, me.localizedLastName].filter(Boolean).join(" ").trim() || null;
-    if (stored && memberUrn) {
+    const latestStoredMe = this.oauth.getStoredRecord(LINKEDIN_OAUTH_SPEC) ?? stored;
+    if (latestStoredMe && memberUrn) {
       const updated: StoredExternalOAuthRecord = {
-        ...stored,
+        ...latestStoredMe,
         accountId: memberUrn,
-        accountName: displayName ?? stored.accountName,
+        accountName: displayName ?? latestStoredMe.accountName,
         updatedAt: new Date().toISOString(),
       };
       this.db.saveConnectorConfig(LINKEDIN_OAUTH_SPEC.storageKey, updated);
@@ -143,7 +146,7 @@ export class LinkedInConnectorService {
     return {
       memberUrn,
       displayName,
-      email: stored?.accountEmail ?? null,
+      email: latestStoredMe?.accountEmail ?? null,
     };
   }
 
