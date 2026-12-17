@@ -212,13 +212,15 @@ jobs:
               const gradlePath = "app/build.gradle";
               let gradle = fs.readFileSync(gradlePath, "utf8");
               if (!gradle.includes("signingConfigs.release")) {
-                const releaseBlock = `
-        release {
-            storeFile file("release.keystore")
-            storePassword System.getenv("ANDROID_KEYSTORE_PASSWORD")
-            keyAlias System.getenv("ANDROID_KEY_ALIAS")
-            keyPassword System.getenv("ANDROID_KEY_PASSWORD")
-        }`;
+                const releaseBlock = [
+                  "",
+                  "        release {",
+                  '            storeFile file("release.keystore")',
+                  '            storePassword System.getenv("ANDROID_KEYSTORE_PASSWORD")',
+                  '            keyAlias System.getenv("ANDROID_KEY_ALIAS")',
+                  '            keyPassword System.getenv("ANDROID_KEY_PASSWORD")',
+                  "        }",
+                ].join("\n");
                 gradle = gradle.replace(/(signingConfigs\s*\{)/, "$1" + releaseBlock);
                 gradle = gradle.replace(
                   /(buildTypes\s*\{[\s\S]*?release\s*\{[\s\S]*?)signingConfig\s+signingConfigs\.debug/,
