@@ -50,12 +50,23 @@ export function ThreadTabsBar({
   const [titleDraft, setTitleDraft] = useState("");
   const [hiddenMenuOpen, setHiddenMenuOpen] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [contextMenu, setContextMenu] = useState<{ thread: Thread; x: number; y: number } | null>(null);
   const hiddenMenuRef = useRef<HTMLDivElement | null>(null);
   const renameInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     setConfirmDeleteId(null);
+    setContextMenu(null);
   }, [selectedThreadId]);
+
+  useEffect(() => {
+    if (!contextMenu) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setContextMenu(null);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [contextMenu]);
 
   useEffect(() => {
     if (renamingId) {
@@ -163,14 +174,23 @@ export function ThreadTabsBar({
                 <button
                   type="button"
                   onClick={() => onSelectThread(th.id)}
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    setConfirmDeleteId(null);
+                    setContextMenu({
+                      thread: th,
+                      x: Math.min(e.clientX, Math.max(16, window.innerWidth - 220)),
+                      y: Math.min(e.clientY, Math.max(16, window.innerHeight - 260)),
+                    });
+                  }}
                   onDoubleClick={() => {
                     setRenamingId(th.id);
                     setTitleDraft(th.title);
                   }}
                   title={
                     th.parentThreadId
-                      ? `${th.title} (${t("Branched thread • Double-click to rename", "Utas cabang • Klik ganda untuk ubah nama")})`
-                      : `${th.title} (${t("Double-click to rename", "Klik ganda untuk ubah nama")})`
+                      ? `${th.title} (${t("Branched thread • Double-click to rename • Right-click for options", "Utas cabang • Klik ganda ubah nama • Klik kanan opsi")})`
+                      : `${th.title} (${t("Double-click to rename • Right-click for options", "Klik ganda ubah nama • Klik kanan opsi")})`
                   }
                   className="sapbot-press relative z-10 flex max-w-[150px] items-center gap-1.5 text-left text-[11px] font-medium"
                 >
@@ -391,6 +411,129 @@ export function ThreadTabsBar({
             </div>
           )}
         </div>
+      )}
+      {contextMenu && (
+        <>
+          <button
+            type="button"
+            aria-label={t("Close thread context menu", "Tutup menu klik kanan utas")}
+            onClick={() => setContextMenu(null)}
+            className="fixed inset-0 z-50 cursor-default"
+          />
+          <div
+            role="menu"
+            style={{ left: contextMenu.x, top: contextMenu.y }}
+            className="k3-elevated fixed z-50 w-52 rounded-2xl p-1.5 text-xs shadow-2xl"
+          >
+            <div className="truncate px-2.5 py-1 text-[10.5px] font-semibold text-[var(--k3-text-tertiary)]">
+              {contextMenu.thread.title}
+            </div>
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setRenamingId(contextMenu.thread.id);
+                setTitleDraft(contextMenu.thread.title);
+                setContextMenu(null);
+              }}
+              className="k3-row-hover flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 text-left text-[var(--k3-text-primary)]"
+            >
+              <Edit3 className="h-3.5 w-3.5 text-[var(--k3-text-secondary)]" />
+              <span>{t("Rename thread", "Ubah nama utas")}</span>
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                void onSetThreadPinned(contextMenu.thread.id, !contextMenu.thread.isPinned);
+                setContextMenu(null);
+              }}
+              className="k3-row-hover flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 text-left text-[var(--k3-text-primary)]"
+            >
+              <Pin
+                className={`h-3.5 w-3.5 ${contextMenu.thread.isPinned ? "text-amber-400" : "text-[var(--k3-text-secondary)]"}`}
+              />
+              <span>
+                {contextMenu.thread.isPinned
+                  ? t("Unpin thread", "Lepas sematan utas")
+                  : t("Pin thread", "Sematkan utas")}
+              </span>
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                void onCompactThread(contextMenu.thread.id);
+                setContextMenu(null);
+              }}
+              className="k3-row-hover flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 text-left text-[var(--k3-text-primary)]"
+            >
+              <Minimize2 className="h-3.5 w-3.5 text-[var(--k3-text-secondary)]" />
+              <span>{t("Compact context", "Ringkas konteks")}</span>
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                void onBranchThread(contextMenu.thread.id);
+                setContextMenu(null);
+              }}
+              className="k3-row-hover flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 text-left text-[var(--k3-text-primary)]"
+            >
+              <GitBranch className="h-3.5 w-3.5 text-violet-300" />
+              <span>{t("Branch thread", "Cabangkan utas")}</span>
+            </button>
+            {visibleThreads.length > 1 && (
+              <>
+                <div className="my-1 border-t border-[var(--k3-border-subtle)]" />
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    void onSetThreadHidden(contextMenu.thread.id, true);
+                    setContextMenu(null);
+                  }}
+                  className="k3-row-hover flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 text-left text-[var(--k3-text-primary)]"
+                >
+                  <EyeOff className="h-3.5 w-3.5 text-[var(--k3-text-secondary)]" />
+                  <span>{t("Hide thread", "Sembunyikan utas")}</span>
+                </button>
+                {confirmDeleteId === contextMenu.thread.id ? (
+                  <div className="flex items-center justify-between gap-1 rounded-xl border border-rose-500/40 bg-rose-950/50 px-2.5 py-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setConfirmDeleteId(null);
+                        void onDeleteThread(contextMenu.thread.id);
+                        setContextMenu(null);
+                      }}
+                      className="font-semibold text-rose-300 hover:text-rose-200"
+                    >
+                      {t("Confirm Delete", "Ya, Hapus")}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDeleteId(null)}
+                      className="text-[var(--k3-text-secondary)] hover:text-[var(--k3-text-primary)]"
+                    >
+                      {t("Cancel", "Batal")}
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => setConfirmDeleteId(contextMenu.thread.id)}
+                    className="flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 text-left text-rose-300 hover:bg-rose-500/15"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    <span>{t("Delete thread", "Hapus utas")}</span>
+                  </button>
+                )}
+              </>
+            )}
+          </div>
+        </>
       )}
     </div>
   );

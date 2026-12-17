@@ -7,12 +7,14 @@ import {
 } from "@sapbot/contracts";
 import {
   AlertCircle,
+  Check,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
   Copy,
   GitBranch,
   History,
+  Maximize2,
   MoreHorizontal,
   Paperclip,
   Pencil,
@@ -43,7 +45,7 @@ import {
 import type { ReplyQuoteTarget } from "../ChatComposer.js";
 import { HtmlBlockCard } from "../HtmlBlockCard.js";
 import { MarkdownBody } from "../MarkdownBody.js";
-import { SAPBOT_EXIT_TRANSITION, SAPBOT_FAST_SPRING } from "../MotionPrimitives.js";
+import { MotionDialog, SAPBOT_EXIT_TRANSITION, SAPBOT_FAST_SPRING } from "../MotionPrimitives.js";
 import { VideoAttachmentCard } from "./VideoAttachmentCard.js";
 
 const QUICK_REACTIONS = ["👍", "🚀", "🔥", "❤️"];
@@ -96,6 +98,9 @@ export function StepsDrawerCard({
 }) {
   const { t } = useI18n();
   const [showFullLog, setShowFullLog] = useState(false);
+  const [fullLogModalOpen, setFullLogModalOpen] = useState(false);
+  const [collapsedToolIds, setCollapsedToolIds] = useState<Set<string>>(() => new Set());
+  const [copiedId, setCopiedId] = useState<string | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const pinnedToBottomRef = useRef(true);
   const scrollSchedulerRef = useRef<ReturnType<typeof createRafScrollScheduler> | null>(null);
@@ -121,32 +126,34 @@ export function StepsDrawerCard({
         (tool.output?.length ?? 0) > STEPS_LOG_DISPLAY_LIMITS.maxToolOutputChars,
     );
 
+  const buildFullLogText = () => {
+    const parts: string[] = [];
+    for (const tool of toolCalls) {
+      parts.push(`[${tool.status.toUpperCase()}] ${tool.name}`);
+      if (tool.input) parts.push(`Input:\n${tool.input}`);
+      if (tool.output) parts.push(`Output:\n${tool.output}`);
+      parts.push("");
+    }
+    if (hasReasoning) {
+      parts.push("--- Reasoning ---");
+      parts.push(reasoning);
+    }
+    return parts.join("\n").trim();
+  };
+
+  const copySnippet = (id: string, text: string) => {
+    void navigator.clipboard
+      .writeText(text)
+      .then(() => {
+        setCopiedId(id);
+        window.setTimeout(() => setCopiedId((prev) => (prev === id ? null : prev)), 1500);
+      })
+      .catch(() => {});
+  };
+
   useEffect(() => {
     const scheduler = scrollSchedulerRef.current;
     return () => scheduler?.cancel();
-  }, []);
-
-  useEffect(() => {
-    const el = scrollRef.current;
-    if (!el) return;
-    // Prevent wheel scroll inside the bounded steps drawer from chaining to the outer chat scroller.
-    const handleWheel = (event: WheelEvent) => {
-      if (el.scrollHeight <= el.clientHeight + 1) return;
-      const atTop = el.scrollTop <= 0;
-      const atBottom = el.scrollTop + el.clientHeight >= el.scrollHeight - 1;
-      if (event.deltaY < 0 && !atBottom) {
-        pinnedToBottomRef.current = false;
-        scrollSchedulerRef.current?.cancel();
-      } else if (atBottom) {
-        pinnedToBottomRef.current = true;
-      }
-      if ((event.deltaY < 0 && atTop) || (event.deltaY > 0 && atBottom)) {
-        event.preventDefault();
-      }
-      event.stopPropagation();
-    };
-    el.addEventListener("wheel", handleWheel, { passive: false });
-    return () => el.removeEventListener("wheel", handleWheel);
   }, []);
 
   useEffect(() => {
@@ -154,123 +161,288 @@ export function StepsDrawerCard({
     scrollSchedulerRef.current?.schedule(scrollRef.current);
   }, [isStreaming, toolCalls.length, reasoning]);
 
+  const toggleToolCollapsed = (id: string) => {
+    setCollapsedToolIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
   return (
-    <div
-      ref={scrollRef}
-      data-steps-drawer="true"
-      className="k3-surface max-h-80 overflow-y-auto overflow-x-hidden overscroll-contain space-y-2 rounded-2xl p-3 text-xs"
-    >
-      {hiddenToolCount > 0 && (
-        <div className="flex items-center justify-between gap-2 rounded-xl border border-[color:var(--k3-border-subtle)] bg-[var(--k3-bg-sidebar)] px-2.5 py-1 text-[10.5px] text-[color:var(--k3-text-secondary)]">
+    <>
+      <div
+        ref={scrollRef}
+        data-steps-drawer="true"
+        onScroll={(e) => {
+          const el = e.currentTarget;
+          const atBottom = el.scrollTop + el.clientHeight >= el.scrollHeight - 16;
+          pinnedToBottomRef.current = atBottom;
+          if (!atBottom) {
+            scrollSchedulerRef.current?.cancel();
+          }
+        }}
+        className="k3-surface max-h-80 overflow-y-auto overflow-x-hidden space-y-2 rounded-2xl p-3 text-xs"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[color:var(--k3-border-subtle)] pb-1.5 text-[10.5px] text-[color:var(--k3-text-secondary)]">
           <span>
-            {t(
-              `Showing latest ${visibleToolCalls.length} of ${toolCalls.length} tool steps`,
-              `Menampilkan ${visibleToolCalls.length} langkah alat terbaru dari ${toolCalls.length}`,
-            )}
+            {hiddenToolCount > 0
+              ? t(
+                  `Showing latest ${visibleToolCalls.length} of ${toolCalls.length} tool steps`,
+                  `Menampilkan ${visibleToolCalls.length} langkah alat terbaru dari ${toolCalls.length}`,
+                )
+              : t(
+                  `${toolCalls.length} tool step${toolCalls.length === 1 ? "" : "s"}${hasReasoning ? " · reasoning" : ""}`,
+                  `${toolCalls.length} langkah alat${hasReasoning ? " · penalaran" : ""}`,
+                )}
           </span>
-          <button
-            type="button"
-            onClick={() => setShowFullLog(true)}
-            className="font-medium text-emerald-400 hover:underline"
-          >
-            {t("Show full log", "Tampilkan log penuh")}
-          </button>
-        </div>
-      )}
-      {visibleToolCalls.map((tool) => {
-        const statusLabel =
-          tool.status === "error"
-            ? t("error", "galat")
-            : tool.status === "completed"
-              ? t("completed", "selesai")
-              : t("running", "berjalan");
-        const inputDisplay =
-          tool.input !== undefined
-            ? showFullLog
-              ? { text: tool.input, truncated: false, hiddenChars: 0 }
-              : truncateTextForDisplay(tool.input, STEPS_LOG_DISPLAY_LIMITS.maxToolInputChars)
-            : null;
-        const outputDisplay = tool.output
-          ? showFullLog
-            ? { text: tool.output, truncated: false, hiddenChars: 0 }
-            : truncateTextForDisplay(tool.output, STEPS_LOG_DISPLAY_LIMITS.maxToolOutputChars)
-          : null;
-        return (
-          <div
-            key={tool.id}
-            className="space-y-1 border-b border-[color:var(--k3-border-subtle)] pb-2 last:border-b-0 last:pb-0"
-          >
-            <div className="flex items-center justify-between gap-2">
-              <span
-                title={tool.name}
-                className="inline-flex min-w-0 flex-1 items-center gap-2 font-mono text-[11.5px] font-medium text-[color:var(--k3-text-primary)]"
-              >
-                <span
-                  className={`h-1.5 w-1.5 shrink-0 rounded-full ${
-                    tool.status === "error"
-                      ? "bg-[#FB2B3E]"
-                      : tool.status === "completed"
-                        ? "bg-[#14C16F]"
-                        : "bg-[#F59312]"
-                  }`}
-                />
-                <span className="min-w-0 truncate">{formatCompactToolLabel(tool.name, 48)}</span>
-              </span>
-              <span
-                className={`shrink-0 font-mono text-[10px] ${
-                  tool.status === "error" ? "text-rose-400" : "text-[color:var(--k3-text-tertiary)]"
-                }`}
-              >
-                {statusLabel}
-              </span>
-            </div>
-            {inputDisplay && (
-              <pre className="ml-3.5 whitespace-pre-wrap break-words font-mono text-[10.5px] leading-relaxed text-[color:var(--k3-text-secondary)] [overflow-wrap:anywhere]">
-                {inputDisplay.text}
-              </pre>
-            )}
-            {outputDisplay && (
-              <pre
-                className={`ml-3.5 max-h-36 overflow-y-auto whitespace-pre-wrap break-words rounded-lg border px-2.5 py-1.5 font-mono text-[10.5px] leading-relaxed [overflow-wrap:anywhere] ${
-                  tool.status === "error"
-                    ? "border-rose-500/30 bg-rose-950/30 text-rose-300"
-                    : "border-[color:var(--k3-border-subtle)] bg-[var(--k3-bg-sidebar)] text-[color:var(--k3-text-secondary)]"
-                }`}
-              >
-                {outputDisplay.text}
-              </pre>
-            )}
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => copySnippet("__all__", buildFullLogText())}
+              className="k3-cta-secondary inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[10.5px] font-medium"
+            >
+              {copiedId === "__all__" ? (
+                <Check className="h-3 w-3 text-emerald-400" />
+              ) : (
+                <Copy className="h-3 w-3" />
+              )}
+              <span>{copiedId === "__all__" ? t("Copied", "Tersalin") : t("Copy", "Salin")}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setFullLogModalOpen(true)}
+              className="k3-cta-secondary inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[10.5px] font-medium"
+            >
+              <Maximize2 className="h-3 w-3" />
+              <span>{t("Expand log", "Perbesar log")}</span>
+            </button>
           </div>
-        );
-      })}
-      {hasReasoning && (
-        <pre
-          className={`whitespace-pre-wrap break-words font-mono text-[11px] leading-relaxed text-[color:var(--k3-text-secondary)] [overflow-wrap:anywhere] ${
-            toolCalls.length > 0 ? "border-t border-[color:var(--k3-border-subtle)] pt-2" : ""
-          }`}
-        >
-          {reasoningDisplay.text}
-        </pre>
-      )}
-      {(hasAnyBudgetTruncation || showFullLog) && (
-        <div className="flex justify-end pt-1">
-          <button
-            type="button"
-            onClick={() => setShowFullLog((prev) => !prev)}
-            className="k3-cta-secondary rounded-lg px-2.5 py-0.5 text-[10.5px] font-medium transition"
-          >
-            {showFullLog
-              ? t("Collapse long log", "Ringkas log penuh")
-              : t("Show full log", "Tampilkan log penuh")}
-          </button>
         </div>
-      )}
-    </div>
+        {visibleToolCalls.map((tool) => {
+          const isToolCollapsed = collapsedToolIds.has(tool.id);
+          const statusLabel =
+            tool.status === "error"
+              ? t("error", "galat")
+              : tool.status === "completed"
+                ? t("completed", "selesai")
+                : t("running", "berjalan");
+          const inputDisplay =
+            tool.input !== undefined
+              ? showFullLog
+                ? { text: tool.input, truncated: false, hiddenChars: 0 }
+                : truncateTextForDisplay(tool.input, STEPS_LOG_DISPLAY_LIMITS.maxToolInputChars)
+              : null;
+          const outputDisplay = tool.output
+            ? showFullLog
+              ? { text: tool.output, truncated: false, hiddenChars: 0 }
+              : truncateTextForDisplay(tool.output, STEPS_LOG_DISPLAY_LIMITS.maxToolOutputChars)
+            : null;
+          return (
+            <div
+              key={tool.id}
+              className="space-y-1 border-b border-[color:var(--k3-border-subtle)] pb-2 last:border-b-0 last:pb-0"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <button
+                  type="button"
+                  onClick={() => toggleToolCollapsed(tool.id)}
+                  aria-expanded={!isToolCollapsed}
+                  title={tool.name}
+                  className="inline-flex min-w-0 flex-1 items-center gap-1.5 text-left font-mono text-[11.5px] font-medium text-[color:var(--k3-text-primary)] hover:text-white"
+                >
+                  {isToolCollapsed ? (
+                    <ChevronRight className="h-3 w-3 shrink-0 text-[color:var(--k3-text-tertiary)]" />
+                  ) : (
+                    <ChevronDown className="h-3 w-3 shrink-0 text-[color:var(--k3-text-tertiary)]" />
+                  )}
+                  <span
+                    className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                      tool.status === "error"
+                        ? "bg-[#FB2B3E]"
+                        : tool.status === "completed"
+                          ? "bg-[#14C16F]"
+                          : "bg-[#F59312]"
+                    }`}
+                  />
+                  <span className="min-w-0 truncate">{formatCompactToolLabel(tool.name, 48)}</span>
+                </button>
+                <div className="flex shrink-0 items-center gap-1.5">
+                  {(tool.input || tool.output) && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        copySnippet(
+                          tool.id,
+                          [
+                            tool.name,
+                            tool.input ? `Input:\n${tool.input}` : "",
+                            tool.output ? `Output:\n${tool.output}` : "",
+                          ]
+                            .filter(Boolean)
+                            .join("\n\n"),
+                        )
+                      }
+                      aria-label={t(`Copy ${tool.name} log`, `Salin log ${tool.name}`)}
+                      title={t("Copy step", "Salin langkah")}
+                      className="rounded p-0.5 text-[color:var(--k3-text-tertiary)] hover:bg-[var(--k3-bg-elevated)] hover:text-[color:var(--k3-text-primary)]"
+                    >
+                      {copiedId === tool.id ? (
+                        <Check className="h-3 w-3 text-emerald-400" />
+                      ) : (
+                        <Copy className="h-3 w-3" />
+                      )}
+                    </button>
+                  )}
+                  <span
+                    className={`shrink-0 font-mono text-[10px] ${
+                      tool.status === "error" ? "text-rose-400" : "text-[color:var(--k3-text-tertiary)]"
+                    }`}
+                  >
+                    {statusLabel}
+                  </span>
+                </div>
+              </div>
+              {!isToolCollapsed && inputDisplay && (
+                <pre className="ml-4 whitespace-pre-wrap break-words font-mono text-[10.5px] leading-relaxed text-[color:var(--k3-text-secondary)] [overflow-wrap:anywhere]">
+                  {inputDisplay.text}
+                </pre>
+              )}
+              {!isToolCollapsed && outputDisplay && (
+                <pre
+                  className={`ml-4 max-h-36 overflow-y-auto whitespace-pre-wrap break-words rounded-lg border px-2.5 py-1.5 font-mono text-[10.5px] leading-relaxed [overflow-wrap:anywhere] ${
+                    tool.status === "error"
+                      ? "border-rose-500/30 bg-rose-950/30 text-rose-300"
+                      : "border-[color:var(--k3-border-subtle)] bg-[var(--k3-bg-sidebar)] text-[color:var(--k3-text-secondary)]"
+                  }`}
+                >
+                  {outputDisplay.text}
+                </pre>
+              )}
+            </div>
+          );
+        })}
+        {hasReasoning && (
+          <pre
+            className={`whitespace-pre-wrap break-words font-mono text-[11px] leading-relaxed text-[color:var(--k3-text-secondary)] [overflow-wrap:anywhere] ${
+              toolCalls.length > 0 ? "border-t border-[color:var(--k3-border-subtle)] pt-2" : ""
+            }`}
+          >
+            {reasoningDisplay.text}
+          </pre>
+        )}
+        {(hasAnyBudgetTruncation || showFullLog) && (
+          <div className="flex justify-end gap-1.5 pt-1">
+            <button
+              type="button"
+              onClick={() => setShowFullLog((prev) => !prev)}
+              className="k3-cta-secondary rounded-lg px-2.5 py-0.5 text-[10.5px] font-medium transition"
+            >
+              {showFullLog
+                ? t("Collapse long log", "Ringkas log penuh")
+                : t("Show full log", "Tampilkan log penuh")}
+            </button>
+          </div>
+        )}
+      </div>
+
+      <MotionDialog
+        open={fullLogModalOpen}
+        onClose={() => setFullLogModalOpen(false)}
+        ariaLabel={t("Full execution steps log", "Log langkah eksekusi penuh")}
+        panelClassName="k3-pane flex max-h-[85vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl shadow-2xl"
+      >
+        <div className="flex items-center justify-between gap-2 border-b border-[color:var(--k3-border-subtle)] px-5 py-3.5">
+          <div className="min-w-0">
+            <h3 className="truncate text-sm font-semibold text-[color:var(--k3-text-primary)]">
+              {t("Execution Steps & Tool Log", "Log Langkah Eksekusi & Alat")}
+            </h3>
+            <p className="text-[11px] text-[color:var(--k3-text-tertiary)]">
+              {t(`${toolCalls.length} tool call(s)`, `${toolCalls.length} pemanggilan alat`)}
+            </p>
+          </div>
+          <div className="flex shrink-0 items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => copySnippet("__modal_all__", buildFullLogText())}
+              className="k3-cta-secondary inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs"
+            >
+              {copiedId === "__modal_all__" ? (
+                <Check className="h-3.5 w-3.5 text-emerald-400" />
+              ) : (
+                <Copy className="h-3.5 w-3.5" />
+              )}
+              <span>
+                {copiedId === "__modal_all__" ? t("Copied", "Tersalin") : t("Copy all", "Salin semua")}
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setFullLogModalOpen(false)}
+              aria-label={t("Close log", "Tutup log")}
+              className="k3-row-hover rounded-lg p-1.5 text-[color:var(--k3-text-secondary)]"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+        </div>
+        <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-5 text-xs">
+          {toolCalls.map((tool) => (
+            <div key={`modal-${tool.id}`} className="k3-surface space-y-2 rounded-xl p-3.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-mono text-xs font-semibold text-[color:var(--k3-text-primary)] break-all">
+                  {tool.name}
+                </span>
+                <span
+                  className={`shrink-0 rounded-full px-2 py-0.5 font-mono text-[10px] ${
+                    tool.status === "error"
+                      ? "bg-rose-500/20 text-rose-300"
+                      : tool.status === "completed"
+                        ? "bg-emerald-500/20 text-emerald-300"
+                        : "bg-amber-500/20 text-amber-300"
+                  }`}
+                >
+                  {tool.status}
+                </span>
+              </div>
+              {tool.input ? (
+                <pre className="whitespace-pre-wrap break-words rounded-lg border border-[color:var(--k3-border-subtle)] bg-[var(--k3-bg-sidebar)] p-2.5 font-mono text-[11px] leading-relaxed text-[color:var(--k3-text-secondary)] [overflow-wrap:anywhere]">
+                  {tool.input}
+                </pre>
+              ) : null}
+              {tool.output ? (
+                <pre
+                  className={`whitespace-pre-wrap break-words rounded-lg border p-2.5 font-mono text-[11px] leading-relaxed [overflow-wrap:anywhere] ${
+                    tool.status === "error"
+                      ? "border-rose-500/30 bg-rose-950/30 text-rose-200"
+                      : "border-[color:var(--k3-border-subtle)] bg-[var(--k3-bg-sidebar)] text-[color:var(--k3-text-primary)]"
+                  }`}
+                >
+                  {tool.output}
+                </pre>
+              ) : null}
+            </div>
+          ))}
+          {hasReasoning ? (
+            <div className="k3-surface space-y-1.5 rounded-xl p-3.5">
+              <div className="text-[11px] font-semibold uppercase tracking-wide text-[color:var(--k3-text-tertiary)]">
+                {t("Reasoning", "Penalaran")}
+              </div>
+              <pre className="whitespace-pre-wrap break-words font-mono text-[11px] leading-relaxed text-[color:var(--k3-text-secondary)] [overflow-wrap:anywhere]">
+                {reasoning}
+              </pre>
+            </div>
+          ) : null}
+        </div>
+      </MotionDialog>
+    </>
   );
 }
 
 export interface MessageCardProps {
   message: Message;
+  isSuperseded?: boolean;
   defaultExpandSteps: boolean;
   compactActions: boolean;
   bubbleStyle: PersonalSettings["bubbleStyle"];
@@ -297,6 +469,7 @@ export interface MessageCardProps {
 
 export function MessageCard({
   message,
+  isSuperseded = false,
   defaultExpandSteps,
   compactActions,
   bubbleStyle,
@@ -685,9 +858,40 @@ export function MessageCard({
                   : "sapbot-solid-accent sapbot-user-bubble"
             }`}
           >
-            <div className="whitespace-pre-wrap break-words [overflow-wrap:anywhere] leading-relaxed">
-              {message.content}
-            </div>
+            {(() => {
+              const quoteMatch = message.content.match(
+                /^>\s*(?:\[([^\]]+)\]:\s*)?([^\n]+)(?:\n\n([\s\S]*))?$/,
+              );
+              if (quoteMatch && quoteMatch[3] !== undefined) {
+                const quoteAuthor = quoteMatch[1]?.trim();
+                const quoteBody = quoteMatch[2]?.trim() ?? "";
+                const mainBody = quoteMatch[3];
+                return (
+                  <div className="space-y-2">
+                    <div
+                      className={`rounded-lg border-l-2 px-2.5 py-1.5 text-xs ${
+                        isSolidUser
+                          ? "border-white/50 bg-black/20 text-white/90"
+                          : "border-[var(--sapbot-accent)] bg-[var(--k3-bg-sidebar)] text-[color:var(--k3-text-secondary)]"
+                      }`}
+                    >
+                      {quoteAuthor ? (
+                        <div className="mb-0.5 text-[10.5px] font-semibold opacity-90">{quoteAuthor}</div>
+                      ) : null}
+                      <div className="line-clamp-3 whitespace-pre-wrap break-words">{quoteBody}</div>
+                    </div>
+                    <div className="whitespace-pre-wrap break-words [overflow-wrap:anywhere] leading-relaxed">
+                      {mainBody}
+                    </div>
+                  </div>
+                );
+              }
+              return (
+                <div className="whitespace-pre-wrap break-words [overflow-wrap:anywhere] leading-relaxed">
+                  {message.content}
+                </div>
+              );
+            })()}
             {renderAttachmentGallery(message.attachments, isSolidUser)}
           </div>
           {reactionBadges}
@@ -699,7 +903,7 @@ export function MessageCard({
     );
   }
 
-  const isStreamingMessage = message.status === "streaming";
+  const isStreamingMessage = message.status === "streaming" && !isSuperseded;
   const {
     stage: streamingStage,
     hasVisibleContent,
@@ -831,11 +1035,14 @@ export function MessageCard({
 
           {renderAttachmentGallery(message.attachments, false)}
 
-          {message.errorMessage && (
+          {(message.errorMessage || message.status === "interrupted") && (
             <div className="flex items-start justify-between gap-2 rounded-lg border border-rose-500/40 bg-rose-950/40 px-3 py-2 text-xs text-rose-200">
               <div className="flex min-w-0 items-start gap-2">
                 <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-rose-400" />
-                <span className="break-words [overflow-wrap:anywhere]">{message.errorMessage}</span>
+                <span className="break-words [overflow-wrap:anywhere]">
+                  {message.errorMessage ||
+                    t("Response was interrupted before completion.", "Respons terhenti sebelum selesai.")}
+                </span>
               </div>
               <div className="flex shrink-0 items-center gap-1.5">
                 {onRetry && (

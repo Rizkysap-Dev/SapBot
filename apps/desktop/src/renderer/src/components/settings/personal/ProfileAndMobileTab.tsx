@@ -340,6 +340,23 @@ export function MobileConnectTab({
                 )}
           </span>
           <div className="flex flex-wrap items-center gap-2">
+            <BiometricAdminPinControl
+              targetId={activeServerId}
+              reason={
+                pinPromptAction.kind === "rotate"
+                  ? t("rotate Mobile Bridge pairing token", "putar token pairing Mobile Bridge")
+                  : t("toggle Mobile Bridge access", "ubah akses Mobile Bridge")
+              }
+              triggerKey={`bridge-${pinPromptAction.kind}`}
+              disabled={togglingBridgePause}
+              onUnlocked={(pin) => {
+                if (pinPromptAction.kind === "rotate") {
+                  void executeRotateToken(pin);
+                } else {
+                  executePauseBridge(pinPromptAction.nextPaused, pin);
+                }
+              }}
+            />
             <PasswordInput
               wrapperClassName="w-40"
               inputMode="numeric"

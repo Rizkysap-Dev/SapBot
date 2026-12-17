@@ -1,10 +1,45 @@
 import type { Agent, AgentGovernanceDraft } from "@sapbot/contracts";
-import { AlertTriangle, Check, Clock, Lock, ShieldCheck, X } from "lucide-react";
-import { useEffect, useState } from "react";
+import { AlertTriangle, Check, Clock, GitCompare, Lock, ShieldCheck, X } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
 import { useI18n } from "../i18n.js";
 import { BiometricAdminPinControl } from "./BiometricAdminPinControl.js";
 import { MotionDialog } from "./MotionPrimitives.js";
 import { PasswordInput } from "./PasswordInput.js";
+
+function computeLineDiff(
+  beforeText: string,
+  afterText: string,
+): Array<{ kind: "same" | "add" | "del"; line: string }> {
+  const beforeLines = beforeText ? beforeText.split("\n") : [];
+  const afterLines = afterText ? afterText.split("\n") : [];
+  const beforeSet = new Set(beforeLines);
+  const afterSet = new Set(afterLines);
+  const out: Array<{ kind: "same" | "add" | "del"; line: string }> = [];
+  let i = 0;
+  let j = 0;
+  while (i < beforeLines.length || j < afterLines.length) {
+    const b = beforeLines[i];
+    const a = afterLines[j];
+    if (b !== undefined && a !== undefined && b === a) {
+      out.push({ kind: "same", line: a });
+      i += 1;
+      j += 1;
+    } else if (b !== undefined && !afterSet.has(b)) {
+      out.push({ kind: "del", line: b });
+      i += 1;
+    } else if (a !== undefined && !beforeSet.has(a)) {
+      out.push({ kind: "add", line: a });
+      j += 1;
+    } else if (b !== undefined) {
+      out.push({ kind: "del", line: b });
+      i += 1;
+    } else if (a !== undefined) {
+      out.push({ kind: "add", line: a });
+      j += 1;
+    }
+  }
+  return out;
+}
 
 export interface GovernanceDraftReviewModalProps {
   draft: AgentGovernanceDraft | null;
@@ -28,13 +63,38 @@ export function GovernanceDraftReviewModal({
   const [reason, setReason] = useState("");
   const [submittingDecision, setSubmittingDecision] = useState<"approve" | "reject" | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [currentAgent, setCurrentAgent] = useState<Agent | null>(null);
+  const [showDiff, setShowDiff] = useState(true);
 
   useEffect(() => {
     setAdminPin("");
     setReason("");
     setError(null);
     setSubmittingDecision(null);
-  }, [draft?.id]);
+    setCurrentAgent(null);
+    if (!draft?.agentId) return;
+    let active = true;
+    void window.sapbot
+      .listAgents()
+      .then((list) => {
+        if (!active) return;
+        setCurrentAgent(list.find((a) => a.id === draft.agentId) ?? null);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [draft?.id, draft?.agentId]);
+
+  const mandateDiff = useMemo(
+    () =>
+      draft ? computeLineDiff(currentAgent?.mandatePolicy ?? "", draft.proposedMandatePolicy ?? "") : [],
+    [currentAgent?.mandatePolicy, draft],
+  );
+  const promptDiff = useMemo(
+    () => (draft ? computeLineDiff(currentAgent?.systemPrompt ?? "", draft.proposedSystemPrompt ?? "") : []),
+    [currentAgent?.systemPrompt, draft],
+  );
 
   if (!draft) {
     return null;
@@ -148,20 +208,65 @@ export function GovernanceDraftReviewModal({
             </span>
           </div>
 
+          <div className="flex items-center justify-between gap-2">
+            <span className="font-mono text-[10px] text-[var(--k3-text-tertiary)]">
+              {t("Created", "Dibuat")}: {createdLabel}
+            </span>
+            {currentAgent ? (
+              <button
+                type="button"
+                onClick={() => setShowDiff((v) => !v)}
+                className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-medium transition ${
+                  showDiff ? "sapbot-active-chip" : "k3-cta-secondary"
+                }`}
+              >
+                <GitCompare className="h-3 w-3" />
+                <span>
+                  {showDiff
+                    ? t("Showing Diff vs Current", "Tampilan Diff vs Saat Ini")
+                    : t("Show Diff vs Current", "Tampilkan Diff")}
+                </span>
+              </button>
+            ) : null}
+          </div>
+
           <div className="space-y-1.5">
             <div className="flex items-center justify-between">
               <span className="k3-eyebrow">
                 {t("Proposed Mandate Policy (Full Text)", "Usulan Kebijakan Mandat (Teks Penuh)")}
               </span>
-              <span className="font-mono text-[10px] text-[var(--k3-text-tertiary)]">
-                {t("Created", "Dibuat")}: {createdLabel}
-              </span>
             </div>
-            <pre className="k3-surface max-h-48 overflow-y-auto whitespace-pre-wrap break-words p-3 font-mono text-[11px] leading-relaxed text-[var(--k3-text-primary)]">
-              {draft.proposedMandatePolicy.trim()
-                ? draft.proposedMandatePolicy
-                : t("(empty / no mandate policy change)", "(kosong / tidak ada perubahan mandat)")}
-            </pre>
+            {showDiff && currentAgent ? (
+              <div className="k3-surface max-h-48 overflow-y-auto p-3 font-mono text-[11px] leading-relaxed">
+                {mandateDiff.length === 0 ? (
+                  <span className="text-[var(--k3-text-tertiary)]">
+                    {t("(empty / no mandate policy change)", "(kosong / tidak ada perubahan mandat)")}
+                  </span>
+                ) : (
+                  mandateDiff.map((row, idx) => (
+                    <div
+                      key={`md-${idx}`}
+                      className={`whitespace-pre-wrap break-words px-1.5 ${
+                        row.kind === "add"
+                          ? "bg-emerald-500/15 text-emerald-300"
+                          : row.kind === "del"
+                            ? "bg-rose-500/15 text-rose-300 line-through opacity-85"
+                            : "text-[var(--k3-text-secondary)]"
+                      }`}
+                    >
+                      {row.kind === "add" ? "+ " : row.kind === "del" ? "- " : "  "}
+                      {row.line}
+                    </div>
+                  ))
+                )}
+              </div>
+            ) : (
+              <pre className="k3-surface max-h-48 overflow-y-auto whitespace-pre-wrap break-words p-3 font-mono text-[11px] leading-relaxed text-[var(--k3-text-primary)]">
+                {draft.proposedMandatePolicy.trim()
+                  ? draft.proposedMandatePolicy
+                  : t("(empty / no mandate policy change)", "(kosong / tidak ada perubahan mandat)")}
+              </pre>
+            )}
           </div>
 
           <div className="space-y-1.5">
@@ -182,11 +287,37 @@ export function GovernanceDraftReviewModal({
                   : t("Leave system prompt unlocked", "Biarkan system prompt tidak terkunci")}
               </span>
             </div>
-            <pre className="k3-surface max-h-56 overflow-y-auto whitespace-pre-wrap break-words p-3 font-mono text-[11px] leading-relaxed text-[var(--k3-text-primary)]">
-              {draft.proposedSystemPrompt.trim()
-                ? draft.proposedSystemPrompt
-                : t("(empty system prompt)", "(system prompt kosong)")}
-            </pre>
+            {showDiff && currentAgent ? (
+              <div className="k3-surface max-h-56 overflow-y-auto p-3 font-mono text-[11px] leading-relaxed">
+                {promptDiff.length === 0 ? (
+                  <span className="text-[var(--k3-text-tertiary)]">
+                    {t("(empty system prompt)", "(system prompt kosong)")}
+                  </span>
+                ) : (
+                  promptDiff.map((row, idx) => (
+                    <div
+                      key={`pd-${idx}`}
+                      className={`whitespace-pre-wrap break-words px-1.5 ${
+                        row.kind === "add"
+                          ? "bg-emerald-500/15 text-emerald-300"
+                          : row.kind === "del"
+                            ? "bg-rose-500/15 text-rose-300 line-through opacity-85"
+                            : "text-[var(--k3-text-secondary)]"
+                      }`}
+                    >
+                      {row.kind === "add" ? "+ " : row.kind === "del" ? "- " : "  "}
+                      {row.line}
+                    </div>
+                  ))
+                )}
+              </div>
+            ) : (
+              <pre className="k3-surface max-h-56 overflow-y-auto whitespace-pre-wrap break-words p-3 font-mono text-[11px] leading-relaxed text-[var(--k3-text-primary)]">
+                {draft.proposedSystemPrompt.trim()
+                  ? draft.proposedSystemPrompt
+                  : t("(empty system prompt)", "(system prompt kosong)")}
+              </pre>
+            )}
           </div>
 
           <div className="space-y-1.5">

@@ -11,6 +11,7 @@ import { RefreshCw, Trash2 } from "lucide-react";
 import type React from "react";
 import { useEffect, useState } from "react";
 import { useI18n } from "../../../i18n";
+import { BiometricAdminPinControl } from "../../BiometricAdminPinControl.js";
 import { K3Skeleton } from "../../K3Primitives.js";
 import { PasswordInput } from "../../PasswordInput.js";
 import { K3MetricStrip, K3StatusDot } from "../../ui/HorizonPrimitives";
@@ -240,14 +241,22 @@ export function AuditLogSection({ bridgeInfo, isRemote, onNotify }: AuditLogSect
             </div>
             <div className="flex flex-wrap items-center gap-2">
               {isRemote && bridgeInfo?.adminPinConfigured ? (
-                <PasswordInput
-                  wrapperClassName="w-36"
-                  inputMode="numeric"
-                  value={auditAdminPinDraft}
-                  onChange={(e) => setAuditAdminPinDraft(e.target.value)}
-                  placeholder={t("Admin PIN (to clear)", "PIN Admin (untuk hapus)")}
-                  className="k3-input w-full px-2.5 py-1 text-[11px]"
-                />
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <BiometricAdminPinControl
+                    reason={t("fill Admin PIN to clear audit logs", "isi PIN Admin untuk hapus log audit")}
+                    triggerKey="clear-audit-log"
+                    disabled={clearingAuditLogs}
+                    onUnlocked={(pin) => setAuditAdminPinDraft(pin)}
+                  />
+                  <PasswordInput
+                    wrapperClassName="w-36"
+                    inputMode="numeric"
+                    value={auditAdminPinDraft}
+                    onChange={(e) => setAuditAdminPinDraft(e.target.value)}
+                    placeholder={t("Admin PIN (to clear)", "PIN Admin (untuk hapus)")}
+                    className="k3-input w-full px-2.5 py-1 text-[11px]"
+                  />
+                </div>
               ) : null}
               <button
                 type="button"

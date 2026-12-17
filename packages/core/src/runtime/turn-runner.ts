@@ -452,6 +452,10 @@ export class TurnRunner {
     }
   }
 
+  hasActiveRun(agentId: string): boolean {
+    return this.activeRuns.has(agentId);
+  }
+
   abortAgentRuns(agentId: string): boolean {
     let abortedAny = false;
     const controller = this.activeRuns.get(agentId);
@@ -1208,6 +1212,11 @@ export class TurnRunner {
     if (history.length > 6) {
       const pruned = pruneTurnHistoryForContext(history, { keepFullRecentCount: 6 });
       history.splice(0, history.length, ...pruned);
+    }
+
+    const staleStreaming = this.deps.db.finalizeStaleStreamingMessages(item.threadId);
+    for (const staleMsg of staleStreaming) {
+      this.deps.emit({ type: "message.completed", message: staleMsg });
     }
 
     const assistantMessage = this.deps.db.createMessage({

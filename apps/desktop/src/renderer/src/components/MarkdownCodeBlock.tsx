@@ -195,6 +195,7 @@ export const HighlightedCodeBlock = memo(function HighlightedCodeBlock({
   const [copied, setCopied] = useState(false);
   const [wrapLines, setWrapLines] = useState(false);
   const [previewOpen, setPreviewOpen] = useState(false);
+  const [expandedOpen, setExpandedOpen] = useState(false);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastTokenizedAtRef = useRef(0);
   const highlightTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -316,6 +317,15 @@ export const HighlightedCodeBlock = memo(function HighlightedCodeBlock({
             {copied ? <Check className="h-3 w-3 text-emerald-400" /> : <Copy className="h-3 w-3" />}
             <span>{copied ? t("Copied", "Tersalin") : t("Copy", "Salin")}</span>
           </button>
+          <button
+            type="button"
+            onClick={() => setExpandedOpen(true)}
+            aria-label={t("Expand code block", "Perbesar blok kode")}
+            title={t("Expand fullscreen", "Perbesar layar penuh")}
+            className="k3-row-hover rounded p-1 text-[var(--k3-text-tertiary)] hover:text-[var(--k3-text-primary)]"
+          >
+            <Maximize2 className="h-3 w-3" />
+          </button>
         </div>
       </div>
 
@@ -358,6 +368,72 @@ export const HighlightedCodeBlock = memo(function HighlightedCodeBlock({
           </code>
         </pre>
       )}
+
+      <MotionDialog
+        open={expandedOpen}
+        onClose={() => setExpandedOpen(false)}
+        ariaLabel={t(`Expanded ${language || "code"} block`, `Blok ${language || "kode"} penuh`)}
+        panelClassName="k3-pane flex max-h-[88vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl shadow-2xl"
+      >
+        <div className="flex items-center justify-between gap-2 border-b border-[var(--k3-border-subtle)] px-5 py-3">
+          <span className="font-mono text-xs font-semibold uppercase tracking-wider text-[var(--k3-text-primary)]">
+            {language || "text"} · {code.split("\n").length} {t("lines", "baris")}
+          </span>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setWrapLines((v) => !v)}
+              className={`k3-cta-secondary inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs ${
+                wrapLines ? "sapbot-active-chip" : ""
+              }`}
+            >
+              <WrapText className="h-3.5 w-3.5" />
+              <span>{t("Wrap", "Bungkus")}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleCopy()}
+              className="k3-cta-secondary inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs"
+            >
+              {copied ? <Check className="h-3.5 w-3.5 text-emerald-400" /> : <Copy className="h-3.5 w-3.5" />}
+              <span>{copied ? t("Copied", "Tersalin") : t("Copy", "Salin")}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setExpandedOpen(false)}
+              aria-label={t("Close", "Tutup")}
+              className="k3-row-hover rounded-lg p-1.5 text-[var(--k3-text-secondary)]"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+        </div>
+        <div className="min-h-0 flex-1 overflow-auto p-4">
+          <pre
+            className={`m-0 font-mono text-[12.5px] leading-relaxed text-[var(--k3-text-primary)] ${
+              wrapLines ? "whitespace-pre-wrap break-words" : "whitespace-pre"
+            }`}
+          >
+            <code className="border-0 bg-transparent p-0 font-mono text-inherit">
+              {highlighted && unhighlightedTail !== null ? (
+                <>
+                  {highlighted.items.map((tok, i) => (
+                    <span
+                      key={`exp-${i}-${tok.type ?? "plain"}`}
+                      className={tok.type ? `shj-syn-${tok.type}` : undefined}
+                    >
+                      {tok.text}
+                    </span>
+                  ))}
+                  {unhighlightedTail}
+                </>
+              ) : (
+                code
+              )}
+            </code>
+          </pre>
+        </div>
+      </MotionDialog>
     </div>
   );
 });
@@ -529,6 +605,7 @@ export const MarkdownDataTable = memo(function MarkdownDataTable({ children }: {
   const [query, setQuery] = useState("");
   const [rowCount, setRowCount] = useState(0);
   const [copiedCsv, setCopiedCsv] = useState(false);
+  const [expandedTableOpen, setExpandedTableOpen] = useState(false);
 
   useEffect(() => {
     return () => {
@@ -640,6 +717,15 @@ export const MarkdownDataTable = memo(function MarkdownDataTable({ children }: {
           >
             <Download className="h-3 w-3" />
           </button>
+          <button
+            type="button"
+            onClick={() => setExpandedTableOpen(true)}
+            title={t("Expand table", "Perbesar tabel")}
+            aria-label={t("Expand table", "Perbesar tabel")}
+            className="k3-row-hover rounded p-1 text-[var(--k3-text-tertiary)] hover:text-[var(--k3-text-primary)]"
+          >
+            <Maximize2 className="h-3 w-3" />
+          </button>
         </div>
       </div>
 
@@ -650,6 +736,52 @@ export const MarkdownDataTable = memo(function MarkdownDataTable({ children }: {
           </table>
         </div>
       )}
+
+      <MotionDialog
+        open={expandedTableOpen}
+        onClose={() => setExpandedTableOpen(false)}
+        ariaLabel={t("Expanded markdown table", "Tabel markdown penuh")}
+        panelClassName="k3-pane flex max-h-[88vh] w-full max-w-6xl flex-col overflow-hidden rounded-2xl shadow-2xl"
+      >
+        <div className="flex items-center justify-between gap-2 border-b border-[var(--k3-border-subtle)] px-5 py-3">
+          <span className="text-xs font-semibold text-[var(--k3-text-primary)]">
+            {t(`Table (${rowCount} rows)`, `Tabel (${rowCount} baris)`)}
+          </span>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => void handleCopyCsv()}
+              className="k3-cta-secondary inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs"
+            >
+              {copiedCsv ? (
+                <Check className="h-3.5 w-3.5 text-emerald-400" />
+              ) : (
+                <Copy className="h-3.5 w-3.5" />
+              )}
+              <span>CSV</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleDownloadCsv}
+              className="k3-cta-secondary inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs"
+            >
+              <Download className="h-3.5 w-3.5" />
+              <span>{t("Download", "Unduh")}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setExpandedTableOpen(false)}
+              aria-label={t("Close", "Tutup")}
+              className="k3-row-hover rounded-lg p-1.5 text-[var(--k3-text-secondary)]"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+        </div>
+        <div className="min-h-0 flex-1 overflow-auto p-4">
+          <table className="sapbot-md-table w-full border-collapse text-left text-xs">{children}</table>
+        </div>
+      </MotionDialog>
     </div>
   );
 });

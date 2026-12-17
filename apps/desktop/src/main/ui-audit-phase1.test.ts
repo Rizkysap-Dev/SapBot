@@ -29,7 +29,10 @@ describe("UI Audit Phase 1 — Containment, Contrast & Truthful UX", () => {
     assert.ok(channelView.includes("formatCompactToolLabel(proc.toolName, 32)"));
     assert.ok(channelView.includes("max-w-[270px]"));
     assert.ok(channelView.includes("setSending(false);"));
-    assert.ok(channelView.includes("setMessages([]);"));
+    assert.ok(
+      channelView.includes("setMessages(messagesCacheRef.current.get(channel.id) ?? []);") ||
+        channelView.includes("setMessages([]);"),
+    );
 
     const msgCard = readRenderer("components/chat/MessageCard.tsx");
     assert.ok(msgCard.includes("formatCompactToolLabel(tool.name, 48)"));

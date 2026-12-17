@@ -6,8 +6,10 @@ import type {
   RemoteDesktopTarget,
 } from "@sapbot/contracts";
 import {
+  Check,
   Clipboard,
   ClipboardPaste,
+  Copy,
   Eye,
   Keyboard,
   Lock,
@@ -23,6 +25,7 @@ import {
   ShieldAlert,
   Terminal,
   Unlock,
+  X,
 } from "lucide-react";
 import type React from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -31,7 +34,9 @@ import type { RemoteConnectionState, RemoteDesktopStreamStateEvent } from "../..
 import { RemoteDesktopInputCoalescer } from "../../../shared/remote-desktop-input.js";
 import { useI18n } from "../i18n.js";
 import { isDarwinPlatform } from "../utils/platform-labels.js";
+import { BiometricAdminPinControl } from "./BiometricAdminPinControl.js";
 import { K3Checkbox } from "./K3Primitives.js";
+import { MotionDialog } from "./MotionPrimitives.js";
 import { PasswordInput } from "./PasswordInput.js";
 
 export interface RemoteDesktopViewerProps {
@@ -158,6 +163,8 @@ export function RemoteDesktopViewer({
   // Quick tools state
   const [quickText, setQuickText] = useState("");
   const [clipboardPreview, setClipboardPreview] = useState<string | null>(null);
+  const [clipboardModalOpen, setClipboardModalOpen] = useState(false);
+  const [copiedClipboardModal, setCopiedClipboardModal] = useState(false);
   const [appLaunchName, setAppLaunchName] = useState("chromium");
   const [activeWindowLabel, setActiveWindowLabel] = useState<string | null>(null);
   const [tapRing, setTapRing] = useState<{ x: number; y: number; seq: number; right?: boolean } | null>(null);
@@ -1408,6 +1415,18 @@ export function RemoteDesktopViewer({
                 </p>
               </div>
             </div>
+            <BiometricAdminPinControl
+              targetId={remoteState?.activeProfile?.id ?? "local"}
+              reason={t("unlock VPS Remote Desktop", "buka Layar VPS")}
+              triggerKey={`rd-${reconnectNonce}`}
+              disabled={pinBusy}
+              onUnlocked={(pin) => {
+                setOverrideAdminPin(pin);
+                setPinRequired(false);
+                setPinDraft("");
+                setReconnectNonce((n) => n + 1);
+              }}
+            />
             <PasswordInput
               value={pinDraft}
               onChange={(e) => setPinDraft(e.target.value)}
@@ -1524,7 +1543,7 @@ export function RemoteDesktopViewer({
                         )}
                       </p>
                     ) : null}
-                    <div className="flex items-center justify-center gap-2 pt-1">
+                    <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
                       <button
                         type="button"
                         onClick={() => {
@@ -1535,6 +1554,31 @@ export function RemoteDesktopViewer({
                       >
                         {t("Retry Connection", "Coba Hubungkan Lagi")}
                       </button>
+                      {(status?.platform === "linux" || !status?.platform || target === "host") && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setAppLaunchName("chromium");
+                              void handleOpenVpsApp("chromium");
+                            }}
+                            className="rounded-xl border border-sky-500/35 bg-sky-500/15 px-3 py-1.5 text-xs font-medium text-sky-300 hover:bg-sky-500/25"
+                          >
+                            {t("Launch Chromium", "Buka Chromium")}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setAppLaunchName("xterm");
+                              void handleOpenVpsApp("xterm");
+                            }}
+                            className="k3-cta-secondary inline-flex items-center gap-1 rounded-xl px-3 py-1.5 text-xs font-medium"
+                          >
+                            <Terminal className="h-3.5 w-3.5 text-amber-400" />
+                            <span>{t("Launch Terminal", "Buka Terminal")}</span>
+                          </button>
+                        </>
+                      )}
                     </div>
                   </>
                 )}
@@ -1548,26 +1592,32 @@ export function RemoteDesktopViewer({
       {showToolsStrip && (
         <div className="k3-pane space-y-2 border-t border-[var(--k3-border-subtle)] px-4 py-2.5">
           <div className="flex flex-wrap items-center gap-2">
-            {/* Direct Paste / Type Bar */}
+            {/* Direct Paste / Type Bar (multiline-safe) */}
             <form
               onSubmit={(e) => void handleSubmitQuickText(e)}
-              className="flex min-w-[220px] flex-1 gap-1.5"
+              className="flex min-w-[240px] flex-1 items-end gap-1.5"
             >
-              <input
-                type="text"
+              <textarea
+                rows={1}
                 value={quickText}
                 onChange={(e) => setQuickText(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+                    e.preventDefault();
+                    e.currentTarget.form?.requestSubmit();
+                  }
+                }}
                 disabled={!controlEnabled}
                 placeholder={t(
-                  "Type or paste long text / URL / password to VPS...",
-                  "Ketik atau tempel teks panjang / URL / password ke VPS...",
+                  "Type or paste multiline text / URL / commands to VPS (⌘+Enter to send)...",
+                  "Ketik atau tempel teks multi-baris / URL / perintah ke VPS (⌘+Enter kirim)...",
                 )}
-                className="k3-input min-w-0 flex-1 rounded-xl px-3 py-1.5 text-xs disabled:opacity-50"
+                className="k3-input max-h-24 min-h-[32px] min-w-0 flex-1 resize-y rounded-xl px-3 py-1.5 text-xs leading-relaxed disabled:opacity-50"
               />
               <button
                 type="submit"
                 disabled={!controlEnabled || !quickText}
-                className="inline-flex items-center gap-1 rounded-xl bg-emerald-500 px-3 py-1.5 text-xs font-semibold text-[#090A0C] hover:bg-emerald-400 disabled:opacity-40"
+                className="inline-flex h-8 shrink-0 items-center gap-1 rounded-xl bg-emerald-500 px-3 text-xs font-semibold text-[#090A0C] hover:bg-emerald-400 disabled:opacity-40"
               >
                 <Send className="h-3 w-3" />
                 <span>{t("Send", "Kirim")}</span>
@@ -1699,13 +1749,69 @@ export function RemoteDesktopViewer({
             </div>
 
             {clipboardPreview && (
-              <div className="max-w-sm truncate font-mono text-[10.5px] text-emerald-300">
-                {t("Clipboard:", "Clipboard:")} {clipboardPreview}
+              <div className="flex max-w-md items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setClipboardModalOpen(true)}
+                  title={t("Expand full VPS clipboard preview", "Perbesar pratinjau clipboard VPS penuh")}
+                  className="k3-row-hover inline-flex min-w-0 items-center gap-1 rounded-lg px-2 py-0.5 font-mono text-[10.5px] text-emerald-300"
+                >
+                  <span className="truncate">
+                    {t("Clipboard:", "Clipboard:")} {clipboardPreview}
+                  </span>
+                  <Maximize2 className="h-3 w-3 shrink-0 opacity-80" />
+                </button>
               </div>
             )}
           </div>
         </div>
       )}
+
+      <MotionDialog
+        open={clipboardModalOpen && Boolean(clipboardPreview)}
+        onClose={() => setClipboardModalOpen(false)}
+        ariaLabel={t("VPS Clipboard Preview", "Pratinjau Clipboard VPS")}
+        panelClassName="k3-pane flex max-h-[80vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl shadow-2xl"
+      >
+        <div className="flex items-center justify-between gap-2 border-b border-[var(--k3-border-subtle)] px-5 py-3">
+          <h3 className="text-sm font-semibold text-[var(--k3-text-primary)]">
+            {t("VPS Clipboard Content", "Isi Clipboard VPS")}
+          </h3>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => {
+                if (!clipboardPreview) return;
+                void navigator.clipboard.writeText(clipboardPreview).then(() => {
+                  setCopiedClipboardModal(true);
+                  window.setTimeout(() => setCopiedClipboardModal(false), 1500);
+                });
+              }}
+              className="k3-cta-secondary inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs"
+            >
+              {copiedClipboardModal ? (
+                <Check className="h-3.5 w-3.5 text-emerald-400" />
+              ) : (
+                <Copy className="h-3.5 w-3.5" />
+              )}
+              <span>{copiedClipboardModal ? t("Copied", "Tersalin") : t("Copy", "Salin")}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setClipboardModalOpen(false)}
+              aria-label={t("Close", "Tutup")}
+              className="k3-row-hover rounded-lg p-1.5 text-[var(--k3-text-secondary)]"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+        </div>
+        <div className="min-h-0 flex-1 overflow-auto p-4">
+          <pre className="whitespace-pre-wrap break-words font-mono text-xs leading-relaxed text-[var(--k3-text-primary)]">
+            {clipboardPreview}
+          </pre>
+        </div>
+      </MotionDialog>
     </div>
   );
 

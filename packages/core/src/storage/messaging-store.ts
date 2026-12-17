@@ -686,6 +686,42 @@ export class MessagingStore {
     });
   }
 
+  /**
+   * Finalizes any orphaned `status = 'streaming'` assistant messages in a thread.
+   * Messages with visible content become `completed`; empty rows become `interrupted`.
+   */
+  finalizeStaleStreamingMessages(threadId: string, excludeMessageId?: string): Message[] {
+    return this.#withTransaction(() => {
+      const rows = (excludeMessageId
+        ? this.#db
+            .prepare(
+              "SELECT * FROM messages WHERE thread_id = ? AND role = 'assistant' AND status = 'streaming' AND id != ?",
+            )
+            .all(threadId, excludeMessageId)
+        : this.#db
+            .prepare(
+              "SELECT * FROM messages WHERE thread_id = ? AND role = 'assistant' AND status = 'streaming'",
+            )
+            .all(threadId)) as unknown as MessageRow[];
+      if (rows.length === 0) return [];
+      const now = nowIso();
+      const updated: Message[] = [];
+      for (const row of rows) {
+        const hasContent = row.content.trim().length > 0;
+        const nextStatus: MessageStatus = hasContent ? "completed" : "interrupted";
+        const nextError = hasContent
+          ? row.error_message
+          : (row.error_message ?? "Previous stream did not finalize cleanly.");
+        this.#db
+          .prepare("UPDATE messages SET status = ?, error_message = ?, updated_at = ? WHERE id = ?")
+          .run(nextStatus, nextError, now, row.id);
+        const refreshed = this.getMessage(row.id);
+        if (refreshed) updated.push(refreshed);
+      }
+      return updated;
+    });
+  }
+
   toggleMessagePin(messageId: string): Message | null {
     const existing = this.getMessage(messageId);
     if (!existing) return null;
