@@ -146,6 +146,11 @@ describe("Stage 4 — Build, CI/CD, Docker, Release & Rollback Hardening", () =>
   it("enforces full-history secret scans, pinned container deps, compose versioning, and mobile lint restrictions", () => {
     const ciYml = readFileSync(path.join(REPO_ROOT, ".github/workflows/ci.yml"), "utf8");
     const buildYml = readFileSync(path.join(REPO_ROOT, ".github/workflows/build-platforms.yml"), "utf8");
+    const bunGlobal = globalThis as unknown as { Bun?: { YAML?: { parse: (s: string) => unknown } } };
+    if (bunGlobal.Bun?.YAML?.parse) {
+      assert.ok(bunGlobal.Bun.YAML.parse(ciYml), "ci.yml must be valid YAML");
+      assert.ok(bunGlobal.Bun.YAML.parse(buildYml), "build-platforms.yml must be valid YAML");
+    }
     const dockerfile = readFileSync(path.join(REPO_ROOT, "apps/server/Dockerfile"), "utf8");
     const compose = readFileSync(path.join(REPO_ROOT, "apps/server/docker-compose.yml"), "utf8");
     const biome = readFileSync(path.join(REPO_ROOT, "biome.json"), "utf8");
