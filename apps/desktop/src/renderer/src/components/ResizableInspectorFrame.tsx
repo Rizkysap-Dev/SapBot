@@ -69,7 +69,7 @@ export function ResizableInspectorFrame({
   maxWidth = 760,
   expandedWidth = 580,
   reservedHorizontalPx = 620,
-  className = "sapbot-matte-panel relative flex h-full shrink-0 flex-col overflow-hidden rounded-[18px] border select-none",
+  className = "sapbot-matte-panel relative flex h-full shrink-0 flex-col overflow-hidden rounded-[18px] border",
   tabs,
   activeTabId,
   onSelectTab,

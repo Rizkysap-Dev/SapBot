@@ -108,6 +108,7 @@ import {
   speakWithSafeFallback,
 } from "./lib/voice-audio.js";
 import { playUiInteractionSound } from "./sound-fx.js";
+import { buildPreviewAttachmentFromFilePreview } from "./utils/attachmentStaging.js";
 import { getDesktopHeaderLeftInsetPx, scaleBoundsForZoom } from "./utils/platform-labels.js";
 
 const LOGO_COLOR_HEX: Record<PersonalSettings["logoColor"], string> = {
@@ -184,9 +185,7 @@ export function App() {
   const [headerSearchOpen, setHeaderSearchOpen] = useState(false);
   const [headerMenuOpen, setHeaderMenuOpen] = useState(false);
   const [modelBarOpen, setModelBarOpen] = useState(false);
-  const [externalFileRequest, setExternalFileRequest] = useState<{ path: string; nonce: number } | null>(
-    null,
-  );
+  const [externalFileRequest] = useState<{ path: string; nonce: number } | null>(null);
   const [externalBrowserRequest, setExternalBrowserRequest] = useState<{ url: string; nonce: number } | null>(
     null,
   );
@@ -269,6 +268,11 @@ export function App() {
   const [unreadChannelIds, setUnreadChannelIds] = useState<Set<string>>(() => new Set());
   const [teachingTaskActive, setTeachingTaskActive] = useState(false);
   const [previewAttachment, setPreviewAttachment] = useState<AttachmentRef | null>(null);
+  const [previewAttachmentMeta, setPreviewAttachmentMeta] = useState<{
+    initialText?: string;
+    initialTruncated?: boolean;
+    displayPath?: string;
+  } | null>(null);
   const [contextMenuState, setContextMenuState] = useState<{
     message: Message;
     x: number;
@@ -1540,13 +1544,31 @@ export function App() {
     });
   }, []);
   const onMessageQuoteReply = useCallback((target: ReplyQuoteTarget) => setReplyTarget(target), []);
-  const onMessageOpenWorkspaceFile = useCallback((relativePath: string) => {
-    setInspectorOpen(true);
-    setInspectorCollapsed(false);
-    setExternalFileRequest((prev) => ({
-      path: relativePath,
-      nonce: (prev?.nonce ?? 0) + 1,
-    }));
+  const onMessageOpenWorkspaceFile = useCallback((relativePath: string, fallbackPaths?: string[]) => {
+    const activeAgentId = selectedAgentIdRef.current;
+    if (!activeAgentId) return;
+    void (async () => {
+      const tries = [relativePath, ...(fallbackPaths ?? [])];
+      let lastErr: unknown = null;
+      for (const candidate of tries) {
+        try {
+          const res = await window.sapbot.readFilePreview(activeAgentId, candidate);
+          setBannerError(null);
+          setPreviewAttachment(buildPreviewAttachmentFromFilePreview(candidate, res));
+          setPreviewAttachmentMeta({
+            initialText: res.isBinary ? undefined : res.content,
+            initialTruncated: res.truncated,
+            displayPath: res.resolvedPath ?? candidate,
+          });
+          return;
+        } catch (err) {
+          lastErr = err;
+        }
+      }
+      setBannerError(
+        lastErr instanceof Error ? lastErr.message : `Failed to preview file "${relativePath}".`,
+      );
+    })();
   }, []);
   const onMessageOpenExternalLink = useCallback((url: string) => {
     if (personalSettingsRef.current.externalLinkTarget === "sapbot-browser") {
@@ -1562,7 +1584,10 @@ export function App() {
       });
     }
   }, []);
-  const onMessageOpenMediaLightbox = useCallback((att: AttachmentRef) => setPreviewAttachment(att), []);
+  const onMessageOpenMediaLightbox = useCallback((att: AttachmentRef) => {
+    setPreviewAttachmentMeta(null);
+    setPreviewAttachment(att);
+  }, []);
   const onMessageOpenContextMenu = useCallback(
     (targetMsg: Message, x: number, y: number) => setContextMenuState({ message: targetMsg, x, y }),
     [],
@@ -3782,8 +3807,15 @@ export function App() {
 
         <AttachmentPreviewModal
           attachment={previewAttachment}
+          initialText={previewAttachmentMeta?.initialText}
+          initialTruncated={previewAttachmentMeta?.initialTruncated}
+          displayPath={previewAttachmentMeta?.displayPath}
           isRemote={Boolean(remoteState && remoteState.activeServerId !== "local")}
-          onClose={() => setPreviewAttachment(null)}
+          onOpenWorkspaceFile={onMessageOpenWorkspaceFile}
+          onClose={() => {
+            setPreviewAttachment(null);
+            setPreviewAttachmentMeta(null);
+          }}
         />
 
         <MotionDialog

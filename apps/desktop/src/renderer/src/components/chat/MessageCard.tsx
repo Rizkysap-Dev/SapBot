@@ -13,6 +13,7 @@ import {
   Copy,
   GitBranch,
   History,
+  MoreHorizontal,
   Paperclip,
   Pencil,
   Pin,
@@ -280,7 +281,7 @@ export interface MessageCardProps {
   onSpeak: (text: string) => void;
   onCopy: (text: string) => void;
   onQuoteReply: (target: ReplyQuoteTarget) => void;
-  onOpenWorkspaceFile: (relativePath: string) => void;
+  onOpenWorkspaceFile: (relativePath: string, fallbackPaths?: string[]) => void;
   onOpenExternalLink: (url: string) => void;
   onOpenMediaLightbox?: (att: AttachmentRef) => void;
   onOpenAttachmentPreview?: (att: AttachmentRef) => void;
@@ -332,6 +333,7 @@ export function MessageCard({
   const [confirmUndoCheckpoint, setConfirmUndoCheckpoint] = useState(false);
   const [showCheckpointFiles, setShowCheckpointFiles] = useState(false);
   const [reactionsOpen, setReactionsOpen] = useState(false);
+  const [moreActionsOpen, setMoreActionsOpen] = useState(false);
   const userStepsOverrideRef = useRef(false);
   const prevStatusRef = useRef(message.status);
   const prevDefaultExpandRef = useRef(defaultExpandSteps);
@@ -458,19 +460,6 @@ export function MessageCard({
             </button>
           </>
         )}
-        <button
-          type="button"
-          onClick={() => onTogglePin(message.id)}
-          title={
-            message.pinned ? t("Unpin message", "Lepas sematan pesan") : t("Pin message", "Sematkan pesan")
-          }
-          className={`k3-row-hover inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] ${
-            message.pinned ? "text-amber-400" : "text-[color:var(--k3-text-secondary)]"
-          }`}
-        >
-          <Pin className="h-3 w-3" />
-          {message.pinned ? t("Pinned", "Disematkan") : t("Pin", "Sematkan")}
-        </button>
         {message.role === "user" && message.content && onEditMessage && (
           <button
             type="button"
@@ -499,48 +488,106 @@ export function MessageCard({
               {message.role === "user" ? t("Resend", "Kirim Ulang") : t("Retry", "Coba Lagi")}
             </button>
           )}
-        <button
-          type="button"
-          onClick={() => onBranchFromHere(message.id)}
-          title={t("Branch conversation from this message", "Buat cabang percakapan dari pesan ini")}
-          className="k3-row-hover inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] hover:text-[color:var(--k3-text-primary)]"
-        >
-          <GitBranch className="h-3 w-3" />
-          {t("Branch", "Cabangkan")}
-        </button>
-        {message.content && (
-          <button
-            type="button"
-            onClick={() => onSpeak(message.content)}
-            title={t("Read aloud (TTS)", "Bacakan lantang (Suara TTS)")}
-            className="k3-row-hover inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] hover:text-emerald-400"
-          >
-            <Volume2 className="h-3 w-3" />
-            TTS
-          </button>
-        )}
-        {confirmDelete ? (
+        <div className="relative flex items-center">
           <button
             type="button"
             onClick={() => {
+              setMoreActionsOpen((prev) => !prev);
               setConfirmDelete(false);
-              onDelete(message.id);
             }}
-            className="inline-flex items-center gap-1 rounded-full bg-rose-600 px-2 py-0.5 text-[10px] font-semibold text-white hover:bg-rose-500"
+            aria-expanded={moreActionsOpen}
+            aria-label={t("More message actions", "Aksi pesan lainnya")}
+            title={t(
+              "More actions (Pin, Branch, TTS, Delete)",
+              "Aksi lainnya (Sematkan, Cabangkan, TTS, Hapus)",
+            )}
+            className={`k3-row-hover inline-flex items-center justify-center rounded-full p-1 transition ${
+              moreActionsOpen || message.pinned
+                ? "text-amber-400"
+                : "text-[color:var(--k3-text-secondary)] hover:text-[color:var(--k3-text-primary)]"
+            }`}
           >
-            {t("Confirm delete", "Konfirmasi hapus")}
+            <MoreHorizontal className="h-3.5 w-3.5" />
           </button>
-        ) : (
-          <button
-            type="button"
-            onClick={() => setConfirmDelete(true)}
-            title={t("Delete message", "Hapus pesan")}
-            aria-label={t("Delete message", "Hapus pesan")}
-            className="k3-row-hover inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-[10px] hover:text-rose-400"
-          >
-            <Trash2 className="h-3 w-3" />
-          </button>
-        )}
+          {moreActionsOpen && (
+            <>
+              <button
+                type="button"
+                aria-label={t("Close actions menu", "Tutup menu aksi")}
+                onClick={() => {
+                  setMoreActionsOpen(false);
+                  setConfirmDelete(false);
+                }}
+                className="fixed inset-0 z-30 cursor-default"
+              />
+              <div className="k3-elevated absolute bottom-full right-0 z-40 mb-1.5 w-44 rounded-xl border p-1 text-[11px] shadow-2xl">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMoreActionsOpen(false);
+                    onTogglePin(message.id);
+                  }}
+                  className={`k3-row-hover flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left ${
+                    message.pinned ? "text-amber-400" : "text-[color:var(--k3-text-primary)]"
+                  }`}
+                >
+                  <Pin className="h-3 w-3 shrink-0" />
+                  <span>
+                    {message.pinned ? t("Unpin message", "Lepas sematan") : t("Pin message", "Sematkan")}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMoreActionsOpen(false);
+                    onBranchFromHere(message.id);
+                  }}
+                  className="k3-row-hover flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[color:var(--k3-text-primary)]"
+                >
+                  <GitBranch className="h-3 w-3 shrink-0" />
+                  <span>{t("Branch from here", "Cabangkan dari sini")}</span>
+                </button>
+                {message.content ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMoreActionsOpen(false);
+                      onSpeak(message.content);
+                    }}
+                    className="k3-row-hover flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[color:var(--k3-text-primary)]"
+                  >
+                    <Volume2 className="h-3 w-3 shrink-0" />
+                    <span>{t("Read aloud (TTS)", "Bacakan lantang (TTS)")}</span>
+                  </button>
+                ) : null}
+                <div className="my-1 border-t border-[color:var(--k3-border-subtle)]" />
+                {confirmDelete ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setConfirmDelete(false);
+                      setMoreActionsOpen(false);
+                      onDelete(message.id);
+                    }}
+                    className="flex w-full items-center gap-2 rounded-lg bg-rose-600 px-2.5 py-1.5 text-left font-semibold text-white hover:bg-rose-500"
+                  >
+                    <Trash2 className="h-3 w-3 shrink-0" />
+                    <span>{t("Confirm delete", "Konfirmasi hapus")}</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmDelete(true)}
+                    className="k3-row-hover flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-rose-400"
+                  >
+                    <Trash2 className="h-3 w-3 shrink-0" />
+                    <span>{t("Delete message", "Hapus pesan")}</span>
+                  </button>
+                )}
+              </div>
+            </>
+          )}
+        </div>
       </div>
     </div>
   );

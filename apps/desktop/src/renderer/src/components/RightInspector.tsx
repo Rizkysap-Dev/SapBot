@@ -188,7 +188,12 @@ export const RightInspector = memo(function RightInspector({
   const [vaultItems, setVaultItems] = useState<VaultItem[]>([]);
   const [combinedVaultItems, setCombinedVaultItems] = useState<ConnectorVaultEntry[]>([]);
   const [selectedVaultId, setSelectedVaultId] = useState("");
-  const [mediaPreview, setMediaPreview] = useState<AttachmentRef | null>(null);
+  const [mediaPreview, setMediaPreview] = useState<{
+    att: AttachmentRef;
+    initialText?: string;
+    initialTruncated?: boolean;
+    displayPath?: string;
+  } | null>(null);
   const browserSlotRef = useRef<HTMLDivElement | null>(null);
   const bodyScrollRef = useRef<HTMLDivElement | null>(null);
 
@@ -468,19 +473,28 @@ export const RightInspector = memo(function RightInspector({
         if (cancelled) return;
         setFilesError(null);
         if (res.isBinary) {
-          setMediaPreview(buildPreviewAttachmentFromFilePreview(externalFileRequest.path, res));
+          setMediaPreview({
+            att: buildPreviewAttachmentFromFilePreview(externalFileRequest.path, res),
+            displayPath: res.resolvedPath ?? externalFileRequest.path,
+          });
           return;
         }
-        setPage("files");
-        setPreview({ ...res, relativePath: externalFileRequest.path });
+        setMediaPreview({
+          att: buildPreviewAttachmentFromFilePreview(externalFileRequest.path, res),
+          initialText: res.content,
+          initialTruncated: res.truncated,
+          displayPath: res.resolvedPath ?? externalFileRequest.path,
+        });
       })
       .catch((err) => {
         if (cancelled) return;
-        setFilesError(
+        const msg =
           err instanceof Error
             ? err.message
-            : tRef.current("Failed to preview referenced file", "Gagal mempratinjau file rujukan"),
-        );
+            : tRef.current("Failed to preview referenced file", "Gagal mempratinjau file rujukan");
+        setFilesError(msg);
+        setInspectorError(msg);
+        setPage("files");
       });
     return () => {
       cancelled = true;
@@ -571,11 +585,15 @@ export const RightInspector = memo(function RightInspector({
     try {
       const res = await window.sapbot.readFilePreview(agent.id, entry.relativePath);
       setFilesError(null);
-      if (res.isBinary) {
-        setMediaPreview(buildPreviewAttachmentFromFilePreview(entry.relativePath, res));
-        return;
+      setMediaPreview({
+        att: buildPreviewAttachmentFromFilePreview(entry.relativePath, res),
+        initialText: res.isBinary ? undefined : res.content,
+        initialTruncated: res.truncated,
+        displayPath: res.resolvedPath ?? entry.relativePath,
+      });
+      if (!res.isBinary) {
+        setPreview({ ...res, relativePath: entry.relativePath });
       }
-      setPreview({ ...res, relativePath: entry.relativePath });
     } catch (err) {
       setFilesError(
         err instanceof Error ? err.message : t("Failed to preview file", "Gagal mempratinjau file"),
@@ -786,7 +804,7 @@ export const RightInspector = memo(function RightInspector({
       minWidth={280}
       maxWidth={760}
       expandedWidth={580}
-      reservedHorizontalPx={sidebarCollapsed ? 442 : 626}
+      reservedHorizontalPx={sidebarCollapsed ? 480 : 720}
       tabs={dynamicTabs}
       activeTabId={openTabs.includes(rootTab) ? rootTab : null}
       onSelectTab={(tabId) => openInspectorTab(tabId as AgentRootTab)}
@@ -879,11 +897,20 @@ export const RightInspector = memo(function RightInspector({
               {rootTab === "berkas" ? (
                 <FilesTab
                   agentName={agent.name}
+                  subPath={subPath}
                   files={files}
+                  onUpDirectory={() => {
+                    const parts = subPath.split("/").filter(Boolean);
+                    parts.pop();
+                    const parent = parts.join("/");
+                    setSubPath(parent);
+                    setPreview(null);
+                    void loadFiles(parent);
+                  }}
+                  onRefresh={() => void loadFiles(subPath)}
                   onOpenFullManager={() => setPage("files")}
                   onOpenEntry={(entry) => {
                     void handleOpenFile(entry);
-                    if (!entry.isDirectory) setPage("files");
                   }}
                 />
               ) : null}
@@ -1013,6 +1040,41 @@ export const RightInspector = memo(function RightInspector({
             }}
             onOpenEntry={handleOpenFile}
             onTransferFile={handleTransferFile}
+            onExpandPreview={(prev) => {
+              setMediaPreview({
+                att: buildPreviewAttachmentFromFilePreview(prev.relativePath, prev),
+                initialText: prev.isBinary ? undefined : prev.content,
+                initialTruncated: prev.truncated,
+                displayPath: prev.resolvedPath ?? prev.relativePath,
+              });
+            }}
+            onClosePreview={() => setPreview(null)}
+            onOpenWorkspaceFile={(relPath, fallbackPaths) => {
+              void (async () => {
+                const tries = [relPath, ...(fallbackPaths ?? [])];
+                let lastErr: unknown = null;
+                for (const candidate of tries) {
+                  try {
+                    const res = await window.sapbot.readFilePreview(agent.id, candidate);
+                    setFilesError(null);
+                    setMediaPreview({
+                      att: buildPreviewAttachmentFromFilePreview(candidate, res),
+                      initialText: res.isBinary ? undefined : res.content,
+                      initialTruncated: res.truncated,
+                      displayPath: res.resolvedPath ?? candidate,
+                    });
+                    return;
+                  } catch (err) {
+                    lastErr = err;
+                  }
+                }
+                setFilesError(
+                  lastErr instanceof Error
+                    ? lastErr.message
+                    : t("Failed to preview file", "Gagal mempratinjau file"),
+                );
+              })();
+            }}
             onSetFilesError={setFilesError}
             onFlashSave={flashSave}
           />
@@ -1144,9 +1206,31 @@ export const RightInspector = memo(function RightInspector({
       />
 
       <AttachmentPreviewModal
-        attachment={mediaPreview}
+        attachment={mediaPreview?.att ?? null}
+        initialText={mediaPreview?.initialText}
+        initialTruncated={mediaPreview?.initialTruncated}
+        displayPath={mediaPreview?.displayPath}
         isRemote={isRemoteHost}
         onClose={() => setMediaPreview(null)}
+        onOpenWorkspaceFile={(relPath, fallbackPaths) => {
+          void (async () => {
+            const tries = [relPath, ...(fallbackPaths ?? [])];
+            for (const candidate of tries) {
+              try {
+                const res = await window.sapbot.readFilePreview(agent.id, candidate);
+                setMediaPreview({
+                  att: buildPreviewAttachmentFromFilePreview(candidate, res),
+                  initialText: res.isBinary ? undefined : res.content,
+                  initialTruncated: res.truncated,
+                  displayPath: res.resolvedPath ?? candidate,
+                });
+                return;
+              } catch {
+                // try next candidate
+              }
+            }
+          })();
+        }}
       />
     </ResizableInspectorFrame>
   );

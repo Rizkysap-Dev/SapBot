@@ -11,6 +11,7 @@ import {
   type ReactNode,
   useContext,
   useMemo,
+  useRef,
   useState,
 } from "react";
 import Markdown, { type Components, defaultUrlTransform, type UrlTransform } from "react-markdown";
@@ -18,6 +19,7 @@ import rehypeKatex from "rehype-katex";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
 import {
+  extractDirectoryContextCandidates,
   isSafeMarkdownImageSrc,
   resolveInlineFileChipTarget,
   resolveWorkspaceFileLinkHref,
@@ -48,7 +50,7 @@ interface MarkdownBodyProps {
   content: string;
   isStreaming?: boolean;
   mentionAgents?: ReadonlyArray<{ id: string; name: string }>;
-  onOpenWorkspaceFile?: (relativePath: string) => void;
+  onOpenWorkspaceFile?: (relativePath: string, fallbackPaths?: string[]) => void;
   onOpenExternalLink?: (url: string) => void;
 }
 
@@ -130,6 +132,8 @@ export const MarkdownBody = memo(function MarkdownBody({
   const { t } = useI18n();
   const [lightboxImage, setLightboxImage] = useState<{ src: string; alt: string } | null>(null);
   const cleanedContent = useMemo(() => stripSpokenTags(content), [content]);
+  const cleanedContentRef = useRef(cleanedContent);
+  cleanedContentRef.current = cleanedContent;
   const { stableBlocks, tailBlock } = useMemo(
     () => partitionStreamingMarkdown(cleanedContent, isStreaming),
     [cleanedContent, isStreaming],
@@ -148,7 +152,14 @@ export const MarkdownBody = memo(function MarkdownBody({
             return (
               <button
                 type="button"
-                onClick={() => onOpenWorkspaceFile(inlineFileTarget)}
+                onClick={() => {
+                  const candidates = extractDirectoryContextCandidates(
+                    cleanedContentRef.current,
+                    inlineFileTarget,
+                  );
+                  const [primary, ...rest] = candidates;
+                  onOpenWorkspaceFile(primary ?? inlineFileTarget, rest.length > 0 ? rest : undefined);
+                }}
                 title={t(`Preview ${inlineFileTarget}`, `Pratinjau ${inlineFileTarget}`)}
                 className="k3-cta-secondary mx-0.5 inline-flex max-w-full min-w-0 items-center gap-1 rounded-md px-1.5 py-0.5 font-mono text-[12px] font-medium hover:border-sky-400/50 hover:text-sky-200"
               >

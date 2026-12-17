@@ -31,8 +31,11 @@ import { RichTextFilePreview } from "./RichTextFilePreview.js";
 export interface AttachmentPreviewModalProps {
   attachment: AttachmentRef | null;
   initialText?: string;
+  initialTruncated?: boolean;
+  displayPath?: string;
   isRemote?: boolean;
   onClose: () => void;
+  onOpenWorkspaceFile?: (relativePath: string, fallbackPaths?: string[]) => void;
   onInsertIntoComposer?: (text: string, attachment: AttachmentRef) => void;
 }
 
@@ -49,8 +52,11 @@ export function triggerAttachmentDownload(att: AttachmentRef): void {
 export function AttachmentPreviewModal({
   attachment,
   initialText,
+  initialTruncated = false,
+  displayPath,
   isRemote = false,
   onClose,
+  onOpenWorkspaceFile,
   onInsertIntoComposer,
 }: AttachmentPreviewModalProps) {
   const { t } = useI18n();
@@ -62,6 +68,7 @@ export function AttachmentPreviewModal({
   const [detectedBinary, setDetectedBinary] = useState(false);
   const [pdfBlobUrl, setPdfBlobUrl] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  const [copiedPath, setCopiedPath] = useState(false);
 
   const isImage = attachment ? isSafeInlineImageAttachment(attachment) : false;
   const isVideo = attachment ? isVideoAttachment(attachment) : false;
@@ -86,7 +93,7 @@ export function AttachmentPreviewModal({
     if (initialText !== undefined) {
       const clipped = initialText.length > MAX_TEXT_PREVIEW_CHARS;
       setTextContent(clipped ? initialText.slice(0, MAX_TEXT_PREVIEW_CHARS) : initialText);
-      setTruncated(clipped);
+      setTruncated(clipped || initialTruncated);
       setLoading(false);
       setPdfBlobUrl(null);
       return;
@@ -155,7 +162,20 @@ export function AttachmentPreviewModal({
         URL.revokeObjectURL(createdObjectUrl);
       }
     };
-  }, [attachment, initialText, isImage, isPdf, isText, t]);
+  }, [attachment, initialText, initialTruncated, isImage, isPdf, isText, t]);
+
+  const resolvedDisplayPath = displayPath || attachment?.path || "";
+
+  const handleCopyPath = async () => {
+    if (!resolvedDisplayPath) return;
+    try {
+      await navigator.clipboard.writeText(resolvedDisplayPath);
+      setCopiedPath(true);
+      window.setTimeout(() => setCopiedPath(false), 1800);
+    } catch {
+      // Ignore clipboard failure
+    }
+  };
 
   const handleCopyText = async () => {
     if (!textContent) return;
@@ -207,7 +227,7 @@ export function AttachmentPreviewModal({
           }
         >
           <div className="relative z-20 flex flex-wrap items-center justify-between gap-2 border-b border-[var(--k3-border-subtle)] px-4 py-2.5 text-xs text-[var(--k3-text-primary)]">
-            <div className="flex min-w-0 items-center gap-2">
+            <div className="flex min-w-0 flex-1 items-center gap-2">
               {isText ? (
                 <FileText className="h-4 w-4 shrink-0 text-[#5E6AD2]" />
               ) : isPdf ? (
@@ -215,12 +235,26 @@ export function AttachmentPreviewModal({
               ) : (
                 <FileText className="h-4 w-4 shrink-0 text-[var(--k3-text-secondary)]" />
               )}
-              <span className="truncate font-medium">{attachment.name}</span>
-              {sizeLabel ? (
-                <span className="shrink-0 rounded border border-[var(--k3-border-subtle)] bg-[var(--k3-bg-surface)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--k3-text-secondary)]">
-                  {sizeLabel}
-                </span>
-              ) : null}
+              <div className="min-w-0">
+                <div className="flex items-center gap-2">
+                  <span className="truncate font-medium">{attachment.name}</span>
+                  {sizeLabel ? (
+                    <span className="shrink-0 rounded border border-[var(--k3-border-subtle)] bg-[var(--k3-bg-surface)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--k3-text-secondary)]">
+                      {sizeLabel}
+                    </span>
+                  ) : null}
+                </div>
+                {resolvedDisplayPath && resolvedDisplayPath !== attachment.name ? (
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyPath()}
+                    title={t("Click to copy full path", "Klik untuk menyalin jalur lengkap")}
+                    className="block max-w-full truncate font-mono text-[10.5px] text-[var(--k3-text-tertiary)] hover:text-[var(--k3-text-secondary)]"
+                  >
+                    {copiedPath ? t("Path copied!", "Jalur disalin!") : resolvedDisplayPath}
+                  </button>
+                ) : null}
+              </div>
             </div>
 
             <div className="flex flex-wrap items-center gap-1.5">
@@ -393,10 +427,11 @@ export function AttachmentPreviewModal({
                     )}
                   </div>
                 ) : null}
-                <div className="k3-surface min-h-0 flex-1 overflow-auto p-4 select-text">
+                <div className="k3-surface min-h-0 flex-1 overflow-auto p-5 select-text">
                   <RichTextFilePreview
                     filePath={attachment.name || attachment.path}
                     content={textContent || t("(Empty text file)", "(Berkas teks kosong)")}
+                    onOpenWorkspaceFile={onOpenWorkspaceFile}
                     rawClassName="whitespace-pre-wrap break-words font-mono text-xs leading-relaxed text-[var(--k3-text-primary)]"
                   />
                 </div>
