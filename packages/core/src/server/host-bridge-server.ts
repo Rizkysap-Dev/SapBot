@@ -344,44 +344,44 @@ export class HostBridgeServer {
       getDescriptor: () => this.getDescriptor(),
     };
 
-    if (await handlePublicAuthRoutes(preAuthCtx)) return;
-    if (await handlePublicWebhookRoutes(preAuthCtx)) return;
-    if (await handlePublicSiteProxyRoutes(preAuthCtx)) return;
+    try {
+      if (await handlePublicAuthRoutes(preAuthCtx)) return;
+      if (await handlePublicWebhookRoutes(preAuthCtx)) return;
+      if (await handlePublicSiteProxyRoutes(preAuthCtx)) return;
 
-    const authContext = this.auth.authorizeHttpRequest(req, res);
-    if (!authContext) {
-      return;
-    }
-
-    if (this.isPaused()) {
-      const hasAdminPinHeader =
-        typeof req.headers["x-sapbot-admin-pin"] === "string" &&
-        req.headers["x-sapbot-admin-pin"].trim().length > 0;
-      const canBypassPause =
-        (method === "POST" && pathname === "/api/bridge/pause") ||
-        (method === "GET" &&
-          pathname === "/api/info" &&
-          hasAdminPinHeader &&
-          this.auth.requireAdminPinHttp(req, res, "Inspect paused bridge info"));
-      if (!canBypassPause) {
-        if (!res.writableEnded) {
-          const hostLabel = this.mode === "vps" ? "VPS host" : "host Mac";
-          writeJson(res, 503, { error: `Mobile bridge is paused on the ${hostLabel}.` });
-        }
+      const authContext = this.auth.authorizeHttpRequest(req, res);
+      if (!authContext) {
         return;
       }
-    }
 
-    const ctx: RouteContext = {
-      ...preAuthCtx,
-      authContext,
-      wsHub: this.wsHub,
-      getInfo: () => this.getInfo(),
-      setPaused: (paused) => this.setPaused(paused),
-      rotateToken: () => this.rotateToken(),
-    };
+      if (this.isPaused()) {
+        const hasAdminPinHeader =
+          typeof req.headers["x-sapbot-admin-pin"] === "string" &&
+          req.headers["x-sapbot-admin-pin"].trim().length > 0;
+        const canBypassPause =
+          (method === "POST" && pathname === "/api/bridge/pause") ||
+          (method === "GET" &&
+            pathname === "/api/info" &&
+            hasAdminPinHeader &&
+            this.auth.requireAdminPinHttp(req, res, "Inspect paused bridge info"));
+        if (!canBypassPause) {
+          if (!res.writableEnded) {
+            const hostLabel = this.mode === "vps" ? "VPS host" : "host Mac";
+            writeJson(res, 503, { error: `Mobile bridge is paused on the ${hostLabel}.` });
+          }
+          return;
+        }
+      }
 
-    try {
+      const ctx: RouteContext = {
+        ...preAuthCtx,
+        authContext,
+        wsHub: this.wsHub,
+        getInfo: () => this.getInfo(),
+        setPaused: (paused) => this.setPaused(paused),
+        rotateToken: () => this.rotateToken(),
+      };
+
       const handlers = [
         handleAuthRoutes,
         handleAgentsThreadsRoutes,
@@ -397,6 +397,10 @@ export class HostBridgeServer {
       }
       writeJson(res, 404, { error: "Not found" });
     } catch (err) {
+      if (res.headersSent || res.writableEnded) {
+        if (!res.destroyed) res.destroy();
+        return;
+      }
       if (err instanceof ZodError) {
         const summary = err.issues
           .map((issue) => `${issue.path.join(".") || "body"}: ${issue.message}`)

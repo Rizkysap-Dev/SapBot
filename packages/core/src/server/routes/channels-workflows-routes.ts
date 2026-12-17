@@ -532,7 +532,7 @@ export async function handleChannelsWorkflowsRoutes(ctx: RouteContext): Promise<
   }
 
   if (pathname === "/api/meetings/summarize" && method === "POST") {
-    const parsed = SummarizeMeetingInputSchema.parse(await readJsonBody(req));
+    const parsed = SummarizeMeetingInputSchema.parse(await readJsonBody(req, 35 * 1024 * 1024));
     const note = await orchestrator.meetingNotes.summarizeRecording(parsed);
     writeJson(res, 201, { note });
     return true;

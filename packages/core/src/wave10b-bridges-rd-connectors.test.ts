@@ -48,6 +48,8 @@ function makeBridge(overrides: Partial<MessagingBridge> = {}): MessagingBridge {
     qrDataUrl: null,
     connectedIdentity: null,
     allowedSenders: [],
+    allowWorkflowTriggers: false,
+    allowedWorkflowIds: [],
     mediaEnabled: true,
     enabled: true,
     status: "idle",

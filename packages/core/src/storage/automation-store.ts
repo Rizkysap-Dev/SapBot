@@ -789,8 +789,9 @@ export class AutomationStore {
         `INSERT INTO messaging_bridges (
           id, platform, name, target_type, target_id, bot_token, webhook_url,
           allowed_chat_id, inbound_mode, connected_identity, allowed_senders_json, media_enabled,
+          allow_workflow_triggers, allowed_workflow_ids_json,
           enabled, status, last_error, last_activity_at, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, 'idle', NULL, NULL, ?)`,
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, 'idle', NULL, NULL, ?)`,
       )
       .run(
         id,
@@ -804,6 +805,8 @@ export class AutomationStore {
         defaultMode,
         JSON.stringify(input.allowedSenders ?? []),
         (input.mediaEnabled ?? true) ? 1 : 0,
+        input.allowWorkflowTriggers === true ? 1 : 0,
+        JSON.stringify(input.allowedWorkflowIds ?? []),
         input.enabled ? 1 : 0,
         now,
       );

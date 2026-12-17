@@ -16,7 +16,7 @@ function resolveChannelBrowserPolicy(
   deps: BuiltinToolDeps,
   ctx: ToolExecutionContext,
   requestedProfileId: string | undefined,
-): { effectiveProfileId: string | undefined } {
+): { effectiveProfileId: string | undefined; allowCrossProfile: boolean } {
   const agentProfileId = ctx.agent.browserProfile?.trim() || undefined;
   const channelId = ctx.channelId?.trim();
   const channel = channelId ? deps.db.getChannel(channelId) : null;
@@ -43,10 +43,10 @@ function resolveChannelBrowserPolicy(
   }
 
   if (channel?.browserPolicy === "shared") {
-    return { effectiveProfileId: requestedProfileId ?? agentProfileId ?? "shared" };
+    return { effectiveProfileId: requestedProfileId ?? agentProfileId ?? "shared", allowCrossProfile };
   }
 
-  return { effectiveProfileId: requestedProfileId ?? agentProfileId };
+  return { effectiveProfileId: requestedProfileId ?? agentProfileId, allowCrossProfile };
 }
 
 function stripHtmlToText(html: string): string {
@@ -689,12 +689,22 @@ export function createInteractiveAndWebTools(deps: BuiltinToolDeps): BuiltinTool
         if (!handler) throw new Error("Embedded browser handler is not active.");
         const requestedProfileId =
           typeof args.profileId === "string" && args.profileId.trim() ? args.profileId.trim() : undefined;
-        const { effectiveProfileId } = resolveChannelBrowserPolicy(deps, ctx, requestedProfileId);
+        const requestedTabId =
+          typeof args.tabId === "string" && args.tabId.trim() ? args.tabId.trim() : undefined;
+        const { effectiveProfileId, allowCrossProfile } = resolveChannelBrowserPolicy(
+          deps,
+          ctx,
+          requestedProfileId,
+        );
+        // Autonomous agents (Turbo / full-access) and unrestricted channels may address tabs
+        // across profiles when passing tabId without an explicit profileId.
+        const payloadProfileId =
+          allowCrossProfile && requestedTabId && !requestedProfileId ? undefined : effectiveProfileId;
         const payload = {
           ...(args as unknown as BrowserActionInput),
-          profileId: effectiveProfileId,
+          profileId: payloadProfileId,
         };
-        const res = await withBrowserProfileLock(effectiveProfileId, () => handler(payload, ctx.agent.id));
+        const res = await withBrowserProfileLock(payloadProfileId, () => handler(payload, ctx.agent.id));
         return JSON.stringify(res, null, 2);
       },
     },

@@ -365,6 +365,8 @@ describe("Phase 2A: Core Hardening & Audit Logs", () => {
       connectedIdentity: null,
       allowedSenders: [],
       mediaEnabled: true,
+      allowWorkflowTriggers: false,
+      allowedWorkflowIds: [],
       enabled: true,
       status: "idle",
       lastError: null,

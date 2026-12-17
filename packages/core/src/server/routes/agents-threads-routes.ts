@@ -748,12 +748,27 @@ export async function handleAgentsThreadsRoutes(ctx: RouteContext): Promise<bool
       parsed.approved !== false &&
       (Boolean(parsed.secretValue?.trim()) ||
         (parsed.answers !== undefined && Object.keys(parsed.answers).length > 0));
+    const isAlwaysPinPermissionTool =
+      pending?.kind === "permission" &&
+      (pending.toolName === "computer_use" || (pending.toolName?.startsWith("mac_node_") ?? false));
+    const privilegedApprovalTools = new Set([
+      "mcp_manage_connections",
+      "create_agent",
+      "update_profile",
+      "save_api_key",
+    ]);
+    const isApprovingPermission = pending?.kind === "permission" && parsed.approved !== false;
+    const isPrivilegedPermission =
+      isAlwaysPinPermissionTool ||
+      (isApprovingPermission &&
+        (parsed.alwaysAllow === true ||
+          privilegedApprovalTools.has(pending.toolName ?? "") ||
+          pending.riskTier === "destructive" ||
+          (pending.actionSummary?.startsWith("[High-Risk Command]") ?? false) ||
+          (pending.actionSummary?.startsWith("[Policy Gate]") ?? false)));
     if (
       pending &&
-      ((pending.kind === "permission" &&
-        (pending.toolName === "computer_use" || (pending.toolName?.startsWith("mac_node_") ?? false))) ||
-        pending.kind === "request_api_key" ||
-        requiresConnectSecretPin) &&
+      (isPrivilegedPermission || pending.kind === "request_api_key" || requiresConnectSecretPin) &&
       !auth.requireAdminPinHttp(
         req,
         res,
@@ -761,7 +776,9 @@ export async function handleAgentsThreadsRoutes(ctx: RouteContext): Promise<bool
           ? `Submit secret credential "${pending.keyName ?? pending.id}"`
           : pending.kind === "connect_service"
             ? `Submit service credentials for "${pending.serverName ?? pending.title}"`
-            : `Resolve privileged permission for "${pending.toolName}"`,
+            : parsed.alwaysAllow === true
+              ? `Permanently allow permission rule for "${pending.toolName ?? pending.id}"`
+              : `Resolve privileged permission for "${pending.toolName ?? pending.id}"`,
       )
     ) {
       return true;

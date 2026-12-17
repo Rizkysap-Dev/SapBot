@@ -411,6 +411,8 @@ export interface MessagingBridgeRow {
   connected_identity?: string | null;
   allowed_senders_json?: string;
   media_enabled?: number;
+  allow_workflow_triggers?: number;
+  allowed_workflow_ids_json?: string;
   enabled: number;
   status: "active" | "idle" | "error" | "awaiting_qr";
   last_error: string | null;
@@ -999,6 +1001,8 @@ export function mapMessagingBridgeRow(row: MessagingBridgeRow): MessagingBridge 
     connectedIdentity: row.connected_identity ?? null,
     allowedSenders: parseJsonArray<string>(row.allowed_senders_json),
     mediaEnabled: row.media_enabled !== 0,
+    allowWorkflowTriggers: row.allow_workflow_triggers === 1,
+    allowedWorkflowIds: parseJsonArray<string>(row.allowed_workflow_ids_json),
     enabled: row.enabled === 1,
     status: row.status,
     lastError: row.last_error,

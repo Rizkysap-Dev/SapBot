@@ -821,42 +821,6 @@ export async function handleAuthRoutes(ctx: RouteContext): Promise<boolean> {
     return true;
   }
 
-  if (pathname === "/api/backup/full/restore" && method === "POST") {
-    if (!auth.requireAdminPinHttp(req, res, "Restore full portable backup")) {
-      return true;
-    }
-    const headerPassphraseRaw = req.headers["x-sapbot-backup-passphrase"];
-    const headerPassphrase =
-      typeof headerPassphraseRaw === "string"
-        ? headerPassphraseRaw.trim()
-        : Array.isArray(headerPassphraseRaw)
-          ? (headerPassphraseRaw[0]?.trim() ?? "")
-          : "";
-    const rawBuf = await readBinaryBody(req, 128 * 1024 * 1024);
-    const isZip = rawBuf.length >= 2 && rawBuf[0] === 0x50 && rawBuf[1] === 0x4b;
-    let zipBuffer = rawBuf;
-    let passphrase = headerPassphrase || undefined;
-    let allowLegacyUnencrypted: boolean | undefined;
-    if (!isZip) {
-      const body = z
-        .object({
-          zipBase64: z.string().min(1),
-          passphrase: z.string().optional(),
-          allowLegacyUnencrypted: z.boolean().optional(),
-        })
-        .parse(JSON.parse(rawBuf.toString("utf8")));
-      zipBuffer = Buffer.from(body.zipBase64, "base64");
-      passphrase = body.passphrase?.trim() || passphrase;
-      allowLegacyUnencrypted = body.allowLegacyUnencrypted;
-    }
-    const result = orchestrator.restoreFullPortableBackupZip(zipBuffer, {
-      ...(passphrase ? { passphrase } : {}),
-      ...(allowLegacyUnencrypted !== undefined ? { allowLegacyUnencrypted } : {}),
-    });
-    writeJson(res, 200, { result });
-    return true;
-  }
-
   if (pathname === "/api/bundle/preview" && method === "POST") {
     if (!auth.requireAdminPinHttp(req, res, "Preview instance bundle")) {
       return true;

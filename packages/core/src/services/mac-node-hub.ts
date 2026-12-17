@@ -745,11 +745,12 @@ export class MacNodeLocalWorker {
           maxWidth: typeof params.maxWidth === "number" ? params.maxWidth : undefined,
           sessionId: typeof params.sessionId === "string" ? params.sessionId : undefined,
           requireEnabled: false,
+          requireSession: true,
         });
       }
       case "remoteDesktop.dispatchInput": {
         const parsed = RemoteDesktopInputSchema.parse(params.input ?? params);
-        return rd.dispatchInput(parsed, { requireEnabled: false });
+        return rd.dispatchInput(parsed, { requireEnabled: false, requireSession: true });
       }
       default:
         throw new Error(`Unknown Remote Desktop RPC method: ${method}`);

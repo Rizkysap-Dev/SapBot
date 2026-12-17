@@ -4,7 +4,25 @@
 {$SAPBOT_DOMAIN::80} {
   encode zstd gzip
 
-  request_body {
+  @restore path /api/backup/full/restore
+  request_body @restore {
+    max_size 130MB
+  }
+
+  @bundle path /api/bundle/preview /api/bundle/import
+  request_body @bundle {
+    max_size 66MB
+  }
+
+  @meetings path /api/meetings/summarize
+  request_body @meetings {
+    max_size 36MB
+  }
+
+  @default_body {
+    not path /api/backup/full/restore /api/bundle/preview /api/bundle/import /api/meetings/summarize
+  }
+  request_body @default_body {
     max_size 25MB
   }
 

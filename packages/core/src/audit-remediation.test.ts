@@ -974,6 +974,8 @@ describe("Audit Remediation — Klaster 3 (Runtime, Bridges, Database & Stabilit
         connectedIdentity: null,
         allowedSenders: [],
         mediaEnabled: true,
+        allowWorkflowTriggers: false,
+        allowedWorkflowIds: [],
         enabled: true,
         status: "active",
         lastError: null,
