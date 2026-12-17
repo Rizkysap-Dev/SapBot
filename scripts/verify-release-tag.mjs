@@ -85,6 +85,46 @@ export function verifyReleaseTag(options = {}) {
     }
   }
 
+  const envExamplePath = path.join(rootDir, "apps/server/.env.example");
+  if (existsSync(envExamplePath)) {
+    const envRaw = readFileSync(envExamplePath, "utf8");
+    const envTagMatch = /^SAPBOT_IMAGE_TAG=([^\s#]+)/m.exec(envRaw);
+    if (envTagMatch?.[1] && envTagMatch[1] !== tagVersion) {
+      throw new Error(
+        `Version mismatch in apps/server/.env.example SAPBOT_IMAGE_TAG: expected ${tagVersion}, found ${envTagMatch[1]}.`,
+      );
+    }
+  }
+
+  const versionConstantChecks = [
+    {
+      relPath: "apps/server/src/bootstrap.ts",
+      symbol: "SERVER_VERSION",
+      re: /export const SERVER_VERSION\s*=\s*"([^"]+)"/,
+    },
+    {
+      relPath: "apps/desktop/src/shared/pairing-diagnostics.ts",
+      symbol: "DESKTOP_CLIENT_VERSION",
+      re: /export const DESKTOP_CLIENT_VERSION\s*=\s*"([^"]+)"/,
+    },
+    {
+      relPath: "apps/mobile/src/pairingDiagnostics.ts",
+      symbol: "MOBILE_CLIENT_VERSION",
+      re: /export const MOBILE_CLIENT_VERSION\s*=\s*"([^"]+)"/,
+    },
+  ];
+  for (const check of versionConstantChecks) {
+    const fullPath = path.join(rootDir, check.relPath);
+    if (!existsSync(fullPath)) continue;
+    const raw = readFileSync(fullPath, "utf8");
+    const match = check.re.exec(raw);
+    if (!match?.[1] || match[1] !== tagVersion) {
+      throw new Error(
+        `Version mismatch in ${check.relPath} ${check.symbol}: expected ${tagVersion} for tag ${normalizedTag}, found ${match?.[1] ?? "<missing>"}.`,
+      );
+    }
+  }
+
   return { tag: normalizedTag, version: tagVersion, checkedPackages: manifestPaths.length };
 }
 

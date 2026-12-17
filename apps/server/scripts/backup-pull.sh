@@ -21,10 +21,28 @@ cleanup_container_tmp() {
 }
 trap cleanup_container_tmp EXIT
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+SERVER_ENTRY=""
+for candidate in \
+  "${SCRIPT_DIR}/../dist/index.mjs" \
+  "apps/server/dist/index.mjs" \
+  "dist/index.mjs"; do
+  if [ -f "$candidate" ]; then
+    SERVER_ENTRY="$candidate"
+    break
+  fi
+done
+if [ -z "$SERVER_ENTRY" ]; then
+  SERVER_ENTRY="${SCRIPT_DIR}/../dist/index.mjs"
+fi
+
 if command -v docker >/dev/null 2>&1 && docker ps --format '{{.Names}}' | grep -qx "$CONTAINER_NAME"; then
-  CONTAINER_TMP="/data/sapbot/.tmp-${OUT_FILE}"
+  CONTAINER_DATA_DIR="$(docker exec "$CONTAINER_NAME" sh -c 'printf %s "${SAPBOT_DATA_DIR:-/data/sapbot}"' 2>/dev/null || printf '/data/sapbot')"
+  CONTAINER_WORKSPACE_DIR="$(docker exec "$CONTAINER_NAME" sh -c 'printf %s "${SAPBOT_WORKSPACE_DIR:-${SAPBOT_DATA_DIR:-/data/sapbot}/SapBot}"' 2>/dev/null || printf '%s/SapBot' "$CONTAINER_DATA_DIR")"
+  CONTAINER_TMP="${CONTAINER_DATA_DIR}/.tmp-${OUT_FILE}"
   if [ -n "${SAPBOT_BACKUP_PASSPHRASE:-}" ]; then
-    docker exec -e SAPBOT_BACKUP_PASSPHRASE="$SAPBOT_BACKUP_PASSPHRASE" "$CONTAINER_NAME" node apps/server/dist/index.mjs --export-backup "$CONTAINER_TMP"
+    export SAPBOT_BACKUP_PASSPHRASE
+    docker exec -e SAPBOT_BACKUP_PASSPHRASE "$CONTAINER_NAME" node apps/server/dist/index.mjs --export-backup "$CONTAINER_TMP"
   else
     docker exec "$CONTAINER_NAME" node apps/server/dist/index.mjs --export-backup "$CONTAINER_TMP"
   fi
@@ -34,15 +52,15 @@ if command -v docker >/dev/null 2>&1 && docker ps --format '{{.Names}}' | grep -
     docker cp "${CONTAINER_NAME}:${CONTAINER_TMP}.vault-key" "${BACKUP_DIR}/${OUT_FILE}.vault-key"
     chmod 600 "${BACKUP_DIR}/${OUT_FILE}.vault-key" 2>/dev/null || true
   fi
-  if docker exec "$CONTAINER_NAME" test -d "/data/sapbot/SapBot"; then
-    docker exec "$CONTAINER_NAME" tar -czf "${CONTAINER_TMP}.workspace.tar.gz" -C /data/sapbot SapBot
+  if docker exec "$CONTAINER_NAME" test -d "$CONTAINER_WORKSPACE_DIR"; then
+    docker exec "$CONTAINER_NAME" tar -czf "${CONTAINER_TMP}.workspace.tar.gz" -C "$(dirname "$CONTAINER_WORKSPACE_DIR")" "$(basename "$CONTAINER_WORKSPACE_DIR")"
     docker cp "${CONTAINER_NAME}:${CONTAINER_TMP}.workspace.tar.gz" "${BACKUP_DIR}/${OUT_FILE%.db}.workspace.tar.gz"
     chmod 600 "${BACKUP_DIR}/${OUT_FILE%.db}.workspace.tar.gz" 2>/dev/null || true
   fi
   cleanup_container_tmp
   CONTAINER_TMP=""
 else
-  node apps/server/dist/index.mjs --export-backup "${BACKUP_DIR}/${OUT_FILE}"
+  node "$SERVER_ENTRY" --export-backup "${BACKUP_DIR}/${OUT_FILE}"
   chmod 600 "${BACKUP_DIR}/${OUT_FILE}" 2>/dev/null || true
   if [ -f "${BACKUP_DIR}/${OUT_FILE}.vault-key" ]; then
     chmod 600 "${BACKUP_DIR}/${OUT_FILE}.vault-key" 2>/dev/null || true

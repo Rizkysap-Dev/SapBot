@@ -15,6 +15,14 @@ export function buildServerProductionPackageJson(rootDir) {
   const outPkg = { ...serverPkg };
   delete outPkg.devDependencies;
 
+  if (
+    rootPkg.overrides &&
+    typeof rootPkg.overrides === "object" &&
+    Object.keys(rootPkg.overrides).length > 0
+  ) {
+    outPkg.overrides = { ...rootPkg.overrides };
+  }
+
   if (outPkg.dependencies) {
     delete outPkg.dependencies["@sapbot/contracts"];
     delete outPkg.dependencies["@sapbot/core"];
@@ -89,6 +97,12 @@ export function stageServerReleaseBundle(options = {}) {
   cpSync(path.join(rootDir, "apps/server/README.md"), path.join(stageDir, "README.md"));
   cpSync(path.join(rootDir, "apps/server/desktop"), path.join(stageDir, "desktop"), { recursive: true });
   cpSync(path.join(rootDir, "apps/server/scripts"), path.join(stageDir, "scripts"), { recursive: true });
+
+  const cliSourcePath = path.join(rootDir, "bin/sapbot-cli.mjs");
+  if (existsSync(cliSourcePath)) {
+    mkdirSync(path.join(stageDir, "bin"), { recursive: true });
+    cpSync(cliSourcePath, path.join(stageDir, "bin/sapbot-cli.mjs"));
+  }
 
   const composeRaw = readFileSync(path.join(rootDir, "apps/server/docker-compose.yml"), "utf8");
   writeFileSync(path.join(stageDir, "docker-compose.yml"), rewriteComposeForStandaloneBundle(composeRaw));

@@ -63,8 +63,8 @@ services:
         max-size: "20m"
         max-file: "5"
     ports:
-      - "80:80"
-      - "443:443"
+      - "${SAPBOT_BIND_HOST:-127.0.0.1}:80:80"
+      - "${SAPBOT_BIND_HOST:-127.0.0.1}:443:443"
     environment:
       SAPBOT_DOMAIN: ${SAPBOT_DOMAIN:-:80}
       SAPBOT_UPSTREAM: ${SAPBOT_UPSTREAM:-sapbot:4820}

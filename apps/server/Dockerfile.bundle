@@ -1,5 +1,10 @@
 # Standalone Docker build definition packaged inside sapbot-server-linux.tar.gz.
-# Uses the extracted `sapbot-server/` directory (`context: .`) with prebuilt dist + prod node_modules.
+# Builds target-architecture production dependencies inside the container so both amd64 and arm64 VPS hosts work cleanly.
+FROM node:22-bookworm-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb AS prod-deps
+WORKDIR /prod-server
+COPY package.json ./package.json
+RUN npm install --omit=dev --no-audit --no-fund
+
 FROM node:22-bookworm-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb AS runner
 WORKDIR /app
 
@@ -41,17 +46,18 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
        apt-get install -y --no-install-recommends google-chrome-stable; \
      fi \
   && rm -rf /var/lib/apt/lists/* \
-  && groupadd --system sapbot \
-  && useradd --system --gid sapbot --create-home --home-dir /home/sapbot sapbot \
+  && groupadd --system --gid 10001 sapbot \
+  && useradd --system --uid 10001 --gid 10001 --create-home --home-dir /home/sapbot sapbot \
   && mkdir -p /data/sapbot/.npm-global/bin /data/sapbot/.bun/bin /data/sapbot/.cache/uv /data/sapbot/.local/share/uv/tools /data/sapbot/.local/bin /data/sapbot/.config/gh /tmp/.X11-unix /home/sapbot/.npm-global /home/sapbot/Desktop /home/sapbot/.config/openbox /home/sapbot/.config/tint2 /home/sapbot/.config/pcmanfm/SapBot /home/sapbot/.config/libfm /usr/local/share/applications \
   && chmod 1777 /tmp/.X11-unix \
   && chown -R sapbot:sapbot /data/sapbot /home/sapbot /app
 
 COPY --from=ghcr.io/astral-sh/uv:0.6.14@sha256:3362a526af7eca2fcd8604e6a07e873fb6e4286d8837cb753503558ce1213664 /uv /uvx /usr/local/bin/
 COPY --from=oven/bun:1.4@sha256:3aa040e5445efa09d75bb428a64ba50db13e2b3ac9b6b0c7f145615f62b2ee18 /usr/local/bin/bun /usr/local/bin/bun
-COPY package.json ./apps/server/package.json
-COPY node_modules ./apps/server/node_modules
+COPY --from=prod-deps /prod-server/package.json ./apps/server/package.json
+COPY --from=prod-deps /prod-server/node_modules ./apps/server/node_modules
 COPY dist ./apps/server/dist
+COPY bin/sapbot-cli.mjs ./bin/sapbot-cli.mjs
 
 COPY desktop/sapbot-entrypoint.sh /usr/local/bin/sapbot-entrypoint.sh
 COPY desktop/sapbot-chromium /usr/local/bin/sapbot-chromium
@@ -65,8 +71,9 @@ COPY desktop/sapbot-workspace.desktop /usr/local/share/applications/sapbot-works
 COPY desktop/sapbot-chromium.desktop /home/sapbot/Desktop/Chromium.desktop
 COPY desktop/sapbot-terminal.desktop /home/sapbot/Desktop/Terminal.desktop
 COPY desktop/sapbot-workspace.desktop /home/sapbot/Desktop/Workspace.desktop
-RUN chmod 755 /usr/local/bin/sapbot-entrypoint.sh /usr/local/bin/sapbot-chromium /home/sapbot/Desktop/*.desktop /usr/local/share/applications/sapbot-*.desktop \
-  && chown -R sapbot:sapbot /home/sapbot
+RUN chmod 755 /usr/local/bin/sapbot-entrypoint.sh /usr/local/bin/sapbot-chromium /app/bin/sapbot-cli.mjs /home/sapbot/Desktop/*.desktop /usr/local/share/applications/sapbot-*.desktop \
+  && ln -sf /app/bin/sapbot-cli.mjs /usr/local/bin/sapbot-cli \
+  && chown -R sapbot:sapbot /home/sapbot /app/bin
 
 USER sapbot
 

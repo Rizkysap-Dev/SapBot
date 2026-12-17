@@ -65,8 +65,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
        apt-get install -y --no-install-recommends google-chrome-stable; \
      fi \
   && rm -rf /var/lib/apt/lists/* \
-  && groupadd --system sapbot \
-  && useradd --system --gid sapbot --create-home --home-dir /home/sapbot sapbot \
+  && groupadd --system --gid 10001 sapbot \
+  && useradd --system --uid 10001 --gid 10001 --create-home --home-dir /home/sapbot sapbot \
   && mkdir -p /data/sapbot/.npm-global/bin /data/sapbot/.bun/bin /data/sapbot/.cache/uv /data/sapbot/.local/share/uv/tools /data/sapbot/.local/bin /data/sapbot/.config/gh /tmp/.X11-unix /home/sapbot/.npm-global /home/sapbot/Desktop /home/sapbot/.config/openbox /home/sapbot/.config/tint2 /home/sapbot/.config/pcmanfm/SapBot /home/sapbot/.config/libfm /usr/local/share/applications \
   && chmod 1777 /tmp/.X11-unix \
   && chown -R sapbot:sapbot /data/sapbot /home/sapbot /app
@@ -77,6 +77,7 @@ COPY --from=builder /app/package.json ./package.json
 COPY --from=prod-deps /prod-server/package.json ./apps/server/package.json
 COPY --from=prod-deps /prod-server/node_modules ./apps/server/node_modules
 COPY --from=builder /app/apps/server/dist ./apps/server/dist
+COPY bin/sapbot-cli.mjs ./bin/sapbot-cli.mjs
 
 COPY apps/server/desktop/sapbot-entrypoint.sh /usr/local/bin/sapbot-entrypoint.sh
 COPY apps/server/desktop/sapbot-chromium /usr/local/bin/sapbot-chromium
@@ -90,8 +91,9 @@ COPY apps/server/desktop/sapbot-workspace.desktop /usr/local/share/applications/
 COPY apps/server/desktop/sapbot-chromium.desktop /home/sapbot/Desktop/Chromium.desktop
 COPY apps/server/desktop/sapbot-terminal.desktop /home/sapbot/Desktop/Terminal.desktop
 COPY apps/server/desktop/sapbot-workspace.desktop /home/sapbot/Desktop/Workspace.desktop
-RUN chmod 755 /usr/local/bin/sapbot-entrypoint.sh /usr/local/bin/sapbot-chromium /home/sapbot/Desktop/*.desktop /usr/local/share/applications/sapbot-*.desktop \
-  && chown -R sapbot:sapbot /home/sapbot
+RUN chmod 755 /usr/local/bin/sapbot-entrypoint.sh /usr/local/bin/sapbot-chromium /app/bin/sapbot-cli.mjs /home/sapbot/Desktop/*.desktop /usr/local/share/applications/sapbot-*.desktop \
+  && ln -sf /app/bin/sapbot-cli.mjs /usr/local/bin/sapbot-cli \
+  && chown -R sapbot:sapbot /home/sapbot /app/bin
 
 USER sapbot
 
