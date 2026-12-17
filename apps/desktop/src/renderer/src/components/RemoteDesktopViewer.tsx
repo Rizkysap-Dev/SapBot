@@ -702,7 +702,48 @@ export function RemoteDesktopViewer({
         wheelTimerRef.current = null;
       }
     };
-  }, [computeImageCoords, controlEnabled, hasMedia, paused, selectedDisplayId, streamState]);
+  }, [computeImageCoords, controlEnabled, fullscreen, hasMedia, paused, selectedDisplayId, streamState]);
+
+  // Guarantee mouse_up is dispatched when a drag is released outside the canvas or the window loses focus.
+  useEffect(() => {
+    const releaseStrandedDrag = (clientX?: number, clientY?: number) => {
+      if (!dragRef.current.active) return;
+      const wasDragging = dragRef.current.dragging;
+      const fallbackNx = dragRef.current.startNx;
+      const fallbackNy = dragRef.current.startNy;
+      dragRef.current.active = false;
+      dragRef.current.dragging = false;
+      if (!wasDragging) return;
+      const coords =
+        typeof clientX === "number" && typeof clientY === "number"
+          ? computeImageCoords(clientX, clientY)
+          : null;
+      coalescerRef.current?.dispatchImmediate({
+        type: "mouse",
+        action: "mouse_up",
+        displayId: selectedDisplayId,
+        nx: coords?.nx ?? fallbackNx,
+        ny: coords?.ny ?? fallbackNy,
+      });
+    };
+    const onWindowMouseUp = (e: MouseEvent) => {
+      if (e.button !== 0 || !dragRef.current.active) return;
+      // Only handle releases outside the surface; inside releases are handled by handleMouseUp.
+      if (surfaceRef.current && e.target instanceof Node && surfaceRef.current.contains(e.target)) {
+        return;
+      }
+      releaseStrandedDrag(e.clientX, e.clientY);
+    };
+    const onWindowBlur = () => {
+      releaseStrandedDrag();
+    };
+    window.addEventListener("mouseup", onWindowMouseUp);
+    window.addEventListener("blur", onWindowBlur);
+    return () => {
+      window.removeEventListener("mouseup", onWindowMouseUp);
+      window.removeEventListener("blur", onWindowBlur);
+    };
+  }, [computeImageCoords, selectedDisplayId]);
 
   const handleMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
     stageRef.current?.focus();

@@ -32,6 +32,7 @@ export const IPC_CHANNELS = {
   statusPillToggle: "sapbot:status-pill:toggle",
   statusPillShow: "sapbot:status-pill:show",
   statusPillHide: "sapbot:status-pill:hide",
+  statusPillSetMeetingRecording: "sapbot:status-pill:set-meeting-recording",
   screenContextListWindows: "sapbot:screen-context:list-windows",
   screenContextCaptureWindow: "sapbot:screen-context:capture-window",
   screenContextPickArea: "sapbot:screen-context:pick-area",

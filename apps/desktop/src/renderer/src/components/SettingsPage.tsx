@@ -597,7 +597,7 @@ export function SettingsPage({
             <GeneralTab
               personalSettings={personalSettings}
               onUpdatePersonal={onUpdatePersonal}
-              platform={appInfo?.platform}
+              platform={localDesktopPlatform}
             />
           ) : null}
 
@@ -605,7 +605,7 @@ export function SettingsPage({
             <AppearanceTab
               personalSettings={personalSettings}
               onUpdatePersonal={onUpdatePersonal}
-              platform={appInfo?.platform}
+              platform={localDesktopPlatform}
               agents={agents}
               onUpdateAgent={onUpdateAgent}
               themes={themes}
@@ -637,7 +637,7 @@ export function SettingsPage({
               onSaveCredential={onSaveCredential}
               onRefreshAutomationData={onRefreshAutomationData}
               isRemote={isRemote}
-              platform={appInfo?.platform}
+              platform={localDesktopPlatform}
               hostLabelEn={hostLabelEn}
               hostLabelId={hostLabelId}
               onNotify={notify}

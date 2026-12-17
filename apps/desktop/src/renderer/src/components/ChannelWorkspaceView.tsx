@@ -862,7 +862,11 @@ export function ChannelWorkspaceView({
     };
   }, [channelSwitcherOpen]);
 
+  const channelIdRef = useRef(channel.id);
+  channelIdRef.current = channel.id;
+
   const loadChannelExtras = useCallback(async () => {
+    const targetChannelId = channel.id;
     const scopeAgents = memberAgents.length > 0 ? memberAgents : agents.slice(0, 1);
     const [fileGroups, memoryGroups, bState] = await Promise.all([
       Promise.all(
@@ -879,6 +883,7 @@ export function ChannelWorkspaceView({
       ),
       window.sapbot.browserGetState().catch(() => null),
     ]);
+    if (channelIdRef.current !== targetChannelId) return;
     setChannelFiles(
       fileGroups.flatMap((g) =>
         g.files
@@ -899,14 +904,16 @@ export function ChannelWorkspaceView({
         setBrowserUrlDraft(bState.url);
       }
     }
-  }, [memberAgents, agents]);
+  }, [channel.id, memberAgents, agents]);
 
   const loadMessages = useCallback(async () => {
+    const targetChannelId = channel.id;
     try {
       const [list, kvList] = await Promise.all([
-        window.sapbot.listChannelMessages(channel.id),
+        window.sapbot.listChannelMessages(targetChannelId),
         window.sapbot.listSharedKv().catch(() => [] as SharedKvItem[]),
       ]);
+      if (channelIdRef.current !== targetChannelId) return;
       setMessages(list);
       setSharedKv(kvList);
       if (loadFailedRef.current) {
@@ -914,6 +921,7 @@ export function ChannelWorkspaceView({
         setSendError(null);
       }
     } catch (err) {
+      if (channelIdRef.current !== targetChannelId) return;
       setLoadFailed(true);
       setSendError(
         err instanceof Error
@@ -972,6 +980,34 @@ export function ChannelWorkspaceView({
     setConfirmCompactChannel(false);
     dragDepthRef.current = 0;
     void loadMessages();
+    const pendingDeltas = new Map<
+      string,
+      { agentId: string; agentName: string; guest?: boolean; text: string }
+    >();
+    let deltaFlushTimer: ReturnType<typeof setTimeout> | null = null;
+    const flushPendingChannelDeltas = () => {
+      if (deltaFlushTimer) {
+        clearTimeout(deltaFlushTimer);
+        deltaFlushTimer = null;
+      }
+      if (pendingDeltas.size === 0) return;
+      const batch = [...pendingDeltas.entries()];
+      pendingDeltas.clear();
+      setStreamingDrafts((prev) => {
+        const next = { ...prev };
+        for (const [processId, delta] of batch) {
+          const existing = next[processId];
+          next[processId] = {
+            agentId: delta.agentId,
+            agentName: delta.agentName || existing?.agentName || delta.agentId,
+            guest: delta.guest ?? existing?.guest,
+            text: `${existing?.text ?? ""}${delta.text}`,
+          };
+        }
+        return next;
+      });
+    };
+
     const unsub = window.sapbot.onStreamEvent((event) => {
       if (loadFailedRef.current) {
         const matchesChannel =
@@ -983,6 +1019,7 @@ export function ChannelWorkspaceView({
         }
       }
       if (event.type === "channel.message" && event.message.channelId === channel.id) {
+        flushPendingChannelDeltas();
         setMessages((prev) => {
           const idx = prev.findIndex((m) => m.id === event.message.id);
           if (idx >= 0) {
@@ -993,18 +1030,16 @@ export function ChannelWorkspaceView({
           return [...prev, event.message];
         });
       } else if (event.type === "channel.agent.delta" && event.channelId === channel.id) {
-        setStreamingDrafts((prev) => {
-          const existing = prev[event.processId];
-          return {
-            ...prev,
-            [event.processId]: {
-              agentId: event.agentId,
-              agentName: event.agentName || existing?.agentName || event.agentId,
-              guest: event.guest ?? existing?.guest,
-              text: `${existing?.text ?? ""}${event.textDelta}`,
-            },
-          };
+        const existing = pendingDeltas.get(event.processId);
+        pendingDeltas.set(event.processId, {
+          agentId: event.agentId,
+          agentName: event.agentName || existing?.agentName || event.agentId,
+          guest: event.guest ?? existing?.guest,
+          text: `${existing?.text ?? ""}${event.textDelta}`,
         });
+        if (!deltaFlushTimer) {
+          deltaFlushTimer = setTimeout(flushPendingChannelDeltas, 40);
+        }
       } else if (event.type === "channel.agent.status" && event.channelId === channel.id) {
         if (event.stage === "failed") {
           setChannelFailures((prev) => ({
@@ -1027,6 +1062,8 @@ export function ChannelWorkspaceView({
           });
         }
         if (event.stage === "completed" || event.stage === "failed" || event.stage === "aborted") {
+          pendingDeltas.delete(event.processId);
+          flushPendingChannelDeltas();
           setStreamingDrafts((prev) => {
             if (!(event.processId in prev)) return prev;
             const next = { ...prev };
@@ -1043,12 +1080,18 @@ export function ChannelWorkspaceView({
       prevConnStatus = conn.status;
       if (conn.status === "connected" && (loadFailedRef.current || transitionedToConnected)) {
         if (transitionedToConnected) {
+          pendingDeltas.clear();
           setStreamingDrafts({});
         }
         void loadMessages();
       }
     });
     return () => {
+      if (deltaFlushTimer) {
+        clearTimeout(deltaFlushTimer);
+        deltaFlushTimer = null;
+      }
+      pendingDeltas.clear();
       unsub();
       unsubConn?.();
     };

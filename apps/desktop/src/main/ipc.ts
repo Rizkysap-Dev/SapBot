@@ -2265,6 +2265,11 @@ export function registerIpcHandlers(options: RegisterIpcOptions): RegisteredIpcC
   handleTrusted(IPC_CHANNELS.statusPillHide, () => {
     return getHudManager?.()?.hideStatusPill(true) ?? { visible: false };
   });
+  handleTrusted(IPC_CHANNELS.statusPillSetMeetingRecording, (_ev, rawActive: unknown) => {
+    const active = z.boolean().parse(rawActive);
+    getHudManager?.()?.setMeetingRecordingActive(active);
+    return { active };
+  });
 
   const getCaptureOutputPath = (prefix: string) => {
     const dir = path.join(orchestrator.workspaceManager.sharedRoot, ".tmp-captures");

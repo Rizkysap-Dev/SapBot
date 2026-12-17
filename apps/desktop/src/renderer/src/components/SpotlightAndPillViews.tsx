@@ -271,7 +271,15 @@ export function QuickSpotlightHud() {
       setActiveThreadId(targetThreadId);
       activeThreadIdRef.current = targetThreadId;
 
-      const attachmentPaths = capturedContext?.imagePath ? [capturedContext.imagePath] : [];
+      let attachmentPaths: string[] = [];
+      if (capturedContext?.imageDataUrl) {
+        const captureName = `${capturedContext.appName || "spotlight-capture"}.png`;
+        const base64Body = capturedContext.imageDataUrl.replace(/^data:[^;]+;base64,/, "");
+        const staged = await window.sapbot.stageTempAttachment(captureName, base64Body, false);
+        attachmentPaths = [staged.path];
+      } else if (capturedContext?.imagePath) {
+        attachmentPaths = [capturedContext.imagePath];
+      }
 
       const contextHeader = capturedContext
         ? [
@@ -316,6 +324,7 @@ export function QuickSpotlightHud() {
       try {
         const audio = await recorderRef.current.stop();
         recorderRef.current = null;
+        void window.sapbot.statusPillSetMeetingRecording?.(false).catch(() => {});
         const note = await window.sapbot.summarizeMeetingAudio({
           agentId: selectedAgentId || undefined,
           threadId: activeThreadId || undefined,
@@ -333,6 +342,7 @@ export function QuickSpotlightHud() {
       } catch (err) {
         setErrorText(err instanceof Error ? err.message : String(err));
       } finally {
+        void window.sapbot.statusPillSetMeetingRecording?.(false).catch(() => {});
         setSummarizingMeeting(false);
       }
       return;
@@ -344,6 +354,7 @@ export function QuickSpotlightHud() {
       const handle = await startMeetingAudioRecording({ includeSystemAudio });
       recorderRef.current = handle;
       setRecordingMeeting(true);
+      void window.sapbot.statusPillSetMeetingRecording?.(true).catch(() => {});
     } catch (err) {
       setErrorText(err instanceof Error ? err.message : String(err));
     }
@@ -816,7 +827,12 @@ export function NonFocusStatusPillHud() {
   }, []);
 
   useEffect(() => {
-    void sync();
+    const syncIfVisible = () => {
+      if (typeof document === "undefined" || !document.hidden) {
+        void sync();
+      }
+    };
+    syncIfVisible();
     const offStream = window.sapbot.onStreamEvent((event) => {
       if (
         event.type === "agent.upserted" ||
@@ -825,18 +841,25 @@ export function NonFocusStatusPillHud() {
         event.type === "interaction.resolved" ||
         event.type === "estop.updated"
       ) {
-        void sync();
+        syncIfVisible();
       }
     });
     const offRemoteConn = window.sapbot.remote?.onConnectionState(() => {
-      void sync();
+      syncIfVisible();
     });
+    const onVisibility = () => {
+      if (!document.hidden) {
+        void sync();
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibility);
     const timer = setInterval(() => {
-      void sync();
+      syncIfVisible();
     }, 8_000);
     return () => {
       offStream();
       offRemoteConn?.();
+      document.removeEventListener("visibilitychange", onVisibility);
       clearInterval(timer);
     };
   }, [sync]);
@@ -890,7 +913,15 @@ export function NonFocusStatusPillHud() {
           {estop?.engaged ? (
             <button
               type="button"
-              onClick={() => void window.sapbot.releaseEmergencyStop()}
+              onClick={() => {
+                void window.sapbot
+                  .releaseEmergencyStop()
+                  .then(() => sync())
+                  .catch(() => {
+                    // Release failed (e.g. Admin PIN required on VPS): bring up Spotlight/main UI for PIN entry
+                    void window.sapbot.spotlightShow("pill", "chat").catch(() => {});
+                  });
+              }}
               className="inline-flex items-center gap-1 rounded-full bg-rose-500/20 px-2 py-0.5 text-[10px] font-semibold text-rose-200 hover:bg-rose-500/35"
             >
               <Play className="h-2.5 w-2.5" />

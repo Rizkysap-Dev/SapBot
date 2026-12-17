@@ -736,6 +736,29 @@ export class DesktopRemoteManager {
     return this.#remotePersonalSettings;
   }
 
+  async updateRemotePersonalSettings(patch: Partial<PersonalSettings>): Promise<PersonalSettings> {
+    if (this.#state.activeServerId === "local") {
+      throw new Error("No remote server is active.");
+    }
+    const res = (await this.httpRequest({
+      method: "PATCH",
+      path: "/api/settings/personal",
+      body: patch,
+    })) as { settings: PersonalSettings };
+    if (res?.settings) {
+      this.#remotePersonalSettings = res.settings;
+      for (const listener of this.#remotePersonalListeners) {
+        try {
+          listener(res.settings);
+        } catch {
+          // Ignore subscriber errors
+        }
+      }
+      return res.settings;
+    }
+    throw new Error("Remote host returned invalid personal settings payload.");
+  }
+
   onRemotePersonalSettings(listener: (settings: PersonalSettings | null) => void): () => void {
     this.#remotePersonalListeners.add(listener);
     return () => {

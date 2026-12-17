@@ -162,8 +162,12 @@ export function WindowPagesView({
     };
   }, []);
 
+  const agentsRef = useRef(agents);
+  agentsRef.current = agents;
+
   useEffect(() => {
     let cancelled = false;
+    const currentAgents = agentsRef.current;
     if (page === "routines" || page === "schedule") {
       void window.sapbot
         .listRoutineFlowLinks()
@@ -209,7 +213,7 @@ export function WindowPagesView({
         })
         .catch(() => {});
       void Promise.all(
-        agents.map(async (ag) => ({
+        currentAgents.map(async (ag) => ({
           agentId: ag.id,
           skills: await window.sapbot.listSkills(ag.id).catch(() => [] as SkillSummary[]),
         })),
@@ -260,7 +264,9 @@ export function WindowPagesView({
     if (page === "tasks") {
       const refreshQueues = () => {
         void Promise.all(
-          agents.map(async (a) => [a.id, await window.sapbot.listQueue(a.id).catch(() => [])] as const),
+          agentsRef.current.map(
+            async (a) => [a.id, await window.sapbot.listQueue(a.id).catch(() => [])] as const,
+          ),
         ).then((entries) => {
           if (!cancelled) setQueueByAgent(Object.fromEntries(entries));
         });
@@ -281,8 +287,6 @@ export function WindowPagesView({
             const next = [event.lease, ...prev.filter((l) => l.id !== event.lease.id)];
             return next;
           });
-        } else if (event.type === "agent.upserted") {
-          void onRefreshData();
         }
       });
       return () => {
@@ -291,11 +295,11 @@ export function WindowPagesView({
       };
     }
     if (page === "marketplace") {
-      if (agents.length === 0) {
+      if (currentAgents.length === 0) {
         setInstalledSkills([]);
       } else {
         void Promise.all(
-          agents.map((a) => window.sapbot.listSkills(a.id).catch(() => [] as SkillSummary[])),
+          currentAgents.map((a) => window.sapbot.listSkills(a.id).catch(() => [] as SkillSummary[])),
         ).then((groups) => {
           if (cancelled) return;
           const seen = new Map<string, SkillSummary>();
@@ -314,10 +318,7 @@ export function WindowPagesView({
     return () => {
       cancelled = true;
     };
-  }, [page, agents]);
-
-  const agentsRef = useRef(agents);
-  agentsRef.current = agents;
+  }, [page, agentIdsKey]);
 
   useEffect(() => {
     if (page !== "library" || !libraryAgentId) return;
@@ -336,7 +337,7 @@ export function WindowPagesView({
   }, [page, libraryAgentId]);
 
   useEffect(() => {
-    if (page !== "library") return;
+    if (page !== "library" || librarySourceTab !== "chat-media") return;
     let cancelled = false;
     void (async () => {
       const currentAgents = agentsRef.current;
@@ -376,7 +377,7 @@ export function WindowPagesView({
     return () => {
       cancelled = true;
     };
-  }, [page, agentIdsKey]);
+  }, [page, librarySourceTab, agentIdsKey]);
 
   const flash = (msg: string) => {
     setStatusMsg(msg);
