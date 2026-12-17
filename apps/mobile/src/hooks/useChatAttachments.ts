@@ -2,6 +2,7 @@ import type { AttachmentRef } from "@sapbot/contracts";
 import * as DocumentPicker from "expo-document-picker";
 import { File as ExpoFile, Paths } from "expo-file-system";
 import * as ImagePicker from "expo-image-picker";
+import * as Sharing from "expo-sharing";
 import { type MutableRefObject, useState } from "react";
 import { Platform, Share } from "react-native";
 import type { SapBotMobileClient } from "../client";
@@ -282,17 +283,34 @@ export function useChatAttachments({
       const buf = await response.arrayBuffer();
       const cacheFile = new ExpoFile(Paths.cache, `${Date.now()}-${safeName}`);
       cacheFile.write(new Uint8Array(buf));
-      await runWithPickerGuard(() =>
-        Share.share({
-          url: cacheFile.uri,
-          title: file.name,
-        }),
-      );
+      const contentType = response.headers.get("content-type")?.split(";")[0]?.trim() || undefined;
+      try {
+        await runWithPickerGuard(async () => {
+          const canNativeShare = await Sharing.isAvailableAsync().catch(() => false);
+          if (canNativeShare) {
+            await Sharing.shareAsync(cacheFile.uri, {
+              mimeType: contentType,
+              dialogTitle: file.name,
+            });
+            return;
+          }
+          await Share.share({
+            url: cacheFile.uri,
+            title: file.name,
+          });
+        });
+      } finally {
+        try {
+          cacheFile.delete();
+        } catch {
+          // Ignore temp cache cleanup error
+        }
+      }
     } catch (err) {
+      const errMsg = err instanceof Error ? err.message : strings.chatDownloadFailed;
       if (mountedRef.current) {
-        setPreviewFile((prev) =>
-          prev ? { ...prev, error: err instanceof Error ? err.message : strings.chatDownloadFailed } : prev,
-        );
+        setPreviewFile((prev) => (prev ? { ...prev, error: errMsg } : prev));
+        showActionNotice(errMsg);
       }
     } finally {
       if (mountedRef.current) {

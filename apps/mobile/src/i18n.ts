@@ -1040,6 +1040,22 @@ export interface SapBotMobileStrings {
   rdCodecH264Label: string;
   rdCodecJpegLabel: string;
   rdCodecFallbackNotice: string;
+  closePanel: string;
+  settingsBiometricUnlockDesc: string;
+  settingsBiometricEnabledNotice: string;
+  settingsBiometricDisabledNotice: string;
+  settingsBiometricToggleFailed: string;
+  settingsHostPersonalityNeedPin: string;
+  settingsHostPersonalityUpdated: string;
+  settingsHostPersonalityUpdateFailed: string;
+  settingsHostPersonalityHint: string;
+  settingsHostPersonalitySaveBtn: string;
+  settingsRemoteBiometricTitle: string;
+  settingsRemoteBiometricDesc: string;
+  settingsRemoteBiometricDisabled: string;
+  settingsSaveForBiometricTitle: string;
+  settingsSaveForBiometricDesc: string;
+  settingsSaveForBiometricA11y: string;
 }
 
 const ID: SapBotMobileStrings = {
@@ -2086,6 +2102,23 @@ const ID: SapBotMobileStrings = {
   rdCodecH264Label: "H.264",
   rdCodecJpegLabel: "JPEG",
   rdCodecFallbackNotice: "Perangkat beralih ke mode JPEG kompatibel karena H.264 WebCodecs tidak tersedia.",
+  closePanel: "Tutup panel",
+  settingsBiometricUnlockDesc: "Gunakan {label} selain PIN Aplikasi saat membuka aplikasi.",
+  settingsBiometricEnabledNotice: "{label} diaktifkan.",
+  settingsBiometricDisabledNotice: "{label} dinonaktifkan.",
+  settingsBiometricToggleFailed: "Gagal mengubah biometrik.",
+  settingsHostPersonalityNeedPin: "Masukkan Admin PIN untuk menyimpan Host Personality.",
+  settingsHostPersonalityUpdated: "Host Personality diperbarui.",
+  settingsHostPersonalityUpdateFailed: "Gagal memperbarui Host Personality.",
+  settingsHostPersonalityHint: "{count}/{max} · Admin PIN wajib bila aktif",
+  settingsHostPersonalitySaveBtn: "Simpan Host Personality",
+  settingsRemoteBiometricTitle: "{label} untuk PIN Admin Remote",
+  settingsRemoteBiometricDesc:
+    "PIN Admin disimpan terenkripsi di Keychain perangkat dan hanya terbuka lewat {label}.",
+  settingsRemoteBiometricDisabled: "{label} untuk PIN Admin Remote dinonaktifkan.",
+  settingsSaveForBiometricTitle: "Simpan untuk {label}",
+  settingsSaveForBiometricDesc: "Buka otomatis di perangkat ini setelah verifikasi {label}.",
+  settingsSaveForBiometricA11y: "Simpan Admin PIN untuk {label}",
 };
 
 const EN: SapBotMobileStrings = {
@@ -3128,6 +3161,23 @@ const EN: SapBotMobileStrings = {
   rdCodecH264Label: "H.264",
   rdCodecJpegLabel: "JPEG",
   rdCodecFallbackNotice: "Switched to JPEG fallback because WebCodecs H.264 is unavailable on this device.",
+  closePanel: "Close panel",
+  settingsBiometricUnlockDesc: "Use {label} alongside your App PIN when unlocking the app.",
+  settingsBiometricEnabledNotice: "{label} enabled.",
+  settingsBiometricDisabledNotice: "{label} disabled.",
+  settingsBiometricToggleFailed: "Failed to update biometrics.",
+  settingsHostPersonalityNeedPin: "Enter Admin PIN to save Host Personality.",
+  settingsHostPersonalityUpdated: "Host Personality updated.",
+  settingsHostPersonalityUpdateFailed: "Failed to update Host Personality.",
+  settingsHostPersonalityHint: "{count}/{max} · Admin PIN required when enabled",
+  settingsHostPersonalitySaveBtn: "Save Host Personality",
+  settingsRemoteBiometricTitle: "{label} for Remote Admin PIN",
+  settingsRemoteBiometricDesc:
+    "Admin PIN is stored encrypted in the device Keychain and only unlocked via {label}.",
+  settingsRemoteBiometricDisabled: "{label} for Remote Admin PIN disabled.",
+  settingsSaveForBiometricTitle: "Save for {label}",
+  settingsSaveForBiometricDesc: "Unlock automatically on this device after {label} verification.",
+  settingsSaveForBiometricA11y: "Save Admin PIN for {label}",
 };
 
 export const MOBILE_DICTIONARIES: Record<AppLanguage, SapBotMobileStrings> = {

@@ -557,6 +557,9 @@ export function HostProvider({ children }: PropsWithChildren) {
     };
   }, [client, refreshAgents, refreshInteractions, runRouteFailover]);
 
+  const languageRef = useRef(language);
+  languageRef.current = language;
+
   useEffect(() => {
     if (!client) {
       setAgents([]);
@@ -589,7 +592,7 @@ export function HostProvider({ children }: PropsWithChildren) {
         if (!cancelled) {
           setHostPlatform(desc.platform ?? null);
           setHostVersion(desc.version && desc.version !== "0.0.0" ? desc.version : null);
-          const compat = assessHostCompatibility(desc, { lang: language });
+          const compat = assessHostCompatibility(desc, { lang: languageRef.current });
           setHostVersionWarning(!compat.versionCompatible ? compat.warningMessage : null);
           if (desc.paused) {
             setAuthError("Mobile bridge paused");
@@ -682,7 +685,6 @@ export function HostProvider({ children }: PropsWithChildren) {
     };
   }, [
     client,
-    language,
     refreshAgents,
     refreshInteractions,
     refreshGovernanceDrafts,

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Platform, Pressable, ScrollView, Share, StyleSheet, Text, View } from "react-native";
 import Svg, { G, Line, Path, Rect, Text as SvgText } from "react-native-svg";
 import { useI18n } from "../../i18n";
@@ -18,7 +18,20 @@ export function MermaidBlockView({ code, isStreaming, onCopyCode }: MermaidBlock
   const parsed = isStreaming ? { kind: "unsupported" as const } : parseMermaidDiagram(code);
   const canRenderDiagram = !isStreaming && parsed.kind !== "unsupported";
   const [showSource, setShowSource] = useState(!canRenderDiagram);
+  const userToggledSourceRef = useRef(false);
+  const prevStreamingRef = useRef(isStreaming);
   const [copied, setCopied] = useState(false);
+
+  // Auto-switch from raw source to diagram once streaming completes, unless the user explicitly toggled Source.
+  useEffect(() => {
+    const finishedStreaming = prevStreamingRef.current && !isStreaming;
+    prevStreamingRef.current = isStreaming;
+    if (canRenderDiagram && (finishedStreaming || !userToggledSourceRef.current)) {
+      setShowSource(false);
+    } else if (!canRenderDiagram) {
+      setShowSource(true);
+    }
+  }, [canRenderDiagram, isStreaming]);
 
   const handleCopy = async () => {
     try {
@@ -80,17 +93,21 @@ export function MermaidBlockView({ code, isStreaming, onCopyCode }: MermaidBlock
               const midY = (y1 + y2) / 2;
               const isBackEdge = isLR ? x2 <= x1 : y2 <= y1;
               const arrowPath = isBackEdge
-                ? `M ${x1} ${y1} Q ${Math.max(x1, x2) + 38} ${midY} ${x2} ${y2}`
+                ? isLR
+                  ? `M ${x1} ${y1} Q ${midX} ${Math.min(y1, y2) - 34} ${x2} ${y2}`
+                  : `M ${x1} ${y1} Q ${Math.max(x1, x2) + 38} ${midY} ${x2} ${y2}`
                 : `M ${x1} ${y1} L ${x2} ${y2}`;
+              const arrowHead = isLR
+                ? isBackEdge
+                  ? `M ${x2 + 5} ${y2 - 4} L ${x2} ${y2} L ${x2 + 5} ${y2 + 4}`
+                  : `M ${x2 - 5} ${y2 - 4} L ${x2} ${y2} L ${x2 - 5} ${y2 + 4}`
+                : isBackEdge
+                  ? `M ${x2 - 4} ${y2 + 5} L ${x2} ${y2} L ${x2 + 4} ${y2 + 5}`
+                  : `M ${x2 - 4} ${y2 - 5} L ${x2} ${y2} L ${x2 + 4} ${y2 - 5}`;
               return (
                 <G key={`e-${idx}`}>
                   <Path d={arrowPath} stroke={palette.accent} strokeWidth={1.6} fill="none" />
-                  <Path
-                    d={`M ${x2 - 4} ${y2 - 5} L ${x2} ${y2} L ${x2 + 4} ${y2 - 5}`}
-                    stroke={palette.accent}
-                    strokeWidth={1.6}
-                    fill="none"
-                  />
+                  <Path d={arrowHead} stroke={palette.accent} strokeWidth={1.6} fill="none" />
                   {edge.label ? (
                     <SvgText x={midX + 6} y={midY} fontSize={10} fill={palette.textSecondary}>
                       {edge.label.slice(0, 18)}
@@ -235,7 +252,14 @@ export function MermaidBlockView({ code, isStreaming, onCopyCode }: MermaidBlock
         <Text style={styles.lang}>mermaid{isStreaming ? ` · ${strings.streamingCode}` : ""}</Text>
         <View style={styles.actions}>
           {canRenderDiagram ? (
-            <Pressable hitSlop={8} onPress={() => setShowSource((prev) => !prev)} style={styles.btn}>
+            <Pressable
+              hitSlop={8}
+              onPress={() => {
+                userToggledSourceRef.current = true;
+                setShowSource((prev) => !prev);
+              }}
+              style={styles.btn}
+            >
               <Text style={styles.btnText}>{showSource ? "Diagram" : "Source"}</Text>
             </Pressable>
           ) : null}
@@ -307,7 +331,7 @@ function createStyles(palette: HorizonPalette) {
     },
     code: {
       color: palette.text,
-      fontFamily: "Courier",
+      fontFamily: Platform.OS === "android" ? "monospace" : "Menlo",
       fontSize: 12,
       lineHeight: 17,
       padding: 10,

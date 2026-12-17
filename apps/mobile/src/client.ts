@@ -377,6 +377,14 @@ export class SapBotMobileClient {
     return res.agent;
   }
 
+  async deleteAgent(agentId: string, adminPin?: string): Promise<boolean> {
+    const res = await this.request<{ deleted: boolean }>(`/api/agents/${encodeURIComponent(agentId)}`, {
+      method: "DELETE",
+      headers: this.adminHeaders(adminPin),
+    });
+    return res.deleted;
+  }
+
   async updateAgent(
     agentId: string,
     patch: Omit<UpdateAgentInput, "id">,
@@ -1547,6 +1555,8 @@ export class SapBotMobileClient {
     bitwarden: BitwardenConnectorStatus;
     protonPass: ProtonPassConnectorStatus;
     composio: ComposioConnectorStatus;
+    googleWorkspace?: GoogleWorkspaceConnectorStatus;
+    linkedin?: LinkedInConnectorStatus;
   }> {
     return this.request("/api/connectors/status");
   }

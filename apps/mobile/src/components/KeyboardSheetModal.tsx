@@ -28,6 +28,7 @@ import Animated, {
   withTiming,
 } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { useI18n } from "../i18n";
 import { type HorizonPalette, useHorizonPalette } from "../theme";
 
 export function useKeyboardHeight(active = true): {
@@ -177,6 +178,7 @@ export function KeyboardSheetModal({
   children,
 }: PropsWithChildren<KeyboardSheetModalProps>) {
   const palette = useHorizonPalette();
+  const { strings } = useI18n();
   const styles = useMemo(() => createStyles(palette), [palette]);
   const insets = useSafeAreaInsets();
   const { height: windowHeight } = useWindowDimensions();
@@ -217,7 +219,7 @@ export function KeyboardSheetModal({
       >
         <Pressable
           style={StyleSheet.absoluteFill}
-          accessibilityLabel="Tutup panel"
+          accessibilityLabel={strings.closePanel}
           onPress={() => {
             Keyboard.dismiss();
             onClose();

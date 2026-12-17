@@ -34,7 +34,11 @@ import Animated, {
   withSpring,
   withTiming,
 } from "react-native-reanimated";
-import { ChannelsTabView } from "../src/components/agents/ChannelsTabView";
+import {
+  type ChannelAgentLiveStatus,
+  type ChannelStreamingDraft,
+  ChannelsTabView,
+} from "../src/components/agents/ChannelsTabView";
 import { CreateAgentModal } from "../src/components/agents/CreateAgentModal";
 import { CreateChannelModal } from "../src/components/agents/CreateChannelModal";
 import { RoutineEditorModal } from "../src/components/agents/RoutineEditorModal";
@@ -148,6 +152,7 @@ export default function AgentsScreen() {
     wsConnectedEpoch,
     authError,
     agents,
+    activeAgentId,
     pendingInteractions,
     blockedPermissionNotices,
     dismissBlockedPermissionNotice,
@@ -189,6 +194,12 @@ export default function AgentsScreen() {
   const [channels, setChannels] = useState<Channel[]>([]);
   const [selectedChannelId, setSelectedChannelId] = useState<string | null>(null);
   const [channelMessagesById, setChannelMessagesById] = useState<Record<string, ChannelMessage[]>>({});
+  const [channelAgentStatusesByChannel, setChannelAgentStatusesByChannel] = useState<
+    Record<string, Record<string, ChannelAgentLiveStatus>>
+  >({});
+  const [channelStreamingDraftsByChannel, setChannelStreamingDraftsByChannel] = useState<
+    Record<string, Record<string, ChannelStreamingDraft>>
+  >({});
   const [loadingChannelId, setLoadingChannelId] = useState<string | null>(null);
   const [routines, setRoutines] = useState<RoutineItem[]>([]);
   const [routineFlowLinks, setRoutineFlowLinks] = useState<RoutineFlowLink[]>([]);
@@ -351,6 +362,49 @@ export default function AgentsScreen() {
           if (current.some((item) => item.id === msg.id)) return prev;
           return { ...prev, [msg.channelId]: [...current, msg] };
         });
+      } else if (event.type === "channel.agent.delta") {
+        setChannelStreamingDraftsByChannel((prev) => {
+          const chDrafts = prev[event.channelId] ?? {};
+          const existing = chDrafts[event.processId];
+          return {
+            ...prev,
+            [event.channelId]: {
+              ...chDrafts,
+              [event.processId]: {
+                processId: event.processId,
+                agentId: event.agentId,
+                agentName: event.agentName || existing?.agentName || event.agentId,
+                text: `${existing?.text ?? ""}${event.textDelta}`,
+              },
+            },
+          };
+        });
+      } else if (event.type === "channel.agent.status") {
+        setChannelAgentStatusesByChannel((prev) => {
+          const chMap = { ...(prev[event.channelId] ?? {}) };
+          if (event.stage === "completed" || event.stage === "aborted") {
+            delete chMap[event.processId];
+          } else {
+            chMap[event.processId] = {
+              processId: event.processId,
+              agentId: event.agentId,
+              agentName: event.agentName || event.agentId,
+              stage: event.stage,
+              toolName: event.toolName,
+              error: event.error,
+            };
+          }
+          return { ...prev, [event.channelId]: chMap };
+        });
+        if (event.stage === "completed" || event.stage === "failed" || event.stage === "aborted") {
+          setChannelStreamingDraftsByChannel((prev) => {
+            const chDrafts = prev[event.channelId];
+            if (!chDrafts || !(event.processId in chDrafts)) return prev;
+            const nextCh = { ...chDrafts };
+            delete nextCh[event.processId];
+            return { ...prev, [event.channelId]: nextCh };
+          });
+        }
       } else if (event.type === "channel.upserted") {
         const nextChannel = event.channel;
         setChannels((prev) => {
@@ -967,7 +1021,8 @@ export default function AgentsScreen() {
       return;
     }
     if (tab === "chat") {
-      const targetId = agents[0]?.id;
+      const targetId =
+        (activeAgentId && agents.some((a) => a.id === activeAgentId) ? activeAgentId : null) ?? agents[0]?.id;
       if (targetId) {
         router.replace(`/chat/${encodeURIComponent(targetId)}`);
       } else {
@@ -1410,7 +1465,64 @@ export default function AgentsScreen() {
                     {item.model ? ` · ${item.model}` : ""}
                   </Text>
                 </View>
-                <MobileIcon name="chevron-right" size={15} color={palette.textMuted} />
+                <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                  <MotionPressable
+                    haptic="light"
+                    hitSlop={8}
+                    accessibilityLabel={
+                      item.pinned
+                        ? language === "id"
+                          ? `Lepas sematan ${item.name}`
+                          : `Unpin ${item.name}`
+                        : language === "id"
+                          ? `Sematkan ${item.name}`
+                          : `Pin ${item.name}`
+                    }
+                    onPress={() => {
+                      if (!client) return;
+                      void client
+                        .updateAgent(item.id, { pinned: !item.pinned }, sessionAdminPin || undefined)
+                        .then(() => refreshAgents())
+                        .catch((err) => {
+                          setStatusMessage(err instanceof Error ? err.message : "Failed to update bot.");
+                        });
+                    }}
+                  >
+                    <MobileIcon
+                      name="star"
+                      size={14}
+                      color={item.pinned ? palette.amber : palette.textSubtle}
+                    />
+                  </MotionPressable>
+                  <MotionPressable
+                    haptic="warning"
+                    hitSlop={8}
+                    accessibilityLabel={language === "id" ? `Hapus ${item.name}` : `Delete ${item.name}`}
+                    onPress={() => {
+                      if (!client) return;
+                      confirmDestructiveAction({
+                        title: language === "id" ? `Hapus ${item.name}?` : `Delete ${item.name}?`,
+                        message:
+                          language === "id"
+                            ? "Agen dan riwayatnya akan dihapus."
+                            : "This agent and its history will be removed.",
+                        cancelLabel: strings.cancel,
+                        confirmLabel: strings.deleteText,
+                        onConfirm: () => {
+                          void client
+                            .deleteAgent(item.id, sessionAdminPin || undefined)
+                            .then(() => refreshAgents())
+                            .catch((err) => {
+                              setStatusMessage(err instanceof Error ? err.message : "Failed to delete bot.");
+                            });
+                        },
+                      });
+                    }}
+                  >
+                    <MobileIcon name="trash" size={14} color={palette.textSubtle} />
+                  </MotionPressable>
+                  <MobileIcon name="chevron-right" size={15} color={palette.textMuted} />
+                </View>
               </MotionPressable>
             );
           }}
@@ -1425,6 +1537,8 @@ export default function AgentsScreen() {
           adminPin={sessionAdminPin}
           expandedChannelId={expandedChannelId}
           channelMessagesById={channelMessagesById}
+          channelAgentStatusesByChannel={channelAgentStatusesByChannel}
+          channelStreamingDraftsByChannel={channelStreamingDraftsByChannel}
           expandedChannelHistoryIds={expandedChannelHistoryIds}
           loadingChannelId={loadingChannelId}
           sendingChannelId={sendingChannelId}

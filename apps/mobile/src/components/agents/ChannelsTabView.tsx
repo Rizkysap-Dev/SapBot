@@ -6,9 +6,11 @@ import type {
   InteractionRequest,
   ResolveInteractionInput,
 } from "@sapbot/contracts";
+import * as Sharing from "expo-sharing";
 import { useMemo, useState } from "react";
 import {
   ActivityIndicator,
+  Alert,
   FlatList,
   Modal,
   Platform,
@@ -22,6 +24,7 @@ import {
   View,
 } from "react-native";
 import type { SapBotMobileClient } from "../../client";
+import { useHost } from "../../context/HostContext";
 import { useI18n } from "../../i18n";
 import { type HorizonPalette, MOBILE_ACCENT_HEX, useHorizonPalette } from "../../theme";
 import { isMarkdownFile, isPdfAttachment, isVideoAttachment } from "../../utils/chatHelpers";
@@ -30,6 +33,8 @@ import {
   findAtMentionToken,
   insertAtMentionText,
 } from "../../utils/mentionHelpers";
+import { useOptionalAppPinLock } from "../AppPinLockGate";
+import { BiometricRemotePinButton } from "../BiometricRemotePinButton";
 import { AuthenticatedImage } from "../chat/AuthenticatedImage";
 import { MobilePdfAttachmentCard } from "../chat/MobilePdfAttachmentCard";
 import { MobileVideoAttachmentCard } from "../chat/MobileVideoAttachmentCard";
@@ -49,6 +54,22 @@ function isSafeMobileInlineImage(att: AttachmentRef): boolean {
   return mime.startsWith("image/") || /\.(png|jpe?g|gif|webp|bmp|avif)$/iu.test(lower);
 }
 
+export interface ChannelAgentLiveStatus {
+  processId: string;
+  agentId: string;
+  agentName: string;
+  stage: string;
+  toolName?: string;
+  error?: string;
+}
+
+export interface ChannelStreamingDraft {
+  processId: string;
+  agentId: string;
+  agentName: string;
+  text: string;
+}
+
 interface ChannelsTabViewProps {
   channels: Channel[];
   agents: Agent[];
@@ -56,6 +77,8 @@ interface ChannelsTabViewProps {
   adminPin?: string;
   expandedChannelId: string | null;
   channelMessagesById: Record<string, ChannelMessage[]>;
+  channelAgentStatusesByChannel?: Record<string, Record<string, ChannelAgentLiveStatus>>;
+  channelStreamingDraftsByChannel?: Record<string, Record<string, ChannelStreamingDraft>>;
   expandedChannelHistoryIds: Record<string, boolean>;
   loadingChannelId: string | null;
   sendingChannelId: string | null;
@@ -82,6 +105,8 @@ export function ChannelsTabView({
   adminPin,
   expandedChannelId,
   channelMessagesById,
+  channelAgentStatusesByChannel = {},
+  channelStreamingDraftsByChannel = {},
   expandedChannelHistoryIds,
   loadingChannelId,
   sendingChannelId,
@@ -102,8 +127,14 @@ export function ChannelsTabView({
 }: ChannelsTabViewProps) {
   const palette = useHorizonPalette();
   const { language, strings, t } = useI18n();
+  const { setSessionAdminPin } = useHost();
+  const pinLock = useOptionalAppPinLock();
   const shared = useMemo(() => createAgentsSharedStyles(palette), [palette]);
   const styles = useMemo(() => createStyles(palette), [palette]);
+  const [channelAdminPinDraft, setChannelAdminPinDraft] = useState("");
+  const [channelNeedsPin, setChannelNeedsPin] = useState(false);
+  const [channelActionBusyId, setChannelActionBusyId] = useState<string | null>(null);
+  const [channelActionNotice, setChannelActionNotice] = useState<string | null>(null);
   const [lightboxUri, setLightboxUri] = useState<string | null>(null);
   const [previewFile, setPreviewFile] = useState<{
     name: string;
@@ -134,7 +165,12 @@ export function ChannelsTabView({
     setEditLeadAgentId(ch.ownerAgentId ?? ch.memberAgentIds[0] ?? null);
     setConfirmDeleteChannel(false);
     setEditChannelError(null);
+    setChannelNeedsPin(false);
   };
+
+  const resolveChannelPin = () => channelAdminPinDraft.trim() || adminPin?.trim() || undefined;
+  const isPinErr = (err: unknown) =>
+    /admin pin|403|pin required|wajib pin/i.test(err instanceof Error ? err.message : String(err ?? ""));
 
   const handleSaveChannelEdit = async () => {
     if (!client || !editingChannel || savingChannelEdit) return;
@@ -161,11 +197,13 @@ export function ChannelsTabView({
               ? editLeadAgentId
               : (editMemberIds[0] ?? null),
         },
-        adminPin?.trim() || undefined,
+        resolveChannelPin(),
       );
       setEditingChannel(null);
+      setChannelNeedsPin(false);
       onRefresh();
     } catch (err) {
+      if (isPinErr(err)) setChannelNeedsPin(true);
       setEditChannelError(
         err instanceof Error
           ? err.message
@@ -183,13 +221,15 @@ export function ChannelsTabView({
     setSavingChannelEdit(true);
     setEditChannelError(null);
     try {
-      await client.deleteChannel(editingChannel.id, adminPin?.trim() || undefined);
+      await client.deleteChannel(editingChannel.id, resolveChannelPin());
       if (expandedChannelId === editingChannel.id) {
         onSelectChannel(null);
       }
       setEditingChannel(null);
+      setChannelNeedsPin(false);
       onRefresh();
     } catch (err) {
+      if (isPinErr(err)) setChannelNeedsPin(true);
       setEditChannelError(
         err instanceof Error
           ? err.message
@@ -200,6 +240,70 @@ export function ChannelsTabView({
     } finally {
       setSavingChannelEdit(false);
     }
+  };
+
+  const handleStopChannelDispatch = async (channelId: string) => {
+    if (!client || channelActionBusyId) return;
+    setChannelActionBusyId(`stop:${channelId}`);
+    setChannelActionNotice(null);
+    try {
+      await client.stopChannelDispatch(channelId, undefined, resolveChannelPin());
+      setChannelActionNotice(language === "id" ? "Eksekusi kanal dihentikan." : "Channel dispatch stopped.");
+    } catch (err) {
+      setChannelActionNotice(err instanceof Error ? err.message : "Failed to stop channel.");
+    } finally {
+      setChannelActionBusyId(null);
+    }
+  };
+
+  const handleCompactChannel = async (channelId: string) => {
+    if (!client || channelActionBusyId) return;
+    setChannelActionBusyId(`compact:${channelId}`);
+    setChannelActionNotice(null);
+    try {
+      await client.compactChannel(channelId, resolveChannelPin());
+      setChannelActionNotice(language === "id" ? "Riwayat kanal diringkas." : "Channel compacted.");
+      onRefresh();
+    } catch (err) {
+      setChannelActionNotice(err instanceof Error ? err.message : "Failed to compact channel.");
+    } finally {
+      setChannelActionBusyId(null);
+    }
+  };
+
+  const handleClearChannelHistory = (channelId: string) => {
+    if (!client || channelActionBusyId) return;
+    const runClear = async () => {
+      setChannelActionBusyId(`clear:${channelId}`);
+      setChannelActionNotice(null);
+      try {
+        await client.clearChannelHistory(channelId, resolveChannelPin());
+        setChannelActionNotice(language === "id" ? "Riwayat kanal dibersihkan." : "Channel history cleared.");
+        onRefresh();
+      } catch (err) {
+        setChannelActionNotice(err instanceof Error ? err.message : "Failed to clear history.");
+      } finally {
+        setChannelActionBusyId(null);
+      }
+    };
+    if (Platform.OS === "web") {
+      void runClear();
+      return;
+    }
+    Alert.alert(
+      language === "id" ? "Bersihkan Riwayat Kanal?" : "Clear Channel History?",
+      language === "id"
+        ? "Semua pesan di kanal ini akan dihapus permanen."
+        : "All messages in this channel will be permanently removed.",
+      [
+        { text: strings.cancel, style: "cancel" },
+        {
+          text: language === "id" ? "Bersihkan" : "Clear",
+          style: "destructive",
+          onPress: () => void runClear(),
+        },
+      ],
+    );
   };
 
   const downloadOrShareChannelMedia = async (file: { name: string; path: string }) => {
@@ -240,7 +344,27 @@ export function ChannelsTabView({
       const safeName = file.name.replace(/[^a-zA-Z0-9._-]+/g, "_") || "attachment";
       const cacheFile = new ExpoFile(Paths.cache, `${Date.now()}-${safeName}`);
       cacheFile.write(new Uint8Array(await res.arrayBuffer()));
-      await Share.share({ url: cacheFile.uri, title: file.name });
+      const contentType = res.headers.get("content-type")?.split(";")[0]?.trim() || undefined;
+      const runShare = async () => {
+        const canNativeShare = await Sharing.isAvailableAsync().catch(() => false);
+        if (canNativeShare) {
+          await Sharing.shareAsync(cacheFile.uri, {
+            mimeType: contentType,
+            dialogTitle: file.name,
+          });
+          return;
+        }
+        await Share.share({ url: cacheFile.uri, title: file.name });
+      };
+      try {
+        await (pinLock ? pinLock.runWithPickerGuard(runShare) : runShare());
+      } finally {
+        try {
+          cacheFile.delete();
+        } catch {
+          // Ignore temp cache cleanup error
+        }
+      }
     } catch {
       // Ignore user cancel or transient share failure
     }
@@ -393,6 +517,88 @@ export function ChannelsTabView({
 
               {expanded ? (
                 <>
+                  {(() => {
+                    const liveStatuses = Object.values(channelAgentStatusesByChannel[item.id] ?? {});
+                    const liveDrafts = Object.values(channelStreamingDraftsByChannel[item.id] ?? {});
+                    const activeRunning = liveStatuses.filter(
+                      (st) => st.stage === "queued" || st.stage === "thinking" || st.stage === "tool",
+                    );
+                    const failedStatuses = liveStatuses.filter((st) => st.stage === "failed");
+                    return (
+                      <View style={{ gap: 6, marginBottom: 6 }}>
+                        <View
+                          style={{ flexDirection: "row", flexWrap: "wrap", gap: 6, alignItems: "center" }}
+                        >
+                          {activeRunning.length > 0 ? (
+                            <MotionPressable
+                              haptic="warning"
+                              disabled={channelActionBusyId !== null}
+                              onPress={() => void handleStopChannelDispatch(item.id)}
+                              style={[styles.previewBtn, { borderColor: palette.danger }]}
+                            >
+                              <Text style={[styles.previewBtnText, { color: palette.danger }]}>
+                                {language === "id" ? "Hentikan" : "Stop"}
+                              </Text>
+                            </MotionPressable>
+                          ) : null}
+                          <MotionPressable
+                            haptic="light"
+                            disabled={channelActionBusyId !== null}
+                            onPress={() => void handleCompactChannel(item.id)}
+                            style={styles.previewBtn}
+                          >
+                            <Text style={styles.previewBtnText}>
+                              {language === "id" ? "Ringkas" : "Compact"}
+                            </Text>
+                          </MotionPressable>
+                          <MotionPressable
+                            haptic="light"
+                            disabled={channelActionBusyId !== null}
+                            onPress={() => handleClearChannelHistory(item.id)}
+                            style={styles.previewBtn}
+                          >
+                            <Text style={styles.previewBtnText}>
+                              {language === "id" ? "Bersihkan" : "Clear"}
+                            </Text>
+                          </MotionPressable>
+                        </View>
+                        {channelActionNotice ? (
+                          <Text style={styles.previewMeta}>{channelActionNotice}</Text>
+                        ) : null}
+                        {activeRunning.map((st) => (
+                          <View
+                            key={st.processId}
+                            style={{ flexDirection: "row", alignItems: "center", gap: 6 }}
+                          >
+                            <ActivityIndicator size="small" color={palette.accent} />
+                            <Text style={styles.previewMeta} numberOfLines={1}>
+                              {st.agentName} ·{" "}
+                              {st.stage === "tool" && st.toolName
+                                ? st.toolName
+                                : language === "id"
+                                  ? "Sedang berpikir..."
+                                  : "Thinking..."}
+                            </Text>
+                          </View>
+                        ))}
+                        {failedStatuses.map((st) => (
+                          <Text key={st.processId} style={styles.previewError} numberOfLines={2}>
+                            {st.agentName}: {st.error || (language === "id" ? "Gagal" : "Failed")}
+                          </Text>
+                        ))}
+                        {liveDrafts.map((dr) =>
+                          dr.text.trim() ? (
+                            <View key={dr.processId} style={styles.channelMsgRow}>
+                              <Text style={styles.channelMsgSender} numberOfLines={1}>
+                                {dr.agentName} · {language === "id" ? "mengetik..." : "streaming..."}
+                              </Text>
+                              <MobileMarkdown content={dr.text} tone="default" mentionAgents={agents} />
+                            </View>
+                          ) : null,
+                        )}
+                      </View>
+                    );
+                  })()}
                   <View style={[styles.channelFeedScroll, styles.channelFeed]}>
                     {hasOlderChannelMsgs ? (
                       <MotionPressable
@@ -882,6 +1088,35 @@ export function ChannelsTabView({
                   })}
                 </View>
               </View>
+              {channelNeedsPin ? (
+                <View style={{ gap: 8 }}>
+                  <Text style={shared.sectionHeader}>
+                    {language === "id" ? "Admin PIN diperlukan" : "Admin PIN required"}
+                  </Text>
+                  <TextInput
+                    value={channelAdminPinDraft}
+                    onChangeText={(val) => {
+                      setChannelAdminPinDraft(val);
+                      if (val.trim()) setSessionAdminPin(val.trim());
+                    }}
+                    secureTextEntry
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    placeholder="Admin PIN"
+                    placeholderTextColor={palette.textSubtle}
+                    style={shared.inlineInput}
+                  />
+                  <BiometricRemotePinButton
+                    disabled={savingChannelEdit}
+                    onUnlocked={(unlockedPin) => {
+                      setSessionAdminPin(unlockedPin);
+                      setChannelAdminPinDraft(unlockedPin);
+                      setChannelNeedsPin(false);
+                      setEditChannelError(null);
+                    }}
+                  />
+                </View>
+              ) : null}
               <View style={{ flexDirection: "row", gap: 8, marginTop: 4 }}>
                 <MotionPressable
                   disabled={savingChannelEdit}

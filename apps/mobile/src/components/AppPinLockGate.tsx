@@ -141,6 +141,9 @@ export function AppPinLockGate({ children }: PropsWithChildren) {
     }
   }, [strings]);
 
+  const stringsRef = useRef(strings);
+  stringsRef.current = strings;
+
   useEffect(() => {
     let active = true;
     void (async () => {
@@ -154,7 +157,7 @@ export function AppPinLockGate({ children }: PropsWithChildren) {
         if (!active) return;
         setPinEnabled(true);
         setLocked(true);
-        setStorageReadError(mapPinReadError(err, strings));
+        setStorageReadError(mapPinReadError(err, stringsRef.current));
       } finally {
         if (active) {
           setChecking(false);
@@ -164,7 +167,7 @@ export function AppPinLockGate({ children }: PropsWithChildren) {
     return () => {
       active = false;
     };
-  }, [strings]);
+  }, []);
 
   useEffect(() => {
     const INACTIVE_RELOCK_MS = 15_000;

@@ -3,6 +3,7 @@ import { StyleSheet, Text, View } from "react-native";
 import { useHost } from "../context/HostContext";
 import { useI18n } from "../i18n";
 import { type HorizonPalette, useHorizonPalette } from "../theme";
+import { useOptionalAppPinLock } from "./AppPinLockGate";
 import { MotionPressable, triggerHaptic } from "./MobileMotion";
 
 export interface BiometricRemotePinButtonProps {
@@ -27,6 +28,7 @@ export function BiometricRemotePinButton({
   const { language } = useI18n();
   const styles = useMemo(() => createStyles(palette), [palette]);
   const { biometricAdminPinAvailable, hasStoredBiometricAdminPin, unlockBiometricAdminPin } = useHost();
+  const pinLock = useOptionalAppPinLock();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -48,7 +50,8 @@ export function BiometricRemotePinButton({
     setBusy(true);
     setError(null);
     try {
-      const res = await unlockBiometricAdminPin(promptMessage || label);
+      const runUnlock = () => unlockBiometricAdminPin(promptMessage || label);
+      const res = pinLock ? await pinLock.runWithPickerGuard(runUnlock) : await runUnlock();
       if (res.ok) {
         triggerHaptic("success");
         onUnlocked(res.pin);

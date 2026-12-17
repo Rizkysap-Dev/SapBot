@@ -73,7 +73,7 @@ export function RemoteDesktopH264Surface({
     <View pointerEvents="none" style={{ width: "100%", height: "100%", backgroundColor: "#07080B" }}>
       <RefCapableWebView
         ref={webViewRef}
-        source={{ html: REMOTE_DESKTOP_H264_PLAYER_HTML }}
+        source={{ html: REMOTE_DESKTOP_H264_PLAYER_HTML, baseUrl: "https://localhost" }}
         originWhitelist={["*"]}
         javaScriptEnabled
         scrollEnabled={false}

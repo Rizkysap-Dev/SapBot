@@ -316,7 +316,7 @@ export function AppSecuritySection({
           <View style={styles.switchMeta}>
             <Text style={styles.switchTitle}>{`${biometricAvail.label} Unlock`}</Text>
             <Text style={styles.muted}>
-              {`Gunakan ${biometricAvail.label} selain PIN Aplikasi saat membuka aplikasi.`}
+              {t("settingsBiometricUnlockDesc", { label: biometricAvail.label })}
             </Text>
           </View>
           <HorizonSwitch
@@ -329,12 +329,14 @@ export function AppSecuritySection({
                 .then(() => {
                   setBiometricEnabled(next);
                   setPinNotice(
-                    next ? `${biometricAvail.label} diaktifkan.` : `${biometricAvail.label} dinonaktifkan.`,
+                    next
+                      ? t("settingsBiometricEnabledNotice", { label: biometricAvail.label })
+                      : t("settingsBiometricDisabledNotice", { label: biometricAvail.label }),
                   );
                   triggerHaptic("selection");
                 })
                 .catch((err) => {
-                  setPinNotice(err instanceof Error ? err.message : "Gagal mengubah biometrik.");
+                  setPinNotice(err instanceof Error ? err.message : strings.settingsBiometricToggleFailed);
                   triggerHaptic("error");
                 });
             }}
@@ -614,7 +616,7 @@ export function HostTelemetryPolicySection({
     const effectivePin = (suppliedPin ?? sessionAdminPin).trim();
     if (adminPinConfigured && !effectivePin) {
       setShowHostPersonalityPinPrompt(true);
-      setHostPersonalityNotice("Masukkan Admin PIN untuk menyimpan Host Personality.");
+      setHostPersonalityNotice(strings.settingsHostPersonalityNeedPin);
       return;
     }
     setHostPersonalityBusy(true);
@@ -626,10 +628,10 @@ export function HostTelemetryPolicySection({
       onSetServerSettings(updated);
       if (effectivePin) onSetSessionAdminPin(effectivePin);
       setShowHostPersonalityPinPrompt(false);
-      setHostPersonalityNotice("Host Personality diperbarui.");
+      setHostPersonalityNotice(strings.settingsHostPersonalityUpdated);
       triggerHaptic("success");
     } catch (err) {
-      const msg = err instanceof Error ? err.message : "Gagal memperbarui Host Personality.";
+      const msg = err instanceof Error ? err.message : strings.settingsHostPersonalityUpdateFailed;
       setShowHostPersonalityPinPrompt(!isAdminPinUnconfiguredError(err));
       setHostPersonalityNotice(msg);
       triggerHaptic("error");
@@ -819,21 +821,23 @@ export function HostTelemetryPolicySection({
         <View style={styles.switchRow}>
           <View style={styles.switchMeta}>
             <Text style={styles.switchTitle}>
-              {`${biometricAdminPinAvailable.label} untuk PIN Admin Remote`}
+              {t("settingsRemoteBiometricTitle", { label: biometricAdminPinAvailable.label })}
             </Text>
             <Text style={styles.muted}>
-              {`PIN Admin disimpan terenkripsi di Keychain perangkat dan hanya terbuka lewat ${biometricAdminPinAvailable.label}.`}
+              {t("settingsRemoteBiometricDesc", { label: biometricAdminPinAvailable.label })}
             </Text>
           </View>
           <HorizonSwitch
             value={hasStoredBiometricAdminPin}
             palette={palette}
-            accessibilityLabel={`${biometricAdminPinAvailable.label} Admin PIN Remote`}
+            accessibilityLabel={t("settingsRemoteBiometricTitle", {
+              label: biometricAdminPinAvailable.label,
+            })}
             onPress={() => {
               void clearBiometricAdminPin()
                 .then(() => {
                   onSetRemoteAdminPinNotice(
-                    `${biometricAdminPinAvailable.label} untuk PIN Admin Remote dinonaktifkan.`,
+                    t("settingsRemoteBiometricDisabled", { label: biometricAdminPinAvailable.label }),
                   );
                   triggerHaptic("selection");
                 })
@@ -899,15 +903,19 @@ export function HostTelemetryPolicySection({
           {biometricAdminPinAvailable.supported && biometricAdminPinAvailable.enrolled ? (
             <View style={styles.switchRow}>
               <View style={styles.switchMeta}>
-                <Text style={styles.switchTitle}>{`Simpan untuk ${biometricAdminPinAvailable.label}`}</Text>
+                <Text style={styles.switchTitle}>
+                  {t("settingsSaveForBiometricTitle", { label: biometricAdminPinAvailable.label })}
+                </Text>
                 <Text style={styles.muted}>
-                  {`Buka otomatis di perangkat ini setelah verifikasi ${biometricAdminPinAvailable.label}.`}
+                  {t("settingsSaveForBiometricDesc", { label: biometricAdminPinAvailable.label })}
                 </Text>
               </View>
               <HorizonSwitch
                 value={saveRemotePinBiometric}
                 palette={palette}
-                accessibilityLabel={`Simpan Admin PIN untuk ${biometricAdminPinAvailable.label}`}
+                accessibilityLabel={t("settingsSaveForBiometricA11y", {
+                  label: biometricAdminPinAvailable.label,
+                })}
                 onPress={() => setSaveRemotePinBiometric((prev) => !prev)}
               />
             </View>
@@ -1035,7 +1043,10 @@ export function HostTelemetryPolicySection({
         <View style={styles.switchMeta}>
           <Text style={styles.switchTitle}>Host Personality</Text>
           <Text style={styles.muted}>
-            {`${hostPersonalityDraft.length}/${MAX_HOST_PERSONALITY_LENGTH.toLocaleString()} · Admin PIN wajib bila aktif`}
+            {t("settingsHostPersonalityHint", {
+              count: hostPersonalityDraft.length,
+              max: MAX_HOST_PERSONALITY_LENGTH.toLocaleString(),
+            })}
           </Text>
         </View>
         <MotionPressable
@@ -1127,7 +1138,7 @@ export function HostTelemetryPolicySection({
           ]}
         >
           <Text style={styles.primaryCompactBtnText}>
-            {hostPersonalityBusy ? strings.saving : "Simpan Host Personality"}
+            {hostPersonalityBusy ? strings.saving : strings.settingsHostPersonalitySaveBtn}
           </Text>
         </MotionPressable>
       </View>
