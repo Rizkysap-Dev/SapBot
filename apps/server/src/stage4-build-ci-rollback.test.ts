@@ -302,4 +302,130 @@ cp -R "$1" "$2"`,
     assert.ok(res.stderr.includes("Restoring previous"));
     assert.equal(readFileSync(path.join(installDest, "marker.txt"), "utf8"), "old-v0.3.6");
   });
+
+  it("Wave 13E — hardens CI release pipeline, Android keystore signing, notarization JSON check & default updater feed", async () => {
+    const buildYml = readFileSync(path.join(REPO_ROOT, ".github/workflows/build-platforms.yml"), "utf8");
+    const notarizeSrc = readFileSync(path.join(REPO_ROOT, "apps/desktop/build/notarize.mjs"), "utf8");
+    const updaterTabSrc = readFileSync(
+      path.join(
+        REPO_ROOT,
+        "apps/desktop/src/renderer/src/components/settings/personal/ComputerAndUpdatesTab.tsx",
+      ),
+      "utf8",
+    );
+
+    // 13E-1: Android keystore signing + versioned APK output
+    assert.ok(buildYml.includes("ANDROID_KEYSTORE_BASE64"));
+    assert.ok(buildYml.includes("signingConfigs.release"));
+    assert.ok(buildYml.includes(`SapBot-$\{APP_VERSION}-android.apk`));
+
+    // 13E-2: GH_REPO on gh release steps, prerelease handling, macOS APPLE_* unset, and notarytool JSON status
+    const ghRepoMatches = buildYml.match(/GH_REPO:\s*\$\{\{\s*github\.repository\s*\}\}/g) ?? [];
+    assert.ok(
+      ghRepoMatches.length >= 6,
+      `Expected GH_REPO on all gh release steps, found ${ghRepoMatches.length}`,
+    );
+    assert.ok(buildYml.includes("--prerelease --latest=false"));
+    assert.ok(buildYml.includes("APPLE_KEYCHAIN_PROFILE APPLE_ID APPLE_APP_SPECIFIC_PASSWORD APPLE_TEAM_ID"));
+    assert.ok(notarizeSrc.includes('"--output-format", "json"'));
+    assert.ok(notarizeSrc.includes('parsed?.status !== "Accepted"'));
+
+    // 13E-3: Updater defaults to Rizkysap-Dev/SapBot, supports SAPBOT_UPDATE_REPO=off, and UI handles unavailable status
+    const { DEFAULT_UPDATE_REPO_SLUG, checkGitHubReleasesUpdate } = await import(
+      "../../../packages/core/src/services/updater-service.js"
+    );
+    assert.equal(DEFAULT_UPDATE_REPO_SLUG, "Rizkysap-Dev/SapBot");
+
+    const prevEnv = process.env.SAPBOT_UPDATE_REPO;
+    try {
+      process.env.SAPBOT_UPDATE_REPO = "off";
+      const optedOut = await checkGitHubReleasesUpdate({
+        currentVersion: "0.7.0",
+        track: "Stable",
+      });
+      assert.equal(optedOut.status, "up-to-date");
+    } finally {
+      if (prevEnv === undefined) {
+        delete process.env.SAPBOT_UPDATE_REPO;
+      } else {
+        process.env.SAPBOT_UPDATE_REPO = prevEnv;
+      }
+    }
+    assert.ok(updaterTabSrc.includes('res.status === "unavailable"'));
+  });
+
+  it("Wave 13E — ensures ARM64 bundle prod-deps, pinned UID/GID 10001, find -H Chrome lock sweep, CLI bundling, Caddy loopback bind, clean asar & strict tag check", () => {
+    const dockerfile = readFileSync(path.join(REPO_ROOT, "apps/server/Dockerfile"), "utf8");
+    const dockerfileBundle = readFileSync(path.join(REPO_ROOT, "apps/server/Dockerfile.bundle"), "utf8");
+    const entrypoint = readFileSync(path.join(REPO_ROOT, "apps/server/desktop/sapbot-entrypoint.sh"), "utf8");
+    const compose = readFileSync(path.join(REPO_ROOT, "apps/server/docker-compose.yml"), "utf8");
+    const electronBuilder = readFileSync(path.join(REPO_ROOT, "apps/desktop/electron-builder.yml"), "utf8");
+    const cliSrc = readFileSync(path.join(REPO_ROOT, "bin/sapbot-cli.mjs"), "utf8");
+    const backupPullSrc = readFileSync(path.join(REPO_ROOT, "apps/server/scripts/backup-pull.sh"), "utf8");
+
+    // 13E-4: root overrides forwarded to production manifest & Dockerfile.bundle builds prod-deps inside target arch
+    const manifestDir = makeTempDir("sapbot-13e-manifest-");
+    const manifestPath = path.join(manifestDir, "package.json");
+    const manifestRes = spawnSync(
+      "node",
+      ["scripts/stage-server-bundle.mjs", "--manifest-out", manifestPath],
+      { cwd: REPO_ROOT, encoding: "utf8" },
+    );
+    assert.equal(manifestRes.status, 0, manifestRes.stderr);
+    const prodPkg = JSON.parse(readFileSync(manifestPath, "utf8")) as {
+      overrides?: Record<string, string>;
+    };
+    assert.ok(prodPkg.overrides?.tar, "Expected root overrides forwarded to server production package.json");
+    assert.ok(dockerfileBundle.includes("AS prod-deps"));
+    assert.ok(
+      dockerfileBundle.includes("COPY --from=prod-deps /prod-server/node_modules ./apps/server/node_modules"),
+    );
+
+    // 13E-5: Windows APPDATA, paired endpoint/token, awaited SIGINT abort, and CLI in Dockerfiles
+    assert.ok(cliSrc.includes("process.env.APPDATA"));
+    assert.ok(cliSrc.includes("resolveBridgeEndpoint"));
+    assert.ok(cliSrc.includes("Promise.race([abortReq, waitCap])"));
+    assert.ok(dockerfile.includes("COPY bin/sapbot-cli.mjs ./bin/sapbot-cli.mjs"));
+    assert.ok(dockerfile.includes("ln -sf /app/bin/sapbot-cli.mjs /usr/local/bin/sapbot-cli"));
+    assert.ok(dockerfileBundle.includes("COPY bin/sapbot-cli.mjs ./bin/sapbot-cli.mjs"));
+    assert.ok(dockerfileBundle.includes("ln -sf /app/bin/sapbot-cli.mjs /usr/local/bin/sapbot-cli"));
+
+    // 13E-6: backup-pull.sh resolves server entry relative to script and avoids passing passphrase value in docker exec argv
+    assert.ok(backupPullSrc.includes('docker exec -e SAPBOT_BACKUP_PASSPHRASE "$CONTAINER_NAME"'));
+    assert.ok(!backupPullSrc.includes('SAPBOT_BACKUP_PASSPHRASE="$SAPBOT_BACKUP_PASSPHRASE"'));
+    assert.ok(backupPullSrc.includes(`$\{SCRIPT_DIR}/../dist/index.mjs`));
+
+    // 13E-7: pinned UID/GID 10001 and `find -H` for symlinked browser dirs
+    assert.ok(dockerfile.includes("groupadd --system --gid 10001 sapbot"));
+    assert.ok(dockerfile.includes("useradd --system --uid 10001 --gid 10001"));
+    assert.ok(dockerfileBundle.includes("groupadd --system --gid 10001 sapbot"));
+    assert.ok(dockerfileBundle.includes("useradd --system --uid 10001 --gid 10001"));
+    assert.ok(entrypoint.includes(`find -H "$\{USER_HOME}/.config/chromium"`));
+
+    // 13E-8: Caddy loopback bind default, clean electron-builder asar, and verify-release-tag version constant checks
+    assert.ok(compose.includes(`"$\{SAPBOT_BIND_HOST:-127.0.0.1}:80:80"`));
+    assert.ok(compose.includes(`"$\{SAPBOT_BIND_HOST:-127.0.0.1}:443:443"`));
+    assert.ok(electronBuilder.includes('"!node_modules/@sapbot/**"'));
+    assert.ok(electronBuilder.includes('"!node_modules/@types/**"'));
+
+    const sandbox = makeTempDir("sapbot-13e-tag-");
+    mkdirSync(path.join(sandbox, "scripts"), { recursive: true });
+    mkdirSync(path.join(sandbox, "apps/server/src"), { recursive: true });
+    copyFileSync(
+      path.join(REPO_ROOT, "scripts/verify-release-tag.mjs"),
+      path.join(sandbox, "scripts/verify-release-tag.mjs"),
+    );
+    writeFileSync(path.join(sandbox, "package.json"), JSON.stringify({ name: "sapbot", version: "1.2.3" }));
+    writeFileSync(path.join(sandbox, "CHANGELOG.md"), "# Changelog\n\n## [1.2.3] - 2026-12-17\n");
+    writeFileSync(
+      path.join(sandbox, "apps/server/src/bootstrap.ts"),
+      'export const SERVER_VERSION = "0.0.1";\n',
+    );
+    const driftRes = spawnSync("node", ["scripts/verify-release-tag.mjs", "--tag", "v1.2.3"], {
+      cwd: sandbox,
+      encoding: "utf8",
+    });
+    assert.notEqual(driftRes.status, 0);
+    assert.ok(driftRes.stderr.includes("SERVER_VERSION"));
+  });
 });

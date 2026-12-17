@@ -12,26 +12,35 @@ let cachedCliAdminPin = "";
 
 function getDbCandidates() {
   const dataDir = process.env.SAPBOT_DATA_DIR?.trim();
+  const appData = process.env.APPDATA?.trim() || path.join(os.homedir(), "AppData", "Roaming");
   return [
     process.env.SAPBOT_DB_PATH?.trim() || "",
     dataDir ? path.join(path.resolve(dataDir), "sapbot.db") : "",
     path.join(os.homedir(), ".sapbot-server", "sapbot.db"),
-    path.join(os.homedir(), "Library", "Application Support", "@sapbot", "desktop", "sapbot.db"),
+    path.join(appData, "SapBot", "sapbot.db"),
+    path.join(appData, "SapBot-Dev", "sapbot.db"),
+    path.join(appData, "@sapbot", "desktop", "sapbot.db"),
     path.join(os.homedir(), "Library", "Application Support", "SapBot", "sapbot.db"),
+    path.join(os.homedir(), "Library", "Application Support", "SapBot-Dev", "sapbot.db"),
+    path.join(os.homedir(), "Library", "Application Support", "@sapbot", "desktop", "sapbot.db"),
     path.join(os.homedir(), "Library", "Application Support", "SapBot Desktop", "sapbot.db"),
     path.join(os.homedir(), ".config", "SapBot", "sapbot.db"),
+    path.join(os.homedir(), ".config", "SapBot-Dev", "sapbot.db"),
     path.join(os.homedir(), ".config", "@sapbot", "desktop", "sapbot.db"),
   ].filter(Boolean);
 }
 
-function resolveBridgeUrl() {
+function resolveBridgeEndpoint() {
   if (process.env.SAPBOT_BRIDGE_URL?.trim()) {
-    return process.env.SAPBOT_BRIDGE_URL.trim().replace(/\/+$/, "");
+    return {
+      baseUrl: process.env.SAPBOT_BRIDGE_URL.trim().replace(/\/+$/, ""),
+      dbPath: null,
+    };
   }
   if (process.env.SAPBOT_BRIDGE_PORT?.trim()) {
     const port = Number(process.env.SAPBOT_BRIDGE_PORT.trim());
     if (Number.isInteger(port) && port > 0 && port <= 65535) {
-      return `http://127.0.0.1:${port}`;
+      return { baseUrl: `http://127.0.0.1:${port}`, dbPath: null };
     }
   }
   for (const dbPath of getDbCandidates()) {
@@ -40,13 +49,13 @@ function resolveBridgeUrl() {
     try {
       const parsed = JSON.parse(readFileSync(runtimeBridgePath, "utf8"));
       if (typeof parsed?.port === "number" && parsed.port > 0 && parsed.port <= 65535) {
-        return `http://127.0.0.1:${parsed.port}`;
+        return { baseUrl: `http://127.0.0.1:${parsed.port}`, dbPath };
       }
     } catch {
       // Ignore malformed runtime-bridge.json and continue fallback scan
     }
   }
-  return "http://127.0.0.1:4820";
+  return { baseUrl: "http://127.0.0.1:4820", dbPath: null };
 }
 
 function resolveWsUrl(baseUrl) {
@@ -55,11 +64,14 @@ function resolveWsUrl(baseUrl) {
   return url.toString();
 }
 
-async function resolveBridgeToken() {
+async function resolveBridgeToken(preferredDbPath = null) {
   if (process.env.SAPBOT_BRIDGE_TOKEN?.trim()) {
     return process.env.SAPBOT_BRIDGE_TOKEN.trim();
   }
-  for (const dbPath of getDbCandidates()) {
+  const candidates = preferredDbPath
+    ? [preferredDbPath, ...getDbCandidates().filter((p) => p !== preferredDbPath)]
+    : getDbCandidates();
+  for (const dbPath of candidates) {
     if (!existsSync(dbPath)) continue;
     let db = null;
     try {
@@ -278,10 +290,11 @@ async function resolveInteractionInteractively(interaction, apiOptions) {
 }
 
 async function api(method, pathname, body, options = {}) {
-  const token = await resolveBridgeToken();
+  const endpoint = resolveBridgeEndpoint();
+  const token = await resolveBridgeToken(endpoint.dbPath);
   const timeoutMsRaw = Number(process.env.SAPBOT_CLI_TIMEOUT_MS?.trim() || "30000");
   const timeoutMs = Number.isFinite(timeoutMsRaw) && timeoutMsRaw > 0 ? timeoutMsRaw : 30000;
-  const baseUrl = resolveBridgeUrl();
+  const baseUrl = endpoint.baseUrl;
 
   const executeRequest = async (adminPin) => {
     const res = await fetch(`${baseUrl}${pathname}`, {
@@ -493,8 +506,9 @@ async function streamAgentSend({
     throw new Error("Built-in WebSocket is unavailable; Node.js 22+ is required for --stream.");
   }
 
-  const token = await resolveBridgeToken();
-  const wsUrl = resolveWsUrl(resolveBridgeUrl());
+  const endpoint = resolveBridgeEndpoint();
+  const token = await resolveBridgeToken(endpoint.dbPath);
+  const wsUrl = resolveWsUrl(endpoint.baseUrl);
   const ws = new globalThis.WebSocket(wsUrl);
 
   let targetThreadId = threadId || null;
@@ -522,12 +536,17 @@ async function streamAgentSend({
     rejectStream = reject;
   });
 
+  let sigIntHandled = false;
   const onSigInt = () => {
-    if (settled) return;
-    void api("POST", `/api/agents/${encodeURIComponent(agentId)}/abort`, undefined, { adminPin }).catch(
-      () => {},
-    );
-    fail(new Error("Interrupted by SIGINT; aborted agent turn."));
+    if (settled || sigIntHandled) return;
+    sigIntHandled = true;
+    const abortReq = api("POST", `/api/agents/${encodeURIComponent(agentId)}/abort`, undefined, {
+      adminPin,
+    }).catch(() => {});
+    const waitCap = new Promise((resolve) => setTimeout(resolve, 2000));
+    void Promise.race([abortReq, waitCap]).finally(() => {
+      fail(new Error("Interrupted by SIGINT; aborted agent turn."));
+    });
   };
 
   const armTimeout = () => {

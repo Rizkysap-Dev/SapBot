@@ -485,10 +485,16 @@ export function UpdatesTab({
                           `Update v${res.latestVersion} available!`,
                           `Pembaruan v${res.latestVersion} tersedia!`,
                         )
-                      : t(
-                          "SapBot Desktop is running the latest version.",
-                          "Aplikasi SapBot Desktop sudah menggunakan versi terbaru.",
-                        ),
+                      : res.status === "unavailable"
+                        ? (res.error ??
+                          t(
+                            "Unable to reach the update server right now.",
+                            "Tidak dapat menghubungi server pembaruan saat ini.",
+                          ))
+                        : t(
+                            "SapBot Desktop is running the latest version.",
+                            "Aplikasi SapBot Desktop sudah menggunakan versi terbaru.",
+                          ),
                   );
                 } catch (err) {
                   onNotify(

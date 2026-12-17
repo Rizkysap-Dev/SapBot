@@ -113,6 +113,7 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
         run: |
           shopt -s nullglob
           files=(
@@ -190,14 +191,59 @@ jobs:
 
       - name: Build Android Release APK
         working-directory: apps/mobile/android
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
+          set -euo pipefail
           chmod +x gradlew
+          cleanup_keystore() {
+            rm -f app/release.keystore
+          }
+          trap cleanup_keystore EXIT
+
+          if [ -n "${ANDROID_KEYSTORE_BASE64:-}" ] && [ -n "${ANDROID_KEYSTORE_PASSWORD:-}" ] && [ -n "${ANDROID_KEY_ALIAS:-}" ] && [ -n "${ANDROID_KEY_PASSWORD:-}" ]; then
+            echo "[android-signing] Release keystore secrets found; configuring release signingConfig."
+            printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > app/release.keystore
+            node -e '
+              const fs = require("node:fs");
+              const gradlePath = "app/build.gradle";
+              let gradle = fs.readFileSync(gradlePath, "utf8");
+              if (!gradle.includes("signingConfigs.release")) {
+                const releaseBlock = `
+        release {
+            storeFile file("release.keystore")
+            storePassword System.getenv("ANDROID_KEYSTORE_PASSWORD")
+            keyAlias System.getenv("ANDROID_KEY_ALIAS")
+            keyPassword System.getenv("ANDROID_KEY_PASSWORD")
+        }`;
+                gradle = gradle.replace(/(signingConfigs\s*\{)/, "$1" + releaseBlock);
+                gradle = gradle.replace(
+                  /(buildTypes\s*\{[\s\S]*?release\s*\{[\s\S]*?)signingConfig\s+signingConfigs\.debug/,
+                  "$1signingConfig signingConfigs.release"
+                );
+                fs.writeFileSync(gradlePath, gradle, "utf8");
+              }
+            '
+          else
+            echo "::warning::ANDROID_KEYSTORE_BASE64 signing secrets not configured; falling back to Expo debug signing. Configure ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, and ANDROID_KEY_PASSWORD for production release signing."
+          fi
+
           ./gradlew assembleRelease --no-daemon
+
+          APP_VERSION="$(node -p "require('../package.json').version")"
+          RELEASE_DIR="app/build/outputs/apk/release"
+          if [ -f "${RELEASE_DIR}/app-release.apk" ]; then
+            mv -f "${RELEASE_DIR}/app-release.apk" "${RELEASE_DIR}/SapBot-${APP_VERSION}-android.apk"
+          fi
 
       - name: Upload Android APK to draft release
         if: startsWith(github.ref, 'refs/tags/v')
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
         run: |
           shopt -s nullglob
           files=(apps/mobile/android/app/build/outputs/apk/release/*.apk)
@@ -250,8 +296,8 @@ jobs:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: |
           if [ -z "${CSC_LINK:-}" ]; then
-            echo "[signing] macOS Developer ID secrets not configured; producing unsigned/ad-hoc artifacts (notarization skipped unless Apple credentials are set)."
-            unset CSC_LINK CSC_KEY_PASSWORD
+            echo "[signing] macOS Developer ID secrets not configured; producing unsigned/ad-hoc artifacts and skipping notarization."
+            unset CSC_LINK CSC_KEY_PASSWORD APPLE_KEYCHAIN_PROFILE APPLE_ID APPLE_APP_SPECIFIC_PASSWORD APPLE_TEAM_ID
             export CSC_IDENTITY_AUTO_DISCOVERY=false
           fi
           bun run desktop:dist -- --publish never
@@ -260,6 +306,7 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/v')
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
         run: |
           shopt -s nullglob
           files=(
@@ -329,6 +376,7 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/v')
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
         run: |
           for attempt in 1 2 3; do
             gh release upload "$GITHUB_REF_NAME" apps/server/release/sapbot-server-linux.tar.gz --clobber && break
@@ -357,6 +405,7 @@ jobs:
       - name: Download draft release assets
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
         run: |
           mkdir -p release-assets
           gh release download "$GITHUB_REF_NAME" --dir release-assets --clobber
@@ -374,6 +423,16 @@ jobs:
       - name: Attach SHA256SUMS & Publish Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
         run: |
           gh release upload "$GITHUB_REF_NAME" release-assets/SHA256SUMS.txt --clobber
-          gh release edit "$GITHUB_REF_NAME" --draft=false --latest
+          case "$GITHUB_REF_NAME" in
+            *-*)
+              echo "[release] Detected prerelease tag ${GITHUB_REF_NAME}; publishing with --prerelease --latest=false"
+              gh release edit "$GITHUB_REF_NAME" --draft=false --prerelease --latest=false
+              ;;
+            *)
+              echo "[release] Publishing stable release ${GITHUB_REF_NAME} as latest"
+              gh release edit "$GITHUB_REF_NAME" --draft=false --prerelease=false --latest
+              ;;
+          esac

@@ -114,13 +114,33 @@ export function selectReleaseForTrack(
   };
 }
 
+export const DEFAULT_UPDATE_REPO_SLUG = "Rizkysap-Dev/SapBot";
+
+function resolveUpdateRepoSlug(explicitSlug?: string): string {
+  if (explicitSlug !== undefined) {
+    const trimmed = explicitSlug.trim();
+    return /^(off|none|false|disabled|0)$/i.test(trimmed) ? "" : trimmed;
+  }
+  const envVal = process.env.SAPBOT_UPDATE_REPO;
+  if (envVal !== undefined) {
+    const trimmed = envVal.trim();
+    if (/^(off|none|false|disabled|0)$/i.test(trimmed)) {
+      return "";
+    }
+    if (trimmed.length > 0) {
+      return trimmed;
+    }
+  }
+  return DEFAULT_UPDATE_REPO_SLUG;
+}
+
 export async function checkGitHubReleasesUpdate(options: {
   currentVersion: string;
   track: "Stable" | "Preview";
   repoSlug?: string;
 }): Promise<UpdateCheckResult> {
   const checkedAt = new Date().toISOString();
-  const repoSlug = (options.repoSlug || process.env.SAPBOT_UPDATE_REPO || "").trim();
+  const repoSlug = resolveUpdateRepoSlug(options.repoSlug);
   const slugParts = repoSlug.split("/");
   const isValidSlug =
     slugParts.length === 2 &&

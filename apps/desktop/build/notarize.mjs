@@ -45,11 +45,34 @@ export default async function afterSign(context) {
       : ["--apple-id", appleId, "--password", applePassword, "--team-id", teamId];
 
     console.log(`[notarize] Submitting ${appName}.app to Apple Notary Service...`);
-    await execFileAsync("xcrun", ["notarytool", "submit", zipPath, ...authArgs, "--wait"], {
-      maxBuffer: 10 * 1024 * 1024,
-    });
+    const { stdout, stderr } = await execFileAsync(
+      "xcrun",
+      ["notarytool", "submit", zipPath, ...authArgs, "--wait", "--output-format", "json"],
+      {
+        maxBuffer: 10 * 1024 * 1024,
+      },
+    );
 
-    console.log(`[notarize] Stapling notarization ticket to ${appName}.app...`);
+    let parsed = null;
+    try {
+      parsed = JSON.parse(stdout || "{}");
+    } catch {
+      throw new Error(
+        `[notarize] Unable to parse notarytool JSON output: ${stdout || stderr || "(empty output)"}`,
+      );
+    }
+
+    if (parsed?.status !== "Accepted") {
+      const submissionId = parsed?.id ? ` (id=${parsed.id})` : "";
+      const detail = parsed?.message || stderr || stdout || "Unknown notarization failure";
+      throw new Error(
+        `[notarize] Apple Notary Service rejected ${appName}.app with status "${parsed?.status ?? "unknown"}"${submissionId}: ${detail}`,
+      );
+    }
+
+    console.log(
+      `[notarize] Accepted (id=${parsed.id ?? "n/a"}). Stapling notarization ticket to ${appName}.app...`,
+    );
     await execFileAsync("xcrun", ["stapler", "staple", appPath]);
     console.log(`[notarize] Successfully notarized and stapled ${appName}.app`);
   } finally {

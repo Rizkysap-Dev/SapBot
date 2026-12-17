@@ -31,6 +31,10 @@ files:
   - resources/**/*
   - package.json
   - "!**/node_modules/.cache/**"
+  - "!node_modules/@sapbot/**"
+  - "!node_modules/@types/**"
+  - "!**/*.test.*"
+  - "!**/*.spec.*"
   - "!**/*.tsbuildinfo"
   - "!src/**"
 
