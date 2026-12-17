@@ -3,7 +3,12 @@ import {
   AlertTriangle,
   ArchiveRestore,
   Check,
+  Columns2,
+  Eye,
   History,
+  Maximize2,
+  Minimize2,
+  Pencil,
   Pin,
   PinOff,
   Play,
@@ -16,6 +21,7 @@ import {
 import { useCallback, useEffect, useState } from "react";
 import { useI18n } from "../i18n.js";
 import { isSubmitShortcut, K3StatusBadge } from "./K3Primitives.js";
+import { MarkdownBody } from "./MarkdownBody.js";
 import { MotionDialog } from "./MotionPrimitives.js";
 import { K3SegmentControl, K3StatusDot } from "./ui/HorizonPrimitives";
 
@@ -60,6 +66,10 @@ export function SkillStudioModal({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const [fullscreen, setFullscreen] = useState(false);
+  const [editorView, setEditorView] = useState<"edit" | "split" | "preview">("edit");
+  const [confirmDiscardOpen, setConfirmDiscardOpen] = useState(false);
+  const [expandedRevisionIds, setExpandedRevisionIds] = useState<Set<string>>(() => new Set());
 
   const [testAgentId, setTestAgentId] = useState(defaultAgentId ?? agents[0]?.id ?? "");
   const [testPrompt, setTestPrompt] = useState("");
@@ -88,6 +98,8 @@ export function SkillStudioModal({
     setStatusMessage(null);
     setTestResult(null);
     setNoteDraft("");
+    setConfirmDiscardOpen(false);
+    setExpandedRevisionIds(new Set());
     if (skillPath) {
       void loadDetail(skillPath);
     } else {
@@ -214,23 +226,44 @@ export function SkillStudioModal({
   };
 
   const activeFindings = detail?.securityFindings ?? [];
+  const baselineContent = detail ? detail.content : NEW_SKILL_TEMPLATE;
+  const isDirty = contentDraft !== baselineContent;
+  const lineCount = contentDraft ? contentDraft.split("\n").length : 0;
+
+  const requestClose = () => {
+    if (isDirty && !saving) {
+      setConfirmDiscardOpen(true);
+      return;
+    }
+    setConfirmDiscardOpen(false);
+    onClose();
+  };
 
   return (
     <MotionDialog
       open={open}
-      onClose={onClose}
+      onClose={requestClose}
       ariaLabel={t("Skill Studio", "Studio Skill")}
-      panelClassName="k3-pane flex max-h-[88vh] w-full max-w-3xl flex-col overflow-hidden shadow-2xl"
+      panelClassName={`k3-pane flex w-full flex-col overflow-hidden shadow-2xl transition-all ${
+        fullscreen ? "h-[92vh] max-h-[92vh] max-w-6xl" : "max-h-[88vh] max-w-3xl"
+      }`}
     >
-      <div className="flex items-center justify-between border-b border-[var(--k3-border-subtle)] px-5 py-3.5">
+      <div className="flex items-center justify-between gap-2 border-b border-[var(--k3-border-subtle)] px-5 py-3.5">
         <div className="flex min-w-0 items-center gap-2.5">
           <Sparkles className="h-4 w-4 shrink-0 text-[#FF9829]" />
           <div className="min-w-0">
-            <h3 className="truncate text-sm font-semibold text-[var(--k3-text-primary)]">
-              {detail
-                ? `${t("Skill Studio", "Studio Skill")} · ${detail.name}`
-                : t("Create New Skill", "Buat Skill Baru")}
-            </h3>
+            <div className="flex items-center gap-2">
+              <h3 className="truncate text-sm font-semibold text-[var(--k3-text-primary)]">
+                {detail
+                  ? `${t("Skill Studio", "Studio Skill")} · ${detail.name}`
+                  : t("Create New Skill", "Buat Skill Baru")}
+              </h3>
+              {isDirty ? (
+                <span className="shrink-0 rounded-full border border-amber-500/40 bg-amber-500/15 px-2 py-0.5 text-[10px] font-medium text-amber-300">
+                  {t("Unsaved", "Belum disimpan")}
+                </span>
+              ) : null}
+            </div>
             <p className="truncate font-mono text-[10.5px] text-[var(--k3-text-secondary)]">
               {detail
                 ? `${detail.scope.toUpperCase()} · ${detail.path}`
@@ -241,15 +274,62 @@ export function SkillStudioModal({
             </p>
           </div>
         </div>
-        <button
-          type="button"
-          onClick={onClose}
-          aria-label={t("Close", "Tutup")}
-          className="rounded-[8px] p-1.5 text-[var(--k3-text-secondary)] hover:bg-[var(--k3-bg-hover)] hover:text-[var(--k3-text-primary)]"
-        >
-          <X className="h-4 w-4" />
-        </button>
+        <div className="flex shrink-0 items-center gap-1">
+          <button
+            type="button"
+            onClick={() => setFullscreen((v) => !v)}
+            aria-label={
+              fullscreen
+                ? t("Exit fullscreen editor", "Keluar dari layar penuh")
+                : t("Expand fullscreen editor", "Perbesar ke layar penuh")
+            }
+            title={
+              fullscreen ? t("Compact modal", "Ukuran standar") : t("Fullscreen workspace", "Layar penuh")
+            }
+            className="rounded-[8px] p-1.5 text-[var(--k3-text-secondary)] hover:bg-[var(--k3-bg-hover)] hover:text-[var(--k3-text-primary)]"
+          >
+            {fullscreen ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
+          </button>
+          <button
+            type="button"
+            onClick={requestClose}
+            aria-label={t("Close", "Tutup")}
+            className="rounded-[8px] p-1.5 text-[var(--k3-text-secondary)] hover:bg-[var(--k3-bg-hover)] hover:text-[var(--k3-text-primary)]"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
       </div>
+
+      {confirmDiscardOpen ? (
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-500/35 bg-amber-500/10 px-5 py-2.5 text-xs text-amber-200">
+          <span>
+            {t(
+              "You have unsaved SKILL.md edits. Discard changes and close?",
+              "Ada perubahan SKILL.md yang belum disimpan. Buang perubahan dan tutup?",
+            )}
+          </span>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setConfirmDiscardOpen(false)}
+              className="k3-cta-secondary rounded-lg px-2.5 py-1 text-[11px]"
+            >
+              {t("Keep editing", "Lanjut edit")}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setConfirmDiscardOpen(false);
+                onClose();
+              }}
+              className="rounded-lg border border-rose-500/50 bg-rose-600/30 px-2.5 py-1 text-[11px] font-semibold text-rose-100 hover:bg-rose-600/50"
+            >
+              {t("Discard & close", "Buang & tutup")}
+            </button>
+          </div>
+        </div>
+      ) : null}
 
       {/* Tab & Quick Controls */}
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--k3-border-subtle)] px-5 py-2.5">
@@ -447,19 +527,79 @@ export function SkillStudioModal({
               </div>
             ) : null}
 
-            <textarea
-              aria-label="SKILL.md content"
-              rows={15}
-              value={contentDraft}
-              onChange={(e) => setContentDraft(e.target.value)}
-              onKeyDown={(e) => {
-                if (isSubmitShortcut(e)) {
-                  e.preventDefault();
-                  e.currentTarget.form?.requestSubmit();
-                }
-              }}
-              className="k3-input w-full p-3 font-mono text-xs leading-relaxed"
-            />
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="inline-flex items-center rounded-lg border border-[var(--k3-border-subtle)] bg-[var(--k3-bg-sidebar)] p-0.5 text-[11px]">
+                <button
+                  type="button"
+                  onClick={() => setEditorView("edit")}
+                  className={`inline-flex items-center gap-1 rounded-md px-2 py-1 font-medium transition ${
+                    editorView === "edit"
+                      ? "bg-[var(--k3-bg-elevated)] text-[var(--k3-text-primary)] shadow-xs"
+                      : "text-[var(--k3-text-secondary)] hover:text-[var(--k3-text-primary)]"
+                  }`}
+                >
+                  <Pencil className="h-3 w-3" />
+                  {t("Edit", "Edit")}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setEditorView("split")}
+                  className={`inline-flex items-center gap-1 rounded-md px-2 py-1 font-medium transition ${
+                    editorView === "split"
+                      ? "bg-[var(--k3-bg-elevated)] text-[var(--k3-text-primary)] shadow-xs"
+                      : "text-[var(--k3-text-secondary)] hover:text-[var(--k3-text-primary)]"
+                  }`}
+                >
+                  <Columns2 className="h-3 w-3" />
+                  {t("Split", "Belah Dua")}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setEditorView("preview")}
+                  className={`inline-flex items-center gap-1 rounded-md px-2 py-1 font-medium transition ${
+                    editorView === "preview"
+                      ? "bg-[var(--k3-bg-elevated)] text-[var(--k3-text-primary)] shadow-xs"
+                      : "text-[var(--k3-text-secondary)] hover:text-[var(--k3-text-primary)]"
+                  }`}
+                >
+                  <Eye className="h-3 w-3" />
+                  {t("Preview", "Pratinjau")}
+                </button>
+              </div>
+              <span className="font-mono text-[10.5px] text-[var(--k3-text-tertiary)]">
+                {contentDraft.length.toLocaleString()} {t("chars", "karakter")} · {lineCount}{" "}
+                {t("lines", "baris")}
+              </span>
+            </div>
+
+            <div
+              className={editorView === "split" ? "grid grid-cols-1 gap-3 md:grid-cols-2" : "flex flex-col"}
+            >
+              {editorView !== "preview" ? (
+                <textarea
+                  aria-label="SKILL.md content"
+                  rows={fullscreen ? 24 : 15}
+                  value={contentDraft}
+                  onChange={(e) => setContentDraft(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (isSubmitShortcut(e)) {
+                      e.preventDefault();
+                      e.currentTarget.form?.requestSubmit();
+                    }
+                  }}
+                  className="k3-input w-full p-3 font-mono text-xs leading-relaxed"
+                />
+              ) : null}
+              {editorView !== "edit" ? (
+                <div
+                  className={`k3-surface overflow-y-auto rounded-[10px] p-4 text-xs ${
+                    fullscreen ? "max-h-[56vh]" : "max-h-[340px]"
+                  }`}
+                >
+                  <MarkdownBody content={contentDraft} />
+                </div>
+              ) : null}
+            </div>
 
             <div className="flex flex-wrap items-center gap-2">
               <input
@@ -515,11 +655,45 @@ export function SkillStudioModal({
                         </button>
                       </div>
                     </div>
-                    {rev.afterPreview || rev.beforePreview ? (
-                      <pre className="max-h-28 overflow-y-auto rounded-[8px] border border-[var(--k3-border-subtle)] bg-[var(--k3-bg-pane)] p-2 font-mono text-[10.5px] whitespace-pre-wrap text-[var(--k3-text-secondary)]">
-                        {(rev.afterPreview ?? rev.beforePreview ?? "").slice(0, 600)}
-                      </pre>
-                    ) : null}
+                    {rev.afterPreview || rev.beforePreview
+                      ? (() => {
+                          const fullPreview = rev.afterPreview ?? rev.beforePreview ?? "";
+                          const isExpanded = expandedRevisionIds.has(rev.id);
+                          const isLong = fullPreview.length > 600;
+                          return (
+                            <div className="space-y-1">
+                              <pre
+                                className={`overflow-y-auto rounded-[8px] border border-[var(--k3-border-subtle)] bg-[var(--k3-bg-pane)] p-2 font-mono text-[10.5px] whitespace-pre-wrap text-[var(--k3-text-secondary)] ${
+                                  isExpanded ? "max-h-[420px]" : "max-h-36"
+                                }`}
+                              >
+                                {isExpanded || !isLong ? fullPreview : `${fullPreview.slice(0, 600)}…`}
+                              </pre>
+                              {isLong ? (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setExpandedRevisionIds((prev) => {
+                                      const next = new Set(prev);
+                                      if (next.has(rev.id)) next.delete(rev.id);
+                                      else next.add(rev.id);
+                                      return next;
+                                    })
+                                  }
+                                  className="text-[10.5px] font-medium text-sky-400 hover:text-sky-300"
+                                >
+                                  {isExpanded
+                                    ? t("Show less", "Ringkas")
+                                    : t(
+                                        `Show full revision (${fullPreview.length.toLocaleString()} chars)`,
+                                        `Lihat revisi penuh (${fullPreview.length.toLocaleString()} karakter)`,
+                                      )}
+                                </button>
+                              ) : null}
+                            </div>
+                          );
+                        })()
+                      : null}
                   </div>
                 ))}
               </div>

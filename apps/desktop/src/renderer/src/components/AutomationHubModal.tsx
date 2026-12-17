@@ -46,6 +46,7 @@ import { useI18n } from "../i18n";
 import { BrandIcon } from "./BrandIcon.js";
 import { BrowserProxiesPanel } from "./BrowserProxiesPanel";
 import { ConnectorsPanel } from "./ConnectorsPanel";
+import { ExpandablePromptEditor } from "./ExpandablePromptEditor.js";
 import { K3Checkbox } from "./K3Primitives.js";
 import { MotionDialog } from "./MotionPrimitives.js";
 import { PasswordInput } from "./PasswordInput.js";
@@ -171,6 +172,7 @@ export function AutomationHubModal({
   const [whSlug, setWhSlug] = useState("");
   const [whTargetType, setWhTargetType] = useState<"agent" | "channel" | "workflow">("agent");
   const [whTargetId, setWhTargetId] = useState("");
+  const [whPromptTemplate, setWhPromptTemplate] = useState("Webhook payload received:\n{{payload}}");
 
   // 3. Messaging Bridges state
   const [bridges, setBridges] = useState<MessagingBridge[]>([]);
@@ -391,11 +393,12 @@ export function AutomationHubModal({
           .replace(/[^a-z0-9-_]/g, "-"),
         targetType: whTargetType,
         targetId: whTargetId,
-        promptTemplate: "Webhook payload received:\n{{payload}}",
+        promptTemplate: whPromptTemplate.trim() || "Webhook payload received:\n{{payload}}",
         enabled: true,
       });
       setWhName("");
       setWhSlug("");
+      setWhPromptTemplate("Webhook payload received:\n{{payload}}");
       setStatusNote(t("Webhook endpoint registered.", "Endpoint webhook didaftarkan."));
       await loadAll();
     } catch (err) {
@@ -998,6 +1001,21 @@ export function AutomationHubModal({
                         ))}
                     </select>
                   </div>
+                  <ExpandablePromptEditor
+                    id="wh-prompt-template"
+                    label={t("Prompt template", "Templat prompt")}
+                    modalTitle={t("Webhook Prompt Template", "Templat Prompt Webhook")}
+                    modalSubtitle={t(
+                      "Use {{payload}} to inject the incoming JSON webhook body.",
+                      "Gunakan {{payload}} untuk menyisipkan isi JSON webhook yang masuk.",
+                    )}
+                    rows={3}
+                    monospace
+                    insertVariables={["{{payload}}"]}
+                    value={whPromptTemplate}
+                    onChange={setWhPromptTemplate}
+                    placeholder="Webhook payload received:\n{{payload}}"
+                  />
                   <button type="submit" className="k3-cta-primary w-full px-3 py-1.5 text-xs">
                     {t("Create Webhook Route", "Buat Rute Webhook")}
                   </button>
@@ -1118,6 +1136,29 @@ export function AutomationHubModal({
                               <span>{secretRevealed ? t("Hide", "Tutup") : t("Reveal", "Lihat")}</span>
                             </button>
                           </div>
+                          {wh.promptTemplate ? (
+                            <div className="flex items-start justify-between gap-2 rounded-[7px] border border-[var(--k3-border-subtle)] bg-[var(--k3-bg-pane)] px-2.5 py-1.5 text-[10.5px] text-[var(--k3-text-secondary)]">
+                              <pre className="max-h-16 min-w-0 flex-1 overflow-y-auto whitespace-pre-wrap break-words font-mono text-[10px] leading-relaxed">
+                                {wh.promptTemplate}
+                              </pre>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setWhPromptTemplate(wh.promptTemplate);
+                                  setStatusNote(
+                                    t(
+                                      `Loaded prompt template from "${wh.name}" into the form above.`,
+                                      `Templat prompt dari "${wh.name}" dimuat ke formulir di atas.`,
+                                    ),
+                                  );
+                                }}
+                                title={t("Load template into form", "Muat templat ke formulir")}
+                                className="k3-cta-secondary shrink-0 rounded px-1.5 py-0.5 text-[10px]"
+                              >
+                                {t("Reuse", "Pakai")}
+                              </button>
+                            </div>
+                          ) : null}
                         </div>
                       );
                     })}

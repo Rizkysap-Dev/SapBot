@@ -1,7 +1,8 @@
 import type { MemoryItem } from "@sapbot/contracts";
-import { ChevronRight, Plus, Trash2, X } from "lucide-react";
+import { ChevronRight, Pencil, Plus, Trash2, X } from "lucide-react";
 import { type FormEvent, useState } from "react";
 import { useI18n } from "../../i18n";
+import { ExpandablePromptEditor } from "../ExpandablePromptEditor.js";
 
 export interface MemoryTabProps {
   memories: MemoryItem[];
@@ -32,7 +33,47 @@ export function MemoryTab({
 }: MemoryTabProps) {
   const { t } = useI18n();
   const [confirmDeleteMemoryId, setConfirmDeleteMemoryId] = useState<string | null>(null);
+  const [editingMemoryId, setEditingMemoryId] = useState<string | null>(null);
+  const [editingMemoryDraft, setEditingMemoryDraft] = useState("");
+  const [savingEditMemory, setSavingEditMemory] = useState(false);
   const displayedMemories = memorySearchHits ?? memories;
+
+  const saveEditedMemory = async (mem: MemoryItem, nextContentRaw: string) => {
+    const nextContent = nextContentRaw.trim();
+    if (!nextContent) {
+      onSetError(t("Memory content cannot be empty.", "Isi memori tidak boleh kosong."));
+      return;
+    }
+    if (nextContent === mem.content) {
+      setEditingMemoryId(null);
+      return;
+    }
+    setSavingEditMemory(true);
+    onSetError(null);
+    try {
+      await window.sapbot.createMemory({
+        agentId: mem.agentId,
+        content: nextContent,
+        tags: mem.tags,
+        scope: mem.scope,
+        channelId: mem.channelId ?? null,
+        threadId: mem.threadId ?? null,
+        sharedWithAgents: mem.sharedWithAgents,
+        sharedWithChannels: mem.sharedWithChannels,
+        needsReview: mem.needsReview,
+      });
+      await window.sapbot.deleteMemory(mem.id);
+      setEditingMemoryId(null);
+      setEditingMemoryDraft("");
+      await onReloadMemories();
+    } catch (err) {
+      onSetError(
+        err instanceof Error ? err.message : t("Failed to update memory", "Gagal memperbarui memori"),
+      );
+    } finally {
+      setSavingEditMemory(false);
+    }
+  };
 
   return (
     <div className="space-y-3">
@@ -94,7 +135,22 @@ export function MemoryTab({
                     </span>
                   )}
                 </div>
-                <p className="break-words leading-relaxed">{mem.content}</p>
+                {editingMemoryId === mem.id ? (
+                  <ExpandablePromptEditor
+                    rows={3}
+                    maxLength={4_000}
+                    value={editingMemoryDraft}
+                    onChange={setEditingMemoryDraft}
+                    modalTitle={t("Edit Agent Memory", "Edit Memori Agen")}
+                    dirty={editingMemoryDraft.trim() !== mem.content}
+                    saving={savingEditMemory}
+                    onSave={(val) => saveEditedMemory(mem, val)}
+                    onRevert={() => setEditingMemoryId(null)}
+                    saveLabel={t("Save", "Simpan")}
+                  />
+                ) : (
+                  <p className="break-words whitespace-pre-wrap leading-relaxed">{mem.content}</p>
+                )}
                 {mem.tags.length > 0 && (
                   <div className="flex flex-wrap gap-1">
                     {mem.tags.map((tag) => (
@@ -140,15 +196,34 @@ export function MemoryTab({
                   </button>
                 </div>
               ) : (
-                <button
-                  type="button"
-                  aria-label={t("Delete memory", "Hapus memori")}
-                  onClick={() => setConfirmDeleteMemoryId(mem.id)}
-                  title={t("Delete memory", "Hapus memori")}
-                  className="shrink-0 rounded p-0.5 text-[var(--k3-text-tertiary)] opacity-65 transition hover:text-rose-400 hover:opacity-100"
-                >
-                  <Trash2 className="h-3 w-3" />
-                </button>
+                <div className="flex shrink-0 items-center gap-0.5">
+                  <button
+                    type="button"
+                    aria-label={t("Edit memory", "Edit memori")}
+                    onClick={() => {
+                      if (editingMemoryId === mem.id) {
+                        setEditingMemoryId(null);
+                      } else {
+                        setEditingMemoryId(mem.id);
+                        setEditingMemoryDraft(mem.content);
+                        setConfirmDeleteMemoryId(null);
+                      }
+                    }}
+                    title={t("Edit memory", "Edit memori")}
+                    className="rounded p-0.5 text-[var(--k3-text-tertiary)] opacity-65 transition hover:text-emerald-300 hover:opacity-100"
+                  >
+                    <Pencil className="h-3 w-3" />
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={t("Delete memory", "Hapus memori")}
+                    onClick={() => setConfirmDeleteMemoryId(mem.id)}
+                    title={t("Delete memory", "Hapus memori")}
+                    className="rounded p-0.5 text-[var(--k3-text-tertiary)] opacity-65 transition hover:text-rose-400 hover:opacity-100"
+                  >
+                    <Trash2 className="h-3 w-3" />
+                  </button>
+                </div>
               )}
             </div>
           ))}

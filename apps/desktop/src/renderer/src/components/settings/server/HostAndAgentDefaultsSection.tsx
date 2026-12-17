@@ -17,6 +17,7 @@ import { Copy, RefreshCw, ShieldCheck, Trash2 } from "lucide-react";
 import type React from "react";
 import { useCallback, useEffect, useState } from "react";
 import { useI18n } from "../../../i18n";
+import { ExpandablePromptEditor } from "../../ExpandablePromptEditor.js";
 import { K3Checkbox } from "../../K3Primitives.js";
 import { TurboWarningModal } from "../../TurboWarningModal.js";
 import { SettingsCardGroup, SettingsSelectRow, SettingsSwitchRow } from "../SettingsPrimitives.js";
@@ -86,8 +87,6 @@ export interface HostPersonalitySectionProps {
 export function HostPersonalitySection({
   serverSettings,
   onUpdateServer,
-  scheduleDebouncedUpdate,
-  flushDebouncedUpdate,
 }: HostPersonalitySectionProps): React.JSX.Element {
   const { t } = useI18n();
   const [hostPersonalityDraft, setHostPersonalityDraft] = useState(serverSettings.hostPersonality);
@@ -109,44 +108,40 @@ export function HostPersonalitySection({
                 `Instruksi dasar ini dibagikan ke setiap agen yang berjalan di ${serverSettings.computerName}.`,
               )}
             </p>
-            <div className="flex items-center gap-2">
-              {hostPersonalityDraft !== DEFAULT_HOST_PERSONALITY ? (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setHostPersonalityDraft(DEFAULT_HOST_PERSONALITY);
-                    void onUpdateServer({ hostPersonality: DEFAULT_HOST_PERSONALITY });
-                  }}
-                  className="k3-cta-secondary rounded-lg px-2 py-0.5 text-[10px] font-medium"
-                >
-                  {t("Reset Default", "Reset Bawaan")}
-                </button>
-              ) : null}
-              <span className="font-mono text-[10px] text-[var(--k3-text-tertiary)]">
-                {hostPersonalityDraft.length}/{MAX_HOST_PERSONALITY_LENGTH.toLocaleString()}
-              </span>
-            </div>
+            {hostPersonalityDraft !== DEFAULT_HOST_PERSONALITY ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setHostPersonalityDraft(DEFAULT_HOST_PERSONALITY);
+                  void onUpdateServer({ hostPersonality: DEFAULT_HOST_PERSONALITY });
+                }}
+                className="k3-cta-secondary rounded-lg px-2 py-0.5 text-[10px] font-medium"
+              >
+                {t("Reset Default", "Reset Bawaan")}
+              </button>
+            ) : null}
           </div>
-          <textarea
-            aria-label={t("Host-wide personality and instructions", "Kepribadian dan instruksi seluruh host")}
-            rows={6}
+          <ExpandablePromptEditor
+            id="host-personality-editor"
+            ariaLabel={t("Host-wide personality and instructions", "Kepribadian dan instruksi seluruh host")}
+            modalTitle={t(
+              `Host Personality · ${serverSettings.computerName}`,
+              `Kepribadian Host · ${serverSettings.computerName}`,
+            )}
+            modalSubtitle={t(
+              "Shared across every agent running on this host",
+              "Dibagikan ke setiap agen yang berjalan di host ini",
+            )}
+            rows={7}
+            monospace
             maxLength={MAX_HOST_PERSONALITY_LENGTH}
             value={hostPersonalityDraft}
-            onChange={(e) => {
-              const val = e.target.value.slice(0, MAX_HOST_PERSONALITY_LENGTH);
-              setHostPersonalityDraft(val);
-              scheduleDebouncedUpdate("hostPersonality", () => {
-                void onUpdateServer({ hostPersonality: val });
-              });
+            onChange={(val) => setHostPersonalityDraft(val.slice(0, MAX_HOST_PERSONALITY_LENGTH))}
+            dirty={hostPersonalityDraft !== serverSettings.hostPersonality}
+            onSave={async (val) => {
+              await onUpdateServer({ hostPersonality: val.slice(0, MAX_HOST_PERSONALITY_LENGTH) });
             }}
-            onBlur={() =>
-              flushDebouncedUpdate("hostPersonality", () => {
-                if (hostPersonalityDraft !== serverSettings.hostPersonality) {
-                  void onUpdateServer({ hostPersonality: hostPersonalityDraft });
-                }
-              })
-            }
-            className="k3-input w-full rounded-xl p-3 font-mono text-xs"
+            onRevert={() => setHostPersonalityDraft(serverSettings.hostPersonality)}
           />
         </div>
       </SettingsCardGroup>

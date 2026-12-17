@@ -33,7 +33,8 @@ import {
 import { useState } from "react";
 import { useI18n } from "../i18n.js";
 import { BotAvatar, BotShapeAndColorPicker } from "./BotAvatar.js";
-import { isSubmitShortcut, K3Checkbox } from "./K3Primitives.js";
+import { ExpandablePromptEditor } from "./ExpandablePromptEditor.js";
+import { K3Checkbox } from "./K3Primitives.js";
 import { MotionDialog } from "./MotionPrimitives.js";
 import { PasswordInput } from "./PasswordInput.js";
 import { ProviderModelPicker } from "./ProviderModelPicker.js";
@@ -1391,31 +1392,19 @@ export function FirstRunFlow({
                       />
                     </div>
                   </div>
-                  <div>
-                    <label
-                      htmlFor="onboard-agent-prompt"
-                      className="mb-1 block text-[11px] font-medium text-[var(--k3-text-secondary)]"
-                    >
-                      {t("Short Instructions (Optional)", "Instruksi Singkat (Opsional)")}
-                    </label>
-                    <textarea
-                      id="onboard-agent-prompt"
-                      rows={2}
-                      value={agentPromptDraft}
-                      onChange={(e) => setAgentPromptDraft(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (isSubmitShortcut(e)) {
-                          e.preventDefault();
-                          e.currentTarget.form?.requestSubmit();
-                        }
-                      }}
-                      placeholder={t(
-                        "You are a helpful, accurate, and concise personal AI assistant.",
-                        "Kamu adalah asisten AI pribadi yang akurat, sigap, dan membantu.",
-                      )}
-                      className="k3-input w-full px-3 py-2 text-xs"
-                    />
-                  </div>
+                  <ExpandablePromptEditor
+                    id="onboard-agent-prompt"
+                    label={t("Short Instructions (Optional)", "Instruksi Singkat (Opsional)")}
+                    modalTitle={t("Agent Instructions", "Instruksi Agen")}
+                    rows={3}
+                    value={agentPromptDraft}
+                    onChange={setAgentPromptDraft}
+                    submitFormOnModEnter
+                    placeholder={t(
+                      "You are a helpful, accurate, and concise personal AI assistant.",
+                      "Kamu adalah asisten AI pribadi yang akurat, sigap, dan membantu.",
+                    )}
+                  />
                   <div className="flex flex-wrap items-center justify-between gap-2 rounded-[9px] border border-[var(--k3-border-subtle)] bg-[var(--k3-bg-pane)] px-3 py-2 text-[11px] text-[var(--k3-text-secondary)]">
                     <span>
                       {t("Provider & Model:", "Penyedia & Model:")}{" "}

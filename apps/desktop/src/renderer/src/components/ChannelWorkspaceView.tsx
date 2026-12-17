@@ -28,6 +28,7 @@ import {
   Globe,
   ListChecks,
   Loader2,
+  Maximize2,
   Paperclip,
   Pause,
   Pencil,
@@ -86,11 +87,13 @@ import { scaleBoundsForZoom } from "../utils/platform-labels.js";
 import { AttachmentPreviewModal } from "./AttachmentPreviewModal.js";
 import { ACCENT_HEX, BotAvatar, ChannelLogo, resolveAgentAccentColor } from "./BotAvatar.js";
 import { VideoAttachmentCard } from "./chat/VideoAttachmentCard.js";
+import { ExpandablePromptEditor } from "./ExpandablePromptEditor.js";
 import { GoalsEditor } from "./GoalsEditor.js";
 import { InteractionCards } from "./InteractionCards.js";
 import { RemoteBrowserViewport } from "./inspector/RemoteBrowserViewport.js";
 import { K3Switch } from "./K3Primitives.js";
 import { MarkdownBody } from "./MarkdownBody.js";
+import { MotionDialog } from "./MotionPrimitives.js";
 import {
   type DynamicInspectorTab,
   InspectorLauncher,
@@ -722,6 +725,7 @@ export function ChannelWorkspaceView({
   >({});
   const [channelRoutineCount, setChannelRoutineCount] = useState(0);
   const [mentionPickerOpen, setMentionPickerOpen] = useState(false);
+  const [composerModalOpen, setComposerModalOpen] = useState(false);
   const [mentionActiveIndex, setMentionActiveIndex] = useState(0);
   const [dismissedMentionStart, setDismissedMentionStart] = useState<number | null>(null);
   const [inviteOpen, setInviteOpen] = useState(false);
@@ -2536,7 +2540,7 @@ export function ChannelWorkspaceView({
                   <div
                     ref={mentionBackdropRef}
                     aria-hidden="true"
-                    className="pointer-events-none absolute inset-0 max-h-36 overflow-x-hidden overflow-y-auto whitespace-pre-wrap break-words py-1 text-sm text-[color:var(--k3-text-primary)]"
+                    className="pointer-events-none absolute inset-0 max-h-36 overflow-x-hidden overflow-y-auto whitespace-pre-wrap break-words py-1 text-sm leading-5 text-[color:var(--k3-text-primary)] [overflow-wrap:anywhere] [scrollbar-gutter:stable]"
                   >
                     {composerMentionSegments.map((seg, idx) =>
                       seg.isMention ? (
@@ -2670,13 +2674,26 @@ export function ChannelWorkspaceView({
                           `Channel sedang ${channel.status}. Lanjutkan di panel Antrean untuk mengirim pesan.`,
                         )
                   }
-                  className={`relative z-10 block max-h-36 min-h-[24px] w-full resize-none bg-transparent py-1 text-sm placeholder:text-[color:var(--k3-text-tertiary)] focus:outline-none ${
+                  className={`relative z-10 block max-h-36 min-h-[24px] w-full resize-none bg-transparent py-1 text-sm leading-5 [overflow-wrap:anywhere] [scrollbar-gutter:stable] placeholder:text-[color:var(--k3-text-tertiary)] focus:outline-none ${
                     hasComposerMention
                       ? "text-transparent caret-[color:var(--k3-text-primary)] selection:bg-sky-500/30"
                       : "text-[color:var(--k3-text-primary)]"
                   }`}
                 />
               </div>
+
+              {(composerText.length > 140 || composerText.split("\n").length >= 3) && (
+                <button
+                  type="button"
+                  disabled={channel.status !== "active"}
+                  onClick={() => setComposerModalOpen(true)}
+                  aria-label={t("Expand channel composer", "Perbesar kotak pesan kanal")}
+                  title={t("Expand composer to full editor", "Perbesar editor pesan")}
+                  className="k3-row-hover flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[color:var(--k3-text-secondary)] transition hover:text-[color:var(--k3-text-primary)] disabled:opacity-40"
+                >
+                  <Maximize2 className="h-3.5 w-3.5" />
+                </button>
+              )}
 
               <button
                 type="button"
@@ -2817,51 +2834,48 @@ export function ChannelWorkspaceView({
                     />
                   </div>
 
-                  <div className="space-y-1">
-                    <label
-                      htmlFor="channel-settings-title"
-                      className="block px-0.5 text-[11px] font-medium text-[color:var(--k3-text-secondary)]"
-                    >
-                      {t("Title", "Judul")}
-                    </label>
-                    <input
-                      id="channel-settings-title"
-                      type="text"
-                      value={settingsTopicDraft}
-                      onChange={(e) => setSettingsTopicDraft(e.target.value)}
-                      onBlur={() => {
-                        if (settingsTopicDraft.trim() !== (channel.topic ?? "")) {
-                          void saveChannelField({ topic: settingsTopicDraft.trim() });
-                        }
-                      }}
-                      className="k3-input w-full rounded-xl px-3 py-2 text-xs focus:outline-none"
-                    />
-                  </div>
+                  <ExpandablePromptEditor
+                    id="channel-settings-title"
+                    label={t("Topic / Goal", "Topik / Tujuan Kanal")}
+                    modalTitle={t(`#${channel.name} · Channel Topic`, `#${channel.name} · Topik Kanal`)}
+                    rows={2}
+                    value={settingsTopicDraft}
+                    onChange={setSettingsTopicDraft}
+                    dirty={settingsTopicDraft.trim() !== (channel.topic ?? "")}
+                    onSave={async (val) => {
+                      await saveChannelField({ topic: val.trim() });
+                    }}
+                    onRevert={() => setSettingsTopicDraft(channel.topic ?? "")}
+                    placeholder={t(
+                      "Channel purpose or coordination topic...",
+                      "Tujuan atau topik koordinasi kanal...",
+                    )}
+                  />
 
-                  <div className="space-y-1">
-                    <label
-                      htmlFor="channel-settings-instructions"
-                      className="block px-0.5 text-[11px] font-medium text-[color:var(--k3-text-secondary)]"
-                    >
-                      {t("Instructions", "Instruksi")}
-                    </label>
-                    <textarea
-                      id="channel-settings-instructions"
-                      rows={4}
-                      value={settingsInstructionsDraft}
-                      onChange={(e) => setSettingsInstructionsDraft(e.target.value)}
-                      onBlur={() => {
-                        if (settingsInstructionsDraft !== (channel.instructions ?? "")) {
-                          void saveChannelField({ instructions: settingsInstructionsDraft });
-                        }
-                      }}
-                      placeholder={t(
-                        "Shared rules every member agent follows in this channel...",
-                        "Aturan bersama yang diikuti semua agen di kanal ini...",
-                      )}
-                      className="k3-input w-full rounded-xl p-2.5 text-xs leading-relaxed placeholder:text-[color:var(--k3-text-tertiary)] focus:outline-none"
-                    />
-                  </div>
+                  <ExpandablePromptEditor
+                    id="channel-settings-instructions"
+                    label={t("Instructions", "Instruksi Kanal")}
+                    modalTitle={t(
+                      `#${channel.name} · Channel Instructions`,
+                      `#${channel.name} · Instruksi Kanal`,
+                    )}
+                    modalSubtitle={t(
+                      "Shared rules every member agent follows in this channel",
+                      "Aturan bersama yang diikuti semua agen anggota di kanal ini",
+                    )}
+                    rows={5}
+                    value={settingsInstructionsDraft}
+                    onChange={setSettingsInstructionsDraft}
+                    dirty={settingsInstructionsDraft !== (channel.instructions ?? "")}
+                    onSave={async (val) => {
+                      await saveChannelField({ instructions: val });
+                    }}
+                    onRevert={() => setSettingsInstructionsDraft(channel.instructions ?? "")}
+                    placeholder={t(
+                      "Shared rules every member agent follows in this channel...",
+                      "Aturan bersama yang diikuti semua agen di kanal ini...",
+                    )}
+                  />
 
                   <GoalsEditor
                     goals={channel.goals ?? []}
@@ -3752,6 +3766,101 @@ export function ChannelWorkspaceView({
           )}
         </ResizableInspectorFrame>
       )}
+      <MotionDialog
+        open={composerModalOpen}
+        onClose={() => setComposerModalOpen(false)}
+        ariaLabel={t(`Compose message for #${channel.name}`, `Tulis pesan untuk #${channel.name}`)}
+        panelClassName="k3-pane flex h-[78vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl shadow-2xl"
+      >
+        <div className="flex items-center justify-between gap-2 border-b border-[color:var(--k3-border-subtle)] px-5 py-3.5">
+          <div className="min-w-0">
+            <h3 className="truncate text-sm font-semibold text-[color:var(--k3-text-primary)]">
+              {t(`Compose message · #${channel.name}`, `Tulis pesan · #${channel.name}`)}
+            </h3>
+            <p className="text-[11px] text-[color:var(--k3-text-tertiary)]">
+              {t(
+                `${composerText.length.toLocaleString()} chars · ${composerText ? composerText.split("\n").length : 0} lines · ⌘+Enter to send`,
+                `${composerText.length.toLocaleString()} karakter · ${composerText ? composerText.split("\n").length : 0} baris · ⌘+Enter untuk kirim`,
+              )}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setComposerModalOpen(false)}
+            aria-label={t("Close expanded composer", "Tutup editor pesan")}
+            className="k3-row-hover rounded-lg p-1.5 text-[color:var(--k3-text-secondary)] hover:text-[color:var(--k3-text-primary)]"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+        <div className="flex min-h-0 flex-1 flex-col gap-2 p-4">
+          <div className="flex flex-wrap items-center gap-1.5">
+            {memberAgents.map((a) => (
+              <button
+                key={a.id}
+                type="button"
+                onClick={() => {
+                  const slug = a.name.replace(/\s+/g, "");
+                  updateComposerText((prev) => `${prev}${prev && !/\s$/.test(prev) ? " " : ""}@${slug} `);
+                }}
+                className="k3-surface k3-row-hover rounded-full px-2 py-0.5 text-[11px] font-medium text-sky-300"
+              >
+                @{a.name.replace(/\s+/g, "")}
+              </button>
+            ))}
+          </div>
+          <textarea
+            value={composerText}
+            onChange={(e) => updateComposerText(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+                e.preventDefault();
+                if (
+                  !sending &&
+                  !stagingFiles &&
+                  channel.status === "active" &&
+                  (composerText.trim() || attachments.length > 0)
+                ) {
+                  setComposerModalOpen(false);
+                  void handleSend();
+                }
+              }
+            }}
+            placeholder={t(
+              `Write a longer channel briefing for #${channel.name}...`,
+              `Tulis arahan panjang untuk #${channel.name}...`,
+            )}
+            className="k3-input min-h-0 flex-1 resize-none rounded-xl p-3.5 text-sm leading-relaxed text-[color:var(--k3-text-primary)] focus:outline-none"
+          />
+        </div>
+        <div className="flex items-center justify-between gap-2 border-t border-[color:var(--k3-border-subtle)] px-5 py-3">
+          <button
+            type="button"
+            onClick={() => setComposerModalOpen(false)}
+            className="k3-cta-secondary rounded-lg px-3 py-1.5 text-xs font-medium"
+          >
+            {t("Back to inline", "Kembali ke inline")}
+          </button>
+          <button
+            type="button"
+            disabled={
+              sending ||
+              stagingFiles ||
+              (!composerText.trim() && attachments.length === 0) ||
+              channel.status !== "active"
+            }
+            onClick={() => {
+              setComposerModalOpen(false);
+              void handleSend();
+            }}
+            className="sapbot-linear-cta inline-flex items-center gap-1.5 rounded-lg px-4 py-1.5 text-xs font-semibold transition disabled:opacity-40"
+          >
+            <ArrowUp className="h-3.5 w-3.5" />
+            <span>{sending ? t("Sending...", "Mengirim...") : t("Send message", "Kirim pesan")}</span>
+          </button>
+        </div>
+      </MotionDialog>
+
       <AttachmentPreviewModal
         attachment={previewChip?.att ?? null}
         initialText={previewChip?.initialText}

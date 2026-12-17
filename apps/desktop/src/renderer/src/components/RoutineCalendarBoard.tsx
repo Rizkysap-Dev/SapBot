@@ -24,6 +24,7 @@ import type React from "react";
 import { useMemo, useState } from "react";
 import { useI18n } from "../i18n";
 import { BotAvatar } from "./BotAvatar.js";
+import { ExpandablePromptEditor } from "./ExpandablePromptEditor.js";
 import { K3Checkbox } from "./K3Primitives.js";
 import { RoutineImpactPreviewPanel } from "./RoutineImpactPreviewPanel.js";
 import { K3SegmentControl, K3StatusDot } from "./ui/HorizonPrimitives";
@@ -973,12 +974,16 @@ export function RoutineCalendarBoard({
                             className="k3-input px-2.5 py-1 text-xs"
                           />
                         </div>
-                        <textarea
-                          rows={2}
+                        <ExpandablePromptEditor
+                          ariaLabel={t("Routine prompt", "Prompt rutinitas")}
+                          label={t("Routine Prompt", "Prompt Rutinitas")}
+                          modalTitle={t(
+                            `Edit Routine · ${editRoutineName || "Routine"}`,
+                            `Ubah Rutinitas · ${editRoutineName || "Rutinitas"}`,
+                          )}
+                          rows={4}
                           value={editRoutinePrompt}
-                          onChange={(e) => setEditRoutinePrompt(e.target.value)}
-                          aria-label={t("Routine prompt", "Prompt rutinitas")}
-                          className="k3-input w-full p-2 text-xs"
+                          onChange={setEditRoutinePrompt}
                         />
                         <div className="flex items-center justify-end gap-2">
                           <button
