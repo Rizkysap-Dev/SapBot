@@ -4,6 +4,15 @@ All notable changes to **SapBot** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.1] - 2026-12-17
+
+### Fixed & Improved
+- **Security, Browser Isolation & HTTP Limits (Wave 13A · `#132`)**: Fixed Playwright `close` resetting sessions cleanly without bricking future `open` calls, added per-profile tab isolation and takeover enforcement for restricted/non-Turbo turns (keeping Turbo Mode unrestricted as designed), gated bridge/webhook workflow execution behind an explicit policy flag, tightened Admin PIN checks on privileged approval routes, added SSRF/header-sanitization protections, and bounded HTTP/Caddy request limits.
+- **Core Runtime, Bridges, Workflows, Backup & Connectors (Wave 13B · `#133`)**: Hardened provider quota & Antigravity pricing fallback, prevented turn-cap leakage on guest channel turns, serialized per-agent queue execution, repaired backup/instance-bundle atomic restores, hardened Telegram/Discord/WhatsApp bridge & webhook reliability, and stabilized MCP/GitHub/Bitwarden/Google/LinkedIn connectors.
+- **Desktop Reliability, Remote Sync & macOS Auth (Wave 13C · `#134`)**: Improved Desktop stream healing on reconnect, stabilized Remote VPS sync and inspector state, replaced TTY-blocking `dscl` auth with OpenDirectory JXA stdin verification on macOS, and polished desktop UX edge cases.
+- **Mobile Stability, Android Sharing & Channel Parity (Wave 13D · `#135`)**: Fixed React Rules-of-Hooks order in mobile chat, switched PDF/binary sharing on iOS & Android to `expo-sharing` with picker guards and cache cleanup, prevented language switching from re-locking PIN or reconnecting WebSocket, unblocked manual OAuth completion/cancel during polling, enabled HTTPS `SecureContext` for native H.264 Remote Desktop decoding, added live Team Channel status/streaming + Stop/Clear/Compact + Admin PIN prompts, added meeting recording `setChatVoiceActive` + unmount cleanup + duration/size guards, and completed Mermaid streaming/LR/Android-font and EN/ID localization fixes.
+- **CI/CD Release Pipeline, Docker VPS ARM64/UID, CLI & Packaging (Wave 13E · `#136`)**: Added Android release keystore signing + versioned `SapBot-<ver>-android.apk` output, fixed `GH_REPO` on all `gh release` steps, added prerelease flag detection and strict JSON notarization validation, defaulted in-app update checks to `Rizkysap-Dev/SapBot` (opt-out `SAPBOT_UPDATE_REPO=off`), built target-architecture `prod-deps` inside `Dockerfile.bundle` for ARM64 VPS compatibility, pinned Docker UID/GID `10001:10001`, fixed `find -H` Chrome `SingletonLock` cleanup across symlinks, bundled `sapbot-cli` in Docker/tarball with Windows `%APPDATA%` + paired `{ baseUrl, dbPath }` + awaited `SIGINT` abort, tightened Caddy loopback bind default (`${SAPBOT_BIND_HOST:-127.0.0.1}`), cleaned `app.asar` exclusions, and extended `verify-release-tag.mjs` to validate all version constants.
+
 ## [0.7.0] - 2026-12-16
 
 ### Added & Improved

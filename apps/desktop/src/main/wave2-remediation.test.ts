@@ -2423,7 +2423,7 @@ describe("Wave 2 — Desktop main, HUD, IPC, embedded browser & remote parity", 
       assert.equal(probe.reachable, true);
       assert.ok(probe.versionWarning?.includes("v0.8.0"));
 
-      descriptorVersion = "0.7.0";
+      descriptorVersion = "0.7.1";
       const exactProbe = await mgr.probeProfile(connected.profile.id);
       assert.equal(exactProbe.versionWarning, null);
 
