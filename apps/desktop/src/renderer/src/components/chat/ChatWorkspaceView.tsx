@@ -168,7 +168,7 @@ export interface ChatWorkspaceViewProps {
   onMessageSpeak: (text: string) => void;
   onMessageCopy: (text: string) => void;
   onMessageQuoteReply: (target: ReplyQuoteTarget) => void;
-  onMessageOpenWorkspaceFile: (relativePath: string) => void;
+  onMessageOpenWorkspaceFile: (relativePath: string, fallbackPaths?: string[]) => void;
   onMessageOpenExternalLink: (url: string) => void;
   onMessageOpenMediaLightbox: (att: AttachmentRef) => void;
   onMessageOpenAttachmentPreview?: (att: AttachmentRef) => void;
@@ -487,7 +487,7 @@ export const ChatWorkspaceView = memo(function ChatWorkspaceView({
                 "Click to toggle quick model & effort controls",
                 "Klik untuk membuka pengaturan cepat model & penalaran",
               )}
-              className="k3-cta-secondary app-no-drag inline-flex shrink-0 items-center gap-2 rounded-full px-3 py-1 transition"
+              className="k3-cta-secondary app-no-drag inline-flex min-w-0 max-w-[180px] shrink items-center gap-2 rounded-full px-3 py-1 transition"
             >
               <BotAvatar
                 accent={selectedAgent.accent}
@@ -495,7 +495,7 @@ export const ChatWorkspaceView = memo(function ChatWorkspaceView({
                 color={selectedAgent.chatColor}
                 size={22}
               />
-              <span className="max-w-44 truncate text-[13px] font-semibold text-[color:var(--k3-text-primary)]">
+              <span className="min-w-0 truncate text-[13px] font-semibold text-[color:var(--k3-text-primary)]">
                 {selectedAgent.name}
               </span>
               {selectedAgent.permissionMode === "turbo" && !globalTurboEnabled && (

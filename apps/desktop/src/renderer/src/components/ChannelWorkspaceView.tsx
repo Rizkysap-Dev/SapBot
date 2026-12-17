@@ -12,6 +12,7 @@ import type {
 import {
   Archive,
   ArrowDown,
+  ArrowLeft,
   ArrowUp,
   AtSign,
   Brain,
@@ -96,7 +97,6 @@ import {
   type InspectorPlusMenuItem,
   ResizableInspectorFrame,
 } from "./ResizableInspectorFrame";
-import { RichTextFilePreview } from "./RichTextFilePreview.js";
 
 interface ChannelWorkspaceViewProps {
   channel: Channel;
@@ -223,12 +223,12 @@ const ChannelMessageRow = memo(function ChannelMessageRow({
   onQuote: (msg: ChannelMessage) => void;
   onPreviewAttachment: (att: AttachmentRef) => void;
   onOpenExternalLink: (url: string) => void;
-  onOpenWorkspaceFile: (relativePath: string, preferredAgentId?: string) => void;
+  onOpenWorkspaceFile: (relativePath: string, preferredAgentId?: string, fallbackPaths?: string[]) => void;
   t: TranslateFn;
 }) {
   const handleRowWorkspaceFile = useCallback(
-    (relPath: string) => {
-      onOpenWorkspaceFile(relPath, senderAgent?.id);
+    (relPath: string, fallbackPaths?: string[]) => {
+      onOpenWorkspaceFile(relPath, senderAgent?.id, fallbackPaths);
     },
     [onOpenWorkspaceFile, senderAgent?.id],
   );
@@ -469,7 +469,7 @@ const ChannelMessagesStream = memo(function ChannelMessagesStream({
   onQuote: (msg: ChannelMessage) => void;
   onPreviewAttachment: (att: AttachmentRef) => void;
   onOpenExternalLink: (url: string) => void;
-  onOpenWorkspaceFile: (relativePath: string, preferredAgentId?: string) => void;
+  onOpenWorkspaceFile: (relativePath: string, preferredAgentId?: string, fallbackPaths?: string[]) => void;
   t: TranslateFn;
 }) {
   const memberSet = useMemo(() => new Set(memberAgentIds), [memberAgentIds]);
@@ -648,7 +648,12 @@ export function ChannelWorkspaceView({
   const stagedTextByIdRef = useRef<Record<string, string>>({});
   const [isDraggingFiles, setIsDraggingFiles] = useState(false);
   const [stagingFiles, setStagingFiles] = useState(false);
-  const [previewChip, setPreviewChip] = useState<{ att: AttachmentRef; initialText?: string } | null>(null);
+  const [previewChip, setPreviewChip] = useState<{
+    att: AttachmentRef;
+    initialText?: string;
+    initialTruncated?: boolean;
+    displayPath?: string;
+  } | null>(null);
   const dragDepthRef = useRef(0);
   const [targetAgentId, setTargetAgentId] = useState<string>("");
   const [replyTarget, setReplyTarget] = useState<ChannelReplyTarget | null>(null);
@@ -682,9 +687,31 @@ export function ChannelWorkspaceView({
   const [editChannelOpen, setEditChannelOpen] = useState(false);
   const [editNameDraft, setEditNameDraft] = useState(channel.name);
   const [editTopicDraft, setEditTopicDraft] = useState(channel.topic ?? "");
-  const [panelOpen, setPanelOpen] = useState(true);
+  const [panelOpen, setPanelOpen] = useState<boolean>(() => {
+    try {
+      const saved = window.localStorage.getItem("sapbot.channel.inspectorOpen");
+      if (saved === "0") return false;
+      if (saved === "1") return true;
+    } catch {
+      // Ignore storage access errors
+    }
+    return typeof window !== "undefined" ? window.innerWidth >= 1280 : true;
+  });
+  const togglePanelOpen = useCallback((nextOrUpdater: boolean | ((prev: boolean) => boolean)) => {
+    setPanelOpen((prev) => {
+      const next = typeof nextOrUpdater === "function" ? nextOrUpdater(prev) : nextOrUpdater;
+      try {
+        window.localStorage.setItem("sapbot.channel.inspectorOpen", next ? "1" : "0");
+      } catch {
+        // Ignore storage write errors
+      }
+      return next;
+    });
+  }, []);
   const [panelTab, setPanelTab] = useState<ChannelPanelTab>("anggota");
-  const [openPanelTabs, setOpenPanelTabs] = useState<ChannelPanelTab[]>(["anggota", "pengaturan"]);
+  const panelTabRef = useRef<ChannelPanelTab>(panelTab);
+  panelTabRef.current = panelTab;
+  const [openPanelTabs, setOpenPanelTabs] = useState<ChannelPanelTab[]>(["anggota", "berkas", "pengaturan"]);
   const [settingsNameDraft, setSettingsNameDraft] = useState(channel.name);
   const [settingsTopicDraft, setSettingsTopicDraft] = useState(channel.topic ?? "");
   const [settingsInstructionsDraft, setSettingsInstructionsDraft] = useState(channel.instructions ?? "");
@@ -707,11 +734,8 @@ export function ChannelWorkspaceView({
   const [channelFiles, setChannelFiles] = useState<
     Array<{ agentId: string; agentName: string; entry: WorkspaceFileEntry }>
   >([]);
-  const [channelFilePreview, setChannelFilePreview] = useState<{
-    agentName: string;
-    relativePath: string;
-    content: string;
-  } | null>(null);
+  const [sharedSubPath, setSharedSubPath] = useState<string>("Shared");
+  const [sharedFiles, setSharedFiles] = useState<WorkspaceFileEntry[]>([]);
   const [channelMemories, setChannelMemories] = useState<
     Array<{ agentId: string; agentName: string; item: MemoryItem }>
   >([]);
@@ -868,13 +892,17 @@ export function ChannelWorkspaceView({
   const loadChannelExtras = useCallback(async () => {
     const targetChannelId = channel.id;
     const scopeAgents = memberAgents.length > 0 ? memberAgents : agents.slice(0, 1);
-    const [fileGroups, memoryGroups, bState] = await Promise.all([
+    const sharedAnchorAgent = scopeAgents[0] ?? agents[0] ?? null;
+    const [fileGroups, sharedList, memoryGroups, bState] = await Promise.all([
       Promise.all(
         scopeAgents.map(async (ag) => ({
           agent: ag,
           files: await window.sapbot.listFiles(ag.id).catch(() => [] as WorkspaceFileEntry[]),
         })),
       ),
+      sharedAnchorAgent
+        ? window.sapbot.listFiles(sharedAnchorAgent.id, sharedSubPath).catch(() => [] as WorkspaceFileEntry[])
+        : Promise.resolve([] as WorkspaceFileEntry[]),
       Promise.all(
         scopeAgents.map(async (ag) => ({
           agent: ag,
@@ -884,6 +912,7 @@ export function ChannelWorkspaceView({
       window.sapbot.browserGetState().catch(() => null),
     ]);
     if (channelIdRef.current !== targetChannelId) return;
+    setSharedFiles(sharedList);
     setChannelFiles(
       fileGroups.flatMap((g) =>
         g.files
@@ -904,7 +933,7 @@ export function ChannelWorkspaceView({
         setBrowserUrlDraft(bState.url);
       }
     }
-  }, [channel.id, memberAgents, agents]);
+  }, [channel.id, memberAgents, agents, sharedSubPath]);
 
   const loadMessages = useCallback(async () => {
     const targetChannelId = channel.id;
@@ -948,7 +977,7 @@ export function ChannelWorkspaceView({
     setDismissedMentionStart(null);
     setChannelSwitcherOpen(false);
     setInviteOpen(false);
-    setChannelFilePreview(null);
+    setSharedSubPath("Shared");
     setReplyTarget(null);
     stagedTextByIdRef.current = {};
     draftStorageRef.current?.flush();
@@ -1063,6 +1092,9 @@ export function ChannelWorkspaceView({
         }
         if (event.stage === "completed" || event.stage === "failed" || event.stage === "aborted") {
           pendingDeltas.delete(event.processId);
+          if (event.stage === "completed" && panelTabRef.current === "berkas") {
+            void loadChannelExtrasRef.current();
+          }
           flushPendingChannelDeltas();
           setStreamingDrafts((prev) => {
             if (!(event.processId in prev)) return prev;
@@ -1633,7 +1665,7 @@ export function ChannelWorkspaceView({
   loadChannelExtrasRef.current = loadChannelExtras;
 
   const handleOpenChannelWorkspaceFile = useCallback(
-    (relPath: string, preferredAgentId?: string) => {
+    (relPath: string, preferredAgentId?: string, fallbackPaths?: string[]) => {
       const preferred = preferredAgentId
         ? agentsRef.current.find((a) => a.id === preferredAgentId)
         : undefined;
@@ -1645,34 +1677,33 @@ export function ChannelWorkspaceView({
           : [agentsRef.current[0]]),
       ];
       if (candidateAgents.length === 0) return;
+      const pathTries = [relPath, ...(fallbackPaths ?? [])];
       void (async () => {
         let lastErr: unknown = null;
-        for (const candidateAgent of candidateAgents) {
-          try {
-            const res = await window.sapbot.readFilePreview(candidateAgent.id, relPath);
-            setSendError(null);
-            if (res.isBinary) {
-              setPreviewChip({ att: buildPreviewAttachmentFromFilePreview(relPath, res) });
+        for (const tryPath of pathTries) {
+          for (const candidateAgent of candidateAgents) {
+            try {
+              const res = await window.sapbot.readFilePreview(candidateAgent.id, tryPath);
+              setSendError(null);
+              setPreviewChip({
+                att: buildPreviewAttachmentFromFilePreview(tryPath, res),
+                initialText: res.isBinary ? undefined : res.content,
+                initialTruncated: res.truncated,
+                displayPath: res.resolvedPath ?? tryPath,
+              });
               return;
+            } catch (err) {
+              lastErr = err;
             }
-            setChannelFilePreview({
-              agentName: candidateAgent.name,
-              relativePath: res.resolvedPath ?? relPath,
-              content: res.content,
-            });
-            setOpenPanelTabs((prev) => (prev.includes("berkas") ? prev : [...prev, "berkas"]));
-            setPanelTab("berkas");
-            void loadChannelExtrasRef.current();
-            setPanelOpen(true);
-            return;
-          } catch (err) {
-            lastErr = err;
           }
         }
         setSendError(
           lastErr instanceof Error
             ? lastErr.message
-            : t("Failed to preview file.", "Gagal memuat pratinjau berkas."),
+            : t(
+                `File "${relPath}" could not be opened.`,
+                `Berkas "${relPath}" tidak ditemukan atau gagal dibuka.`,
+              ),
         );
       })();
     },
@@ -1819,18 +1850,138 @@ export function ChannelWorkspaceView({
           </div>
         )}
         {/* Channel Header */}
-        <header className="app-drag-region flex h-13 shrink-0 items-center justify-between gap-3 border-b border-[color:var(--k3-border-subtle)] px-5">
-          <div className="flex min-w-0 flex-1 items-center gap-2 text-xs font-medium text-[color:var(--k3-text-secondary)]">
-            <span className="hidden truncate xl:inline">
-              {t("Collaboration Channel", "Kanal Kolaborasi")}
-            </span>
+        <header className="app-drag-region flex h-13 shrink-0 items-center justify-between gap-2 overflow-hidden border-b border-[color:var(--k3-border-subtle)] px-4">
+          <div className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden">
+            <div ref={channelSwitcherRef} className="app-no-drag relative min-w-0 max-w-full shrink">
+              <button
+                ref={channelSwitcherTriggerRef}
+                type="button"
+                onClick={() => setChannelSwitcherOpen((v) => !v)}
+                aria-haspopup="listbox"
+                aria-expanded={channelSwitcherOpen}
+                aria-label={t("Switch collaboration channel", "Pindah kanal kolaborasi")}
+                title={t("Switch channel", "Ganti kanal")}
+                className="k3-cta-secondary sapbot-press inline-flex max-w-full min-w-0 items-center gap-1.5 rounded-full px-3 py-1 transition"
+              >
+                <ChannelLogo
+                  channelId={channel.id}
+                  channelName={channel.name}
+                  active
+                  size={20}
+                  memberColors={memberAgents.map((a) => a.chatColor || ACCENT_HEX[a.accent] || "#71717A")}
+                />
+                <span className="min-w-0 truncate text-[13px] font-semibold text-[color:var(--k3-text-primary)]">
+                  #{channel.name}
+                </span>
+                <span className="hidden shrink-0 text-[11px] text-[color:var(--k3-text-secondary)] sm:inline">
+                  · {t(`${memberAgents.length} agents`, `${memberAgents.length} agen`)}
+                </span>
+                <ChevronDown
+                  className={`h-3.5 w-3.5 shrink-0 text-[color:var(--k3-text-secondary)] transition-transform ${
+                    channelSwitcherOpen ? "rotate-180" : ""
+                  }`}
+                />
+              </button>
+
+              {channelSwitcherOpen && (
+                <div
+                  role="listbox"
+                  aria-label={t("Available channels", "Daftar kanal")}
+                  onKeyDown={(event) => {
+                    const options = Array.from(
+                      event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="option"]'),
+                    );
+                    const current = options.indexOf(document.activeElement as HTMLButtonElement);
+                    const next =
+                      event.key === "ArrowDown"
+                        ? (current + 1) % options.length
+                        : event.key === "ArrowUp"
+                          ? (current - 1 + options.length) % options.length
+                          : -1;
+                    if (options[next]) {
+                      event.preventDefault();
+                      options[next].focus();
+                    }
+                  }}
+                  className="k3-elevated absolute top-full left-0 z-40 mt-2 w-72 overflow-hidden rounded-2xl p-1.5 shadow-2xl"
+                >
+                  <div className="px-2.5 py-1 text-[10px] font-semibold tracking-wider text-[color:var(--k3-text-secondary)] uppercase">
+                    {t("Switch Channel", "Pilih Kanal")}
+                  </div>
+                  <div className="max-h-64 divide-y divide-[color:var(--k3-border-subtle)] overflow-y-auto">
+                    {switcherChannels.map((ch) => {
+                      const isCurrent = ch.id === channel.id;
+                      const chOwner = ch.ownerAgentId ? agents.find((a) => a.id === ch.ownerAgentId) : null;
+                      const chMembers = agents.filter(
+                        (a) => a.id === ch.ownerAgentId || ch.memberAgentIds.includes(a.id),
+                      );
+                      return (
+                        <button
+                          key={ch.id}
+                          type="button"
+                          role="option"
+                          aria-selected={isCurrent}
+                          onClick={() => {
+                            setChannelSwitcherOpen(false);
+                            if (isCurrent) {
+                              channelSwitcherTriggerRef.current?.focus();
+                            } else {
+                              onSelectChannel?.(ch.id);
+                            }
+                          }}
+                          className={`flex w-full items-center justify-between gap-2.5 rounded-xl px-2.5 py-2 text-left text-xs transition ${
+                            isCurrent ? "sapbot-active-row" : "k3-row-hover"
+                          }`}
+                        >
+                          <div className="flex min-w-0 items-center gap-2">
+                            <ChannelLogo
+                              channelId={ch.id}
+                              channelName={ch.name}
+                              active={isCurrent}
+                              size={18}
+                              memberColors={chMembers.map(
+                                (a) => a.chatColor || ACCENT_HEX[a.accent] || "#71717A",
+                              )}
+                            />
+                            <div className="min-w-0">
+                              <div className="truncate font-semibold text-[color:var(--k3-text-primary)]">
+                                #{ch.name}
+                              </div>
+                              <div className="truncate text-[10.5px] text-[color:var(--k3-text-secondary)]">
+                                {chOwner
+                                  ? t(`Lead: ${chOwner.name}`, `Ketua: ${chOwner.name}`)
+                                  : ch.topic || t(`${chMembers.length} agents`, `${chMembers.length} agen`)}
+                              </div>
+                            </div>
+                          </div>
+                          <span className="flex shrink-0 items-center gap-1.5">
+                            {ch.status !== "active" && (
+                              <span className="text-[10.5px] text-[color:var(--k3-text-secondary)]">
+                                {ch.status === "paused" ? t("Paused", "Dijeda") : t("Archived", "Diarsipkan")}
+                              </span>
+                            )}
+                            {!isCurrent && unreadChannelIds?.has(ch.id) && (
+                              <span className="h-2 w-2 rounded-full bg-sky-400">
+                                <span className="sr-only">{t("Unread", "Belum dibaca")}</span>
+                              </span>
+                            )}
+                            {isCurrent && <Check className="h-3.5 w-3.5 text-[#14C16F]" />}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </div>
+
             {ownerAgent && (
               <span
                 title={t(
                   `Channel Lead: ${ownerAgent.name} (handles messages without @mention)`,
                   `Ketua Kanal: ${ownerAgent.name} (menangani pesan tanpa @sebut)`,
                 )}
-                className="app-no-drag inline-flex min-w-0 max-w-[132px] shrink-0 items-center gap-1 rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[10.5px] font-medium text-amber-300"
+                className="app-no-drag hidden min-w-0 max-w-[140px] shrink items-center gap-1 rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[10.5px] font-medium text-amber-300 lg:inline-flex"
               >
                 <Crown className="h-2.5 w-2.5 shrink-0" />
                 <span className="truncate">{ownerAgent.name}</span>
@@ -1843,130 +1994,7 @@ export function ChannelWorkspaceView({
             )}
           </div>
 
-          <div ref={channelSwitcherRef} className="app-no-drag relative shrink-0">
-            <button
-              ref={channelSwitcherTriggerRef}
-              type="button"
-              onClick={() => setChannelSwitcherOpen((v) => !v)}
-              aria-haspopup="listbox"
-              aria-expanded={channelSwitcherOpen}
-              aria-label={t("Switch collaboration channel", "Pindah kanal kolaborasi")}
-              title={t("Switch channel", "Ganti kanal")}
-              className="k3-cta-secondary sapbot-press inline-flex shrink-0 items-center gap-2 rounded-full px-3.5 py-1 transition"
-            >
-              <ChannelLogo
-                channelId={channel.id}
-                channelName={channel.name}
-                active
-                size={20}
-                memberColors={memberAgents.map((a) => a.chatColor || ACCENT_HEX[a.accent] || "#71717A")}
-              />
-              <span className="max-w-44 truncate text-[13px] font-semibold text-[color:var(--k3-text-primary)]">
-                #{channel.name}
-              </span>
-              <span className="text-[11px] text-[color:var(--k3-text-secondary)]">
-                · {t(`${memberAgents.length} agents`, `${memberAgents.length} agen`)}
-              </span>
-              <ChevronDown
-                className={`h-3.5 w-3.5 text-[color:var(--k3-text-secondary)] transition-transform ${
-                  channelSwitcherOpen ? "rotate-180" : ""
-                }`}
-              />
-            </button>
-
-            {channelSwitcherOpen && (
-              <div
-                role="listbox"
-                aria-label={t("Available channels", "Daftar kanal")}
-                onKeyDown={(event) => {
-                  const options = Array.from(
-                    event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="option"]'),
-                  );
-                  const current = options.indexOf(document.activeElement as HTMLButtonElement);
-                  const next =
-                    event.key === "ArrowDown"
-                      ? (current + 1) % options.length
-                      : event.key === "ArrowUp"
-                        ? (current - 1 + options.length) % options.length
-                        : -1;
-                  if (options[next]) {
-                    event.preventDefault();
-                    options[next].focus();
-                  }
-                }}
-                className="k3-elevated absolute top-full left-1/2 z-40 mt-2 w-72 -translate-x-1/2 overflow-hidden rounded-2xl p-1.5 shadow-2xl"
-              >
-                <div className="px-2.5 py-1 text-[10px] font-semibold tracking-wider text-[color:var(--k3-text-secondary)] uppercase">
-                  {t("Switch Channel", "Pilih Kanal")}
-                </div>
-                <div className="max-h-64 divide-y divide-[color:var(--k3-border-subtle)] overflow-y-auto">
-                  {switcherChannels.map((ch) => {
-                    const isCurrent = ch.id === channel.id;
-                    const chOwner = ch.ownerAgentId ? agents.find((a) => a.id === ch.ownerAgentId) : null;
-                    const chMembers = agents.filter(
-                      (a) => a.id === ch.ownerAgentId || ch.memberAgentIds.includes(a.id),
-                    );
-                    return (
-                      <button
-                        key={ch.id}
-                        type="button"
-                        role="option"
-                        aria-selected={isCurrent}
-                        onClick={() => {
-                          setChannelSwitcherOpen(false);
-                          if (isCurrent) {
-                            channelSwitcherTriggerRef.current?.focus();
-                          } else {
-                            onSelectChannel?.(ch.id);
-                          }
-                        }}
-                        className={`flex w-full items-center justify-between gap-2.5 rounded-xl px-2.5 py-2 text-left text-xs transition ${
-                          isCurrent ? "sapbot-active-row" : "k3-row-hover"
-                        }`}
-                      >
-                        <div className="flex min-w-0 items-center gap-2">
-                          <ChannelLogo
-                            channelId={ch.id}
-                            channelName={ch.name}
-                            active={isCurrent}
-                            size={18}
-                            memberColors={chMembers.map(
-                              (a) => a.chatColor || ACCENT_HEX[a.accent] || "#71717A",
-                            )}
-                          />
-                          <div className="min-w-0">
-                            <div className="truncate font-semibold text-[color:var(--k3-text-primary)]">
-                              #{ch.name}
-                            </div>
-                            <div className="truncate text-[10.5px] text-[color:var(--k3-text-secondary)]">
-                              {chOwner
-                                ? t(`Lead: ${chOwner.name}`, `Ketua: ${chOwner.name}`)
-                                : ch.topic || t(`${chMembers.length} agents`, `${chMembers.length} agen`)}
-                            </div>
-                          </div>
-                        </div>
-                        <span className="flex shrink-0 items-center gap-1.5">
-                          {ch.status !== "active" && (
-                            <span className="text-[10.5px] text-[color:var(--k3-text-secondary)]">
-                              {ch.status === "paused" ? t("Paused", "Dijeda") : t("Archived", "Diarsipkan")}
-                            </span>
-                          )}
-                          {!isCurrent && unreadChannelIds?.has(ch.id) && (
-                            <span className="h-2 w-2 rounded-full bg-sky-400">
-                              <span className="sr-only">{t("Unread", "Belum dibaca")}</span>
-                            </span>
-                          )}
-                          {isCurrent && <Check className="h-3.5 w-3.5 text-[#14C16F]" />}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
-          </div>
-
-          <div className="app-no-drag flex min-w-0 flex-1 items-center justify-end gap-1.5">
+          <div className="app-no-drag flex shrink-0 items-center justify-end gap-1.5">
             <button
               type="button"
               onClick={() => setEditChannelOpen((v) => !v)}
@@ -2008,9 +2036,9 @@ export function ChannelWorkspaceView({
             )}
             <button
               type="button"
-              onClick={() => setPanelOpen((v) => !v)}
+              onClick={() => togglePanelOpen((v) => !v)}
               aria-pressed={panelOpen}
-              className={`h-8 shrink-0 rounded-full border px-3.5 text-xs font-medium transition ${
+              className={`h-8 shrink-0 rounded-full border px-3 text-xs font-medium transition ${
                 panelOpen ? "sapbot-active-chip" : "k3-cta-secondary"
               }`}
             >
@@ -2697,8 +2725,8 @@ export function ChannelWorkspaceView({
           minWidth={280}
           maxWidth={760}
           expandedWidth={580}
-          reservedHorizontalPx={sidebarCollapsed ? 442 : 626}
-          className="k3-pane relative flex h-full shrink-0 flex-col overflow-hidden border-l select-none"
+          reservedHorizontalPx={sidebarCollapsed ? 480 : 720}
+          className="k3-pane relative flex h-full shrink-0 flex-col overflow-hidden border-l"
           tabs={openPanelTabs.map(
             (id): DynamicInspectorTab => ({
               id,
@@ -2712,7 +2740,7 @@ export function ChannelWorkspaceView({
           onCloseTab={(id) => closePanel(id as ChannelPanelTab)}
           plusMenuItems={channelPlusItems}
           plusMenuTitle={t("Add inspector tab", "Tambah tab inspektor")}
-          onClosePanel={() => setPanelOpen(false)}
+          onClosePanel={() => togglePanelOpen(false)}
           closePanelTitle={t("Close Inspector", "Tutup Inspektor")}
           expandTitle={t("Expand inspector", "Perluas inspektor")}
           shrinkTitle={t("Compact inspector (320px)", "Kembalikan ukuran ringkas (320px)")}
@@ -3397,25 +3425,86 @@ export function ChannelWorkspaceView({
                   </div>
 
                   <div className="space-y-1.5">
+                    <div className="flex items-center justify-between gap-2 px-0.5">
+                      <span className="min-w-0 flex-1 truncate text-[10px] font-semibold tracking-wider text-[color:var(--k3-text-tertiary)] uppercase">
+                        {sharedSubPath === "Shared"
+                          ? `${t("Shared Workspace Files", "Berkas Ruang Bersama (Shared)")} (${sharedFiles.length})`
+                          : `/${sharedSubPath} (${sharedFiles.length})`}
+                      </span>
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        {sharedSubPath !== "Shared" ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const parts = sharedSubPath.split("/").filter(Boolean);
+                              parts.pop();
+                              setSharedSubPath(parts.length > 0 ? parts.join("/") : "Shared");
+                            }}
+                            aria-label={t("Up folder", "Ke folder induk")}
+                            title={t("Up folder", "Ke folder induk")}
+                            className="text-[10px] text-[color:var(--k3-text-secondary)] hover:text-[color:var(--k3-text-primary)]"
+                          >
+                            <ArrowLeft className="h-3 w-3" />
+                          </button>
+                        ) : null}
+                        <button
+                          type="button"
+                          onClick={() => void loadChannelExtras()}
+                          aria-label={t("Refresh channel files", "Segarkan berkas kanal")}
+                          title={t("Refresh channel files", "Segarkan berkas kanal")}
+                          className="text-[10px] text-[color:var(--k3-text-secondary)] hover:text-[color:var(--k3-text-primary)]"
+                        >
+                          <RefreshCw className="h-3 w-3" />
+                        </button>
+                      </div>
+                    </div>
+                    {sharedFiles.length === 0 ? (
+                      <div className="k3-surface rounded-xl p-3 text-[11px] text-[color:var(--k3-text-tertiary)]">
+                        {t("No files in this Shared folder yet.", "Belum ada berkas di folder Shared ini.")}
+                      </div>
+                    ) : (
+                      <div className="max-h-56 space-y-1 overflow-y-auto">
+                        {sharedFiles.map((entry) => (
+                          <button
+                            key={entry.relativePath}
+                            type="button"
+                            onClick={() => {
+                              if (entry.isDirectory) {
+                                setSharedSubPath(entry.relativePath);
+                                return;
+                              }
+                              handleOpenChannelWorkspaceFile(entry.relativePath);
+                            }}
+                            className="k3-surface k3-row-hover flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-[11px]"
+                          >
+                            <span className="flex min-w-0 items-center gap-1.5 truncate font-mono text-[color:var(--k3-text-primary)]">
+                              {entry.isDirectory ? (
+                                <Folder className="h-3 w-3 shrink-0 text-amber-400" />
+                              ) : (
+                                <FileText className="h-3 w-3 shrink-0 text-[color:var(--k3-text-secondary)]" />
+                              )}
+                              <span className="truncate">{entry.name}</span>
+                            </span>
+                            <span className="k3-elevated shrink-0 rounded px-1.5 py-0.5 text-[9px] text-[color:var(--k3-text-secondary)]">
+                              {entry.isDirectory ? t("Folder", "Folder") : "Shared"}
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="space-y-1.5">
                     <div className="flex items-center justify-between px-0.5">
                       <span className="text-[10px] font-semibold tracking-wider text-[color:var(--k3-text-tertiary)] uppercase">
                         {t("Member Workspace Files", "Berkas Ruang Kerja Anggota")} ({channelFiles.length})
                       </span>
-                      <button
-                        type="button"
-                        onClick={() => void loadChannelExtras()}
-                        aria-label={t("Refresh channel files", "Segarkan berkas kanal")}
-                        title={t("Refresh channel files", "Segarkan berkas kanal")}
-                        className="text-[10px] text-[color:var(--k3-text-secondary)] hover:text-[color:var(--k3-text-primary)]"
-                      >
-                        <RefreshCw className="h-3 w-3" />
-                      </button>
                     </div>
                     {channelFiles.length === 0 ? (
                       <div className="k3-surface rounded-xl p-3 text-[11px] text-[color:var(--k3-text-tertiary)]">
                         {t(
-                          "No workspace files created by channel agents yet.",
-                          "Belum ada berkas dari agen kanal.",
+                          "No root workspace files created by channel agents yet.",
+                          "Belum ada berkas langsung di folder pribadi agen kanal.",
                         )}
                       </div>
                     ) : (
@@ -3424,29 +3513,7 @@ export function ChannelWorkspaceView({
                           <button
                             key={`${agentId}:${entry.relativePath}`}
                             type="button"
-                            onClick={async () => {
-                              try {
-                                setSendError(null);
-                                const res = await window.sapbot.readFilePreview(agentId, entry.relativePath);
-                                if (res.isBinary) {
-                                  setPreviewChip({
-                                    att: buildPreviewAttachmentFromFilePreview(entry.relativePath, res),
-                                  });
-                                  return;
-                                }
-                                setChannelFilePreview({
-                                  agentName,
-                                  relativePath: res.resolvedPath ?? entry.relativePath,
-                                  content: res.content,
-                                });
-                              } catch (err) {
-                                setSendError(
-                                  err instanceof Error
-                                    ? err.message
-                                    : t("Failed to preview file.", "Gagal memuat pratinjau berkas."),
-                                );
-                              }
-                            }}
+                            onClick={() => handleOpenChannelWorkspaceFile(entry.relativePath, agentId)}
                             className="k3-surface k3-row-hover flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-[11px]"
                           >
                             <span className="flex min-w-0 items-center gap-1.5 truncate font-mono text-[color:var(--k3-text-primary)]">
@@ -3461,33 +3528,6 @@ export function ChannelWorkspaceView({
                       </div>
                     )}
                   </div>
-
-                  {channelFilePreview && (
-                    <div className="k3-surface rounded-xl p-2.5 text-[11px]">
-                      <div className="mb-1.5 flex items-center justify-between gap-2 text-[color:var(--k3-text-primary)]">
-                        <span className="truncate font-mono font-semibold text-[10.5px]">
-                          {channelFilePreview.agentName} / {channelFilePreview.relativePath}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => setChannelFilePreview(null)}
-                          aria-label={t("Close file preview", "Tutup pratinjau berkas")}
-                          className="text-[color:var(--k3-text-secondary)] hover:text-[color:var(--k3-text-primary)]"
-                        >
-                          <X className="h-3 w-3" />
-                        </button>
-                      </div>
-                      <div className="max-h-80 overflow-auto pr-1">
-                        <RichTextFilePreview
-                          filePath={channelFilePreview.relativePath}
-                          content={channelFilePreview.content}
-                          onOpenWorkspaceFile={handleOpenChannelWorkspaceFile}
-                          className="text-xs leading-relaxed text-[color:var(--k3-text-primary)]"
-                          rawClassName="whitespace-pre-wrap break-words font-mono text-[10.5px] leading-relaxed text-[color:var(--k3-text-secondary)]"
-                        />
-                      </div>
-                    </div>
-                  )}
 
                   <div className="k3-surface rounded-xl p-3 text-[11px] text-[color:var(--k3-text-secondary)]">
                     {t(
@@ -3715,7 +3755,10 @@ export function ChannelWorkspaceView({
       <AttachmentPreviewModal
         attachment={previewChip?.att ?? null}
         initialText={previewChip?.initialText}
+        initialTruncated={previewChip?.initialTruncated}
+        displayPath={previewChip?.displayPath}
         isRemote={isRemote}
+        onOpenWorkspaceFile={(rel, fallbacks) => handleOpenChannelWorkspaceFile(rel, undefined, fallbacks)}
         onClose={() => setPreviewChip(null)}
         onInsertIntoComposer={
           previewChip && attachments.some((item) => item.id === previewChip.att.id)

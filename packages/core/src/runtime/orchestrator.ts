@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { existsSync } from "node:fs";
+import { existsSync, readdirSync, statSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -2054,6 +2054,24 @@ export class SapBotOrchestrator {
     if (!agent) {
       throw new Error(`Agent "${agentId}" not found`);
     }
+    const trimmedSub = (subPath ?? "").trim().replace(/^\/+/, "");
+    if (trimmedSub === "Shared" || trimmedSub.startsWith("Shared/")) {
+      const innerSub = trimmedSub === "Shared" ? "" : trimmedSub.slice("Shared/".length);
+      const sharedEntries = this.workspaceManager.listFiles(this.workspaceManager.sharedRoot, innerSub);
+      return sharedEntries
+        .filter((entry) => {
+          const base = entry.name.toLowerCase();
+          if (base === ".tmp-attachments" || base === ".env" || base.startsWith(".env.")) return false;
+          if (!innerSub && (base === "data" || base === "sapbot.db" || base.endsWith(".vault-key"))) {
+            return false;
+          }
+          return true;
+        })
+        .map((entry) => ({
+          ...entry,
+          relativePath: `Shared/${entry.relativePath.replace(/^\/+/, "")}`,
+        }));
+    }
     return this.workspaceManager.listFiles(agent.workspacePath, subPath);
   }
 
@@ -2150,10 +2168,63 @@ export class SapBotOrchestrator {
       try {
         return this.workspaceManager.readFilePreview(agent.workspacePath, trimmedRel);
       } catch (err) {
+        if (!isNotFoundFsError(err)) {
+          if (candidates.indexOf(candidate) < candidates.length - 1) {
+            continue;
+          }
+          throw err;
+        }
+        // Smart fallback 1: direct check inside Shared/
+        if (existsSync(this.workspaceManager.sharedRoot)) {
+          try {
+            return readSafeSharedPreview(
+              this.workspaceManager,
+              this.workspaceManager.sharedRoot,
+              trimmedRel,
+              relativePath,
+            );
+          } catch (sharedErr) {
+            if (!isNotFoundFsError(sharedErr)) {
+              throw sharedErr;
+            }
+          }
+        }
+        // Smart fallback 2: direct check inside agent.allowedFolders
+        for (const folder of agent.allowedFolders) {
+          if (!folder || !existsSync(folder)) continue;
+          try {
+            return this.workspaceManager.readFilePreview(folder, trimmedRel);
+          } catch (folderErr) {
+            if (!isNotFoundFsError(folderErr)) {
+              throw folderErr;
+            }
+          }
+        }
+        // Smart fallback 3: bounded recursive search in agent workspace and Shared/ for bare filenames or partial subpaths
+        const searchedRoots: Array<{ root: string; isShared: boolean }> = [
+          { root: agent.workspacePath, isShared: false },
+          { root: this.workspaceManager.sharedRoot, isShared: true },
+        ];
+        const bestMatch = findBestWorkspacePreviewMatch(
+          searchedRoots,
+          trimmedRel,
+          this.workspaceManager.sharedRoot,
+        );
+        if (bestMatch) {
+          if (bestMatch.isShared) {
+            return readSafeSharedPreview(
+              this.workspaceManager,
+              bestMatch.root,
+              bestMatch.relPath,
+              relativePath,
+            );
+          }
+          return this.workspaceManager.readFilePreview(bestMatch.root, bestMatch.relPath);
+        }
         if (candidates.indexOf(candidate) < candidates.length - 1) {
           continue;
         }
-        throw err;
+        throw new Error(`File "${relativePath}" was not found in this workspace or Shared folder.`);
       }
     }
     return this.workspaceManager.readFilePreview(agent.workspacePath, relativePath);
@@ -3782,6 +3853,112 @@ function decodeFileUriIfSafe(raw: string): string | null {
 function isSensitiveEnvBasename(filePath: string): boolean {
   const base = path.basename(filePath).toLowerCase();
   return base === ".env" || base.startsWith(".env.");
+}
+
+function isNotFoundFsError(err: unknown): boolean {
+  if (!err || typeof err !== "object") return false;
+  const code = (err as { code?: unknown }).code;
+  if (code === "ENOENT" || code === "ENOTDIR") return true;
+  const msg = err instanceof Error ? err.message : String(err);
+  return msg.includes("ENOENT");
+}
+
+const PREVIEW_SEARCH_SKIP_DIRS = new Set([
+  ".git",
+  ".svn",
+  "node_modules",
+  ".next",
+  "dist",
+  "out",
+  "build",
+  ".cache",
+  ".venv",
+  "venv",
+  "__pycache__",
+  ".tmp-attachments",
+]);
+
+function findBestWorkspacePreviewMatch(
+  roots: Array<{ root: string; isShared: boolean }>,
+  queryPath: string,
+  sharedRoot: string,
+): { root: string; relPath: string; isShared: boolean; mtimeMs: number } | null {
+  const cleanQuery = queryPath.replace(/\\/g, "/").replace(/^\.\//, "").replace(/^\/+/, "");
+  if (!cleanQuery || cleanQuery.includes("..")) return null;
+  const lowerQuery = cleanQuery.toLowerCase();
+  const isBareName = !lowerQuery.includes("/");
+  const maxDepth = 4;
+  const maxVisited = 600;
+  let best: { root: string; relPath: string; isShared: boolean; mtimeMs: number } | null = null;
+
+  for (const entry of roots) {
+    if (!entry.root || !existsSync(entry.root)) continue;
+    const rootReal = realOrResolved(entry.root);
+    let visited = 0;
+    const queue: Array<{ dir: string; relDir: string; depth: number }> = [
+      { dir: rootReal, relDir: "", depth: 0 },
+    ];
+
+    while (queue.length > 0 && visited < maxVisited) {
+      const current = queue.shift();
+      if (!current) break;
+      let dirEntries: Array<{ name: string; isDirectory(): boolean; isFile(): boolean }>;
+      try {
+        dirEntries = readdirSync(current.dir, { withFileTypes: true });
+      } catch {
+        continue;
+      }
+      for (const item of dirEntries) {
+        if (visited >= maxVisited) break;
+        visited += 1;
+        const name = String(item.name);
+        if (PREVIEW_SEARCH_SKIP_DIRS.has(name)) continue;
+        if (entry.isShared && current.depth === 0 && name === "Data") continue;
+
+        const fullPath = path.join(current.dir, name);
+        const relPosix = current.relDir ? `${current.relDir}/${name}` : name;
+
+        if (item.isDirectory()) {
+          if (current.depth < maxDepth) {
+            queue.push({ dir: fullPath, relDir: relPosix, depth: current.depth + 1 });
+          }
+          continue;
+        }
+        if (!item.isFile()) continue;
+
+        const lowerRel = relPosix.toLowerCase();
+        const lowerName = name.toLowerCase();
+        const matched = isBareName
+          ? lowerName === lowerQuery
+          : lowerRel === lowerQuery || lowerRel.endsWith(`/${lowerQuery}`);
+        if (!matched) continue;
+
+        if (
+          isSensitiveEnvBasename(fullPath) ||
+          isProtectedSapBotSystemFile(fullPath, sharedRoot) ||
+          (entry.isShared && isProtectedInternalPath(fullPath, sharedRoot))
+        ) {
+          continue;
+        }
+
+        try {
+          const stats = statSync(fullPath);
+          if (!best || stats.mtimeMs > best.mtimeMs) {
+            best = {
+              root: rootReal,
+              relPath: relPosix,
+              isShared: entry.isShared,
+              mtimeMs: stats.mtimeMs,
+            };
+          }
+        } catch {
+          // Ignore transient stat failure
+        }
+      }
+    }
+  }
+
+  return best;
 }
 
 function readSafeSharedPreview(

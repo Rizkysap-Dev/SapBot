@@ -242,7 +242,10 @@ export function isSafeMarkdownImageSrc(rawSrc: string | undefined | null): boole
 }
 
 const MARKDOWN_EXTS = new Set([".md", ".markdown", ".mdx"]);
-const INLINE_CHIP_DOC_EXT_RE = /\.(?:md|markdown|mdx|txt|csv|pdf)(?:[?#][^\s]*)?$/i;
+const INLINE_CHIP_DOC_EXT_RE =
+  /\.(?:md|markdown|mdx|txt|csv|pdf|json|yaml|yml|toml|log|png|jpe?g|webp|gif|mp4|mov|webm)(?:[?#][^\s]*)?$/i;
+const INLINE_CHIP_PATH_CODE_EXT_RE =
+  /\.(?:ts|tsx|js|jsx|mjs|cjs|py|sh|sql|html|css|xml|svg)(?:[?#][^\s]*)?$/i;
 
 /** Return true when a file path or name refers to a Markdown document (`.md`, `.markdown`, `.mdx`). */
 export function isMarkdownFilePath(filePath: string | undefined | null): boolean {
@@ -301,6 +304,68 @@ export function resolveInlineFileChipTarget(rawCode: string | undefined | null):
   if (/^workspace:/i.test(trimmed)) {
     return resolveWorkspaceFileLinkHref(trimmed);
   }
-  if (!INLINE_CHIP_DOC_EXT_RE.test(trimmed)) return null;
+  const hasPathSep = trimmed.includes("/") || trimmed.includes("\\");
+  if (!INLINE_CHIP_DOC_EXT_RE.test(trimmed) && !(hasPathSep && INLINE_CHIP_PATH_CODE_EXT_RE.test(trimmed))) {
+    return null;
+  }
   return resolveWorkspaceFileLinkHref(trimmed);
+}
+
+/**
+ * Extract likely directory paths mentioned in the same Markdown message so bare filename chips
+ * like `` `README_FACT_SUMMARY.md` `` automatically resolve against nearby folder context
+ * (e.g. `` `/data/sapbot/SapBot/Shared/affiliate-benchmark-v2/` ``).
+ */
+export function extractDirectoryContextCandidates(
+  markdownContent: string | undefined | null,
+  targetPath: string,
+): string[] {
+  const cleanTarget = targetPath.trim();
+  if (!cleanTarget || cleanTarget.includes("/") || cleanTarget.includes("\\")) {
+    return cleanTarget ? [cleanTarget] : [];
+  }
+  if (!markdownContent) return [cleanTarget];
+
+  const dirMatches: Array<{ dir: string; index: number }> = [];
+  // Match absolute Unix paths or Shared/Agents relative directory references ending in `/` or inside backticks
+  const dirRe =
+    /(?:`((?:\/[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)*\/?|(?:Shared|Agents)\/[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)*\/?))`|(\/(?:data|Users|home|opt|srv|var|tmp)\/[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)*\/))/g;
+  for (const m of markdownContent.matchAll(dirRe)) {
+    const raw = (m[1] ?? m[2] ?? "").trim();
+    if (!raw || raw.includes("..")) continue;
+    // Skip paths that themselves end with a known file extension (take their parent directory instead)
+    const stripped = raw.replace(/\/+$/, "");
+    if (!stripped) continue;
+    let dir = stripped;
+    if (INLINE_CHIP_DOC_EXT_RE.test(stripped)) {
+      const lastSlash = stripped.lastIndexOf("/");
+      if (lastSlash <= 0) continue;
+      dir = stripped.slice(0, lastSlash);
+    }
+    if (dir) {
+      dirMatches.push({ dir, index: m.index ?? 0 });
+    }
+  }
+
+  if (dirMatches.length === 0) return [cleanTarget];
+
+  const targetPos = markdownContent.indexOf(cleanTarget);
+  const before =
+    targetPos >= 0 ? dirMatches.filter((d) => d.index < targetPos).sort((a, b) => b.index - a.index) : [];
+  const after =
+    targetPos >= 0
+      ? dirMatches.filter((d) => d.index >= targetPos).sort((a, b) => a.index - b.index)
+      : dirMatches;
+
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of [...before, ...after]) {
+    const joined = `${item.dir}/${cleanTarget}`;
+    if (!seen.has(joined)) {
+      seen.add(joined);
+      out.push(joined);
+    }
+  }
+  out.push(cleanTarget);
+  return out;
 }

@@ -1,5 +1,5 @@
 import type { Agent, WorkspaceFileEntry } from "@sapbot/contracts";
-import { ArrowLeft, Copy, ExternalLink, FileText, FolderOpen } from "lucide-react";
+import { ArrowLeft, Copy, ExternalLink, FileText, FolderOpen, Maximize2, X } from "lucide-react";
 import type { FilePreviewResult } from "../../../../shared/desktop-api.js";
 import { useI18n } from "../../i18n";
 import { formatFileSize } from "../../utils/account-format";
@@ -23,6 +23,9 @@ export interface FilesSubPageProps {
   onUpDirectory: () => void;
   onOpenEntry: (entry: WorkspaceFileEntry) => Promise<void>;
   onTransferFile: (relativePath: string) => Promise<void>;
+  onExpandPreview?: (preview: PreviewState) => void;
+  onClosePreview?: () => void;
+  onOpenWorkspaceFile?: (relativePath: string, fallbackPaths?: string[]) => void;
   onSetFilesError: (err: string | null) => void;
   onFlashSave: (text: string) => void;
 }
@@ -41,6 +44,9 @@ export function FilesSubPage({
   onUpDirectory,
   onOpenEntry,
   onTransferFile,
+  onExpandPreview,
+  onClosePreview,
+  onOpenWorkspaceFile,
   onSetFilesError,
   onFlashSave,
 }: FilesSubPageProps) {
@@ -173,10 +179,60 @@ export function FilesSubPage({
 
       {preview ? (
         <div className="k3-surface flex flex-1 flex-col overflow-hidden rounded-xl">
-          <div className="flex items-center justify-between border-b border-[var(--k3-border-subtle)] px-3 py-1.5">
-            <span className="truncate font-mono text-[11px] text-emerald-300">{preview.relativePath}</span>
+          <div className="flex items-center justify-between gap-2 border-b border-[var(--k3-border-subtle)] px-3 py-1.5">
+            <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-emerald-300">
+              {preview.resolvedPath || preview.relativePath}
+            </span>
+            <div className="flex shrink-0 items-center gap-1">
+              {!preview.isBinary ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    void navigator.clipboard
+                      .writeText(preview.content)
+                      .then(() => onFlashSave(t("Content copied", "Isi disalin")))
+                      .catch(() => {});
+                  }}
+                  title={t("Copy content", "Salin isi")}
+                  aria-label={t("Copy content", "Salin isi")}
+                  className="k3-cta-secondary rounded p-1"
+                >
+                  <Copy className="h-3 w-3" />
+                </button>
+              ) : null}
+              {onExpandPreview ? (
+                <button
+                  type="button"
+                  onClick={() => onExpandPreview(preview)}
+                  title={t("Open in large reader modal", "Buka di modal pembaca besar")}
+                  aria-label={t("Open in large reader modal", "Buka di modal pembaca besar")}
+                  className="k3-cta-secondary rounded p-1"
+                >
+                  <Maximize2 className="h-3 w-3" />
+                </button>
+              ) : null}
+              {onClosePreview ? (
+                <button
+                  type="button"
+                  onClick={onClosePreview}
+                  title={t("Close preview", "Tutup pratinjau")}
+                  aria-label={t("Close preview", "Tutup pratinjau")}
+                  className="k3-cta-secondary rounded p-1"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              ) : null}
+            </div>
           </div>
-          <div className="flex-1 overflow-auto p-3">
+          {preview.truncated ? (
+            <div className="border-b border-amber-500/30 bg-amber-500/10 px-3 py-1 text-[10.5px] text-amber-300">
+              {t(
+                "Large file preview truncated. Open in modal or download to view full contents.",
+                "Pratinjau berkas besar dipotong. Buka di modal atau unduh untuk melihat seluruh isi.",
+              )}
+            </div>
+          ) : null}
+          <div className="flex-1 overflow-auto p-3 select-text">
             {preview.isBinary ? (
               <p className="text-[11px] text-[var(--k3-text-secondary)]">
                 {t(
@@ -188,6 +244,7 @@ export function FilesSubPage({
               <RichTextFilePreview
                 filePath={preview.relativePath}
                 content={preview.content}
+                onOpenWorkspaceFile={onOpenWorkspaceFile}
                 rawClassName="whitespace-pre-wrap break-words font-mono text-[11px] leading-relaxed text-[var(--k3-text-secondary)]"
               />
             )}
