@@ -322,12 +322,13 @@ export class MessagingBridgeManager {
   }
 
   private async tickLiveBridges(): Promise<void> {
-    if (this.stopped || this.polling) return;
+    if (this.stopped) return;
+    // Sync Discord/Slack/WhatsApp live connections independently of Telegram 20s long-polling.
+    void this.syncLiveConnections().catch(() => {});
+    if (this.polling) return;
     this.polling = true;
     try {
       await this.pollTelegramBridges();
-      if (this.stopped) return;
-      await this.syncLiveConnections();
     } finally {
       this.polling = false;
     }
@@ -646,7 +647,12 @@ export class MessagingBridgeManager {
     try {
       if (bridge.platform === "telegram") {
         const chatId = overrideChatId ?? bridge.allowedChatId;
-        if (!botToken || !chatId) {
+        const primaryBotToken =
+          botToken
+            ?.split(/[|,\s;]+/)
+            .map((s) => s.trim())
+            .filter(Boolean)[0] ?? null;
+        if (!primaryBotToken || !chatId) {
           return { ok: false, error: "Telegram bridge requires both a Bot Token and Chat ID" };
         }
         if (bridge.mediaEnabled && attachmentPaths && attachmentPaths.length > 0) {
@@ -665,7 +671,7 @@ export class MessagingBridgeManager {
               form.append("caption", captionChunks[0]);
             }
             form.append(isPhoto ? "photo" : "document", new Blob([buf]), path.basename(mediaPath));
-            const res = await fetch(`https://api.telegram.org/bot${botToken}/${endpoint}`, {
+            const res = await fetch(`https://api.telegram.org/bot${primaryBotToken}/${endpoint}`, {
               method: "POST",
               body: form,
               signal: AbortSignal.timeout(BRIDGE_MEDIA_TIMEOUT_MS),
@@ -682,7 +688,7 @@ export class MessagingBridgeManager {
           if (sent > 0) {
             if (captionChunks.length > 1) {
               for (const chunk of splitBridgeMessageChunks(captionChunks.slice(1).join("\n\n"), 4000)) {
-                const res = await fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
+                const res = await fetch(`https://api.telegram.org/bot${primaryBotToken}/sendMessage`, {
                   method: "POST",
                   headers: { "Content-Type": "application/json" },
                   body: JSON.stringify({ chat_id: chatId, text: chunk }),
@@ -702,7 +708,7 @@ export class MessagingBridgeManager {
         }
         const chunks = splitBridgeMessageChunks(text, 4000);
         for (const chunk of chunks.length > 0 ? chunks : [text.slice(0, 4000)]) {
-          const res = await fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
+          const res = await fetch(`https://api.telegram.org/bot${primaryBotToken}/sendMessage`, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
@@ -726,8 +732,13 @@ export class MessagingBridgeManager {
         const channelId = (overrideChatId ?? bridge.allowedChatId)?.trim();
         const discordChunks = splitBridgeMessageChunks(text, 1950);
         const firstDiscordChunk = discordChunks[0] ?? text.slice(0, 1950);
+        const primaryDiscordBotToken =
+          botToken
+            ?.split(/[|,\s;]+/)
+            .map((s) => s.trim())
+            .filter(Boolean)[0] ?? null;
 
-        if (botToken && channelId) {
+        if (primaryDiscordBotToken && channelId) {
           if (/[/\\?#\s]/.test(channelId)) {
             return { ok: false, error: "Invalid Discord channel ID format" };
           }
@@ -772,7 +783,7 @@ export class MessagingBridgeManager {
                 });
                 return {
                   method: "POST",
-                  headers: { Authorization: `Bot ${botToken}` },
+                  headers: { Authorization: `Bot ${primaryDiscordBotToken}` },
                   body: form,
                   signal: AbortSignal.timeout(BRIDGE_MEDIA_TIMEOUT_MS),
                 };
@@ -784,7 +795,7 @@ export class MessagingBridgeManager {
                 const followRes = await sendDiscordWith429Retry(() => ({
                   method: "POST",
                   headers: {
-                    Authorization: `Bot ${botToken}`,
+                    Authorization: `Bot ${primaryDiscordBotToken}`,
                     "Content-Type": "application/json",
                   },
                   body: JSON.stringify({ content: chunk }),
@@ -801,7 +812,7 @@ export class MessagingBridgeManager {
             const res = await sendDiscordWith429Retry(() => ({
               method: "POST",
               headers: {
-                Authorization: `Bot ${botToken}`,
+                Authorization: `Bot ${primaryDiscordBotToken}`,
                 "Content-Type": "application/json",
               },
               body: JSON.stringify({ content: chunk }),
@@ -1963,12 +1974,27 @@ export class MessagingBridgeManager {
       return { status: 401, body: { ok: false, message: "Invalid bridge webhook authentication" } };
     }
 
-    const dispatchAsync = (chatId: string, senderName: string, text: string, senderId?: string) => {
-      if (bridge.allowedChatId && bridge.allowedChatId.trim() !== chatId) {
-        return false;
-      }
-      if (!matchesAllowedSender(bridge.allowedSenders, senderId, senderName)) {
-        return false;
+    const dispatchAsync = (
+      chatId: string,
+      senderName: string,
+      text: string,
+      senderId?: string,
+      senderUsername?: string,
+    ) => {
+      if (bridge.platform === "whatsapp") {
+        if (!isAllowedWhatsAppChat(bridge.allowedChatId, chatId)) {
+          return false;
+        }
+        if (!isAllowedWhatsAppSender(bridge.allowedSenders, senderId ?? chatId, senderName)) {
+          return false;
+        }
+      } else {
+        if (bridge.allowedChatId && bridge.allowedChatId.trim() !== chatId) {
+          return false;
+        }
+        if (!matchesAllowedSender(bridge.allowedSenders, senderId, senderUsername ?? senderName)) {
+          return false;
+        }
       }
       this.enqueueInboundChatTask(`${bridge.platform}:wh:${bridge.id}:${chatId}`, async () => {
         if (this.stopped) return;
@@ -2013,10 +2039,24 @@ export class MessagingBridgeManager {
       if (
         ev &&
         (ev.type === "message" || ev.type === "app_mention") &&
+        (!ev.subtype || ev.subtype === "file_share") &&
         !ev.bot_id &&
         typeof ev.text === "string" &&
         typeof ev.channel === "string"
       ) {
+        if (typeof ev.ts === "string" && ev.ts.trim()) {
+          const dedupeKey = `${bridge.id}:${ev.channel}:${ev.ts}`;
+          if (this.slackRecentEventKeys.has(dedupeKey)) {
+            return { status: 200, body: { ok: true } };
+          }
+          this.slackRecentEventKeys.add(dedupeKey);
+          if (this.slackRecentEventKeys.size > 500) {
+            const oldest = this.slackRecentEventKeys.values().next().value;
+            if (oldest !== undefined) {
+              this.slackRecentEventKeys.delete(oldest);
+            }
+          }
+        }
         const sender = typeof ev.user === "string" ? ev.user : "Slack User";
         dispatchAsync(ev.channel, sender, ev.text, sender);
       }
@@ -2039,17 +2079,11 @@ export class MessagingBridgeManager {
       const rawText =
         typeof msg?.text === "string" ? msg.text : typeof msg?.caption === "string" ? msg.caption : "";
       if (chatId && rawText.trim()) {
+        const username = typeof fromObj?.username === "string" ? fromObj.username : undefined;
         const senderName =
-          (typeof fromObj?.first_name === "string" && fromObj.first_name) ||
-          (typeof fromObj?.username === "string" && fromObj.username) ||
-          "Telegram User";
-        const senderId =
-          fromObj?.id !== undefined
-            ? String(fromObj.id)
-            : typeof fromObj?.username === "string"
-              ? fromObj.username
-              : undefined;
-        dispatchAsync(chatId, senderName, rawText, senderId);
+          (typeof fromObj?.first_name === "string" && fromObj.first_name) || username || "Telegram User";
+        const senderId = fromObj?.id !== undefined ? String(fromObj.id) : username;
+        dispatchAsync(chatId, senderName, rawText, senderId, username);
       }
       return { status: 200, body: { ok: true } };
     }

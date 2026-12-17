@@ -546,7 +546,10 @@ export function applyBridgeCorsHeaders(
     res.setHeader("Access-Control-Allow-Origin", trustedOrigin);
     res.setHeader("Vary", "Origin");
     res.setHeader("Access-Control-Allow-Methods", "GET, POST, PATCH, PUT, DELETE, OPTIONS");
-    res.setHeader("Access-Control-Allow-Headers", "Authorization, Content-Type, X-SapBot-Admin-Pin");
+    res.setHeader(
+      "Access-Control-Allow-Headers",
+      "Authorization, Content-Type, X-SapBot-Admin-Pin, X-SapBot-Backup-Passphrase",
+    );
   }
 }
 

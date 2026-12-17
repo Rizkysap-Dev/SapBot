@@ -400,7 +400,8 @@ export async function handleChannelsWorkflowsRoutes(ctx: RouteContext): Promise<
         parsed.name === undefined &&
         parsed.prompt === undefined &&
         parsed.intervalMinutes === undefined &&
-        parsed.cronExpression === undefined;
+        parsed.cronExpression === undefined &&
+        parsed.catchUpMissed === undefined;
       if (
         !auth.requireAdminPinHttp(
           req,

@@ -586,6 +586,7 @@ export class RoutineWorkflowService {
             content: string;
             errorMessage: string | null;
           }> = [];
+          const bufferedCancelledUserMessageIds = new Set<string>();
           let timer: ReturnType<typeof setTimeout> | null = null;
           let unsubscribe: () => void = () => {};
 
@@ -616,6 +617,16 @@ export class RoutineWorkflowService {
           };
 
           unsubscribe = this.deps.subscribe((ev) => {
+            if (ev.type === "queue.updated" && ev.cancelledUserMessageId) {
+              if (!targetUserMessageId) {
+                bufferedCancelledUserMessageIds.add(ev.cancelledUserMessageId);
+                return;
+              }
+              if (ev.cancelledUserMessageId === targetUserMessageId) {
+                finish({ ok: false, summary: "Routine queue item cancelled" });
+              }
+              return;
+            }
             if (ev.type === "message.completed" && ev.message.role === "assistant") {
               if (!targetUserMessageId) {
                 bufferedCompletions.push({
@@ -655,6 +666,10 @@ export class RoutineWorkflowService {
                 return;
               }
               targetUserMessageId = sent.userMessage.id;
+              if (bufferedCancelledUserMessageIds.has(targetUserMessageId)) {
+                finish({ ok: false, summary: "Routine queue item cancelled" });
+                return;
+              }
               const match = bufferedCompletions.find((c) => c.replyToMessageId === targetUserMessageId);
               if (match) {
                 evaluateCompletion(match);

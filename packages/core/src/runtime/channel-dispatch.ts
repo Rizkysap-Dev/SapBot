@@ -41,12 +41,16 @@ function findMentionedAgentIds(
   priorityAgentIds?: ReadonlySet<string>,
 ): string[] {
   if (!content.includes("@")) return [];
+  // Sort longest agent name first so "@Dev Ops" claims its full span before shorter prefixes like "@Dev".
+  // Priority channel members break ties for equal-length names.
   const orderedAgents = [...agents].sort((a, b) => {
+    const lenDiff = b.name.trim().length - a.name.trim().length;
+    if (lenDiff !== 0) return lenDiff;
     const aPri = priorityAgentIds?.has(a.id) ? 0 : 1;
     const bPri = priorityAgentIds?.has(b.id) ? 0 : 1;
-    if (aPri !== bPri) return aPri - bPri;
-    return b.name.trim().length - a.name.trim().length;
+    return aPri - bPri;
   });
+  let maskedContent = content;
   const matches: Array<{ agentId: string; index: number }> = [];
   const seenIds = new Set<string>();
   for (const agent of orderedAgents) {
@@ -57,11 +61,25 @@ function findMentionedAgentIds(
     const compactName = cleanName.replace(/\s+/g, "");
     const handles = compactName && compactName !== cleanName ? [cleanName, compactName] : [cleanName];
     const pattern = handles.map(escapeRegexLiteral).join("|");
-    const rx = new RegExp(`(?:^|[^\\p{L}\\p{N}_])@(?:${pattern})(?=$|[^\\p{L}\\p{N}_])`, "iu");
-    const m = rx.exec(content);
-    if (m) {
+    const rx = new RegExp(`(?:^|[^\\p{L}\\p{N}_])(@(?:${pattern}))(?=$|[^\\p{L}\\p{N}_])`, "giu");
+    let firstMatchIndex = -1;
+    const spansToMask: Array<[number, number]> = [];
+    for (const m of maskedContent.matchAll(rx)) {
+      const fullMatch = m[0];
+      const mentionToken = m[1];
+      if (!mentionToken || m.index === undefined) continue;
+      const tokenOffsetInMatch = fullMatch.lastIndexOf(mentionToken);
+      const start = m.index + Math.max(0, tokenOffsetInMatch);
+      const end = start + mentionToken.length;
+      if (firstMatchIndex < 0) firstMatchIndex = start;
+      spansToMask.push([start, end]);
+    }
+    if (firstMatchIndex >= 0) {
       seenIds.add(agent.id);
-      matches.push({ agentId: agent.id, index: m.index });
+      matches.push({ agentId: agent.id, index: firstMatchIndex });
+      for (const [start, end] of spansToMask) {
+        maskedContent = maskedContent.slice(0, start) + " ".repeat(end - start) + maskedContent.slice(end);
+      }
     }
   }
   return matches.sort((a, b) => a.index - b.index).map((m) => m.agentId);
@@ -83,6 +101,7 @@ export interface ChannelDispatchDeps {
       nonInteractive?: boolean;
       minimalContext?: boolean;
       disableTools?: boolean;
+      internalSystemCall?: boolean;
       attachments?: AttachmentRef[];
       queuedAtMs?: number;
       onActivity?: () => void;
@@ -126,6 +145,8 @@ export class ChannelDispatchService {
       replyToId: string;
       requestContent: string;
       hop: number;
+      collectors: ChannelMessage[][];
+      waiters: Array<() => void>;
       options?: {
         nonInteractive?: boolean;
         attachments?: AttachmentRef[];
@@ -143,6 +164,7 @@ export class ChannelDispatchService {
     for (const [key, entry] of this.pendingChannelAgentReruns.entries()) {
       if (entry.channelId === channelId) {
         this.pendingChannelAgentReruns.delete(key);
+        for (const resolve of entry.waiters) resolve();
       }
     }
   }
@@ -154,7 +176,11 @@ export class ChannelDispatchService {
     } else {
       for (const [key, activePid] of this.activeChannelAgentRuns.entries()) {
         if (activePid === processId) {
+          const entry = this.pendingChannelAgentReruns.get(key);
           this.pendingChannelAgentReruns.delete(key);
+          if (entry) {
+            for (const resolve of entry.waiters) resolve();
+          }
         }
       }
     }
@@ -492,9 +518,21 @@ export class ChannelDispatchService {
     }
 
     const immediateTargets: DispatchTarget[] = [];
+    const pendingRerunWaiters: Array<Promise<void>> = [];
     for (const target of dedupedTargets) {
       const runKey = `${channel.id}:${target.agentId}`;
       if (this.activeChannelAgentRuns.has(runKey)) {
+        const existingPending = this.pendingChannelAgentReruns.get(runKey);
+        const collectors = existingPending ? [...existingPending.collectors] : [];
+        if (collected && !collectors.includes(collected)) {
+          collectors.push(collected);
+        }
+        const waiters = existingPending ? [...existingPending.waiters] : [];
+        pendingRerunWaiters.push(
+          new Promise<void>((resolve) => {
+            waiters.push(resolve);
+          }),
+        );
         this.pendingChannelAgentReruns.set(runKey, {
           channelId: channel.id,
           agentId: target.agentId,
@@ -502,6 +540,8 @@ export class ChannelDispatchService {
           replyToId,
           requestContent,
           hop,
+          collectors,
+          waiters,
           options,
         });
       } else {
@@ -509,6 +549,9 @@ export class ChannelDispatchService {
       }
     }
     if (immediateTargets.length === 0) {
+      if (pendingRerunWaiters.length > 0) {
+        await Promise.all(pendingRerunWaiters);
+      }
       return;
     }
 
@@ -760,7 +803,7 @@ export class ChannelDispatchService {
                   });
                 }
               },
-              ...(guest ? { minimalContext: true, disableTools: true } : {}),
+              ...(guest ? { minimalContext: true, disableTools: true, internalSystemCall: false } : {}),
             });
             if (controller.signal.aborted || this.deps.isDisposed()) {
               terminalEmitted = true;
@@ -928,29 +971,43 @@ export class ChannelDispatchService {
           }
 
           const trailing = this.pendingChannelAgentReruns.get(runKey);
-          if (
-            trailing &&
-            !this.activeChannelAgentRuns.has(runKey) &&
-            !controller.signal.aborted &&
-            !this.deps.isDisposed() &&
-            !this.deps.isEstopEngaged?.()
-          ) {
+          if (trailing && !this.activeChannelAgentRuns.has(runKey)) {
             this.pendingChannelAgentReruns.delete(runKey);
-            const refreshedChannel = this.deps.db.getChannel(channel.id);
-            if (refreshedChannel?.status === "active") {
-              await this.#dispatchChannelAgentResponses(
-                refreshedChannel,
-                [{ agentId: trailing.agentId, guest: trailing.guest }],
-                trailing.replyToId,
-                trailing.requestContent,
-                trailing.hop,
-                collected,
-                trailing.options,
-              );
+            try {
+              if (!controller.signal.aborted && !this.deps.isDisposed() && !this.deps.isEstopEngaged?.()) {
+                const refreshedChannel = this.deps.db.getChannel(channel.id);
+                if (refreshedChannel?.status === "active") {
+                  const trailingCollected: ChannelMessage[] = [];
+                  await this.#dispatchChannelAgentResponses(
+                    refreshedChannel,
+                    [{ agentId: trailing.agentId, guest: trailing.guest }],
+                    trailing.replyToId,
+                    trailing.requestContent,
+                    trailing.hop,
+                    trailingCollected,
+                    trailing.options,
+                  );
+                  for (const msg of trailingCollected) {
+                    if (collected && !collected.some((c) => c.id === msg.id)) {
+                      collected.push(msg);
+                    }
+                    for (const collector of trailing.collectors) {
+                      if (!collector.some((c) => c.id === msg.id)) {
+                        collector.push(msg);
+                      }
+                    }
+                  }
+                }
+              }
+            } finally {
+              for (const resolve of trailing.waiters) resolve();
             }
           }
         }),
       );
+      if (pendingRerunWaiters.length > 0) {
+        await Promise.all(pendingRerunWaiters);
+      }
     } finally {
       for (const entry of queuedTargets) {
         channelControllers.delete(entry.processId);

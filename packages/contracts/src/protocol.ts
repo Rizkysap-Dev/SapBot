@@ -199,6 +199,7 @@ export const WsServerEventSchema = z.discriminatedUnion("type", [
     type: z.literal("queue.updated"),
     agentId: z.string(),
     items: z.array(QueueItemSchema),
+    cancelledUserMessageId: z.string().optional(),
   }),
   z.object({
     type: z.literal("turn.error"),

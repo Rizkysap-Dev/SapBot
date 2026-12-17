@@ -2009,6 +2009,7 @@ export class SapBotOrchestrator {
     overrides?: {
       overrideProviderId?: string | null;
       overrideModel?: string | null;
+      threadId?: string;
       channelId?: string;
       signal?: AbortSignal;
       nonInteractive?: boolean;
@@ -2018,6 +2019,7 @@ export class SapBotOrchestrator {
       attachments?: AttachmentRef[];
       minimalContext?: boolean;
       disableTools?: boolean;
+      internalSystemCall?: boolean;
       forkFromSystemPrefix?: string;
       allowedToolNames?: readonly string[];
       checkpointRunKey?: string;
@@ -3242,6 +3244,12 @@ export class SapBotOrchestrator {
     for (const agent of this.listAgents()) {
       this.abortAgent(agent.id);
     }
+    for (const channel of this.channelDispatch.listChannels()) {
+      this.channelDispatch.stopChannelDispatch(channel.id);
+    }
+    this.routineWorkflows.abortAllWorkflowRuns();
+    void this.hostedSites.stopAll().catch(() => {});
+    this.bridgeManager.stop();
     let applied: ReturnType<typeof applyFullPortableBackupZip>;
     try {
       this.db.close();
@@ -3257,7 +3265,12 @@ export class SapBotOrchestrator {
       this.db.reload();
       this.agentDataDb.reload();
     }
+    this.db.recoverInterruptedState();
     this.reconcilePortablePaths();
+    this.recoverOpenAgentWaits();
+    if (this.routineTimer !== null) {
+      this.bridgeManager.start(6_000);
+    }
     const agents = this.listAgents();
     const threadsCount = agents.reduce((acc, a) => acc + this.listThreads(a.id).length, 0);
     const vaultItemsCount = this.listVaultItems().length;

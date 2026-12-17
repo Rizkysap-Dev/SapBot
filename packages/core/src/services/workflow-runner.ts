@@ -312,6 +312,7 @@ export interface WorkflowDagRunnerHooks {
   confirmUncertainSideEffects?: boolean;
   rerunUncertainStepIds?: readonly string[];
   hasCompletedDelivery?: (deliveryKey: string) => boolean | Promise<boolean>;
+  triggerNodeId?: string;
 }
 
 async function runWithAbortAndTimeout<T>(
@@ -522,6 +523,24 @@ export async function executeWorkflowGraph(
   const activeEdges = new Set<string>();
   let latestOutput = initialInput;
 
+  // If a specific triggerNodeId is provided (e.g. a multi-trigger workflow fired by a specific webhook/schedule),
+  // restrict execution to nodes reachable from that trigger node via BFS.
+  let reachableFromTrigger: Set<string> | null = null;
+  if (hooks.triggerNodeId && orderedNodes.some((n) => n.id === hooks.triggerNodeId)) {
+    reachableFromTrigger = new Set<string>([hooks.triggerNodeId]);
+    const bfsQueue: string[] = [hooks.triggerNodeId];
+    while (bfsQueue.length > 0) {
+      const currentId = bfsQueue.shift();
+      if (!currentId) continue;
+      for (const edge of outgoingEdges.get(currentId) ?? []) {
+        if (!reachableFromTrigger.has(edge.toNodeId)) {
+          reachableFromTrigger.add(edge.toNodeId);
+          bfsQueue.push(edge.toNodeId);
+        }
+      }
+    }
+  }
+
   for (let i = 0; i < orderedNodes.length; i += 1) {
     const node = orderedNodes[i];
     const slot = results[i];
@@ -534,7 +553,8 @@ export async function executeWorkflowGraph(
         nodeOutputs.set(node.id, slot.output);
         latestOutput = slot.output;
         if (node.kind === "condition") {
-          const matched = slot.output.startsWith("yes:");
+          const matched =
+            slot.conditionMatched !== undefined ? slot.conditionMatched : slot.output.startsWith("yes:");
           for (const edge of outgoingEdges.get(node.id) ?? []) {
             if (
               edge.branch === "always" ||
@@ -561,9 +581,8 @@ export async function executeWorkflowGraph(
       return { status: "failed", results, finalOutput: latestOutput };
     }
 
-    // Skip conditional branch targets whose incoming edges did not fire when incoming edges exist
-    const incoming = incomingEdges.get(node.id) ?? [];
-    if (incoming.length > 0 && !incoming.some((e) => activeEdges.has(e.id))) {
+    // Skip nodes outside the triggered subgraph when triggerNodeId is specified
+    if (reachableFromTrigger && !reachableFromTrigger.has(node.id)) {
       slot.status = "completed";
       slot.sideEffectStatus = "none";
       slot.output = "(skipped: upstream branch did not fire)";
@@ -572,12 +591,14 @@ export async function executeWorkflowGraph(
       continue;
     }
 
-    if (node.kind === "note") {
+    // Skip conditional branch targets whose incoming edges did not fire when incoming edges exist
+    const incoming = incomingEdges.get(node.id) ?? [];
+    if (incoming.length > 0 && !incoming.some((e) => activeEdges.has(e.id))) {
       slot.status = "completed";
       slot.sideEffectStatus = "none";
-      slot.output = node.promptTemplate || "(note)";
+      slot.output = "(skipped: upstream branch did not fire)";
       slot.completedAt = new Date().toISOString();
-      for (const edge of outgoingEdges.get(node.id) ?? []) activeEdges.add(edge.id);
+      hooks.onProgress([...results]);
       continue;
     }
 
@@ -591,6 +612,17 @@ export async function executeWorkflowGraph(
         : workflow.edges.length === 0
           ? latestOutput
           : initialInput;
+
+    if (node.kind === "note") {
+      nodeOutputs.set(node.id, prevText);
+      slot.status = "completed";
+      slot.sideEffectStatus = "none";
+      slot.output = node.promptTemplate || "(note)";
+      slot.completedAt = new Date().toISOString();
+      for (const edge of outgoingEdges.get(node.id) ?? []) activeEdges.add(edge.id);
+      hooks.onProgress([...results]);
+      continue;
+    }
 
     const deliveryKey =
       node.kind === "output"
@@ -633,7 +665,8 @@ export async function executeWorkflowGraph(
         for (const edge of outgoingEdges.get(node.id) ?? []) activeEdges.add(edge.id);
       } else if (node.kind === "condition") {
         const matched = evaluateWorkflowCondition(node.conditionExpr, prevText);
-        outputText = `${matched ? "yes" : "no"}: ${prevText}`;
+        slot.conditionMatched = matched;
+        outputText = prevText;
         slot.sideEffectStatus = "none";
         for (const edge of outgoingEdges.get(node.id) ?? []) {
           if (

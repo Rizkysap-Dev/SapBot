@@ -326,6 +326,7 @@ export interface CompactionAndReviewDeps {
       nonInteractive?: boolean;
       minimalContext?: boolean;
       disableTools?: boolean;
+      internalSystemCall?: boolean;
       forkFromSystemPrefix?: string;
       allowedToolNames?: readonly string[];
     },
@@ -463,6 +464,7 @@ export class CompactionAndReviewService {
         nonInteractive: true,
         minimalContext: true,
         disableTools: true,
+        internalSystemCall: true,
         ...(lightModel ? { overrideModel: lightModel } : {}),
       })
       .catch(() => "");
@@ -472,6 +474,7 @@ export class CompactionAndReviewService {
           nonInteractive: true,
           minimalContext: true,
           disableTools: true,
+          internalSystemCall: true,
         })
         .catch(() => "");
     }
@@ -842,6 +845,7 @@ export class CompactionAndReviewService {
       .runQuickPrompt(params.agent.id, params.prompt, [], {
         nonInteractive: true,
         disableTools: true,
+        internalSystemCall: true,
         ...(canForkCachePrefix
           ? {
               forkFromSystemPrefix: params.parentSystemPrompt,
