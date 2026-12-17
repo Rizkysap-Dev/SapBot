@@ -45,7 +45,6 @@ import { motion, useReducedMotion } from "motion/react";
 import { memo, useEffect, useMemo, useRef, useState } from "react";
 import type { RemoteConnectionState } from "../../../shared/desktop-api.js";
 import { useI18n } from "../i18n";
-import type { HubTab } from "./AutomationHubModal.js";
 import { ACCENT_HEX, BotAvatar, ChannelLogo } from "./BotAvatar.js";
 import { K3Tooltip } from "./K3Primitives.js";
 import { SAPBOT_FAST_SPRING } from "./MotionPrimitives.js";
@@ -102,7 +101,6 @@ export interface WorkspaceSidebarProps {
   onCreateChannel: (name: string) => Promise<void>;
   onDeleteChannel?: (channelId: string) => Promise<void>;
   onUpdatePersonal: (patch: Partial<PersonalSettings>) => Promise<void>;
-  onOpenHub: (tab: HubTab) => void;
   onOpenPairModal: () => void;
   onOpenServerSettings: () => void;
   onOpenServerSwitcher?: () => void;
@@ -138,7 +136,6 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
   onCreateChannel,
   onDeleteChannel,
   onUpdatePersonal,
-  onOpenHub: _onOpenHub,
   onOpenPairModal,
   onOpenServerSettings,
   onOpenServerSwitcher,

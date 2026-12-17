@@ -594,6 +594,7 @@ export interface SapBotDesktopApi {
   statusPillToggle(): Promise<{ visible: boolean }>;
   statusPillShow(): Promise<{ visible: boolean }>;
   statusPillHide(): Promise<{ visible: boolean }>;
+  statusPillSetMeetingRecording?(active: boolean): Promise<{ active: boolean }>;
   screenContextListWindows(): Promise<ScreenWindowInfo[]>;
   screenContextCaptureWindow(input: {
     windowId?: number;

@@ -149,10 +149,14 @@ export function MarketplaceCatalogView({
   const q = search.trim().toLowerCase();
 
   const installedAppBadges = useMemo(() => {
-    const items: Array<{ id: string; label: string; color: string }> = [
-      ...bridges.map((b) => ({ id: `br-${b.id}`, label: b.name || b.platform, color: "#A1A1AA" })),
+    const items: Array<{ id: string; name: string; label: string; color: string }> = [
+      ...bridges.map((b) => {
+        const name = b.name || b.platform;
+        return { id: `br-${b.id}`, name, label: name, color: "#A1A1AA" };
+      }),
       ...mcpServers.map((m) => ({
         id: `mcp-${m.id}`,
+        name: m.name,
         label: `${m.name} (${m.tools.length})`,
         color: !m.enabled
           ? "#71717A"
@@ -314,11 +318,11 @@ export function MarketplaceCatalogView({
                 type="button"
                 onClick={() => {
                   setTab("apps");
-                  setSearch(item.label);
+                  setSearch(item.name);
                 }}
                 className="k3-row-hover flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs text-[color:var(--k3-text-secondary)] transition hover:text-[color:var(--k3-text-primary)]"
               >
-                <BrandIcon name={item.label} size="xs" fallbackColor={item.color} />
+                <BrandIcon name={item.name} size="xs" fallbackColor={item.color} />
                 <span className="truncate">{item.label}</span>
               </button>
             ))}

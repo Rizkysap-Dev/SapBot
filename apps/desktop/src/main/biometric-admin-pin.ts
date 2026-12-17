@@ -1,11 +1,8 @@
-import { execFile } from "node:child_process";
+import { spawn } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { promisify } from "node:util";
 import * as electron from "electron";
-
-const execFileAsync = promisify(execFile);
 
 const MIN_ADMIN_PIN_LEN = 4;
 const MAX_ADMIN_PIN_LEN = 32;
@@ -79,14 +76,52 @@ async function verifyMacOsLoginPassword(username: string, password: string): Pro
   if (process.platform !== "darwin") return false;
   const cleanUser = username.trim();
   if (!cleanUser || !password) return false;
-  try {
-    await execFileAsync("/usr/bin/dscl", [".", "-authonly", cleanUser, password], {
-      timeout: 5_000,
+  const jxaScript = [
+    'ObjC.import("OpenDirectory");',
+    'ObjC.import("Foundation");',
+    'const user = $.NSProcessInfo.processInfo.environment.objectForKey("SAPBOT_AUTH_USER").js;',
+    "const data = $.NSFileHandle.fileHandleWithStandardInput.readDataToEndOfFile;",
+    "const pw = $.NSString.alloc.initWithDataEncoding(data, $.NSUTF8StringEncoding).js;",
+    "const session = $.ODSession.defaultSession;",
+    "const node = $.ODNode.nodeWithSessionTypeError(session, $.kODNodeTypeLocalNodes, null);",
+    "const rec = node.recordWithRecordTypeNameAttributesError($.kODRecordTypeUsers, user, null, null);",
+    'Boolean(rec && rec.verifyPasswordError(pw, null)) ? "OK" : "FAIL";',
+  ].join("\n");
+  return await new Promise<boolean>((resolve) => {
+    let settled = false;
+    const finish = (ok: boolean) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(ok);
+    };
+    const child = spawn("/usr/bin/osascript", ["-l", "JavaScript", "-e", jxaScript], {
+      stdio: ["pipe", "pipe", "ignore"],
+      env: { ...process.env, SAPBOT_AUTH_USER: cleanUser },
     });
-    return true;
-  } catch {
-    return false;
-  }
+    let stdout = "";
+    const timer = setTimeout(() => {
+      try {
+        child.kill("SIGKILL");
+      } catch {
+        // Ignore race
+      }
+      finish(false);
+    }, 5_000);
+    timer.unref?.();
+    child.stdout?.on("data", (chunk: Buffer | string) => {
+      stdout += chunk.toString();
+    });
+    child.on("error", () => finish(false));
+    child.on("close", (code) => {
+      finish(code === 0 && stdout.trim() === "OK");
+    });
+    try {
+      child.stdin?.end(password, "utf8");
+    } catch {
+      finish(false);
+    }
+  });
 }
 
 function resolveDefaultDeps(): BiometricAuthDeps {
@@ -304,6 +339,10 @@ export class BiometricAdminPinStore {
           retryAfterSeconds,
           error: `Too many incorrect Mac password attempts. Try again in ${retryAfterSeconds}s.`,
         };
+      }
+      if (this.#macPasswordLockedUntil > 0 && now >= this.#macPasswordLockedUntil) {
+        this.#macPasswordFailures = 0;
+        this.#macPasswordLockedUntil = 0;
       }
       const password = input.macPassword ?? "";
       if (!password) {

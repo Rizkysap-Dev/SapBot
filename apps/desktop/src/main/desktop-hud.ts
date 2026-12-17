@@ -82,6 +82,7 @@ export class DesktopHudManager {
   private cuaOverlayWin: BrowserWindow | null = null;
   private cuaOverlayReady = false;
   private pendingCuaHighlightEvent: Extract<WsServerEvent, { type: "cua.highlight" }> | null = null;
+  private pendingCuaHighlightChannel: string = IPC_CHANNELS.streamEvent;
   private pendingCuaOverlayBounds: DisplayBoundsLike | null = null;
   private voiceHudWin: BrowserWindow | null = null;
   private voiceHudReady = false;
@@ -294,6 +295,17 @@ export class DesktopHudManager {
                   ? "⚪ Aktifkan Panggilan 'Hai Sap' Hands-Free"
                   : "⚪ Enable Hands-Free 'Hai Sap' Wake Word",
               click: () => {
+                if (this.#isRemoteActive() && this.#remoteManager) {
+                  void this.#remoteManager
+                    .updateRemotePersonalSettings({ voiceWakeWordEnabled: !wakeWordEnabled })
+                    .then((updated) => {
+                      this.syncWithSettings(updated);
+                    })
+                    .catch(() => {
+                      this.refreshTrayMenu();
+                    });
+                  return;
+                }
                 const updated = this.#orchestrator.updatePersonalSettings({
                   voiceWakeWordEnabled: !wakeWordEnabled,
                 });
@@ -963,10 +975,16 @@ export class DesktopHudManager {
     this.#syncStatusPillVisibility();
   }
 
-  #flashCuaOverlay(x: number, y: number, event?: Extract<WsServerEvent, { type: "cua.highlight" }>): void {
+  #flashCuaOverlay(
+    x: number,
+    y: number,
+    event?: Extract<WsServerEvent, { type: "cua.highlight" }>,
+    isRemote = false,
+  ): void {
     if (process.env.SAPBOT_HEADLESS_SMOKE === "1" || process.env.SAPBOT_WINDOW_SMOKE === "1") {
       return;
     }
+    const targetChannel = isRemote ? IPC_CHANNELS.remoteStreamEvent : IPC_CHANNELS.streamEvent;
     const placement = resolveCuaOverlayPlacement(
       x,
       y,
@@ -985,6 +1003,7 @@ export class DesktopHudManager {
       this.cuaOverlayReady = false;
       this.pendingCuaOverlayBounds = placement.bounds;
       this.pendingCuaHighlightEvent = localizedEvent;
+      this.pendingCuaHighlightChannel = targetChannel;
       this.cuaOverlayWin = new BrowserWindow({
         x: placement.bounds.x,
         y: placement.bounds.y,
@@ -1019,7 +1038,7 @@ export class DesktopHudManager {
       this.cuaOverlayWin.webContents.on("did-finish-load", () => {
         this.cuaOverlayReady = true;
         if (this.pendingCuaHighlightEvent && this.cuaOverlayWin && !this.cuaOverlayWin.isDestroyed()) {
-          this.cuaOverlayWin.webContents.send(IPC_CHANNELS.streamEvent, this.pendingCuaHighlightEvent);
+          this.cuaOverlayWin.webContents.send(this.pendingCuaHighlightChannel, this.pendingCuaHighlightEvent);
           this.pendingCuaHighlightEvent = null;
         }
       });
@@ -1050,9 +1069,10 @@ export class DesktopHudManager {
       }
       if (localizedEvent) {
         if (this.cuaOverlayReady) {
-          this.cuaOverlayWin.webContents.send(IPC_CHANNELS.streamEvent, localizedEvent);
+          this.cuaOverlayWin.webContents.send(targetChannel, localizedEvent);
         } else {
           this.pendingCuaHighlightEvent = localizedEvent;
+          this.pendingCuaHighlightChannel = targetChannel;
         }
       }
     }
@@ -1083,7 +1103,7 @@ export class DesktopHudManager {
 
   forwardRemoteStreamEvent(event: WsServerEvent): void {
     if (event.type === "cua.highlight") {
-      this.#flashCuaOverlay(event.x, event.y, event);
+      this.#flashCuaOverlay(event.x, event.y, event, true);
       return;
     }
     if (this.cuaOverlayWin && !this.cuaOverlayWin.isDestroyed()) {

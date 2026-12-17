@@ -464,7 +464,7 @@ export class EmbeddedBrowserManager {
     if (this.mainWindow.isDestroyed() || !this.activeTabId) return;
     if (this.pipTabId === this.activeTabId) return;
     const tab = this.tabs.get(this.activeTabId);
-    if (!tab) return;
+    if (!tab || tab.view.webContents.isDestroyed()) return;
 
     const { width, height, x, y } = this.lastBounds;
     if (width <= 10 || height <= 10) {
@@ -902,11 +902,27 @@ export class EmbeddedBrowserManager {
     fitPip();
     pipWin.on("resize", fitPip);
 
+    pipWin.on("close", () => {
+      // Detach the WebContentsView BEFORE Electron destroys pipWin so closing PiP with the red X
+      // preserves the tab's webContents intact for re-docking into the main Inspector.
+      if (!pipWin.isDestroyed()) {
+        try {
+          pipWin.contentView.removeChildView(target.view);
+        } catch {
+          // ignore if already detached
+        }
+      }
+    });
+
     pipWin.on("closed", () => {
       if (this.pipWindow === pipWin) {
         this.pipWindow = null;
         this.pipTabId = null;
-        if (this.tabs.has(target.id) && !this.mainWindow.isDestroyed()) {
+        if (
+          this.tabs.has(target.id) &&
+          !target.view.webContents.isDestroyed() &&
+          !this.mainWindow.isDestroyed()
+        ) {
           if (this.activeTabId === target.id) {
             this.attachActiveTabToMain();
           }

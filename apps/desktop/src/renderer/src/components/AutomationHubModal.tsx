@@ -104,6 +104,7 @@ interface AutomationHubModalProps {
   activeThemeId: string;
   onThemeChange: (themeId: string) => void;
   onRefreshAgents: () => Promise<void>;
+  onRefreshAutomationData?: () => Promise<void>;
   onClose: () => void;
 }
 
@@ -116,8 +117,13 @@ export function AutomationHubModal({
   activeThemeId,
   onThemeChange,
   onRefreshAgents,
+  onRefreshAutomationData,
   onClose,
 }: AutomationHubModalProps) {
+  const handleClose = useCallback(() => {
+    void onRefreshAutomationData?.();
+    onClose();
+  }, [onClose, onRefreshAutomationData]);
   const { t } = useI18n();
   const [tab, setTab] = useState<HubTab>(initialTab);
   const [statusNote, setStatusNoteState] = useState<{
@@ -502,7 +508,7 @@ export function AutomationHubModal({
   return (
     <MotionDialog
       open={open}
-      onClose={onClose}
+      onClose={handleClose}
       panelClassName="flex h-[84vh] w-full max-w-5xl"
       ariaLabel={t(
         "SapBot Automation, MCP, Bridges & System Hub",
@@ -528,7 +534,7 @@ export function AutomationHubModal({
           </div>
           <button
             type="button"
-            onClick={onClose}
+            onClick={handleClose}
             aria-label={t("Close modal", "Tutup jendela")}
             className="rounded-[8px] p-1.5 text-[var(--k3-text-secondary)] hover:bg-[var(--k3-bg-hover)] hover:text-[var(--k3-text-primary)]"
           >

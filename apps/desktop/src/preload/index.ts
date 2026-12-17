@@ -342,6 +342,8 @@ const localApi: SapBotDesktopApi = {
   statusPillToggle: () => ipcRenderer.invoke(IPC_CHANNELS.statusPillToggle),
   statusPillShow: () => ipcRenderer.invoke(IPC_CHANNELS.statusPillShow),
   statusPillHide: () => ipcRenderer.invoke(IPC_CHANNELS.statusPillHide),
+  statusPillSetMeetingRecording: (active: boolean) =>
+    ipcRenderer.invoke(IPC_CHANNELS.statusPillSetMeetingRecording, active),
   screenContextListWindows: () => ipcRenderer.invoke(IPC_CHANNELS.screenContextListWindows),
   screenContextCaptureWindow: (input) => ipcRenderer.invoke(IPC_CHANNELS.screenContextCaptureWindow, input),
   screenContextPickArea: () => ipcRenderer.invoke(IPC_CHANNELS.screenContextPickArea),
@@ -862,6 +864,7 @@ const remoteApi: SapBotDesktopApi = createRemoteBridgeDesktopApi({
     statusPillToggle: localApi.statusPillToggle,
     statusPillShow: localApi.statusPillShow,
     statusPillHide: localApi.statusPillHide,
+    statusPillSetMeetingRecording: localApi.statusPillSetMeetingRecording,
     screenContextListWindows: localApi.screenContextListWindows,
     screenContextCaptureWindow: localApi.screenContextCaptureWindow,
     screenContextPickArea: localApi.screenContextPickArea,

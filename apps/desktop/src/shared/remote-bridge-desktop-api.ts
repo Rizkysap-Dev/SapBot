@@ -204,6 +204,7 @@ export interface RemoteBridgeTransport {
     | "statusPillToggle"
     | "statusPillShow"
     | "statusPillHide"
+    | "statusPillSetMeetingRecording"
     | "screenContextListWindows"
     | "screenContextCaptureWindow"
     | "screenContextPickArea"
@@ -292,6 +293,8 @@ const REMOTE_SYNCED_PERSONAL_KEYS: ReadonlyArray<keyof PersonalSettings> = [
   "speechVoiceId",
   "speechVoiceEn",
   "speechSpeed",
+  "appearanceMode",
+  "transparentWindow",
 ];
 
 export function extractSyncedRemotePersonalSettings(
@@ -312,6 +315,7 @@ export function createRemoteBridgeDesktopApi(transport: RemoteBridgeTransport): 
   let localSessionAdminPin: string | null = null;
   let pendingAdminPinPrompt: Promise<string | null> | null = null;
   let cachedSpeechModel: PersonalSettings["speechModel"] | null = null;
+  let activePlayback: { stop: () => void } | null = null;
   let lastActiveServerId: string | null = null;
 
   const getSessionPin = (): string | null =>
@@ -863,8 +867,10 @@ export function createRemoteBridgeDesktopApi(transport: RemoteBridgeTransport): 
       (await req<{ deleted: boolean }>("DELETE", `/api/prompts/${enc(id)}`)).deleted,
 
     listMessages: async (threadId, limit) => {
-      const messages = (await req<{ messages: Message[] }>("GET", `/api/threads/${enc(threadId)}/messages`))
-        .messages;
+      const qs = typeof limit === "number" && limit > 0 ? `?limit=${encodeURIComponent(String(limit))}` : "";
+      const messages = (
+        await req<{ messages: Message[] }>("GET", `/api/threads/${enc(threadId)}/messages${qs}`)
+      ).messages;
       return typeof limit === "number" && limit > 0 && messages.length > limit
         ? messages.slice(-limit)
         : messages;
@@ -1533,6 +1539,8 @@ export function createRemoteBridgeDesktopApi(transport: RemoteBridgeTransport): 
       (await req<{ results: MacAutomationResult[] }>("POST", "/api/mac/automation", { targets })).results,
 
     voiceSpeak: async (text) => {
+      activePlayback?.stop();
+      activePlayback = null;
       const playSynthesizedVpsAudio = async (synth: VoiceSynthesizeResult): Promise<void> => {
         if (!synth.ok || !synth.audioBase64 || typeof Audio === "undefined") return;
         const mime = synth.mimeType || "audio/mpeg";
@@ -1540,9 +1548,35 @@ export function createRemoteBridgeDesktopApi(transport: RemoteBridgeTransport): 
         await transport.voiceFallback?.voiceSetClientSpeaking(true).catch(() => {});
         try {
           await new Promise<void>((resolve, reject) => {
-            audio.onended = () => resolve();
-            audio.onerror = () => reject(new Error("Failed to play synthesized VPS audio."));
-            void audio.play().catch(reject);
+            let settled = false;
+            const cleanupAndFinish = (err?: Error) => {
+              if (settled) return;
+              settled = true;
+              if (activePlayback === handle) {
+                activePlayback = null;
+              }
+              audio.onended = null;
+              audio.onerror = null;
+              if (err) reject(err);
+              else resolve();
+            };
+            const handle = {
+              stop: () => {
+                try {
+                  audio.pause();
+                  audio.currentTime = 0;
+                } catch {
+                  // Ignore media teardown errors
+                }
+                cleanupAndFinish();
+              },
+            };
+            activePlayback = handle;
+            audio.onended = () => cleanupAndFinish();
+            audio.onerror = () => cleanupAndFinish(new Error("Failed to play synthesized VPS audio."));
+            void audio
+              .play()
+              .catch((err) => cleanupAndFinish(err instanceof Error ? err : new Error(String(err))));
           });
         } finally {
           await transport.voiceFallback?.voiceSetClientSpeaking(false).catch(() => {});
@@ -1613,6 +1647,8 @@ export function createRemoteBridgeDesktopApi(transport: RemoteBridgeTransport): 
       };
     },
     voiceStopSpeaking: async () => {
+      activePlayback?.stop();
+      activePlayback = null;
       if (transport.voiceFallback) {
         await transport.voiceFallback.voiceStopSpeaking().catch(() => {});
       }
@@ -1701,6 +1737,10 @@ export function createRemoteBridgeDesktopApi(transport: RemoteBridgeTransport): 
       transport.nativeOverlayFallback
         ? transport.nativeOverlayFallback.statusPillHide()
         : Promise.resolve({ visible: false }),
+    statusPillSetMeetingRecording: (active) =>
+      transport.nativeOverlayFallback?.statusPillSetMeetingRecording
+        ? transport.nativeOverlayFallback.statusPillSetMeetingRecording(active)
+        : Promise.resolve({ active }),
     screenContextListWindows: () =>
       transport.nativeOverlayFallback
         ? transport.nativeOverlayFallback.screenContextListWindows()

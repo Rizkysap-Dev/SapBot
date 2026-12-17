@@ -117,7 +117,7 @@ export const RightInspector = memo(function RightInspector({
   hiddenModels,
   browserProfiles = [],
   isRemote = false,
-  platform,
+  platform: _platform,
   interfaceZoomPercent = 100,
   open,
   collapsed = false,
@@ -146,7 +146,7 @@ export const RightInspector = memo(function RightInspector({
   onToggleDictation,
 }: RightInspectorProps) {
   const { t } = useI18n();
-  const isRemoteHost = isRemote || platform === "linux";
+  const isRemoteHost = Boolean(isRemote);
   const [page, setPage] = useState<InspectorSubPage>("root");
   const [rootTab, setRootTab] = useState<AgentRootTab>("aktivitas");
   const [openTabs, setOpenTabs] = useState<AgentRootTab[]>(["aktivitas"]);
@@ -161,6 +161,12 @@ export const RightInspector = memo(function RightInspector({
   const [filesError, setFilesError] = useState<string | null>(null);
   const [transferTargetAgentId, setTransferTargetAgentId] = useState<string>("");
   const [transferToast, setTransferToast] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (transferTargetAgentId && agent?.id && transferTargetAgentId === agent.id) {
+      setTransferTargetAgentId("");
+    }
+  }, [agent?.id, transferTargetAgentId]);
 
   const [memories, setMemories] = useState<MemoryItem[]>([]);
   const [channels, setChannels] = useState<Channel[]>([]);

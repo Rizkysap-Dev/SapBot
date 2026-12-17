@@ -37,6 +37,7 @@ export interface UseWorkspaceStreamOptions {
   selectedChannelIdRef: MutableRefObject<string | null>;
   selectedThreadIdRef: MutableRefObject<string | null>;
   agentsRef: MutableRefObject<Agent[]>;
+  messagesRef?: MutableRefObject<Message[]>;
   personalSettingsRef: MutableRefObject<PersonalSettings>;
   liveVoiceUserMessageIdsRef: MutableRefObject<Set<string>>;
   isNearBottomRef: MutableRefObject<boolean>;
@@ -75,6 +76,7 @@ export function useWorkspaceStream({
   selectedChannelIdRef,
   selectedThreadIdRef,
   agentsRef,
+  messagesRef,
   personalSettingsRef,
   liveVoiceUserMessageIdsRef,
   isNearBottomRef,
@@ -373,14 +375,23 @@ export function useWorkspaceStream({
           idleReconcileTimerRef.current = setTimeout(() => {
             idleReconcileTimerRef.current = null;
             if (unmountedRef.current || selectedThreadIdRef.current !== checkThreadId) return;
-            let staleDetected = false;
+            const currentMessages = messagesRef?.current;
+            if (currentMessages) {
+              if (hasStaleStreamingMessage(currentMessages, checkThreadId)) {
+                void reconcileThreadMessages(checkThreadId, { soft: true });
+              }
+              return;
+            }
             setMessages((prev) => {
-              staleDetected = hasStaleStreamingMessage(prev, checkThreadId);
+              if (hasStaleStreamingMessage(prev, checkThreadId)) {
+                queueMicrotask(() => {
+                  if (!unmountedRef.current && selectedThreadIdRef.current === checkThreadId) {
+                    void reconcileThreadMessages(checkThreadId, { soft: true });
+                  }
+                });
+              }
               return prev;
             });
-            if (staleDetected) {
-              void reconcileThreadMessages(checkThreadId, { soft: true });
-            }
           }, 150);
         }
         return;
@@ -536,15 +547,24 @@ export function useWorkspaceStream({
           window.dispatchEvent(new CustomEvent("sapbot:live-voice-rearm"));
         }
         if (event.message.threadId === currentThreadId) {
-          let needsStaleReconcile = false;
+          const currentMessages = messagesRef?.current;
+          const staleBeforeUpdate = currentMessages
+            ? hasStaleStreamingMessage(currentMessages, currentThreadId, event.message.id)
+            : false;
           setMessages((prev) => {
-            needsStaleReconcile = hasStaleStreamingMessage(prev, currentThreadId, event.message.id);
+            if (!currentMessages && hasStaleStreamingMessage(prev, currentThreadId, event.message.id)) {
+              queueMicrotask(() => {
+                if (!unmountedRef.current && selectedThreadIdRef.current === currentThreadId) {
+                  void reconcileThreadMessages(currentThreadId, { soft: true });
+                }
+              });
+            }
             const exists = prev.some((m) => m.id === event.message.id);
             return exists
               ? prev.map((m) => (m.id === event.message.id ? event.message : m))
               : [...prev, event.message];
           });
-          if (needsStaleReconcile) {
+          if (staleBeforeUpdate) {
             void reconcileThreadMessages(currentThreadId, { soft: true });
           }
         }

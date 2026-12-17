@@ -767,6 +767,8 @@ export function App() {
   }, [estopStatus?.engaged, t]);
 
   const channelActivities = useChannelActivities(activeServerId);
+  const messagesRef = useRef<Message[]>(messages);
+  messagesRef.current = messages;
 
   useWorkspaceStream({
     activeServerId,
@@ -776,6 +778,7 @@ export function App() {
     selectedChannelIdRef,
     selectedThreadIdRef,
     agentsRef,
+    messagesRef,
     personalSettingsRef,
     liveVoiceUserMessageIdsRef,
     isNearBottomRef,
@@ -1163,12 +1166,20 @@ export function App() {
         setBannerError(res.error || t("Screen OCR capture failed", "Gagal menangkap layar OCR"));
         return;
       }
-      if (res.imagePath) {
+      if (activePage !== "agents") {
+        setActivePage("agents");
+      }
+      const captureName = `${res.appName || "screen-capture"}.png`;
+      if (activeServerId !== "local" && res.imageDataUrl) {
+        const base64Body = res.imageDataUrl.replace(/^data:[^;]+;base64,/, "");
+        const staged = await window.sapbot.stageTempAttachment(captureName, base64Body, false);
+        setAttachments((prev) => [...prev, staged]);
+      } else if (res.imagePath) {
         setAttachments((prev) => [
           ...prev,
           {
             id: `screen-${Date.now()}`,
-            name: `${res.appName || "screen-capture"}.png`,
+            name: captureName,
             path: res.imagePath as string,
             mimeType: "image/png",
             sizeBytes: 0,
@@ -1176,7 +1187,14 @@ export function App() {
         ]);
       }
       if (res.ocrText.trim()) {
-        composerRef.current?.appendText(`[Screen OCR]\n${res.ocrText.trim()}`);
+        const ocrChunk = `[Screen OCR]\n${res.ocrText.trim()}`;
+        if (composerRef.current) {
+          composerRef.current.appendText(ocrChunk);
+        } else {
+          setTimeout(() => {
+            composerRef.current?.appendText(ocrChunk);
+          }, 50);
+        }
       }
     } catch (err) {
       setBannerError(
@@ -1474,8 +1492,6 @@ export function App() {
   const onMessageBranch = useCallback((id: string) => void handleBranchThread(id), [handleBranchThread]);
   const handleSendRef = useRef(handleSend);
   handleSendRef.current = handleSend;
-  const messagesRef = useRef(messages);
-  messagesRef.current = messages;
 
   const onMessageRetry = useCallback((msg: Message) => {
     const list = messagesRef.current;
@@ -2780,7 +2796,6 @@ export function App() {
                   onCreateChannel={onStableCreateChannel}
                   onDeleteChannel={onStableDeleteChannel}
                   onUpdatePersonal={onStableUpdatePersonal}
-                  onOpenHub={onSidebarOpenHub}
                   onOpenPairModal={onSidebarOpenPairModal}
                   onOpenServerSettings={onSidebarOpenServerSettings}
                   onOpenServerSwitcher={onOpenServerSwitcher}
@@ -3473,7 +3488,11 @@ export function App() {
           onRefreshAgents={async () => {
             setAgents(await window.sapbot.listAgents());
           }}
-          onClose={() => setHubModalOpen(false)}
+          onRefreshAutomationData={refreshAutomationData}
+          onClose={() => {
+            setHubModalOpen(false);
+            void refreshAutomationData();
+          }}
         />
 
         <MotionDialog
