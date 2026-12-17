@@ -1669,6 +1669,8 @@ export const MessagingBridgeSchema = z.object({
   connectedIdentity: z.string().nullable().default(null),
   allowedSenders: z.array(z.string()).default([]),
   mediaEnabled: z.boolean().default(true),
+  allowWorkflowTriggers: z.boolean().default(false),
+  allowedWorkflowIds: z.array(z.string().min(1)).default([]),
   enabled: z.boolean(),
   status: z.enum(["active", "idle", "error", "awaiting_qr"]),
   lastError: z.string().nullable(),
@@ -1688,6 +1690,8 @@ export const CreateMessagingBridgeInputSchema = z.object({
   inboundMode: MessagingInboundModeSchema.optional(),
   allowedSenders: z.array(z.string()).optional(),
   mediaEnabled: z.boolean().optional(),
+  allowWorkflowTriggers: z.boolean().optional(),
+  allowedWorkflowIds: z.array(z.string().min(1)).optional(),
   enabled: z.boolean().default(true),
 });
 export type CreateMessagingBridgeInput = z.infer<typeof CreateMessagingBridgeInputSchema>;

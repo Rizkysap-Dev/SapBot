@@ -722,7 +722,7 @@ describe("SapBotDatabase", () => {
           v: number;
         };
         postRaw.close();
-        assert.equal(postVersionRow.v, 29);
+        assert.equal(postVersionRow.v, 30);
 
         const loadedAgent = upgraded.getAgent(agent.id);
         assert.equal(loadedAgent?.name, "Release Tester");

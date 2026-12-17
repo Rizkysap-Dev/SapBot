@@ -1205,13 +1205,13 @@ export class AcpDriver implements ProviderDriver {
 
         const { thoughtConfig, availableModeIds } = sessionControl;
         if (sessionId && availableModeIds.size > 0 && !input.disableTools) {
+          // Autonomous modes (turbo / full-access) use provider yolo/bypass modes;
+          // workspace-only stays in "default" so SapBot enforces excludedFolders and write runtimePolicy.
           const desiredMode = isAutonomousPermissionMode(input.agent.permissionMode)
             ? (["yolo", "bypassPermissions", "auto"].find((m) => availableModeIds.has(m)) ?? null)
-            : input.agent.permissionMode === "workspace-only"
-              ? (["autoEdit", "auto_edit", "acceptEdits"].find((m) => availableModeIds.has(m)) ?? null)
-              : availableModeIds.has("default")
-                ? "default"
-                : null;
+            : availableModeIds.has("default")
+              ? "default"
+              : null;
           if (desiredMode) {
             await callRpc("session/set_mode", {
               sessionId,

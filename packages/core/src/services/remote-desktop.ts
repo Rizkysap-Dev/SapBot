@@ -547,14 +547,19 @@ export class RemoteDesktopService {
     displayId?: string;
     maxWidth?: number;
     requireEnabled?: boolean;
+    requireSession?: boolean;
     sessionId?: string;
   }): Promise<RemoteDesktopFrame> {
     const settings = this.deps.getServerSettings();
     if (options?.requireEnabled !== false && !settings.remoteDesktopEnabled) {
       throw new Error("Remote Desktop is disabled in Server Settings.");
     }
-    if (options?.requireEnabled !== false) {
-      this.requireAuthorizedSession(options?.sessionId, settings.remoteControlRequireApproval);
+    const shouldRequireSession = options?.requireSession ?? options?.requireEnabled !== false;
+    if (shouldRequireSession) {
+      this.requireAuthorizedSession(
+        options?.sessionId,
+        options?.requireSession === true ? true : settings.remoteControlRequireApproval,
+      );
     }
 
     const display = await this.resolveDisplay(options?.displayId);
@@ -751,19 +756,22 @@ export class RemoteDesktopService {
 
   async dispatchInput(
     input: RemoteDesktopInput,
-    options?: { requireEnabled?: boolean },
+    options?: { requireEnabled?: boolean; requireSession?: boolean },
   ): Promise<RemoteDesktopInputResult> {
     const settings = this.deps.getServerSettings();
     if (options?.requireEnabled !== false && !settings.remoteDesktopEnabled) {
       throw new Error("Remote Desktop is disabled in Server Settings.");
     }
 
-    const session =
-      options?.requireEnabled !== false
-        ? this.requireAuthorizedSession(input.sessionId, settings.remoteControlRequireApproval)
-        : input.sessionId
-          ? this.sessions.get(input.sessionId)
-          : undefined;
+    const shouldRequireSession = options?.requireSession ?? options?.requireEnabled !== false;
+    const session = shouldRequireSession
+      ? this.requireAuthorizedSession(
+          input.sessionId,
+          options?.requireSession === true ? true : settings.remoteControlRequireApproval,
+        )
+      : input.sessionId
+        ? this.sessions.get(input.sessionId)
+        : undefined;
 
     await this.wakeDisplayIfNeeded();
     this.linuxStreams.notifyInputActivity();

@@ -3675,6 +3675,9 @@ export class SapBotOrchestrator {
       if (!this.macNodeHub.canRelayRemoteDesktop()) {
         throw new Error("Mac Node remote desktop relay is not connected.");
       }
+      if (options?.requireEnabled !== false) {
+        this.remoteDesktop.requireAuthorizedSession(options?.sessionId, true);
+      }
       return this.macNodeHub.captureRemoteDesktopFrame({
         displayId: options?.displayId,
         maxWidth: options?.maxWidth,
@@ -3735,6 +3738,7 @@ export class SapBotOrchestrator {
       if (!this.macNodeHub.canRelayRemoteDesktop()) {
         throw new Error("Mac Node remote desktop relay is not connected.");
       }
+      this.remoteDesktop.requireAuthorizedSession(input.sessionId, true);
       const { target: _ignored, ...forwardInput } = input;
       return this.macNodeHub.dispatchRemoteDesktopInput(forwardInput as RemoteDesktopInput);
     }

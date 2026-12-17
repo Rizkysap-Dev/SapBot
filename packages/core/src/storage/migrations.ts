@@ -968,4 +968,24 @@ export const MIGRATIONS: readonly Migration[] = [
       }
     },
   },
+  {
+    version: 30,
+    name: "wave13a_bridge_workflow_policy",
+    sql: "",
+    run: (db) => {
+      const bridgeCols = db.prepare("PRAGMA table_info(messaging_bridges)").all() as Array<{
+        name?: string;
+      }>;
+      if (!bridgeCols.some((c) => c.name === "allow_workflow_triggers")) {
+        db.exec(
+          "ALTER TABLE messaging_bridges ADD COLUMN allow_workflow_triggers INTEGER NOT NULL DEFAULT 0;",
+        );
+      }
+      if (!bridgeCols.some((c) => c.name === "allowed_workflow_ids_json")) {
+        db.exec(
+          "ALTER TABLE messaging_bridges ADD COLUMN allowed_workflow_ids_json TEXT NOT NULL DEFAULT '[]';",
+        );
+      }
+    },
+  },
 ];

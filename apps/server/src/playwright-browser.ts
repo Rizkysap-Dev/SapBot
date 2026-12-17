@@ -426,10 +426,16 @@ export class PlaywrightBrowserManager {
     });
   }
 
-  private getTargetTab(tabId?: string): ManagedTab | null {
+  private getTargetTab(tabId?: string, requiredProfileId?: string): ManagedTab | null {
+    const cleanRequired = requiredProfileId ? cleanProfileId(requiredProfileId) : undefined;
     if (tabId) {
       const found = this.#tabs.get(tabId);
       if (found && !found.page.isClosed()) {
+        if (cleanRequired && found.profileId !== cleanRequired) {
+          throw new Error(
+            `Access denied: browser tab "${tabId}" belongs to profile "${found.profileId}", not "${cleanRequired}".`,
+          );
+        }
         return found;
       }
       if (found) {
@@ -443,13 +449,19 @@ export class PlaywrightBrowserManager {
     if (this.#activeTabId) {
       const active = this.#tabs.get(this.#activeTabId);
       if (active && !active.page.isClosed()) {
-        return active;
+        if (!cleanRequired || active.profileId === cleanRequired) {
+          return active;
+        }
+      } else {
+        this.#tabs.delete(this.#activeTabId);
+        this.#activeTabId = null;
       }
-      this.#tabs.delete(this.#activeTabId);
-      this.#activeTabId = null;
     }
     for (const [id, tab] of this.#tabs.entries()) {
       if (!tab.page.isClosed()) {
+        if (cleanRequired && tab.profileId !== cleanRequired) {
+          continue;
+        }
         this.#activeTabId = id;
         return tab;
       }
@@ -549,25 +561,43 @@ export class PlaywrightBrowserManager {
     });
   }
 
-  private async ensureTab(tabId?: string, profileId?: string, createNew = false): Promise<ManagedTab> {
-    const cleanProf = cleanProfileId(profileId);
-    if (!createNew && tabId && this.#tabs.has(tabId)) {
+  private async ensureTab(
+    tabId?: string,
+    profileId?: string,
+    createNew = false,
+    requiredProfileId?: string,
+  ): Promise<ManagedTab> {
+    const cleanProf = cleanProfileId(requiredProfileId ?? profileId);
+    const cleanRequired = requiredProfileId ? cleanProfileId(requiredProfileId) : undefined;
+    if (tabId && this.#tabs.has(tabId)) {
       const found = this.#tabs.get(tabId);
       if (found && !found.page.isClosed()) {
-        this.#activeTabId = found.id;
-        return found;
+        if (cleanRequired && found.profileId !== cleanRequired) {
+          throw new Error(
+            `Access denied: browser tab "${tabId}" belongs to profile "${found.profileId}", not "${cleanRequired}".`,
+          );
+        }
+        if (!createNew) {
+          this.#activeTabId = found.id;
+          return found;
+        }
+      } else {
+        this.#tabs.delete(tabId);
       }
-      this.#tabs.delete(tabId);
     }
 
     if (!createNew && this.#activeTabId) {
       const active = this.#tabs.get(this.#activeTabId);
-      if (active && !active.page.isClosed() && (!profileId || active.profileId === cleanProf)) {
+      if (
+        active &&
+        !active.page.isClosed() &&
+        (!profileId && !cleanRequired ? true : active.profileId === cleanProf)
+      ) {
         return active;
       }
     }
 
-    if (!createNew && profileId) {
+    if (!createNew && (profileId || cleanRequired)) {
       const profileTab = Array.from(this.#tabs.values()).find(
         (t) => !t.page.isClosed() && t.profileId === cleanProf,
       );
@@ -604,11 +634,18 @@ export class PlaywrightBrowserManager {
     return tab;
   }
 
-  private async buildStateSnapshot(activeTab?: ManagedTab): Promise<BrowserControlState> {
+  private async buildStateSnapshot(
+    activeTab?: ManagedTab,
+    filterProfileId?: string,
+  ): Promise<BrowserControlState> {
+    const cleanFilter = filterProfileId ? cleanProfileId(filterProfileId) : undefined;
     const tabs: BrowserTabState[] = [];
     for (const [id, t] of this.#tabs.entries()) {
       if (t.page.isClosed()) {
         this.#tabs.delete(id);
+        continue;
+      }
+      if (cleanFilter && t.profileId !== cleanFilter) {
         continue;
       }
       const title = await t.page.title().catch(() => "");
@@ -626,20 +663,26 @@ export class PlaywrightBrowserManager {
         recordedActions: [...t.recordedActions],
       });
     }
-    const resolvedActive =
+    const candidateActive =
       activeTab && !activeTab.page.isClosed()
         ? activeTab
         : this.#activeTabId
           ? this.#tabs.get(this.#activeTabId)
           : undefined;
-    const current = resolvedActive && !resolvedActive.page.isClosed() ? resolvedActive : undefined;
-    const currentTitle = current ? await current.page.title().catch(() => "") : "";
+    const current =
+      candidateActive &&
+      !candidateActive.page.isClosed() &&
+      (!cleanFilter || candidateActive.profileId === cleanFilter)
+        ? candidateActive
+        : undefined;
+    const fallbackFirst = tabs[0];
+    const currentTitle = current ? await current.page.title().catch(() => "") : (fallbackFirst?.title ?? "");
     return {
       open: tabs.length > 0,
-      url: current ? current.page.url() : "",
+      url: current ? current.page.url() : (fallbackFirst?.url ?? ""),
       title: currentTitle,
-      loading: current?.loading ?? false,
-      activeTabId: current?.id ?? tabs[0]?.tabId ?? null,
+      loading: current?.loading ?? fallbackFirst?.loading ?? false,
+      activeTabId: current?.id ?? fallbackFirst?.tabId ?? null,
       pipTabId: null,
       tabs,
       engine: "playwright-chromium",
@@ -865,38 +908,109 @@ export class PlaywrightBrowserManager {
   }
 
   async executeAction(input: BrowserActionInput, agentId?: string): Promise<Record<string, unknown>> {
-    const resolvedTab = input.tabId
+    const existingTargetTab = input.tabId
       ? this.#tabs.get(input.tabId)
-      : this.#activeTabId
+      : input.action !== "new_tab" && input.action !== "open" && this.#activeTabId
         ? this.#tabs.get(this.#activeTabId)
         : undefined;
     const lockProfile =
+      (existingTargetTab && !existingTargetTab.page.isClosed() ? existingTargetTab.profileId : undefined) ??
       input.profileId ??
-      (resolvedTab && !resolvedTab.page.isClosed() ? resolvedTab.profileId : undefined) ??
       "default";
     return this.#withProfileLock(lockProfile, () => this.#executeActionUnlocked(input, agentId));
+  }
+
+  private async closeProfileSessions(profileId: string): Promise<void> {
+    const cleanProf = cleanProfileId(profileId);
+    const tabsToClose = Array.from(this.#tabs.values()).filter((t) => t.profileId === cleanProf);
+    for (const tab of tabsToClose) {
+      browserSensitiveValueScrubber.clearTab(`playwright:${tab.id}`);
+      this.#tabs.delete(tab.id);
+      if (this.#activeTabId === tab.id) {
+        this.#activeTabId = null;
+      }
+      await tab.page.close().catch(() => {});
+    }
+    const ctx = this.#contexts.get(cleanProf);
+    if (ctx) {
+      this.#contexts.delete(cleanProf);
+      await ctx.close().catch(() => {});
+    }
+    if (!this.#activeTabId) {
+      const remaining = Array.from(this.#tabs.values()).find((t) => !t.page.isClosed());
+      this.#activeTabId = remaining?.id ?? null;
+    }
+    if (tabsToClose.length > 0 || ctx) {
+      await this.emitState();
+    }
+  }
+
+  private async finalizeActionResult(
+    result: Record<string, unknown>,
+    scopedProfileId?: string,
+  ): Promise<Record<string, unknown>> {
+    if (!scopedProfileId || !Array.isArray(result.tabs)) {
+      return result;
+    }
+    const cleanScoped = cleanProfileId(scopedProfileId);
+    const filteredTabs = (result.tabs as BrowserTabState[]).filter((t) => t.profileId === cleanScoped);
+    const activeStillVisible =
+      typeof result.activeTabId === "string" && filteredTabs.some((t) => t.tabId === result.activeTabId);
+    const fallback = filteredTabs[0];
+    return {
+      ...result,
+      open: filteredTabs.length > 0,
+      tabs: filteredTabs,
+      activeTabId: activeStillVisible ? result.activeTabId : (fallback?.tabId ?? null),
+      ...(activeStillVisible
+        ? {}
+        : {
+            url: fallback?.url ?? "",
+            title: fallback?.title ?? "",
+            loading: fallback?.loading ?? false,
+          }),
+    };
   }
 
   async #executeActionUnlocked(
     input: BrowserActionInput,
     agentId?: string,
   ): Promise<Record<string, unknown>> {
+    const scopedProfileId = agentId && input.profileId?.trim() ? cleanProfileId(input.profileId) : undefined;
+    const result = await this.#executeActionBody(input, agentId, scopedProfileId);
+    return this.finalizeActionResult(result, scopedProfileId);
+  }
+
+  async #executeActionBody(
+    input: BrowserActionInput,
+    agentId: string | undefined,
+    scopedProfileId: string | undefined,
+  ): Promise<Record<string, unknown>> {
     try {
       if (input.action === "close") {
         const lockedTab = agentId
-          ? Array.from(this.#tabs.values()).find((t) => !t.page.isClosed() && t.takeoverActive)
+          ? Array.from(this.#tabs.values()).find(
+              (t) =>
+                !t.page.isClosed() &&
+                t.takeoverActive &&
+                (!scopedProfileId || t.profileId === scopedProfileId),
+            )
           : undefined;
         if (lockedTab) {
           return {
-            ...(await this.buildStateSnapshot(lockedTab)),
+            ...(await this.buildStateSnapshot(lockedTab, scopedProfileId)),
             ok: false,
             action: input.action,
             error:
               "Human takeover lock is active on this browser tab. Disable takeover to resume AI automation.",
           };
         }
-        await this.close();
-        const state = await this.buildStateSnapshot();
+        if (scopedProfileId) {
+          await this.closeProfileSessions(scopedProfileId);
+        } else {
+          await this.closeAllSessions();
+        }
+        const state = await this.buildStateSnapshot(undefined, scopedProfileId);
         return {
           ...state,
           ok: true,
@@ -911,7 +1025,7 @@ export class PlaywrightBrowserManager {
           );
           if (lockedTab) {
             return {
-              ...(await this.buildStateSnapshot(lockedTab)),
+              ...(await this.buildStateSnapshot(lockedTab, scopedProfileId)),
               ok: false,
               action: input.action,
               error:
@@ -922,16 +1036,24 @@ export class PlaywrightBrowserManager {
         const tab = input.tabId ? this.#tabs.get(input.tabId) : undefined;
         if (!input.tabId || !tab) {
           return {
-            ...(await this.getState()),
+            ...(await this.buildStateSnapshot(undefined, scopedProfileId)),
             ok: false,
             action: "select_tab",
             error: `Browser tab "${input.tabId ?? ""}" not found.`,
           };
         }
+        if (scopedProfileId && tab.profileId !== scopedProfileId) {
+          return {
+            ...(await this.buildStateSnapshot(undefined, scopedProfileId)),
+            ok: false,
+            action: "select_tab",
+            error: `Access denied: browser tab "${input.tabId}" belongs to profile "${tab.profileId}", not "${scopedProfileId}".`,
+          };
+        }
         if (tab.page.isClosed()) {
           this.#tabs.delete(input.tabId);
           return {
-            ...(await this.getState()),
+            ...(await this.buildStateSnapshot(undefined, scopedProfileId)),
             ok: false,
             action: "select_tab",
             error: `Browser tab "${input.tabId}" is closed.`,
@@ -948,18 +1070,28 @@ export class PlaywrightBrowserManager {
       }
 
       if (input.action === "close_tab") {
-        const targetId = input.tabId ?? this.#activeTabId;
+        const targetId =
+          input.tabId ??
+          (scopedProfileId ? this.getTargetTab(undefined, scopedProfileId)?.id : this.#activeTabId);
         const closing = targetId ? this.#tabs.get(targetId) : undefined;
         if (!targetId || !closing) {
           return {
-            ...(await this.getState()),
+            ...(await this.buildStateSnapshot(undefined, scopedProfileId)),
             ok: true,
             action: "close_tab",
           };
         }
+        if (scopedProfileId && closing.profileId !== scopedProfileId) {
+          return {
+            ...(await this.buildStateSnapshot(undefined, scopedProfileId)),
+            ok: false,
+            action: "close_tab",
+            error: `Access denied: browser tab "${targetId}" belongs to profile "${closing.profileId}", not "${scopedProfileId}".`,
+          };
+        }
         if (agentId && closing.takeoverActive) {
           return {
-            ...(await this.buildStateSnapshot(closing)),
+            ...(await this.buildStateSnapshot(closing, scopedProfileId)),
             ok: false,
             action: input.action,
             error:
@@ -989,7 +1121,7 @@ export class PlaywrightBrowserManager {
           );
           if (lockedTab) {
             return {
-              ...(await this.buildStateSnapshot(lockedTab)),
+              ...(await this.buildStateSnapshot(lockedTab, scopedProfileId)),
               ok: false,
               action: input.action,
               error:
@@ -997,7 +1129,7 @@ export class PlaywrightBrowserManager {
             };
           }
         }
-        const tab = await this.ensureTab(input.tabId, input.profileId, true);
+        const tab = await this.ensureTab(input.tabId, input.profileId, true, scopedProfileId);
         if (input.url?.trim()) {
           const safeUrl = await normalizeAndValidatePlaywrightUrl(input.url.trim(), {
             resolveDns: this.#options.resolveDns ?? true,
@@ -1017,11 +1149,25 @@ export class PlaywrightBrowserManager {
 
       if (input.action === "open" || input.action === "navigate") {
         const createFreshTab = input.action === "open" && !input.tabId;
+        if (createFreshTab && agentId) {
+          const lockedTab = Array.from(this.#tabs.values()).find(
+            (t) => !t.page.isClosed() && t.takeoverActive,
+          );
+          if (lockedTab) {
+            return {
+              ...(await this.buildStateSnapshot(lockedTab, scopedProfileId)),
+              ok: false,
+              action: input.action,
+              error:
+                "Human takeover lock is active on this browser tab. Disable takeover to resume AI automation.",
+            };
+          }
+        }
         if (!createFreshTab) {
-          const requestedTab = this.getTargetTab(input.tabId);
+          const requestedTab = this.getTargetTab(input.tabId, scopedProfileId);
           if (requestedTab?.takeoverActive && !PASSIVE_ACTIONS.has(input.action)) {
             return {
-              ...(await this.buildStateSnapshot(requestedTab)),
+              ...(await this.buildStateSnapshot(requestedTab, scopedProfileId)),
               ok: false,
               action: input.action,
               error:
@@ -1033,10 +1179,10 @@ export class PlaywrightBrowserManager {
         const safeUrl = await normalizeAndValidatePlaywrightUrl(rawUrl, {
           resolveDns: this.#options.resolveDns ?? true,
         });
-        const tab = await this.ensureTab(input.tabId, input.profileId, createFreshTab);
+        const tab = await this.ensureTab(input.tabId, input.profileId, createFreshTab, scopedProfileId);
         if (tab.takeoverActive && !PASSIVE_ACTIONS.has(input.action)) {
           return {
-            ...(await this.buildStateSnapshot(tab)),
+            ...(await this.buildStateSnapshot(tab, scopedProfileId)),
             ok: false,
             action: input.action,
             error:
@@ -1060,10 +1206,10 @@ export class PlaywrightBrowserManager {
         };
       }
 
-      const requestedTab = this.getTargetTab(input.tabId);
+      const requestedTab = this.getTargetTab(input.tabId, scopedProfileId);
       if (requestedTab?.takeoverActive && !PASSIVE_ACTIONS.has(input.action)) {
         return {
-          ...(await this.buildStateSnapshot(requestedTab)),
+          ...(await this.buildStateSnapshot(requestedTab, scopedProfileId)),
           ok: false,
           action: input.action,
           error:
@@ -1071,7 +1217,7 @@ export class PlaywrightBrowserManager {
         };
       }
 
-      const tab = await this.ensureTab(input.tabId, input.profileId, false);
+      const tab = await this.ensureTab(input.tabId, input.profileId, false, scopedProfileId);
       if (tab.takeoverActive && !PASSIVE_ACTIONS.has(input.action)) {
         return {
           ...(await this.buildStateSnapshot(tab)),
@@ -1493,13 +1639,11 @@ export class PlaywrightBrowserManager {
     this.#pruneTimer.unref?.();
   }
 
-  async close(): Promise<void> {
-    this.#closed = true;
-    if (this.#pruneTimer) {
-      clearInterval(this.#pruneTimer);
-      this.#pruneTimer = null;
-    }
+  async closeAllSessions(): Promise<void> {
     const hadTabs = this.#tabs.size > 0;
+    for (const id of this.#tabs.keys()) {
+      browserSensitiveValueScrubber.clearTab(`playwright:${id}`);
+    }
     this.#tabs.clear();
     this.#activeTabId = null;
 
@@ -1522,5 +1666,14 @@ export class PlaywrightBrowserManager {
     if (hadTabs) {
       await this.emitState();
     }
+  }
+
+  async close(): Promise<void> {
+    this.#closed = true;
+    if (this.#pruneTimer) {
+      clearInterval(this.#pruneTimer);
+      this.#pruneTimer = null;
+    }
+    await this.closeAllSessions();
   }
 }

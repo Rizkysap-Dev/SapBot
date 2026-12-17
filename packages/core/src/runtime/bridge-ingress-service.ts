@@ -235,19 +235,25 @@ export class BridgeIngressService {
       /^(?:\/workflow|@workflow)\s+["']?([^\s"']+)["']?(?:\s+([\s\S]*))?$/i,
     );
     if (wfTrigger?.[1]) {
+      if (!incoming.bridge.allowWorkflowTriggers) {
+        return "Workflow triggers are disabled on this messaging bridge. Enable allowWorkflowTriggers on the bridge to permit /workflow commands.";
+      }
+      const allowedIds = new Set(incoming.bridge.allowedWorkflowIds ?? []);
       const targetKey = wfTrigger[1].toLowerCase();
       const matchedWf = this.deps.db
         .listWorkflows()
+        .filter((wf) => allowedIds.size === 0 || allowedIds.has(wf.id))
         .find(
           (wf) =>
             wf.id === wfTrigger[1] ||
             wf.name.toLowerCase() === targetKey ||
             wf.name.toLowerCase().replace(/\s+/g, "-") === targetKey,
         );
-      if (matchedWf) {
-        const run = await this.deps.runWorkflow(matchedWf.id, wfTrigger[2]?.trim() || incoming.text);
-        return `Triggered workflow "${matchedWf.name}" (run ${run.id.slice(0, 8)}).`;
+      if (!matchedWf) {
+        return "Workflow not found or not permitted on this messaging bridge.";
       }
+      const run = await this.deps.runWorkflow(matchedWf.id, wfTrigger[2]?.trim() || incoming.text, "webhook");
+      return `Triggered workflow "${matchedWf.name}" (run ${run.id.slice(0, 8)}).`;
     }
 
     if (incoming.bridge.targetType === "channel") {

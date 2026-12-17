@@ -498,24 +498,43 @@ export function createMacNodeTools(deps: BuiltinToolDeps): BuiltinTool[] {
           isReadOnly,
         });
 
+        const channelId = ctx.channelId?.trim();
+        const channel = channelId ? deps.db.getChannel(channelId) : null;
+        if (channel?.browserPolicy === "restricted") {
+          throw new Error(
+            `Access denied: channel "${channel.name}" sets browserPolicy to "restricted", disabling interactive browser tools in this channel.`,
+          );
+        }
+
         const requestedProfileId =
           typeof args.profileId === "string" && args.profileId.trim() ? args.profileId.trim() : undefined;
+        const requestedTabId =
+          typeof args.tabId === "string" && args.tabId.trim() ? args.tabId.trim() : undefined;
         const agentProfileId = ctx.agent.browserProfile?.trim() || undefined;
+        const allowCrossProfile =
+          isAutonomousPermissionMode(ctx.agent.permissionMode) || channel?.browserPolicy === "unrestricted";
         if (
           requestedProfileId &&
           agentProfileId &&
           agentProfileId !== "shared" &&
           requestedProfileId !== agentProfileId &&
-          !isAutonomousPermissionMode(ctx.agent.permissionMode)
+          !allowCrossProfile
         ) {
           throw new Error(
             `Access denied: agent "${ctx.agent.name}" is pinned to browser profile "${agentProfileId}" and cannot switch to "${requestedProfileId}".`,
           );
         }
 
+        const effectiveProfileId =
+          channel?.browserPolicy === "shared"
+            ? (requestedProfileId ?? agentProfileId ?? "shared")
+            : (requestedProfileId ?? agentProfileId);
+        const payloadProfileId =
+          allowCrossProfile && requestedTabId && !requestedProfileId ? undefined : effectiveProfileId;
+
         const payload = {
           ...(args as unknown as Parameters<NonNullable<typeof deps.macNodeHub>["executeBrowserAction"]>[0]),
-          profileId: requestedProfileId ?? agentProfileId,
+          profileId: payloadProfileId,
           agentId: ctx.agent.id,
         };
 

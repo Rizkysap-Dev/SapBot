@@ -251,9 +251,15 @@ export async function handleProvidersVaultRoutes(ctx: RouteContext): Promise<boo
       const changesUpdatePolicy =
         (patch.allowRemoteUpdates !== undefined && patch.allowRemoteUpdates !== current.allowRemoteUpdates) ||
         (patch.autoInstallUpdates !== undefined && patch.autoInstallUpdates !== current.autoInstallUpdates);
+      const changesNetworkRoute =
+        patch.mobileNetworkRoute !== undefined && patch.mobileNetworkRoute !== current.mobileNetworkRoute;
       if (
-        changesUpdatePolicy &&
-        !auth.requireAdminPinHttp(req, res, "Update remote software update policy")
+        (changesUpdatePolicy || changesNetworkRoute) &&
+        !auth.requireAdminPinHttp(
+          req,
+          res,
+          changesNetworkRoute ? "Update mobile network route policy" : "Update remote software update policy",
+        )
       ) {
         return true;
       }
