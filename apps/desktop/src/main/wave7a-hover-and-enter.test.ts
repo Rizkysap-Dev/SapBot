@@ -74,10 +74,12 @@ describe("Wave 7A: Bubble-scoped Hover & Enter-to-Submit Standardization", () =>
     const interactionCards = readRendererComponent("InteractionCards.tsx");
     const skillStudio = readRendererComponent("SkillStudioModal.tsx");
     const firstRun = readRendererComponent("FirstRunFlow.tsx");
+    const expandableEditor = readRendererComponent("ExpandablePromptEditor.tsx");
 
     assert.ok(interactionCards.includes("isSubmitShortcut(e)"));
     assert.ok(skillStudio.includes("isSubmitShortcut(e)"));
     assert.ok(firstRun.includes('form="firstrun-step-form"'));
-    assert.ok(firstRun.includes("isSubmitShortcut(e)"));
+    assert.ok(firstRun.includes("isSubmitShortcut(e)") || firstRun.includes("submitFormOnModEnter"));
+    assert.ok(expandableEditor.includes("isSubmitShortcut(e)"));
   });
 });

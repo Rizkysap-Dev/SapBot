@@ -32,6 +32,7 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useI18n } from "../i18n";
 import { BotAvatar } from "./BotAvatar.js";
+import { ExpandablePromptEditor } from "./ExpandablePromptEditor.js";
 import { K3StatusDot } from "./ui/HorizonPrimitives";
 
 interface WorkflowGraphCanvasProps {
@@ -1320,20 +1321,23 @@ export function WorkflowGraphCanvas({
                 </div>
               ) : null}
 
-              <div>
-                <label htmlFor="wf-node-prompt" className="k3-eyebrow mb-1 block">
-                  {selectedNode.kind === "approval"
+              <ExpandablePromptEditor
+                id="wf-node-prompt"
+                label={
+                  selectedNode.kind === "approval"
                     ? t("Approval Gate Prompt", "Prompt Gerbang Persetujuan")
-                    : `${t("Prompt / Template", "Prompt / Templat")} ({{input}}, {{prev}})`}
-                </label>
-                <textarea
-                  id="wf-node-prompt"
-                  rows={3}
-                  value={selectedNode.promptTemplate}
-                  onChange={(e) => updateSelectedNode({ promptTemplate: e.target.value })}
-                  className="k3-input w-full p-2 font-mono text-[11px]"
-                />
-              </div>
+                    : t("Prompt / Template", "Prompt / Templat")
+                }
+                modalTitle={t(
+                  `Node Prompt · ${selectedNode.title || selectedNode.id}`,
+                  `Prompt Node · ${selectedNode.title || selectedNode.id}`,
+                )}
+                rows={4}
+                monospace
+                insertVariables={selectedNode.kind === "approval" ? undefined : ["{{input}}", "{{prev}}"]}
+                value={selectedNode.promptTemplate}
+                onChange={(val) => updateSelectedNode({ promptTemplate: val })}
+              />
 
               {/* Outgoing Edge Builder */}
               <div className="space-y-1.5 border-t border-[var(--k3-border-subtle)] pt-2">

@@ -34,6 +34,7 @@ import {
   Image,
   List,
   ListChecks,
+  Maximize2,
   RefreshCw,
   Send,
   Square,
@@ -53,6 +54,7 @@ import { MarketplaceCatalogView } from "./MarketplaceCatalogView";
 import { RemoteDesktopViewer } from "./RemoteDesktopViewer";
 import { RichTextFilePreview } from "./RichTextFilePreview";
 import { RoutineCalendarBoard } from "./RoutineCalendarBoard";
+import { SkillStudioModal } from "./SkillStudioModal.js";
 import { UsageLimitsPanel } from "./UsageLimitsPanel";
 import { WorkflowGraphCanvas } from "./WorkflowGraphCanvas";
 import type { RailPageId } from "./WorkspacePageRail";
@@ -105,8 +107,9 @@ export function WindowPagesView({
   const [taskLeases, setTaskLeases] = useState<TaskLease[]>([]);
   const [installedSkills, setInstalledSkills] = useState<SkillSummary[]>([]);
   const [skillsStats, setSkillsStats] = useState<
-    Array<{ name: string; scope: string; description: string; agentsCount: number }>
+    Array<{ name: string; scope: string; description: string; path: string; agentsCount: number }>
   >([]);
+  const [skillStudioPath, setSkillStudioPath] = useState<string | null>(null);
   const [libraryViewMode, setLibraryViewMode] = useState<"grid" | "list">("grid");
   const [librarySourceTab, setLibrarySourceTab] = useState<"workspace" | "chat-media">("workspace");
   const [chatMediaItems, setChatMediaItems] = useState<
@@ -133,8 +136,17 @@ export function WindowPagesView({
   // Library files state
   const [libraryAgentId, setLibraryAgentId] = useState(agents[0]?.id ?? "");
   const [libraryFiles, setLibraryFiles] = useState<WorkspaceFileEntry[]>([]);
-  const [filePreview, setFilePreview] = useState<{ path: string; content: string } | null>(null);
-  const [mediaFilePreview, setMediaFilePreview] = useState<AttachmentRef | null>(null);
+  const [filePreview, setFilePreview] = useState<{
+    path: string;
+    content: string;
+    truncated?: boolean;
+  } | null>(null);
+  const [mediaFilePreview, setMediaFilePreview] = useState<{
+    att: AttachmentRef;
+    initialText?: string;
+    initialTruncated?: boolean;
+    displayPath?: string;
+  } | null>(null);
   const [kvNs, setKvNs] = useState("default");
   const [kvKey, setKvKey] = useState("");
   const [kvValue, setKvValue] = useState("");
@@ -221,7 +233,7 @@ export function WindowPagesView({
         if (cancelled) return;
         const grouped = new Map<
           string,
-          { name: string; scope: string; description: string; agentIds: Set<string> }
+          { name: string; scope: string; description: string; path: string; agentIds: Set<string> }
         >();
         for (const g of groups) {
           for (const sk of g.skills) {
@@ -230,6 +242,7 @@ export function WindowPagesView({
               name: sk.name,
               scope: sk.scope,
               description: sk.description,
+              path: sk.path,
               agentIds: new Set<string>(),
             };
             curr.agentIds.add(g.agentId);
@@ -241,6 +254,7 @@ export function WindowPagesView({
             name: item.name,
             scope: item.scope,
             description: item.description,
+            path: item.path,
             agentsCount: item.agentIds.size,
           })),
         );
@@ -1270,7 +1284,13 @@ export function WindowPagesView({
               ) : (
                 <div className="grid grid-cols-1 gap-2 md:grid-cols-3">
                   {skillsStats.map((sk) => (
-                    <div key={`${sk.scope}:${sk.name}`} className="k3-surface rounded-xl p-3 text-xs">
+                    <button
+                      key={`${sk.scope}:${sk.name}`}
+                      type="button"
+                      onClick={() => setSkillStudioPath(sk.path)}
+                      title={t(`Open ${sk.name} in Skill Studio`, `Buka ${sk.name} di Studio Skill`)}
+                      className="k3-surface k3-row-hover rounded-xl p-3 text-left text-xs transition"
+                    >
                       <div className="flex items-center justify-between gap-2">
                         <span className="truncate font-semibold text-[color:var(--k3-text-primary)]">
                           {sk.name}
@@ -1282,10 +1302,13 @@ export function WindowPagesView({
                       <p className="mt-1 line-clamp-2 text-[11px] text-[color:var(--k3-text-secondary)]">
                         {sk.description}
                       </p>
-                      <div className="mt-1.5 text-[10px] text-emerald-400">
-                        {sk.agentsCount} {t("agents enabled", "agen aktif")}
+                      <div className="mt-1.5 flex items-center justify-between text-[10px]">
+                        <span className="text-emerald-400">
+                          {sk.agentsCount} {t("agents enabled", "agen aktif")}
+                        </span>
+                        <span className="text-[color:var(--k3-text-tertiary)]">{t("Edit →", "Edit →")}</span>
                       </div>
-                    </div>
+                    </button>
                   ))}
                 </div>
               )}
@@ -1510,16 +1533,20 @@ export function WindowPagesView({
                               libraryAgentId,
                               file.relativePath,
                             );
-                            if (res.isBinary) {
-                              setMediaFilePreview(
-                                buildPreviewAttachmentFromFilePreview(file.relativePath, res),
-                              );
-                              return;
-                            }
-                            setFilePreview({
-                              path: res.resolvedPath ?? file.relativePath,
-                              content: res.content,
+                            const att = buildPreviewAttachmentFromFilePreview(file.relativePath, res);
+                            setMediaFilePreview({
+                              att,
+                              initialText: res.isBinary ? undefined : res.content,
+                              initialTruncated: res.truncated,
+                              displayPath: res.resolvedPath ?? file.relativePath,
                             });
+                            if (!res.isBinary) {
+                              setFilePreview({
+                                path: res.resolvedPath ?? file.relativePath,
+                                content: res.content,
+                                truncated: res.truncated,
+                              });
+                            }
                           } catch (err) {
                             flash(
                               err instanceof Error
@@ -1552,14 +1579,41 @@ export function WindowPagesView({
                         <span className="min-w-0 truncate font-mono text-[11px] font-semibold text-emerald-300">
                           {filePreview.path}
                         </span>
-                        <button
-                          type="button"
-                          onClick={() => setFilePreview(null)}
-                          aria-label={t("Close preview", "Tutup pratinjau")}
-                          className="shrink-0 rounded p-0.5 text-[color:var(--k3-text-secondary)] hover:bg-[var(--k3-bg-hover)] hover:text-[color:var(--k3-text-primary)]"
-                        >
-                          <X className="h-3.5 w-3.5" />
-                        </button>
+                        <div className="flex shrink-0 items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setMediaFilePreview({
+                                att: {
+                                  id: `lib:${filePreview.path}`,
+                                  name: filePreview.path.split("/").pop() || filePreview.path,
+                                  mimeType: filePreview.path.toLowerCase().endsWith(".md")
+                                    ? "text/markdown"
+                                    : "text/plain",
+                                  path: filePreview.path,
+                                  sizeBytes: filePreview.content.length,
+                                },
+                                initialText: filePreview.content,
+                                initialTruncated: filePreview.truncated,
+                                displayPath: filePreview.path,
+                              })
+                            }
+                            aria-label={t("Open in full reader", "Buka di pembaca penuh")}
+                            title={t("Open in full reader", "Buka di pembaca penuh")}
+                            className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10.5px] font-medium text-[color:var(--k3-text-secondary)] hover:bg-[var(--k3-bg-hover)] hover:text-[color:var(--k3-text-primary)]"
+                          >
+                            <Maximize2 className="h-3 w-3" />
+                            <span>{t("Expand", "Perbesar")}</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setFilePreview(null)}
+                            aria-label={t("Close preview", "Tutup pratinjau")}
+                            className="shrink-0 rounded p-0.5 text-[color:var(--k3-text-secondary)] hover:bg-[var(--k3-bg-hover)] hover:text-[color:var(--k3-text-primary)]"
+                          >
+                            <X className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
                       </div>
                       <div className="max-h-56 overflow-auto">
                         <RichTextFilePreview
@@ -1796,9 +1850,20 @@ export function WindowPagesView({
       </div>
 
       <AttachmentPreviewModal
-        attachment={mediaFilePreview}
+        attachment={mediaFilePreview?.att ?? null}
+        initialText={mediaFilePreview?.initialText}
+        initialTruncated={mediaFilePreview?.initialTruncated}
+        displayPath={mediaFilePreview?.displayPath}
         isRemote={Boolean(remoteState && remoteState.activeServerId !== "local")}
         onClose={() => setMediaFilePreview(null)}
+      />
+
+      <SkillStudioModal
+        open={Boolean(skillStudioPath)}
+        skillPath={skillStudioPath}
+        agents={agents}
+        onClose={() => setSkillStudioPath(null)}
+        onSaved={() => void onRefreshData()}
       />
     </div>
   );

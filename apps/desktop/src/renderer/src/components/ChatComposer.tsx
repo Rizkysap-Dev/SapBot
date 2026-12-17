@@ -18,6 +18,7 @@ import {
   GitBranch,
   Globe,
   Loader2,
+  Maximize2,
   Mic,
   Paperclip,
   Plus,
@@ -53,6 +54,7 @@ import {
   stageDroppedFiles,
 } from "../utils/attachmentStaging.js";
 import { AttachmentPreviewModal } from "./AttachmentPreviewModal.js";
+import { ExpandablePromptEditor } from "./ExpandablePromptEditor.js";
 import { MotionDialog, SAPBOT_EXIT_TRANSITION, SAPBOT_FAST_SPRING } from "./MotionPrimitives.js";
 import { SpectralHorizonCanvas } from "./SpectralHorizonCanvas.js";
 
@@ -204,6 +206,7 @@ export const ChatComposer = forwardRef<ChatComposerHandle, ChatComposerProps>(fu
   const [browserTabs, setBrowserTabs] = useState<Array<{ id: string; title: string; url: string }>>([]);
   const [templates, setTemplates] = useState<PromptTemplate[]>([]);
   const [templatesModalOpen, setTemplatesModalOpen] = useState(false);
+  const [composerModalOpen, setComposerModalOpen] = useState(false);
   const [imagePreviews, setImagePreviews] = useState<Record<string, string>>({});
   const [isDraggingFiles, setIsDraggingFiles] = useState(false);
   const [dropError, setDropError] = useState<string | null>(null);
@@ -1082,6 +1085,18 @@ export const ChatComposer = forwardRef<ChatComposerHandle, ChatComposerProps>(fu
               className="max-h-40 min-h-[24px] flex-1 resize-none bg-transparent py-1 text-[13px] text-[var(--k3-text-primary)] placeholder:text-[var(--k3-text-tertiary)] focus:outline-none"
             />
 
+            {(composerText.length > 140 || composerText.split("\n").length >= 3) && (
+              <button
+                type="button"
+                onClick={() => setComposerModalOpen(true)}
+                aria-label={t("Expand message composer", "Perbesar kotak pesan")}
+                title={t("Expand composer to full editor", "Perbesar editor pesan")}
+                className="k3-row-hover flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[var(--k3-text-secondary)] transition hover:text-[var(--k3-text-primary)]"
+              >
+                <Maximize2 className="h-3.5 w-3.5" />
+              </button>
+            )}
+
             {/* Pure Context Ring Indicator Icon */}
             {(() => {
               const pct = Math.max(0, Math.min(100, contextPercent));
@@ -1428,19 +1443,15 @@ export const ChatComposer = forwardRef<ChatComposerHandle, ChatComposerProps>(fu
                   className="k3-input mt-1 w-full rounded-lg px-2.5 py-1.5"
                 />
               </div>
-              <div>
-                <label htmlFor="tpl-content" className="block text-[11px] text-[var(--k3-text-tertiary)]">
-                  {t("Prompt body", "Isi prompt")}
-                </label>
-                <textarea
-                  id="tpl-content"
-                  rows={3}
-                  value={tplContent}
-                  onChange={(e) => setTplContent(e.target.value)}
-                  placeholder={t("Write a concise update...", "Tulis pembaruan singkat...")}
-                  className="k3-input mt-1 w-full rounded-lg px-2.5 py-1.5"
-                />
-              </div>
+              <ExpandablePromptEditor
+                id="tpl-content"
+                label={t("Prompt body", "Isi prompt")}
+                modalTitle={t("Prompt Template Body", "Isi Templat Prompt")}
+                rows={4}
+                value={tplContent}
+                onChange={setTplContent}
+                placeholder={t("Write a concise update...", "Tulis pembaruan singkat...")}
+              />
               <button
                 type="submit"
                 disabled={savingTpl}
@@ -1455,6 +1466,76 @@ export const ChatComposer = forwardRef<ChatComposerHandle, ChatComposerProps>(fu
               </button>
             </form>
           </div>
+        </div>
+      </MotionDialog>
+
+      <MotionDialog
+        open={composerModalOpen}
+        onClose={() => setComposerModalOpen(false)}
+        ariaLabel={t(`Compose message for ${agent.name}`, `Tulis pesan untuk ${agent.name}`)}
+        panelClassName="k3-pane flex h-[78vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl shadow-2xl"
+      >
+        <div className="flex items-center justify-between gap-2 border-b border-[var(--k3-border-subtle)] px-5 py-3.5">
+          <div className="min-w-0">
+            <h3 className="truncate text-sm font-semibold text-[var(--k3-text-primary)]">
+              {t(`Compose message · ${agent.name}`, `Tulis pesan · ${agent.name}`)}
+            </h3>
+            <p className="text-[11px] text-[var(--k3-text-tertiary)]">
+              {t(
+                `${composerText.length.toLocaleString()} chars · ${composerText ? composerText.split("\n").length : 0} lines · ⌘+Enter to send`,
+                `${composerText.length.toLocaleString()} karakter · ${composerText ? composerText.split("\n").length : 0} baris · ⌘+Enter untuk kirim`,
+              )}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setComposerModalOpen(false)}
+            aria-label={t("Close expanded composer", "Tutup editor pesan")}
+            className="k3-row-hover rounded-lg p-1.5 text-[var(--k3-text-secondary)] hover:text-[var(--k3-text-primary)]"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+        <div className="flex min-h-0 flex-1 flex-col p-4">
+          <textarea
+            value={composerText}
+            onChange={(e) => updateComposerText(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+                e.preventDefault();
+                if (composerText.trim() || attachments.length > 0) {
+                  setComposerModalOpen(false);
+                  void submitDraft();
+                }
+              }
+            }}
+            placeholder={t(
+              `Write a longer message or prompt for ${agent.name}...`,
+              `Tulis pesan atau prompt panjang untuk ${agent.name}...`,
+            )}
+            className="k3-input min-h-0 flex-1 resize-none rounded-xl p-3.5 text-sm leading-relaxed text-[var(--k3-text-primary)] focus:outline-none"
+          />
+        </div>
+        <div className="flex items-center justify-between gap-2 border-t border-[var(--k3-border-subtle)] px-5 py-3">
+          <button
+            type="button"
+            onClick={() => setComposerModalOpen(false)}
+            className="k3-cta-secondary rounded-lg px-3 py-1.5 text-xs font-medium"
+          >
+            {t("Back to inline", "Kembali ke inline")}
+          </button>
+          <button
+            type="button"
+            disabled={!composerText.trim() && attachments.length === 0}
+            onClick={() => {
+              setComposerModalOpen(false);
+              void submitDraft();
+            }}
+            className="sapbot-linear-cta inline-flex items-center gap-1.5 rounded-lg px-4 py-1.5 text-xs font-semibold transition disabled:opacity-40"
+          >
+            <ArrowUp className="h-3.5 w-3.5" />
+            <span>{t("Send message", "Kirim pesan")}</span>
+          </button>
         </div>
       </MotionDialog>
 

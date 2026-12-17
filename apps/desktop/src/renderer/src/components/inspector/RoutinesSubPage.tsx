@@ -2,6 +2,7 @@ import type { RoutineImpactPreview, RoutineItem, SharedKvItem } from "@sapbot/co
 import { Pause, Pencil, Play, Power, Trash2 } from "lucide-react";
 import { type FormEvent, useState } from "react";
 import { useI18n } from "../../i18n";
+import { ExpandablePromptEditor } from "../ExpandablePromptEditor.js";
 import { K3Checkbox } from "../K3Primitives.js";
 import { RoutineImpactPreviewPanel } from "../RoutineImpactPreviewPanel.js";
 
@@ -45,6 +46,7 @@ export function RoutinesSubPage({
   const [startPaused, setStartPaused] = useState(true);
   const [confirmDeleteRoutineId, setConfirmDeleteRoutineId] = useState<string | null>(null);
   const [editingRoutineId, setEditingRoutineId] = useState<string | null>(null);
+  const [expandedPromptIds, setExpandedPromptIds] = useState<Record<string, boolean>>({});
   const [editRoutineName, setEditRoutineName] = useState("");
   const [editRoutinePrompt, setEditRoutinePrompt] = useState("");
   const [editRoutineMinutes, setEditRoutineMinutes] = useState(60);
@@ -142,13 +144,15 @@ export function RoutinesSubPage({
           )}
           className="k3-input w-full rounded-lg px-2.5 py-1.5 text-xs"
         />
-        <textarea
-          rows={2}
+        <ExpandablePromptEditor
+          id="routine-create-prompt"
+          ariaLabel={t("Routine prompt", "Prompt rutinitas")}
+          label={t("Routine Prompt", "Prompt Rutinitas")}
+          modalTitle={t("New Routine Prompt", "Prompt Rutinitas Baru")}
+          rows={3}
           value={routinePrompt}
-          onChange={(e) => setRoutinePrompt(e.target.value)}
-          aria-label={t("Routine prompt", "Prompt rutinitas")}
+          onChange={setRoutinePrompt}
           placeholder={t("Prompt to execute automatically...", "Prompt untuk dijalankan secara otomatis...")}
-          className="k3-input w-full rounded-lg p-2 text-xs"
         />
         <div className="grid grid-cols-2 gap-2">
           <input
@@ -365,7 +369,22 @@ export function RoutinesSubPage({
                   )}
                 </div>
               </div>
-              <p className="mt-1 line-clamp-2 break-words text-[var(--k3-text-tertiary)]">{r.prompt}</p>
+              <button
+                type="button"
+                onClick={() => setExpandedPromptIds((prev) => ({ ...prev, [r.id]: !prev[r.id] }))}
+                title={
+                  expandedPromptIds[r.id]
+                    ? t("Collapse prompt", "Lipat prompt")
+                    : t("Click to read full prompt", "Klik untuk baca prompt lengkap")
+                }
+                className="mt-1 block w-full text-left text-[var(--k3-text-tertiary)] hover:text-[var(--k3-text-secondary)]"
+              >
+                <p
+                  className={`break-words whitespace-pre-wrap ${expandedPromptIds[r.id] ? "" : "line-clamp-2"}`}
+                >
+                  {r.prompt}
+                </p>
+              </button>
               {(r.quotaHoldUntil && Date.parse(r.quotaHoldUntil) > Date.now()) ||
               (r.missedRunCount ?? 0) > 0 ? (
                 <div className="mt-1.5 flex flex-wrap gap-1.5 text-[10px]">
@@ -393,13 +412,15 @@ export function RoutinesSubPage({
                     placeholder={t("Routine title", "Judul rutinitas")}
                     className="k3-input w-full rounded-lg px-2 py-1 text-xs"
                   />
-                  <textarea
-                    rows={2}
+                  <ExpandablePromptEditor
+                    id={`routine-edit-prompt-${r.id}`}
+                    ariaLabel={t("Edit routine prompt", "Ubah prompt rutinitas")}
+                    label={t("Routine Prompt", "Prompt Rutinitas")}
+                    modalTitle={t(`Edit Routine · ${r.name}`, `Ubah Rutinitas · ${r.name}`)}
+                    rows={4}
                     value={editRoutinePrompt}
-                    onChange={(e) => setEditRoutinePrompt(e.target.value)}
-                    aria-label={t("Edit routine prompt", "Ubah prompt rutinitas")}
+                    onChange={setEditRoutinePrompt}
                     placeholder={t("Routine prompt", "Prompt rutinitas")}
-                    className="k3-input w-full rounded-lg p-2 text-xs"
                   />
                   <div className="grid grid-cols-2 gap-2">
                     <input

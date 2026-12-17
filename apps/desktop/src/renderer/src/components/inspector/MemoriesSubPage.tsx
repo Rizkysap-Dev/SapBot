@@ -1,7 +1,8 @@
 import type { Agent, Channel, MemoryAccessPreview, MemoryItem } from "@sapbot/contracts";
-import { Plus, Share2, ShieldAlert, Trash2 } from "lucide-react";
+import { Pencil, Plus, Share2, ShieldAlert, Trash2 } from "lucide-react";
 import { type FormEvent, useState } from "react";
 import { useI18n } from "../../i18n";
+import { ExpandablePromptEditor } from "../ExpandablePromptEditor.js";
 import { K3Checkbox } from "../K3Primitives.js";
 
 export interface MemoriesSubPageProps {
@@ -35,6 +36,9 @@ export function MemoriesSubPage({
 }: MemoriesSubPageProps) {
   const { t } = useI18n();
   const [confirmDeleteMemoryId, setConfirmDeleteMemoryId] = useState<string | null>(null);
+  const [editingMemoryId, setEditingMemoryId] = useState<string | null>(null);
+  const [editingMemoryDraft, setEditingMemoryDraft] = useState("");
+  const [savingEditMemory, setSavingEditMemory] = useState(false);
   const [sharingMemoryId, setSharingMemoryId] = useState<string | null>(null);
   const [accessPreview, setAccessPreview] = useState<MemoryAccessPreview | null>(null);
   const [loadingAccess, setLoadingAccess] = useState(false);
@@ -111,6 +115,44 @@ export function MemoriesSubPage({
     }
   };
 
+  const saveEditedMemory = async (mem: MemoryItem, nextContentRaw: string) => {
+    const nextContent = nextContentRaw.trim();
+    if (!nextContent) {
+      onSetError(t("Memory content cannot be empty.", "Isi memori tidak boleh kosong."));
+      return;
+    }
+    if (nextContent === mem.content) {
+      setEditingMemoryId(null);
+      return;
+    }
+    setSavingEditMemory(true);
+    onSetError(null);
+    try {
+      await window.sapbot.createMemory({
+        agentId: mem.agentId,
+        content: nextContent,
+        tags: mem.tags,
+        scope: mem.scope,
+        channelId: mem.channelId ?? null,
+        threadId: mem.threadId ?? null,
+        sharedWithAgents: mem.sharedWithAgents,
+        sharedWithChannels: mem.sharedWithChannels,
+        needsReview: mem.needsReview,
+      });
+      await window.sapbot.deleteMemory(mem.id);
+      setEditingMemoryId(null);
+      setEditingMemoryDraft("");
+      await onReloadMemories();
+      onFlashSave(t("Memory updated", "Memori diperbarui"));
+    } catch (err) {
+      onSetError(
+        err instanceof Error ? err.message : t("Failed to update memory", "Gagal memperbarui memori"),
+      );
+    } finally {
+      setSavingEditMemory(false);
+    }
+  };
+
   const scopeBadgeLabel = (mem: MemoryItem) => {
     if (mem.scope === "shared-global") return t("Shared Global", "Lintas Semua");
     if (mem.scope === "shared-agent") return t("Shared Agent", "Dibagikan");
@@ -121,16 +163,18 @@ export function MemoriesSubPage({
   return (
     <div className="flex flex-1 flex-col gap-3">
       <form onSubmit={onAddMemory} className="space-y-2">
-        <textarea
+        <ExpandablePromptEditor
           rows={3}
+          maxLength={4_000}
           value={memoryDraft}
-          onChange={(e) => onChangeMemoryDraft(e.target.value)}
-          aria-label={t("New persistent fact or preference", "Fakta atau preferensi permanen baru")}
+          onChange={onChangeMemoryDraft}
+          ariaLabel={t("New persistent fact or preference", "Fakta atau preferensi permanen baru")}
+          modalTitle={t("New Agent Memory", "Memori Agen Baru")}
           placeholder={t(
             "Save a persistent fact or preference for this agent...",
             "Simpan fakta atau preferensi permanen untuk agen ini...",
           )}
-          className="k3-input w-full rounded-xl p-2.5 text-xs"
+          submitFormOnModEnter
         />
         <button
           type="submit"
@@ -170,6 +214,23 @@ export function MemoriesSubPage({
               </div>
 
               <div className="flex shrink-0 items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (editingMemoryId === mem.id) {
+                      setEditingMemoryId(null);
+                    } else {
+                      setEditingMemoryId(mem.id);
+                      setEditingMemoryDraft(mem.content);
+                      setConfirmDeleteMemoryId(null);
+                    }
+                  }}
+                  aria-label={t("Edit memory", "Edit memori")}
+                  title={t("Edit memory", "Edit memori")}
+                  className="rounded p-1 text-[var(--k3-text-tertiary)] opacity-75 transition hover:bg-[var(--k3-bg-elevated)] hover:text-emerald-300 hover:opacity-100"
+                >
+                  <Pencil className="h-3.5 w-3.5" />
+                </button>
                 <button
                   type="button"
                   onClick={() => void openShareDrawer(mem)}
@@ -223,7 +284,22 @@ export function MemoriesSubPage({
                 )}
               </div>
             </div>
-            <p className="break-words whitespace-pre-wrap leading-relaxed">{mem.content}</p>
+            {editingMemoryId === mem.id ? (
+              <ExpandablePromptEditor
+                rows={4}
+                maxLength={4_000}
+                value={editingMemoryDraft}
+                onChange={setEditingMemoryDraft}
+                modalTitle={t("Edit Agent Memory", "Edit Memori Agen")}
+                dirty={editingMemoryDraft.trim() !== mem.content}
+                saving={savingEditMemory}
+                onSave={(val) => saveEditedMemory(mem, val)}
+                onRevert={() => setEditingMemoryId(null)}
+                saveLabel={t("Save Memory", "Simpan Memori")}
+              />
+            ) : (
+              <p className="break-words whitespace-pre-wrap leading-relaxed">{mem.content}</p>
+            )}
             {mem.tags.length > 0 && (
               <div className="flex flex-wrap gap-1">
                 {mem.tags.map((tag) => (

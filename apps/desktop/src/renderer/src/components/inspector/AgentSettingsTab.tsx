@@ -41,6 +41,7 @@ import {
   getAccountUsageBreakdown,
 } from "../../utils/account-format";
 import { BotAvatar, BotShapeAndColorPicker, resolveAgentAccentColor } from "../BotAvatar.js";
+import { ExpandablePromptEditor } from "../ExpandablePromptEditor.js";
 import { GoalsEditor, getValidParentCandidates } from "../GoalsEditor.js";
 import { ProviderModelPicker } from "../ProviderModelPicker";
 import type { InspectorSubPage } from "../RightInspector.js";
@@ -237,33 +238,23 @@ export function AgentSettingsTab({
             />
           </div>
 
-          <div className="space-y-1">
-            <label
-              htmlFor="agent-settings-description"
-              className="block px-0.5 text-[11px] font-medium text-[var(--k3-text-tertiary)]"
-            >
-              {t("Description", "Deskripsi")}
-            </label>
-            <textarea
-              id="agent-settings-description"
-              rows={3}
-              value={descriptionDraft}
-              onChange={(e) => setDescriptionDraft(e.target.value)}
-              onBlur={() => {
-                if (descriptionDraft !== (agent.description ?? "")) {
-                  void saveAgentPatch(
-                    { id: agent.id, description: descriptionDraft },
-                    t("Saved", "Disimpan"),
-                  );
-                }
-              }}
-              placeholder={t(
-                "What this agent specializes in and when collaborators should delegate to it...",
-                "Keahlian utama agen ini dan kapan rekan tim harus mendelegasikan tugas...",
-              )}
-              className="k3-input w-full rounded-xl p-2.5 text-xs leading-relaxed"
-            />
-          </div>
+          <ExpandablePromptEditor
+            id="agent-settings-description"
+            label={t("Description", "Deskripsi")}
+            modalTitle={t(`${agent.name} · Description`, `${agent.name} · Deskripsi`)}
+            rows={3}
+            value={descriptionDraft}
+            onChange={setDescriptionDraft}
+            dirty={descriptionDraft !== (agent.description ?? "")}
+            onSave={async (val) => {
+              await saveAgentPatch({ id: agent.id, description: val }, t("Saved", "Disimpan"));
+            }}
+            onRevert={() => setDescriptionDraft(agent.description ?? "")}
+            placeholder={t(
+              "What this agent specializes in and when collaborators should delegate to it...",
+              "Keahlian utama agen ini dan kapan rekan tim harus mendelegasikan tugas...",
+            )}
+          />
 
           {allAgents.length > 1 ? (
             <div className="space-y-1">
@@ -462,69 +453,67 @@ export function AgentSettingsTab({
               : t("Lock Prompt", "Kunci Prompt")}
           </button>
         </div>
-        <div className="flex items-center justify-between px-0.5">
-          <span className="text-[10px] font-medium text-[var(--k3-text-tertiary)]">
-            {t("Owner Core Mandate Policy", "Kebijakan Mandat Inti Owner")}
-          </span>
-          <span className="font-mono text-[10px] text-[var(--k3-text-tertiary)]">
-            {mandateDraft.length}/8,000
-          </span>
-        </div>
-        <textarea
-          rows={2}
+        <ExpandablePromptEditor
+          id="agent-settings-mandate"
+          label={t("Owner Core Mandate Policy", "Kebijakan Mandat Inti Owner")}
+          modalTitle={t(`${agent.name} · Owner Mandate Policy`, `${agent.name} · Kebijakan Mandat Owner`)}
+          modalSubtitle={t(
+            "Injected ahead of agent instructions on every turn",
+            "Selalu disisipkan di atas instruksi agen pada setiap giliran",
+          )}
+          rows={3}
           maxLength={8000}
           value={mandateDraft}
-          onChange={(e) => setMandateDraft(e.target.value.slice(0, 8000))}
-          onBlur={() => {
-            const clipped = mandateDraft.slice(0, 8000);
-            if (clipped !== (agent.mandatePolicy ?? "")) {
-              void saveAgentPatch(
-                { id: agent.id, mandatePolicy: clipped },
-                t("Owner mandate saved", "Mandat Owner disimpan"),
-              );
-            }
+          onChange={(val) => setMandateDraft(val.slice(0, 8000))}
+          dirty={mandateDraft.slice(0, 8000) !== (agent.mandatePolicy ?? "")}
+          onSave={async (val) => {
+            await saveAgentPatch(
+              { id: agent.id, mandatePolicy: val.slice(0, 8000) },
+              t("Owner mandate saved", "Mandat Owner disimpan"),
+            );
           }}
+          onRevert={() => setMandateDraft(agent.mandatePolicy ?? "")}
           placeholder={t(
             "Non-negotiable Owner rules injected ahead of agent instructions...",
             "Aturan wajib dari Owner yang selalu disisipkan di atas instruksi agen...",
           )}
-          className="k3-input w-full rounded-xl p-2 text-xs"
         />
       </div>
 
-      <div className="space-y-1.5">
-        <div className="flex items-center justify-between px-1">
-          <span className="k3-eyebrow">
-            {t("Instructions", "Instruksi")}
+      <ExpandablePromptEditor
+        id="agent-settings-instructions"
+        label={
+          <span className="inline-flex items-center gap-1.5">
+            <span className="k3-eyebrow">{t("Instructions", "Instruksi")}</span>
             {agent.systemPromptLocked ? (
-              <span className="ml-1.5 rounded bg-amber-500/15 px-1.5 py-0.5 text-[9px] text-amber-300">
+              <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[9px] text-amber-300">
                 {t("Locked", "Terkunci")}
               </span>
             ) : null}
           </span>
-          <span className="font-mono text-[10px] text-[var(--k3-text-tertiary)]">
-            {instructionsDraft.length}/16,000
-          </span>
-        </div>
-        <textarea
-          rows={3}
-          value={instructionsDraft}
-          onChange={(e) => setInstructionsDraft(e.target.value)}
-          onBlur={() => {
-            if (instructionsDraft !== agent.systemPrompt) {
-              void saveAgentPatch(
-                { id: agent.id, systemPrompt: instructionsDraft },
-                t("Instructions saved", "Instruksi disimpan"),
-              );
-            }
-          }}
-          placeholder={t(
-            "Write custom instructions, coding conventions, or persona rules for this agent...",
-            "Tulis instruksi khusus, konvensi kode, atau aturan persona untuk agen ini...",
-          )}
-          className="k3-input w-full rounded-xl p-2.5 text-xs"
-        />
-      </div>
+        }
+        modalTitle={t(`${agent.name} · Agent Instructions`, `${agent.name} · Instruksi Agen`)}
+        modalSubtitle={t(
+          "System prompt, coding conventions, persona, and operating rules",
+          "System prompt, aturan kerja, persona, dan konvensi agen",
+        )}
+        rows={5}
+        maxLength={16000}
+        value={instructionsDraft}
+        onChange={(val) => setInstructionsDraft(val.slice(0, 16000))}
+        dirty={instructionsDraft !== agent.systemPrompt}
+        onSave={async (val) => {
+          await saveAgentPatch(
+            { id: agent.id, systemPrompt: val.slice(0, 16000) },
+            t("Instructions saved", "Instruksi disimpan"),
+          );
+        }}
+        onRevert={() => setInstructionsDraft(agent.systemPrompt)}
+        placeholder={t(
+          "Write custom instructions, coding conventions, or persona rules for this agent...",
+          "Tulis instruksi khusus, konvensi kode, atau aturan persona untuk agen ini...",
+        )}
+      />
 
       <div className="space-y-1.5">
         <div className="k3-eyebrow px-1">{t("Brain", "Otak Model")}</div>

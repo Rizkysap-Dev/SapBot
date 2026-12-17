@@ -12,8 +12,8 @@ import { FolderOpen, Trash2, X } from "lucide-react";
 import { type FormEvent, useEffect, useState } from "react";
 import { useI18n } from "../i18n.js";
 import { ACCENT_HEX, BotAvatar, BotShapeAndColorPicker } from "./BotAvatar.js";
+import { ExpandablePromptEditor } from "./ExpandablePromptEditor.js";
 import { GoalsEditor, getValidParentCandidates } from "./GoalsEditor.js";
-import { isSubmitShortcut } from "./K3Primitives.js";
 import { MotionDialog } from "./MotionPrimitives.js";
 import { ProviderModelPicker } from "./ProviderModelPicker";
 import { RemoteFolderPickerModal } from "./RemoteFolderPickerModal.js";
@@ -58,6 +58,8 @@ export function AgentModal({
   const providers = listProviders();
   const [name, setName] = useState("");
   const [role, setRole] = useState("");
+  const [description, setDescription] = useState("");
+  const [mandatePolicy, setMandatePolicy] = useState("");
   const [providerId, setProviderId] = useState<string>("claude");
   const [model, setModel] = useState("");
   const [preferredAccountId, setPreferredAccountId] = useState<string | null>(null);
@@ -82,6 +84,8 @@ export function AgentModal({
     if (editingAgent) {
       setName(editingAgent.name);
       setRole(editingAgent.role);
+      setDescription(editingAgent.description ?? "");
+      setMandatePolicy(editingAgent.mandatePolicy ?? "");
       setProviderId(editingAgent.providerId);
       setModel(editingAgent.model);
       setPreferredAccountId(editingAgent.preferredAccountId ?? null);
@@ -101,6 +105,8 @@ export function AgentModal({
       const defaultDesc = providers.find((p) => p.id === preferredProvider);
       setName("");
       setRole("");
+      setDescription("");
+      setMandatePolicy("");
       setProviderId(preferredProvider);
       setModel(
         preferredProvider === defaultProviderId && defaultModel?.trim()
@@ -137,10 +143,12 @@ export function AgentModal({
           id: editingAgent.id,
           name: name.trim(),
           role: role.trim(),
+          description: description.trim(),
+          mandatePolicy: mandatePolicy.trim().slice(0, 8000),
           providerId,
           model: model.trim() || selectedProvider?.defaultModel || undefined,
           preferredAccountId,
-          systemPrompt: systemPrompt.trim(),
+          systemPrompt: systemPrompt.trim().slice(0, 16000),
           permissionMode,
           accent,
           avatarShape,
@@ -153,6 +161,8 @@ export function AgentModal({
         const created = await window.sapbot.createAgent({
           name: name.trim(),
           role: role.trim(),
+          description: description.trim() || undefined,
+          mandatePolicy: mandatePolicy.trim().slice(0, 8000) || undefined,
           accent,
           avatarShape,
           chatColor,
@@ -160,7 +170,7 @@ export function AgentModal({
           model: model.trim() || selectedProvider?.defaultModel || undefined,
           preferredAccountId,
           workspacePath: workspacePath.trim() || undefined,
-          systemPrompt: systemPrompt.trim(),
+          systemPrompt: systemPrompt.trim().slice(0, 16000),
           permissionMode,
           parentAgentId,
           goals,
@@ -217,7 +227,7 @@ export function AgentModal({
     <MotionDialog
       open={open}
       onClose={onClose}
-      panelClassName="flex max-h-[90vh] w-full max-w-xl"
+      panelClassName="flex max-h-[90vh] w-full max-w-2xl"
       ariaLabel={editingAgent ? t("Edit Agent", "Edit Agen") : t("Create New Agent", "Buat Agen Baru")}
     >
       <div className="k3-pane flex max-h-[90vh] w-full flex-col overflow-hidden shadow-2xl">
@@ -411,31 +421,49 @@ export function AgentModal({
             </div>
           </div>
 
-          <div>
-            <label
-              htmlFor="agent-prompt"
-              className="mb-1 block text-xs font-medium text-[var(--k3-text-secondary)]"
-            >
-              {t("System Instructions (optional)", "Instruksi Sistem (opsional)")}
-            </label>
-            <textarea
-              id="agent-prompt"
-              rows={3}
-              value={systemPrompt}
-              onChange={(e) => setSystemPrompt(e.target.value)}
-              onKeyDown={(e) => {
-                if (isSubmitShortcut(e)) {
-                  e.preventDefault();
-                  e.currentTarget.form?.requestSubmit();
-                }
-              }}
-              placeholder={t(
-                "Core instructions, tone, or workflow rules...",
-                "Instruksi utama, gaya bahasa, atau aturan alur kerja...",
-              )}
-              className="k3-input w-full px-3 py-2"
-            />
-          </div>
+          <ExpandablePromptEditor
+            id="agent-description"
+            label={t("Description (optional)", "Deskripsi (opsional)")}
+            modalTitle={t("Agent Description", "Deskripsi Agen")}
+            rows={2}
+            value={description}
+            onChange={setDescription}
+            submitFormOnModEnter
+            placeholder={t(
+              "What this agent specializes in and when collaborators should delegate to it...",
+              "Keahlian utama agen ini dan kapan rekan tim perlu mendelegasikan tugas...",
+            )}
+          />
+
+          <ExpandablePromptEditor
+            id="agent-prompt"
+            label={t("System Instructions (optional)", "Instruksi Sistem (opsional)")}
+            modalTitle={t("Agent System Instructions", "Instruksi Sistem Agen")}
+            rows={4}
+            maxLength={16000}
+            value={systemPrompt}
+            onChange={setSystemPrompt}
+            submitFormOnModEnter
+            placeholder={t(
+              "Core instructions, tone, or workflow rules...",
+              "Instruksi utama, gaya bahasa, atau aturan alur kerja...",
+            )}
+          />
+
+          <ExpandablePromptEditor
+            id="agent-mandate"
+            label={t("Owner Mandate Policy (optional)", "Kebijakan Mandat Owner (opsional)")}
+            modalTitle={t("Owner Mandate Policy", "Kebijakan Mandat Owner")}
+            rows={2}
+            maxLength={8000}
+            value={mandatePolicy}
+            onChange={setMandatePolicy}
+            submitFormOnModEnter
+            placeholder={t(
+              "Non-negotiable Owner rules injected ahead of agent instructions...",
+              "Aturan wajib Owner yang selalu disisipkan di atas instruksi agen...",
+            )}
+          />
 
           {agents.length > 0 ? (
             <div>
