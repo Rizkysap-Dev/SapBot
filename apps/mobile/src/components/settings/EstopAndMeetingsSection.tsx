@@ -6,9 +6,10 @@ import {
   useAudioRecorder,
 } from "expo-audio";
 import { File as ExpoFile } from "expo-file-system";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { ActivityIndicator, Platform, Text, TextInput, View } from "react-native";
 import type { SapBotMobileClient } from "../../client";
+import { useHost } from "../../context/HostContext";
 import { type SapBotMobileStrings, useI18n } from "../../i18n";
 import type { SettingsStyles } from "../../styles/settingsStyles";
 import type { HorizonPalette } from "../../theme";
@@ -43,6 +44,7 @@ export function EstopAndMeetingsSection({
   onReleaseEstop,
 }: EstopAndMeetingsSectionProps) {
   const { language } = useI18n();
+  const { setChatVoiceActive } = useHost();
   const isEn = language === "en";
   const [estopBusy, setEstopBusy] = useState(false);
   const [estopPinDraft, setEstopPinDraft] = useState(sessionAdminPin);
@@ -58,6 +60,61 @@ export function EstopAndMeetingsSection({
   const [meetingError, setMeetingError] = useState<string | null>(null);
 
   const nativeRecorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
+  const recorderRef = useRef(nativeRecorder);
+  recorderRef.current = nativeRecorder;
+  const recordingRef = useRef(false);
+  const maxDurationTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const mountedRef = useRef(true);
+
+  const MAX_MEETING_DURATION_MS = 15 * 60 * 1000;
+  const MAX_MEETING_AUDIO_BYTES = 18 * 1024 * 1024;
+
+  useEffect(() => {
+    recordingRef.current = recording;
+  }, [recording]);
+
+  // Coordinate with standby wake-word voice listener so microphone sessions never collide.
+  useEffect(() => {
+    setChatVoiceActive(recording || summarizing);
+    return () => {
+      setChatVoiceActive(false);
+    };
+  }, [recording, summarizing, setChatVoiceActive]);
+
+  // Ensure recorder, temp audio file, timer, and audio mode are cleaned up on unmount.
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (maxDurationTimerRef.current) {
+        clearTimeout(maxDurationTimerRef.current);
+        maxDurationTimerRef.current = null;
+      }
+      if (recordingRef.current) {
+        recordingRef.current = false;
+        const rec = recorderRef.current;
+        void Promise.resolve(rec.stop())
+          .then(() => {
+            const uri = rec.uri;
+            if (uri) {
+              try {
+                new ExpoFile(uri).delete();
+              } catch {
+                // Ignore temp cleanup errors on unmount
+              }
+            }
+          })
+          .catch(() => {})
+          .finally(() => {
+            void setAudioModeAsync({
+              allowsRecording: false,
+              playsInSilentMode: true,
+            }).catch(() => {});
+          });
+      }
+      setChatVoiceActive(false);
+    };
+  }, [setChatVoiceActive]);
 
   useEffect(() => {
     if (sessionAdminPin && !estopPinDraft) {
@@ -117,6 +174,11 @@ export function EstopAndMeetingsSection({
     }
 
     if (recording) {
+      if (maxDurationTimerRef.current) {
+        clearTimeout(maxDurationTimerRef.current);
+        maxDurationTimerRef.current = null;
+      }
+      recordingRef.current = false;
       setRecording(false);
       setSummarizing(true);
       setMeetingError(null);
@@ -125,12 +187,26 @@ export function EstopAndMeetingsSection({
         await nativeRecorder.stop();
         recordedUri = nativeRecorder.uri ?? null;
         if (!recordedUri) {
-          setMeetingError(isEn ? "No audio captured." : "Tidak ada audio yang terekam.");
+          if (mountedRef.current) {
+            setMeetingError(isEn ? "No audio captured." : "Tidak ada audio yang terekam.");
+          }
           return;
         }
         const buf = await new ExpoFile(recordedUri).arrayBuffer();
         if (buf.byteLength === 0) {
-          setMeetingError("Recorded audio was empty.");
+          if (mountedRef.current) {
+            setMeetingError(isEn ? "Recorded audio was empty." : "Rekaman audio kosong.");
+          }
+          return;
+        }
+        if (buf.byteLength > MAX_MEETING_AUDIO_BYTES) {
+          if (mountedRef.current) {
+            setMeetingError(
+              isEn
+                ? "Recording exceeds 18 MB limit. Try a shorter clip or paste a transcript."
+                : "Rekaman melebihi batas 18 MB. Coba rekaman lebih singkat atau tempel transkrip.",
+            );
+          }
           return;
         }
         const mimeType = getNativeAudioMime(recordedUri);
@@ -143,10 +219,14 @@ export function EstopAndMeetingsSection({
           postToThread: false,
           saveToMemory: true,
         });
-        setNotes((prev) => [note, ...prev]);
-        setMeetingTitle("");
+        if (mountedRef.current) {
+          setNotes((prev) => [note, ...prev]);
+          setMeetingTitle("");
+        }
       } catch (err) {
-        setMeetingError(err instanceof Error ? err.message : String(err));
+        if (mountedRef.current) {
+          setMeetingError(err instanceof Error ? err.message : String(err));
+        }
       } finally {
         if (recordedUri) {
           try {
@@ -159,7 +239,9 @@ export function EstopAndMeetingsSection({
           allowsRecording: false,
           playsInSilentMode: true,
         }).catch(() => {});
-        setSummarizing(false);
+        if (mountedRef.current) {
+          setSummarizing(false);
+        }
       }
       return;
     }
@@ -177,8 +259,23 @@ export function EstopAndMeetingsSection({
       });
       await nativeRecorder.prepareToRecordAsync();
       nativeRecorder.record();
+      recordingRef.current = true;
       setRecording(true);
+      if (maxDurationTimerRef.current) {
+        clearTimeout(maxDurationTimerRef.current);
+      }
+      maxDurationTimerRef.current = setTimeout(() => {
+        maxDurationTimerRef.current = null;
+        if (!mountedRef.current || !recordingRef.current) return;
+        setMeetingError(
+          isEn
+            ? "Reached 15-minute safety limit — stopping and summarizing recording..."
+            : "Mencapai batas aman 15 menit — menghentikan dan merangkum rekaman...",
+        );
+        void handleRecordMeeting();
+      }, MAX_MEETING_DURATION_MS);
     } catch (err) {
+      recordingRef.current = false;
       await setAudioModeAsync({
         allowsRecording: false,
         playsInSilentMode: true,

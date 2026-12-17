@@ -1,4 +1,5 @@
 import { File as ExpoFile, Paths } from "expo-file-system";
+import * as Sharing from "expo-sharing";
 import { useEffect, useMemo, useState } from "react";
 import { ActivityIndicator, Platform, Pressable, Share, StyleSheet, Text, View } from "react-native";
 import { WebView } from "react-native-webview";
@@ -35,6 +36,7 @@ export function MobilePdfAttachmentCard({
   useEffect(() => {
     let active = true;
     const controller = new AbortController();
+    let createdCacheFile: ExpoFile | null = null;
     setLoading(true);
     setErrorText(null);
     setCachedUri(null);
@@ -52,6 +54,7 @@ export function MobilePdfAttachmentCard({
         const fileName = safeName.toLowerCase().endsWith(".pdf") ? safeName : `${safeName}.pdf`;
         const cacheFile = new ExpoFile(Paths.cache, `pdf-${Date.now()}-${fileName}`);
         cacheFile.write(new Uint8Array(buf));
+        createdCacheFile = cacheFile;
         setByteSize(buf.byteLength);
         setCachedUri(cacheFile.uri);
       } catch (err) {
@@ -66,6 +69,11 @@ export function MobilePdfAttachmentCard({
     return () => {
       active = false;
       controller.abort();
+      try {
+        createdCacheFile?.delete();
+      } catch {
+        // Ignore cache cleanup error
+      }
     };
   }, [uri, name, authHeader, reloadNonce, strings.chatPdfLoadFailed]);
 
@@ -74,7 +82,18 @@ export function MobilePdfAttachmentCard({
       onDownloadOrShare();
       return;
     }
-    const openFn = () => Share.share({ url: cachedUri, title: name });
+    const openFn = async () => {
+      const canNativeShare = await Sharing.isAvailableAsync().catch(() => false);
+      if (canNativeShare) {
+        await Sharing.shareAsync(cachedUri, {
+          mimeType: "application/pdf",
+          dialogTitle: name,
+          UTI: "com.adobe.pdf",
+        });
+        return;
+      }
+      await Share.share({ url: cachedUri, title: name });
+    };
     try {
       await (pinLock ? pinLock.runWithPickerGuard(openFn) : openFn());
     } catch {

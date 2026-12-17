@@ -2,16 +2,25 @@ import type {
   BitwardenConnectorStatus,
   GitHubConnectorStatus,
   GitHubDeviceFlowState,
+  GoogleWorkspaceConnectorStatus,
+  LinkedInConnectorStatus,
   McpServer,
 } from "@sapbot/contracts";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Linking, Text, TextInput, View } from "react-native";
 import type { SapBotMobileClient } from "../../client";
+import { useHost } from "../../context/HostContext";
 import { useI18n } from "../../i18n";
 import type { SettingsStyles } from "../../styles/settingsStyles";
 import type { HorizonPalette } from "../../theme";
 import { useOptionalAppPinLock } from "../AppPinLockGate";
+import { BiometricRemotePinButton } from "../BiometricRemotePinButton";
 import { MotionPressable } from "../MobileMotion";
+
+function isAdminPinRequiredError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err ?? "");
+  return /admin pin|403|pin required|pin needed|wajib pin/i.test(msg);
+}
 
 interface RemoteMcpPreset {
   name: string;
@@ -41,11 +50,28 @@ export function McpConnectorsSection({
   styles: SettingsStyles;
 }) {
   const { strings, t } = useI18n();
+  const { setSessionAdminPin } = useHost();
   const [servers, setServers] = useState<McpServer[]>([]);
   const [ghStatus, setGhStatus] = useState<GitHubConnectorStatus | null>(null);
   const [bwStatus, setBwStatus] = useState<BitwardenConnectorStatus | null>(null);
+  const [googleStatus, setGoogleStatus] = useState<GoogleWorkspaceConnectorStatus | null>(null);
+  const [linkedinStatus, setLinkedinStatus] = useState<LinkedInConnectorStatus | null>(null);
   const [ghFlow, setGhFlow] = useState<GitHubDeviceFlowState | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [activeOAuthFlowId, setActiveOAuthFlowId] = useState<{
+    kind: "mcp" | "connector";
+    flowId: string;
+  } | null>(null);
+  const [pinDraft, setPinDraft] = useState("");
+  const [needsPinPrompt, setNeedsPinPrompt] = useState(false);
+  const [googleShowConfig, setGoogleShowConfig] = useState(false);
+  const [googleClientId, setGoogleClientId] = useState("");
+  const [googleClientSecret, setGoogleClientSecret] = useState("");
+  const [linkedinShowConfig, setLinkedinShowConfig] = useState(false);
+  const [linkedinClientId, setLinkedinClientId] = useState("");
+  const [linkedinClientSecret, setLinkedinClientSecret] = useState("");
+  const mountedRef = useRef(true);
+  const oauthPollGenRef = useRef(0);
   const pinLock = useOptionalAppPinLock();
   const guardOAuth = <T,>(fn: () => Promise<T>) =>
     pinLock ? pinLock.runWithExternalAuthGuard(fn, 180_000) : fn();
@@ -58,18 +84,29 @@ export function McpConnectorsSection({
   const [bwTwoFactorCode, setBwTwoFactorCode] = useState("");
   const [bwShowUnlock, setBwShowUnlock] = useState(false);
 
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      oauthPollGenRef.current += 1;
+    };
+  }, []);
+
   const loadData = useCallback(async () => {
     if (!client) return;
     const [mcpRes, connRes] = await Promise.allSettled([
       client.listMcpServers(),
       client.getConnectorsStatus(),
     ]);
+    if (!mountedRef.current) return;
     if (mcpRes.status === "fulfilled") {
       setServers(mcpRes.value);
     }
     if (connRes.status === "fulfilled") {
       setGhStatus(connRes.value.github);
       setBwStatus(connRes.value.bitwarden);
+      if (connRes.value.googleWorkspace) setGoogleStatus(connRes.value.googleWorkspace);
+      if (connRes.value.linkedin) setLinkedinStatus(connRes.value.linkedin);
     }
   }, [client]);
 
@@ -103,38 +140,207 @@ export function McpConnectorsSection({
 
   if (!client) return null;
 
-  const pin = sessionAdminPin ?? undefined;
+  const pin = pinDraft.trim() || sessionAdminPin || undefined;
+
+  const handleActionError = (err: unknown, fallbackMsg: string) => {
+    if (isAdminPinRequiredError(err)) {
+      setNeedsPinPrompt(true);
+    }
+    if (mountedRef.current) {
+      setNotice(err instanceof Error ? err.message : fallbackMsg);
+    }
+  };
+
+  const handleCancelActiveOAuth = () => {
+    oauthPollGenRef.current += 1;
+    const active = activeOAuthFlowId;
+    setActiveOAuthFlowId(null);
+    setBusyId(null);
+    if (active) {
+      if (active.kind === "mcp") {
+        void client.cancelMcpOAuth(active.flowId).catch(() => {});
+      } else {
+        void client.cancelConnectorOAuth(active.flowId).catch(() => {});
+      }
+    }
+    setNotice(t("OAuth sign-in cancelled.", "Login OAuth dibatalkan."));
+  };
 
   const startBrowserOAuthForServer = async (srv: McpServer) => {
+    const myGen = ++oauthPollGenRef.current;
     setBusyId(srv.id);
     setNotice(null);
     try {
       await guardOAuth(async () => {
         const flow = await client.startMcpOAuth({ serverId: srv.id }, pin);
+        if (!mountedRef.current || oauthPollGenRef.current !== myGen) return;
+        setActiveOAuthFlowId({ kind: "mcp", flowId: flow.flowId });
         setNotice(t("mcpOpeningOAuthBrowser", { name: srv.name }));
         await Linking.openURL(flow.authUrl);
 
         const deadline = Date.now() + 180_000;
-        while (Date.now() < deadline) {
+        while (mountedRef.current && oauthPollGenRef.current === myGen && Date.now() < deadline) {
           await new Promise<void>((resolve) => setTimeout(() => resolve(), 1500));
+          if (!mountedRef.current || oauthPollGenRef.current !== myGen) return;
           const latest = await client.getMcpOAuthFlow(flow.flowId);
-          if (!latest) continue;
+          if (!latest || oauthPollGenRef.current !== myGen) continue;
           if (latest.status === "completed") {
             await client.toggleMcpServer(srv.id, true, pin).catch(() => null);
             await loadData();
-            setNotice(t("mcpOAuthConnectedSuccess", { name: srv.name }));
+            if (mountedRef.current) {
+              setNotice(t("mcpOAuthConnectedSuccess", { name: srv.name }));
+            }
             return;
           }
           if (latest.status === "failed" || latest.status === "cancelled") {
             throw new Error(latest.error ?? strings.mcpOAuthSignInFailed);
           }
         }
-        throw new Error(strings.mcpOAuthTimeout);
+        if (mountedRef.current && oauthPollGenRef.current === myGen) {
+          throw new Error(strings.mcpOAuthTimeout);
+        }
       });
     } catch (err) {
-      setNotice(err instanceof Error ? err.message : strings.mcpOAuthSignInFailed);
+      if (oauthPollGenRef.current === myGen) {
+        handleActionError(err, strings.mcpOAuthSignInFailed);
+      }
     } finally {
-      setBusyId(null);
+      if (mountedRef.current && oauthPollGenRef.current === myGen) {
+        setActiveOAuthFlowId(null);
+        setBusyId(null);
+      }
+    }
+  };
+
+  const handleDeleteMcpServer = async (srv: McpServer) => {
+    setBusyId(`del:${srv.id}`);
+    setNotice(null);
+    try {
+      await client.deleteMcpServer(srv.id, pin);
+      await loadData();
+      setNotice(t("Removed MCP server {name}.", "Server MCP {name} dihapus.", { name: srv.name }));
+    } catch (err) {
+      handleActionError(err, strings.mcpConnectFailed);
+    } finally {
+      if (mountedRef.current) setBusyId(null);
+    }
+  };
+
+  const handleDisconnectMcpOAuth = async (srv: McpServer) => {
+    setBusyId(`disc:${srv.id}`);
+    setNotice(null);
+    try {
+      await client.disconnectMcpOAuth(srv.id, pin);
+      await loadData();
+      setNotice(t("Disconnected OAuth for {name}.", "OAuth untuk {name} diputus.", { name: srv.name }));
+    } catch (err) {
+      handleActionError(err, strings.mcpConnectFailed);
+    } finally {
+      if (mountedRef.current) setBusyId(null);
+    }
+  };
+
+  const handleDisconnectGitHub = async () => {
+    setBusyId("github-disc");
+    setNotice(null);
+    try {
+      const next = await client.disconnectGitHubConnector(pin);
+      setGhStatus(next);
+      setGhFlow(null);
+      setNotice(t("GitHub connector disconnected.", "Konektor GitHub diputus."));
+    } catch (err) {
+      handleActionError(err, strings.mcpConnectFailed);
+    } finally {
+      if (mountedRef.current) setBusyId(null);
+    }
+  };
+
+  const handleDisconnectBitwarden = async () => {
+    setBusyId("bitwarden-disc");
+    setNotice(null);
+    try {
+      const next = await client.disconnectBitwarden(pin);
+      setBwStatus(next);
+      setNotice(t("Bitwarden vault locked.", "Brankas Bitwarden dikunci."));
+    } catch (err) {
+      handleActionError(err, strings.mcpConnectFailed);
+    } finally {
+      if (mountedRef.current) setBusyId(null);
+    }
+  };
+
+  const handleExternalConnectorOAuth = async (kind: "google" | "linkedin") => {
+    const myGen = ++oauthPollGenRef.current;
+    setBusyId(kind);
+    setNotice(null);
+    try {
+      if (kind === "google" && googleClientId.trim()) {
+        const updated = await client.configureGoogleWorkspace(
+          {
+            clientId: googleClientId.trim(),
+            clientSecret: googleClientSecret.trim() || undefined,
+          },
+          pin,
+        );
+        setGoogleStatus(updated);
+        setGoogleShowConfig(false);
+        setGoogleClientSecret("");
+      } else if (kind === "linkedin" && linkedinClientId.trim()) {
+        const updated = await client.configureLinkedIn(
+          {
+            clientId: linkedinClientId.trim(),
+            clientSecret: linkedinClientSecret.trim() || undefined,
+          },
+          pin,
+        );
+        setLinkedinStatus(updated);
+        setLinkedinShowConfig(false);
+        setLinkedinClientSecret("");
+      }
+      await guardOAuth(async () => {
+        const flow =
+          kind === "google"
+            ? await client.startGoogleWorkspaceOAuth(undefined, pin)
+            : await client.startLinkedInOAuth(undefined, pin);
+        if (!mountedRef.current || oauthPollGenRef.current !== myGen) return;
+        setActiveOAuthFlowId({ kind: "connector", flowId: flow.flowId });
+        if (flow.authUrl) {
+          await Linking.openURL(flow.authUrl);
+        }
+        const deadline = Date.now() + 180_000;
+        while (mountedRef.current && oauthPollGenRef.current === myGen && Date.now() < deadline) {
+          await new Promise<void>((resolve) => setTimeout(() => resolve(), 1500));
+          if (!mountedRef.current || oauthPollGenRef.current !== myGen) return;
+          const latest = await client.getConnectorOAuthFlow(flow.flowId);
+          if (!latest || oauthPollGenRef.current !== myGen) continue;
+          if (latest.status === "completed") {
+            await loadData();
+            if (mountedRef.current) {
+              setNotice(
+                kind === "google"
+                  ? t("Google Workspace connected.", "Google Workspace terhubung.")
+                  : t("LinkedIn connected.", "LinkedIn terhubung."),
+              );
+            }
+            return;
+          }
+          if (latest.status === "error" || latest.status === "cancelled") {
+            throw new Error(latest.error ?? strings.mcpOAuthSignInFailed);
+          }
+        }
+        if (mountedRef.current && oauthPollGenRef.current === myGen) {
+          throw new Error(strings.mcpOAuthTimeout);
+        }
+      });
+    } catch (err) {
+      if (oauthPollGenRef.current === myGen) {
+        handleActionError(err, strings.mcpOAuthSignInFailed);
+      }
+    } finally {
+      if (mountedRef.current && oauthPollGenRef.current === myGen) {
+        setActiveOAuthFlowId(null);
+        setBusyId(null);
+      }
     }
   };
 
@@ -198,7 +404,7 @@ export function McpConnectorsSection({
       }
       await startBrowserOAuthForServer(target);
     } catch (err) {
-      setNotice(err instanceof Error ? err.message : strings.mcpConnectFailed);
+      handleActionError(err, strings.mcpConnectFailed);
       setBusyId(null);
     }
   };
@@ -213,9 +419,9 @@ export function McpConnectorsSection({
         await Linking.openURL(flow.verificationUri);
       });
     } catch (err) {
-      setNotice(err instanceof Error ? err.message : strings.mcpGitHubStartFailed);
+      handleActionError(err, strings.mcpGitHubStartFailed);
     } finally {
-      setBusyId(null);
+      if (mountedRef.current) setBusyId(null);
     }
   };
 
@@ -248,9 +454,9 @@ export function McpConnectorsSection({
       setBwShowUnlock(false);
       setNotice(t("mcpBwUnlockedCount", { count: next.itemCount }));
     } catch (err) {
-      setNotice(err instanceof Error ? err.message : strings.mcpConnectFailed);
+      handleActionError(err, strings.mcpConnectFailed);
     } finally {
-      setBusyId(null);
+      if (mountedRef.current) setBusyId(null);
     }
   };
 
@@ -266,6 +472,54 @@ export function McpConnectorsSection({
       </View>
 
       {notice ? <Text style={styles.policyNotice}>{notice}</Text> : null}
+
+      {activeOAuthFlowId ? (
+        <View style={[styles.rowBetween, { gap: 8 }]}>
+          <Text style={styles.muted}>{strings.waitingBrowserLogin}</Text>
+          <MotionPressable haptic="light" onPress={handleCancelActiveOAuth} style={styles.pillBtn}>
+            <Text style={[styles.pillBtnText, { color: palette.danger }]}>{strings.cancel}</Text>
+          </MotionPressable>
+        </View>
+      ) : null}
+
+      {needsPinPrompt ? (
+        <View style={[styles.accountRow, { gap: 8 }]}>
+          <Text style={styles.muted}>
+            {t("Admin PIN required for connector changes:", "Admin PIN diperlukan untuk mengubah konektor:")}
+          </Text>
+          <TextInput
+            value={pinDraft}
+            onChangeText={(val) => {
+              setPinDraft(val);
+              if (val.trim()) setSessionAdminPin(val.trim());
+            }}
+            secureTextEntry
+            autoCapitalize="none"
+            autoCorrect={false}
+            placeholder="Admin PIN"
+            placeholderTextColor={palette.textMuted}
+            style={{
+              backgroundColor: palette.surface,
+              borderColor: palette.borderStrong,
+              borderWidth: 1,
+              borderRadius: 10,
+              paddingHorizontal: 12,
+              paddingVertical: 8,
+              color: palette.text,
+              fontSize: 13,
+            }}
+          />
+          <BiometricRemotePinButton
+            disabled={busyId !== null}
+            onUnlocked={(unlockedPin) => {
+              setSessionAdminPin(unlockedPin);
+              setPinDraft(unlockedPin);
+              setNeedsPinPrompt(false);
+              setNotice(null);
+            }}
+          />
+        </View>
+      ) : null}
 
       <View style={{ gap: 6 }}>
         <Text style={styles.muted}>
@@ -368,6 +622,26 @@ export function McpConnectorsSection({
                   >
                     <Text style={styles.pillBtnText}>{t("Test", "Uji")}</Text>
                   </MotionPressable>
+                  {srv.oauthConnected ? (
+                    <MotionPressable
+                      haptic="light"
+                      disabled={busyId !== null}
+                      onPress={() => void handleDisconnectMcpOAuth(srv)}
+                      style={styles.pillBtn}
+                    >
+                      <Text style={styles.pillBtnText}>{t("Disconnect", "Putus")}</Text>
+                    </MotionPressable>
+                  ) : null}
+                  <MotionPressable
+                    haptic="light"
+                    disabled={busyId !== null}
+                    onPress={() => void handleDeleteMcpServer(srv)}
+                    style={styles.pillBtn}
+                  >
+                    <Text style={[styles.pillBtnText, { color: palette.danger }]}>
+                      {t("Delete", "Hapus")}
+                    </Text>
+                  </MotionPressable>
                 </View>
               </View>
             );
@@ -392,18 +666,30 @@ export function McpConnectorsSection({
                 )}
           </Text>
         </View>
-        <MotionPressable
-          haptic="medium"
-          disabled={busyId !== null}
-          onPress={() => void handleGitHubBrowserLogin()}
-          style={styles.pillBtn}
-        >
-          <Text style={styles.pillBtnText}>
-            {ghStatus?.ghAuthenticated
-              ? t("Re-authenticate", "Login Ulang")
-              : t("Browser Login", "Login Browser")}
-          </Text>
-        </MotionPressable>
+        <View style={{ flexDirection: "row", gap: 6 }}>
+          <MotionPressable
+            haptic="medium"
+            disabled={busyId !== null}
+            onPress={() => void handleGitHubBrowserLogin()}
+            style={styles.pillBtn}
+          >
+            <Text style={styles.pillBtnText}>
+              {ghStatus?.ghAuthenticated
+                ? t("Re-authenticate", "Login Ulang")
+                : t("Browser Login", "Login Browser")}
+            </Text>
+          </MotionPressable>
+          {ghStatus?.ghAuthenticated || ghStatus?.patConfigured ? (
+            <MotionPressable
+              haptic="light"
+              disabled={busyId !== null}
+              onPress={() => void handleDisconnectGitHub()}
+              style={styles.pillBtn}
+            >
+              <Text style={[styles.pillBtnText, { color: palette.danger }]}>{t("Disconnect", "Putus")}</Text>
+            </MotionPressable>
+          ) : null}
+        </View>
       </View>
 
       {ghFlow && ghFlow.status === "pending" && ghFlow.userCode ? (
@@ -435,15 +721,27 @@ export function McpConnectorsSection({
           </Text>
         </View>
         {bwStatus?.cliAvailable ? (
-          <MotionPressable
-            haptic="light"
-            onPress={() => setBwShowUnlock((prev) => !prev)}
-            style={styles.pillBtn}
-          >
-            <Text style={styles.pillBtnText}>
-              {bwShowUnlock ? strings.close : t("Unlock Vault", "Buka Vault")}
-            </Text>
-          </MotionPressable>
+          <View style={{ flexDirection: "row", gap: 6 }}>
+            <MotionPressable
+              haptic="light"
+              onPress={() => setBwShowUnlock((prev) => !prev)}
+              style={styles.pillBtn}
+            >
+              <Text style={styles.pillBtnText}>
+                {bwShowUnlock ? strings.close : t("Unlock Vault", "Buka Vault")}
+              </Text>
+            </MotionPressable>
+            {bwStatus.unlocked ? (
+              <MotionPressable
+                haptic="light"
+                disabled={busyId !== null}
+                onPress={() => void handleDisconnectBitwarden()}
+                style={styles.pillBtn}
+              >
+                <Text style={[styles.pillBtnText, { color: palette.danger }]}>{t("Lock", "Kunci")}</Text>
+              </MotionPressable>
+            ) : null}
+          </View>
         ) : null}
       </View>
 
@@ -541,6 +839,152 @@ export function McpConnectorsSection({
                 : t("Sign In & Unlock Bitwarden", "Login & Buka Bitwarden")}
             </Text>
           </MotionPressable>
+        </View>
+      ) : null}
+
+      <View style={styles.divider} />
+
+      <View style={styles.rowBetween}>
+        <View style={{ flex: 1 }}>
+          <Text style={styles.kvTitle}>Google Workspace</Text>
+          <Text style={styles.muted}>
+            {googleStatus?.connected
+              ? t("Connected ({email})", "Terhubung ({email})", {
+                  email: googleStatus.accountEmail ?? "Google",
+                })
+              : t("Connect Gmail, Drive, Calendar & Docs", "Hubungkan Gmail, Drive, Kalender & Docs")}
+          </Text>
+        </View>
+        <View style={{ flexDirection: "row", gap: 6 }}>
+          <MotionPressable
+            haptic="light"
+            onPress={() => setGoogleShowConfig((v) => !v)}
+            style={styles.pillBtn}
+          >
+            <Text style={styles.pillBtnText}>{googleShowConfig ? strings.close : t("Config", "Atur")}</Text>
+          </MotionPressable>
+          <MotionPressable
+            haptic="medium"
+            disabled={busyId !== null}
+            onPress={() => void handleExternalConnectorOAuth("google")}
+            style={styles.pillBtn}
+          >
+            <Text style={styles.pillBtnText}>
+              {googleStatus?.connected ? t("Reconnect", "Hubung Ulang") : t("Sign In", "Login")}
+            </Text>
+          </MotionPressable>
+        </View>
+      </View>
+
+      {googleShowConfig ? (
+        <View style={{ gap: 8 }}>
+          <TextInput
+            value={googleClientId}
+            onChangeText={setGoogleClientId}
+            placeholder="Google OAuth Client ID"
+            placeholderTextColor={palette.textMuted}
+            autoCapitalize="none"
+            style={{
+              backgroundColor: palette.surface,
+              borderColor: palette.borderStrong,
+              borderWidth: 1,
+              borderRadius: 10,
+              paddingHorizontal: 12,
+              paddingVertical: 8,
+              color: palette.text,
+              fontSize: 13,
+            }}
+          />
+          <TextInput
+            value={googleClientSecret}
+            onChangeText={setGoogleClientSecret}
+            placeholder="Google OAuth Client Secret"
+            placeholderTextColor={palette.textMuted}
+            secureTextEntry
+            autoCapitalize="none"
+            style={{
+              backgroundColor: palette.surface,
+              borderColor: palette.borderStrong,
+              borderWidth: 1,
+              borderRadius: 10,
+              paddingHorizontal: 12,
+              paddingVertical: 8,
+              color: palette.text,
+              fontSize: 13,
+            }}
+          />
+        </View>
+      ) : null}
+
+      <View style={styles.rowBetween}>
+        <View style={{ flex: 1 }}>
+          <Text style={styles.kvTitle}>LinkedIn</Text>
+          <Text style={styles.muted}>
+            {linkedinStatus?.connected
+              ? t("Connected ({name})", "Terhubung ({name})", {
+                  name: linkedinStatus.displayName ?? linkedinStatus.email ?? "LinkedIn",
+                })
+              : t("Connect profile & posting", "Hubungkan profil & posting")}
+          </Text>
+        </View>
+        <View style={{ flexDirection: "row", gap: 6 }}>
+          <MotionPressable
+            haptic="light"
+            onPress={() => setLinkedinShowConfig((v) => !v)}
+            style={styles.pillBtn}
+          >
+            <Text style={styles.pillBtnText}>{linkedinShowConfig ? strings.close : t("Config", "Atur")}</Text>
+          </MotionPressable>
+          <MotionPressable
+            haptic="medium"
+            disabled={busyId !== null}
+            onPress={() => void handleExternalConnectorOAuth("linkedin")}
+            style={styles.pillBtn}
+          >
+            <Text style={styles.pillBtnText}>
+              {linkedinStatus?.connected ? t("Reconnect", "Hubung Ulang") : t("Sign In", "Login")}
+            </Text>
+          </MotionPressable>
+        </View>
+      </View>
+
+      {linkedinShowConfig ? (
+        <View style={{ gap: 8 }}>
+          <TextInput
+            value={linkedinClientId}
+            onChangeText={setLinkedinClientId}
+            placeholder="LinkedIn Client ID"
+            placeholderTextColor={palette.textMuted}
+            autoCapitalize="none"
+            style={{
+              backgroundColor: palette.surface,
+              borderColor: palette.borderStrong,
+              borderWidth: 1,
+              borderRadius: 10,
+              paddingHorizontal: 12,
+              paddingVertical: 8,
+              color: palette.text,
+              fontSize: 13,
+            }}
+          />
+          <TextInput
+            value={linkedinClientSecret}
+            onChangeText={setLinkedinClientSecret}
+            placeholder="LinkedIn Client Secret"
+            placeholderTextColor={palette.textMuted}
+            secureTextEntry
+            autoCapitalize="none"
+            style={{
+              backgroundColor: palette.surface,
+              borderColor: palette.borderStrong,
+              borderWidth: 1,
+              borderRadius: 10,
+              paddingHorizontal: 12,
+              paddingVertical: 8,
+              color: palette.text,
+              fontSize: 13,
+            }}
+          />
         </View>
       ) : null}
     </View>

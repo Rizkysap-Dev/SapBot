@@ -68,16 +68,23 @@ export function MobileConnectServiceCard({ request, onResolve }: MobileConnectSe
   const [redirectUri, setRedirectUri] = useState(resolvedDefaultRedirectUri);
   const [activeConnectorFlow, setActiveConnectorFlow] = useState<ConnectorOAuthFlowStatus | null>(null);
   const [manualCallbackUrl, setManualCallbackUrl] = useState("");
+  const [pollingFlow, setPollingFlow] = useState(false);
+  const [submittingManual, setSubmittingManual] = useState(false);
 
   const mountedRef = useRef(true);
+  const pollGenRef = useRef(0);
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      pollGenRef.current += 1;
     };
   }, []);
 
   useEffect(() => {
+    pollGenRef.current += 1;
+    setPollingFlow(false);
+    setSubmittingManual(false);
     setError(null);
     setNeedsPinPrompt(false);
     setPinDraft("");
@@ -102,7 +109,13 @@ export function MobileConnectServiceCard({ request, onResolve }: MobileConnectSe
   ]);
 
   const submit = async (patch: Omit<ResolveInteractionInput, "interactionId">) => {
-    if (busy) return;
+    if (busy || submittingManual) return;
+    pollGenRef.current += 1;
+    setPollingFlow(false);
+    if (patch.approved === false && activeConnectorFlow?.flowId && client) {
+      void client.cancelConnectorOAuth(activeConnectorFlow.flowId).catch(() => {});
+      setActiveConnectorFlow(null);
+    }
     setBusy(true);
     setError(null);
     try {
@@ -123,8 +136,9 @@ export function MobileConnectServiceCard({ request, onResolve }: MobileConnectSe
 
   const handleMcpOAuth = async (overridePin?: string) => {
     const serverId = request.serverId;
-    if (!client || !serverId || busy) return;
-    setBusy(true);
+    if (!client || !serverId || busy || pollingFlow) return;
+    const myGen = ++pollGenRef.current;
+    setPollingFlow(true);
     setError(null);
     setNeedsPinPrompt(false);
     try {
@@ -134,10 +148,11 @@ export function MobileConnectServiceCard({ request, onResolve }: MobileConnectSe
         await Linking.openURL(flow.authUrl);
 
         const deadline = Date.now() + 180_000;
-        while (mountedRef.current && Date.now() < deadline) {
+        while (mountedRef.current && pollGenRef.current === myGen && Date.now() < deadline) {
           await new Promise<void>((resolve) => setTimeout(() => resolve(), 1500));
+          if (!mountedRef.current || pollGenRef.current !== myGen) return;
           const latest = await client.getMcpOAuthFlow(flow.flowId);
-          if (!latest) continue;
+          if (!latest || pollGenRef.current !== myGen) continue;
           if (latest.status === "completed") {
             await client.toggleMcpServer(serverId, true, pin).catch(() => null);
             await onResolve({ interactionId: request.id, approved: true });
@@ -147,11 +162,12 @@ export function MobileConnectServiceCard({ request, onResolve }: MobileConnectSe
             throw new Error(latest.error ?? strings.mcpOAuthSignInFailed);
           }
         }
-        if (mountedRef.current) {
+        if (mountedRef.current && pollGenRef.current === myGen) {
           throw new Error(strings.mcpOAuthTimeout);
         }
       });
     } catch (err) {
+      if (pollGenRef.current !== myGen) return;
       triggerHaptic("error");
       if (isAdminPinRequiredError(err)) {
         setNeedsPinPrompt(true);
@@ -160,15 +176,18 @@ export function MobileConnectServiceCard({ request, onResolve }: MobileConnectSe
         setError(err instanceof Error ? err.message : strings.failedSubmitResponse);
       }
     } finally {
-      if (mountedRef.current) setBusy(false);
+      if (mountedRef.current && pollGenRef.current === myGen) {
+        setPollingFlow(false);
+      }
     }
   };
 
   const handleConnectorOAuth = async (overridePin?: string) => {
-    if (!client || busy) return;
+    if (!client || busy || pollingFlow) return;
     const isGoogle = request.serviceKind === "google_workspace";
     const pin = resolveAdminPin(overridePin);
-    setBusy(true);
+    const myGen = ++pollGenRef.current;
+    setPollingFlow(true);
     setError(null);
     setNeedsPinPrompt(false);
     try {
@@ -197,16 +216,18 @@ export function MobileConnectServiceCard({ request, onResolve }: MobileConnectSe
         const flow = isGoogle
           ? await client.startGoogleWorkspaceOAuth(flowInput, pin)
           : await client.startLinkedInOAuth(flowInput, pin);
+        if (!mountedRef.current || pollGenRef.current !== myGen) return;
         setActiveConnectorFlow(flow);
         if (flow.authUrl) {
           await Linking.openURL(flow.authUrl);
         }
 
         const deadline = Date.now() + 180_000;
-        while (mountedRef.current && Date.now() < deadline) {
+        while (mountedRef.current && pollGenRef.current === myGen && Date.now() < deadline) {
           await new Promise<void>((resolve) => setTimeout(() => resolve(), 1500));
+          if (!mountedRef.current || pollGenRef.current !== myGen) return;
           const latest = await client.getConnectorOAuthFlow(flow.flowId);
-          if (!latest) continue;
+          if (!latest || pollGenRef.current !== myGen) continue;
           setActiveConnectorFlow(latest);
           if (latest.status === "completed") {
             setActiveConnectorFlow(null);
@@ -217,8 +238,12 @@ export function MobileConnectServiceCard({ request, onResolve }: MobileConnectSe
             throw new Error(latest.error ?? strings.mcpOAuthSignInFailed);
           }
         }
+        if (mountedRef.current && pollGenRef.current === myGen) {
+          throw new Error(strings.mcpOAuthTimeout);
+        }
       });
     } catch (err) {
+      if (pollGenRef.current !== myGen) return;
       triggerHaptic("error");
       if (isAdminPinRequiredError(err)) {
         setNeedsPinPrompt(true);
@@ -227,13 +252,15 @@ export function MobileConnectServiceCard({ request, onResolve }: MobileConnectSe
         setError(err instanceof Error ? err.message : strings.failedSubmitResponse);
       }
     } finally {
-      if (mountedRef.current) setBusy(false);
+      if (mountedRef.current && pollGenRef.current === myGen) {
+        setPollingFlow(false);
+      }
     }
   };
 
   const handleManualCallbackComplete = async () => {
-    if (!client || !activeConnectorFlow || !manualCallbackUrl.trim() || busy) return;
-    setBusy(true);
+    if (!client || !activeConnectorFlow || !manualCallbackUrl.trim() || submittingManual) return;
+    setSubmittingManual(true);
     setError(null);
     try {
       const res = await client.completeConnectorOAuth(
@@ -241,6 +268,8 @@ export function MobileConnectServiceCard({ request, onResolve }: MobileConnectSe
         resolveAdminPin(),
       );
       if (res.status === "completed") {
+        pollGenRef.current += 1;
+        setPollingFlow(false);
         setActiveConnectorFlow(null);
         setManualCallbackUrl("");
         await onResolve({ interactionId: request.id, approved: true });
@@ -253,7 +282,7 @@ export function MobileConnectServiceCard({ request, onResolve }: MobileConnectSe
       }
       setError(err instanceof Error ? err.message : strings.failedSubmitResponse);
     } finally {
-      if (mountedRef.current) setBusy(false);
+      if (mountedRef.current) setSubmittingManual(false);
     }
   };
 
@@ -400,10 +429,10 @@ export function MobileConnectServiceCard({ request, onResolve }: MobileConnectSe
               style={styles.input}
             />
             <MotionPressable
-              disabled={busy || !manualCallbackUrl.trim()}
+              disabled={submittingManual || !manualCallbackUrl.trim()}
               haptic="success"
               onPress={() => void handleManualCallbackComplete()}
-              style={[styles.emeraldBtn, (busy || !manualCallbackUrl.trim()) && styles.disabled]}
+              style={[styles.emeraldBtn, (submittingManual || !manualCallbackUrl.trim()) && styles.disabled]}
             >
               <Text style={styles.emeraldBtnText}>{strings.completeOAuthBtn}</Text>
             </MotionPressable>
@@ -455,23 +484,27 @@ export function MobileConnectServiceCard({ request, onResolve }: MobileConnectSe
 
         <View style={styles.actions}>
           <MotionPressable
-            disabled={busy}
+            disabled={busy || submittingManual}
             haptic="light"
             onPress={() => void submit({ approved: false })}
-            style={[styles.secondaryBtn, styles.flexAction, busy && styles.disabled]}
+            style={[styles.secondaryBtn, styles.flexAction, (busy || submittingManual) && styles.disabled]}
           >
             <Text style={styles.secondaryBtnText}>{strings.cancel}</Text>
           </MotionPressable>
           <MotionPressable
-            disabled={busy}
+            disabled={busy || pollingFlow || submittingManual}
             haptic="success"
             onPress={() =>
               void (request.serviceKind === "mcp_oauth" ? handleMcpOAuth() : handleConnectorOAuth())
             }
-            style={[styles.primaryBtn, styles.flexAction, busy && styles.disabled]}
+            style={[
+              styles.primaryBtn,
+              styles.flexAction,
+              (busy || pollingFlow || submittingManual) && styles.disabled,
+            ]}
           >
             <Text style={styles.primaryBtnText}>
-              {busy
+              {pollingFlow || busy
                 ? strings.waitingBrowserLogin
                 : request.serviceKind !== "mcp_oauth" && (!configured || showAppConfig)
                   ? strings.saveAndSignIn
