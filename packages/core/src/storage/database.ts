@@ -1387,8 +1387,12 @@ export class SapBotDatabase {
     return this.#messagingStore.updateChannelCompactedSummary(channelId, nextSummary);
   }
 
-  listChannelMessages(channelId: string, limit = 200): ChannelMessage[] {
-    return this.#messagingStore.listChannelMessages(channelId, limit);
+  listChannelMessages(
+    channelId: string,
+    limit = 200,
+    options?: { before?: string; includeArchive?: boolean },
+  ): ChannelMessage[] {
+    return this.#messagingStore.listChannelMessages(channelId, limit, options);
   }
 
   createChannelMessage(params: {

@@ -21,7 +21,7 @@ function fixture() {
 it("retains searchable original messages outside the compacted AI context", () => {
   const { db, agentId, threadId } = fixture();
   try {
-    const original = "early decision " + "x".repeat(4000);
+    const original = `early decision ${"x".repeat(4000)}`;
     for (let i = 0; i < 111; i++)
       db.createMessage({
         threadId,

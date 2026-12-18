@@ -472,7 +472,7 @@ export interface SapBotDesktopApi {
   createChannel(input: CreateChannelInput): Promise<Channel>;
   updateChannel(input: UpdateChannelInput): Promise<Channel>;
   deleteChannel(channelId: string): Promise<boolean>;
-  listChannelMessages(channelId: string, limit?: number): Promise<ChannelMessage[]>;
+  listChannelMessages(channelId: string, limit?: number, before?: string): Promise<ChannelMessage[]>;
   sendChannelMessage(input: SendChannelMessageInput): Promise<ChannelMessage>;
   clearChannelHistory(channelId: string): Promise<boolean>;
   compactChannel(channelId: string): Promise<Channel>;

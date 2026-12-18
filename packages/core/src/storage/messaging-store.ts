@@ -1182,16 +1182,28 @@ export class MessagingStore {
     return this.getChannel(channelId);
   }
 
-  listChannelMessages(channelId: string, limit = 200): ChannelMessage[] {
-    const safeLimit = Math.max(1, Math.min(2000, Math.floor(limit) || 200));
+  listChannelMessages(
+    channelId: string,
+    limit = 200,
+    options?: { before?: string; includeArchive?: boolean },
+  ): ChannelMessage[] {
+    const size = Math.max(1, Math.min(2000, Math.floor(limit) || 200));
+    const cursor = options?.before
+      ? (this.#db
+          .prepare("SELECT rowid AS seq,created_at FROM channel_messages WHERE id=? AND channel_id=?")
+          .get(options.before, channelId) as { seq: number; created_at: string } | undefined)
+      : undefined;
+    if (options?.before && !cursor) return [];
     const rows = this.#db
-      .prepare(
-        `SELECT * FROM (
-           SELECT rowid AS _rowid, * FROM channel_messages WHERE channel_id = ? ORDER BY created_at DESC, _rowid DESC LIMIT ?
-         ) ORDER BY created_at ASC, _rowid ASC`,
-      )
-      .all(channelId, safeLimit) as unknown as ChannelMessageRow[];
-    return rows.map(mapChannelMessageRow);
+      .prepare(`SELECT * FROM channel_messages WHERE channel_id=?
+    ${options?.includeArchive ? "" : "AND archived=0"} ${cursor ? "AND (created_at,rowid)<(?,?)" : ""}
+    ORDER BY created_at DESC,rowid DESC LIMIT ?`)
+      .all(
+        channelId,
+        ...(cursor ? [cursor.created_at, cursor.seq] : []),
+        size,
+      ) as unknown as ChannelMessageRow[];
+    return rows.reverse().map(mapChannelMessageRow);
   }
 
   createChannelMessage(params: {

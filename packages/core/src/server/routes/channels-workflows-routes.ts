@@ -189,7 +189,18 @@ export async function handleChannelsWorkflowsRoutes(ctx: RouteContext): Promise<
   if (channelMsgsMatch) {
     const channelId = decodeRouteParam(channelMsgsMatch[1], "channelId");
     if (method === "GET") {
-      writeJson(res, 200, { messages: orchestrator.listChannelMessages(channelId) });
+      writeJson(res, 200, {
+        messages: orchestrator.listChannelMessages(
+          channelId,
+          z.coerce
+            .number()
+            .int()
+            .min(1)
+            .max(500)
+            .parse(url.searchParams.get("limit") ?? 200),
+          url.searchParams.get("before") ?? undefined,
+        ),
+      });
       return true;
     }
     if (method === "POST") {

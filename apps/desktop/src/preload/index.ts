@@ -234,8 +234,8 @@ const localApi: SapBotDesktopApi = {
   createChannel: (input) => ipcRenderer.invoke(IPC_CHANNELS.channelsCreate, input),
   updateChannel: (input) => ipcRenderer.invoke(IPC_CHANNELS.channelsUpdate, input),
   deleteChannel: (channelId) => ipcRenderer.invoke(IPC_CHANNELS.channelsDelete, channelId),
-  listChannelMessages: (channelId, limit) =>
-    ipcRenderer.invoke(IPC_CHANNELS.channelsListMessages, channelId, limit),
+  listChannelMessages: (channelId, limit, before) =>
+    ipcRenderer.invoke(IPC_CHANNELS.channelsListMessages, channelId, limit, before),
   sendChannelMessage: (input) => ipcRenderer.invoke(IPC_CHANNELS.channelsSendMessage, input),
   clearChannelHistory: (channelId) => ipcRenderer.invoke(IPC_CHANNELS.channelsClearHistory, channelId),
   compactChannel: (channelId) => ipcRenderer.invoke(IPC_CHANNELS.channelsCompact, channelId),

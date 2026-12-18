@@ -1288,9 +1288,12 @@ export function createRemoteBridgeDesktopApi(transport: RemoteBridgeTransport): 
     },
     deleteChannel: async (channelId) =>
       (await req<{ deleted: boolean }>("DELETE", `/api/channels/${enc(channelId)}`)).deleted,
-    listChannelMessages: async (channelId, limit) => {
+    listChannelMessages: async (channelId, limit, before) => {
       const messages = (
-        await req<{ messages: ChannelMessage[] }>("GET", `/api/channels/${enc(channelId)}/messages`)
+        await req<{ messages: ChannelMessage[] }>(
+          "GET",
+          `/api/channels/${enc(channelId)}/messages?limit=${limit ?? 200}${before ? `&before=${enc(before)}` : ""}`,
+        )
       ).messages;
       return typeof limit === "number" && limit > 0 && messages.length > limit
         ? messages.slice(-limit)

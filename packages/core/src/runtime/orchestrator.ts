@@ -2593,8 +2593,8 @@ export class SapBotOrchestrator {
     return this.channelDispatch.stopChannelDispatch(channelId, processId);
   }
 
-  listChannelMessages(channelId: string, limit = 200): ChannelMessage[] {
-    return this.channelDispatch.listChannelMessages(channelId, limit);
+  listChannelMessages(channelId: string, limit = 200, before?: string): ChannelMessage[] {
+    return this.db.listChannelMessages(channelId, limit, { includeArchive: true, before });
   }
 
   toggleChannelMessageReaction(messageId: string, emoji: string, actor = "user"): ChannelMessage | null {

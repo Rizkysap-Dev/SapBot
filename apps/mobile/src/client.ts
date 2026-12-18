@@ -771,9 +771,9 @@ export class SapBotMobileClient {
     return res.cleared;
   }
 
-  async listChannelMessages(channelId: string): Promise<ChannelMessage[]> {
+  async listChannelMessages(channelId: string, before?: string): Promise<ChannelMessage[]> {
     const res = await this.request<{ messages: ChannelMessage[] }>(
-      `/api/channels/${encodeURIComponent(channelId)}/messages`,
+      `/api/channels/${encodeURIComponent(channelId)}/messages${before ? `?before=${encodeURIComponent(before)}` : ""}`,
     );
     return res.messages;
   }

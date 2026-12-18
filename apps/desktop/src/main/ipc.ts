@@ -1286,18 +1286,25 @@ export function registerIpcHandlers(options: RegisterIpcOptions): RegisteredIpcC
     const id = z.string().min(1).parse(rawId);
     return orchestrator.deleteChannel(id);
   });
-  handleTrusted(IPC_CHANNELS.channelsListMessages, (_ev, rawChannelId: unknown, rawLimit: unknown) => {
-    const channelId = z.string().min(1).parse(rawChannelId);
-    const limit = z.number().int().min(1).max(500).optional().parse(rawLimit);
-    const messages = orchestrator.listChannelMessages(channelId, limit);
-    authorizeMediaPaths(
-      filterSafeChannelPreviewPaths(
-        messages.flatMap((m) => m.attachments.map((a) => a.path)),
-        orchestrator.workspaceManager.sharedRoot,
-      ),
-    );
-    return messages;
-  });
+  handleTrusted(
+    IPC_CHANNELS.channelsListMessages,
+    (_ev, rawChannelId: unknown, rawLimit: unknown, rawBefore: unknown) => {
+      const channelId = z.string().min(1).parse(rawChannelId);
+      const limit = z.number().int().min(1).max(500).optional().parse(rawLimit);
+      const messages = orchestrator.listChannelMessages(
+        channelId,
+        limit,
+        z.string().optional().parse(rawBefore),
+      );
+      authorizeMediaPaths(
+        filterSafeChannelPreviewPaths(
+          messages.flatMap((m) => m.attachments.map((a) => a.path)),
+          orchestrator.workspaceManager.sharedRoot,
+        ),
+      );
+      return messages;
+    },
+  );
   handleTrusted(IPC_CHANNELS.channelsSendMessage, async (_ev, rawInput: unknown) => {
     const parsed = SendChannelMessageInputSchema.parse(rawInput);
     const validatedPaths = resolveChannelAttachmentPathsForIpc(
