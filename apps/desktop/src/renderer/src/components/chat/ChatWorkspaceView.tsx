@@ -53,6 +53,13 @@ import {
   useRef,
   useState,
 } from "react";
+import {
+  createChatAutoScrollState,
+  handleScrollUpdate,
+  handleUserScrollIntentUp,
+  handleUserWheelUp,
+  markProgrammaticSnap,
+} from "../../../../shared/chat-scroll-state.js";
 import { createRafScrollScheduler } from "../../../../shared/composer-perf.js";
 import { partitionAgentChatInteractions } from "../../../../shared/interaction-ux.js";
 import {
@@ -303,8 +310,8 @@ export const ChatWorkspaceView = memo(function ChatWorkspaceView({
   onRestoreCheckpoint,
 }: ChatWorkspaceViewProps) {
   const { t } = useI18n();
-  const pinToBottomRef = useRef(true);
-  const lastScrollTopRef = useRef(0);
+  const scrollStateRef = useRef(createChatAutoScrollState(true));
+  const touchStartYRef = useRef<number | null>(null);
   const activeAgentId = selectedAgent?.id ?? null;
   const hiddenThreads = threads.filter((th) => th.isHidden);
   const [isDraggingFiles, setIsDraggingFiles] = useState(false);
@@ -388,19 +395,42 @@ export const ChatWorkspaceView = memo(function ChatWorkspaceView({
   const snapChatToBottom = () => {
     const scroller = chatScrollRef.current;
     if (!scroller) return;
+    markProgrammaticSnap(scrollStateRef.current, {
+      scrollTop: scroller.scrollTop,
+      scrollHeight: scroller.scrollHeight,
+      clientHeight: scroller.clientHeight,
+    });
+    isNearBottomRef.current = true;
     scroller.scrollTop = scroller.scrollHeight;
-    lastScrollTopRef.current = scroller.scrollTop;
+    scrollStateRef.current.lastScrollTop = scroller.scrollTop;
   };
 
   const scheduleSnapToBottom = () => {
-    scrollSchedulerRef.current?.schedule(chatScrollRef.current, (nextTop) => {
-      lastScrollTopRef.current = nextTop;
+    const scroller = chatScrollRef.current;
+    if (!scroller || !scrollStateRef.current.pinnedToBottom) return;
+    scrollSchedulerRef.current?.schedule(scroller, (nextTop) => {
+      if (!scrollStateRef.current.pinnedToBottom) return;
+      markProgrammaticSnap(scrollStateRef.current, {
+        scrollTop: nextTop,
+        scrollHeight: scroller.scrollHeight,
+        clientHeight: scroller.clientHeight,
+      });
+      scrollStateRef.current.lastScrollTop = nextTop;
+      isNearBottomRef.current = true;
     });
+  };
+
+  const pinAndSnapToBottom = () => {
+    scrollStateRef.current.pinnedToBottom = true;
+    isNearBottomRef.current = true;
+    setShowScrollToBottom(false);
+    snapChatToBottom();
+    scheduleSnapToBottom();
   };
 
   useLayoutEffect(() => {
     rowHeightsRef.current.clear();
-    pinToBottomRef.current = true;
+    scrollStateRef.current = createChatAutoScrollState(true);
     isNearBottomRef.current = true;
     setShowScrollToBottom(false);
     snapChatToBottom();
@@ -410,25 +440,56 @@ export const ChatWorkspaceView = memo(function ChatWorkspaceView({
   useLayoutEffect(() => {
     if (suppressNextAutoScrollRef?.current) {
       suppressNextAutoScrollRef.current = false;
+      const scroller = chatScrollRef.current;
+      if (scroller) {
+        scrollStateRef.current.lastScrollTop = scroller.scrollTop;
+        scrollStateRef.current.lastScrollHeight = scroller.scrollHeight;
+      }
       return;
     }
-    if (loadingEarlier || !pinToBottomRef.current || !isNearBottomRef.current) return;
+    if (loadingEarlier || !scrollStateRef.current.pinnedToBottom) return;
     scheduleSnapToBottom();
   }, [loadingThreadMessages, visibleMessages.length, loadingEarlier]);
 
   useEffect(() => {
     const inner = scrollInnerRef.current;
-    if (!inner || typeof ResizeObserver === "undefined") return;
+    const scroller = chatScrollRef.current;
+    if ((!inner && !scroller) || typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(() => {
       if (suppressNextAutoScrollRef?.current) {
         suppressNextAutoScrollRef.current = false;
+        if (scroller) {
+          scrollStateRef.current.lastScrollTop = scroller.scrollTop;
+          scrollStateRef.current.lastScrollHeight = scroller.scrollHeight;
+        }
         return;
       }
-      if (!pinToBottomRef.current || !isNearBottomRef.current || loadingEarlier) return;
+      if (!scrollStateRef.current.pinnedToBottom || loadingEarlier) return;
       scheduleSnapToBottom();
     });
-    observer.observe(inner);
-    return () => observer.disconnect();
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== "ArrowUp" && e.key !== "PageUp" && e.key !== "Home") return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      handleUserScrollIntentUp(scrollStateRef.current);
+      isNearBottomRef.current = false;
+      scrollSchedulerRef.current?.cancel();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    if (inner) observer.observe(inner);
+    if (scroller) observer.observe(scroller);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      observer.disconnect();
+    };
   }, [activeAgentId, selectedThreadId, loadingEarlier]);
 
   return (
@@ -1039,13 +1100,28 @@ export const ChatWorkspaceView = memo(function ChatWorkspaceView({
           <div
             ref={chatScrollRef}
             onWheel={(e) => {
-              if (e.deltaY < -4) {
-                const el = e.currentTarget;
-                const near = el.scrollHeight - el.scrollTop - el.clientHeight < 140;
-                if (!near) {
-                  pinToBottomRef.current = false;
-                  scrollSchedulerRef.current?.cancel();
-                }
+              const el = e.currentTarget;
+              const res = handleUserWheelUp(scrollStateRef.current, e.deltaY, {
+                scrollTop: el.scrollTop,
+                scrollHeight: el.scrollHeight,
+                clientHeight: el.clientHeight,
+              });
+              if (res.unpinned) {
+                isNearBottomRef.current = false;
+                scrollSchedulerRef.current?.cancel();
+              }
+            }}
+            onTouchStart={(e) => {
+              touchStartYRef.current = e.touches[0]?.clientY ?? null;
+            }}
+            onTouchMove={(e) => {
+              const prevY = touchStartYRef.current;
+              const nextY = e.touches[0]?.clientY ?? null;
+              touchStartYRef.current = nextY;
+              if (prevY !== null && nextY !== null && nextY > prevY + 2) {
+                handleUserScrollIntentUp(scrollStateRef.current);
+                isNearBottomRef.current = false;
+                scrollSchedulerRef.current?.cancel();
               }
             }}
             onScroll={(e) => {
@@ -1055,36 +1131,44 @@ export const ChatWorkspaceView = memo(function ChatWorkspaceView({
                 viewportHeight: el.clientHeight || 900,
               };
               scheduleVirtualCheck();
-              const near = el.scrollHeight - el.scrollTop - el.clientHeight < 140;
-              const scrolledUp = el.scrollTop < lastScrollTopRef.current - 4;
-              lastScrollTopRef.current = el.scrollTop;
-              if (scrolledUp && !near) {
-                pinToBottomRef.current = false;
+              const update = handleScrollUpdate(
+                scrollStateRef.current,
+                {
+                  scrollTop: el.scrollTop,
+                  scrollHeight: el.scrollHeight,
+                  clientHeight: el.clientHeight,
+                },
+                Date.now(),
+                { suppressRePin: loadingThreadMessages },
+              );
+              isNearBottomRef.current = update.pinnedToBottom;
+              if (update.shouldCancelScheduled) {
                 scrollSchedulerRef.current?.cancel();
-              } else if (near && !loadingThreadMessages) {
-                pinToBottomRef.current = true;
+              } else if (update.shouldSnapToBottom && !loadingEarlier) {
+                scheduleSnapToBottom();
               }
-              const effectiveNear = pinToBottomRef.current || near;
-              isNearBottomRef.current = effectiveNear;
-              setShowScrollToBottom(!effectiveNear && el.scrollHeight > el.clientHeight + 80);
+              setShowScrollToBottom(update.showScrollToBottom);
             }}
             style={
               personalSettings.chatBackground === "grid"
                 ? {
+                    overflowAnchor: "none",
                     backgroundImage: "radial-gradient(rgba(148, 163, 184, 0.14) 1px, transparent 1px)",
                     backgroundSize: "20px 20px",
                   }
                 : personalSettings.chatBackground === "dots"
                   ? {
+                      overflowAnchor: "none",
                       backgroundImage: "radial-gradient(rgba(148, 163, 184, 0.16) 1.5px, transparent 1.5px)",
                       backgroundSize: "16px 16px",
                     }
                   : personalSettings.chatBackground === "aurora"
                     ? {
+                        overflowAnchor: "none",
                         backgroundImage:
                           "radial-gradient(circle at 20% 15%, rgba(148, 163, 184, 0.08), transparent 45%), radial-gradient(circle at 80% 80%, rgba(16, 185, 129, 0.08), transparent 45%)",
                       }
-                    : undefined
+                    : { overflowAnchor: "none" }
             }
             className="flex-1 overflow-y-auto px-4 pt-5 pb-14 sm:px-6"
           >
@@ -1228,18 +1312,21 @@ export const ChatWorkspaceView = memo(function ChatWorkspaceView({
                                   rowHeightsRef.current.set(msg.id, h);
                                 }
                               }}
-                              className={idx < visibleMessages.length - 6 ? "sapbot-message-item" : undefined}
+                              className={
+                                idx < visibleMessages.length - 12 ? "sapbot-message-item" : undefined
+                              }
                             >
                               {card}
                             </div>
                           );
                         }
-                        return idx < visibleMessages.length - 6 ? (
-                          <div key={msg.id} className="sapbot-message-item">
+                        return (
+                          <div
+                            key={msg.id}
+                            className={idx < visibleMessages.length - 12 ? "sapbot-message-item" : undefined}
+                          >
                             {card}
                           </div>
-                        ) : (
-                          card
                         );
                       })}
                   </div>
@@ -1421,15 +1508,7 @@ export const ChatWorkspaceView = memo(function ChatWorkspaceView({
                   exit={{ opacity: 0, y: 8, scale: 0.95 }}
                   transition={SAPBOT_FAST_SPRING}
                   onClick={() => {
-                    pinToBottomRef.current = true;
-                    isNearBottomRef.current = true;
-                    const scroller = chatScrollRef.current;
-                    if (scroller) {
-                      scroller.scrollTo({ top: scroller.scrollHeight, behavior: "smooth" });
-                    } else {
-                      bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
-                    }
-                    setShowScrollToBottom(false);
+                    pinAndSnapToBottom();
                   }}
                   aria-label={t("Jump to latest messages", "Lompat ke pesan terbaru")}
                   className="k3-elevated sapbot-press absolute -top-11 left-1/2 z-20 inline-flex -translate-x-1/2 items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[11px] font-medium text-[color:var(--k3-text-primary)] shadow-lg"
@@ -1610,7 +1689,10 @@ export const ChatWorkspaceView = memo(function ChatWorkspaceView({
                 onRemoveAttachment={(id) => setAttachments((prev) => prev.filter((item) => item.id !== id))}
                 onTeachTask={() => void onTeachTask()}
                 onToggleDictation={onToggleDictation}
-                onSend={onSend}
+                onSend={(rawDraft) => {
+                  pinAndSnapToBottom();
+                  return onSend(rawDraft);
+                }}
                 onAbort={() => void window.sapbot.abortAgent(selectedAgent.id).catch(() => {})}
                 onRunSlashAction={async (action) => {
                   if (action === "new") await onNewThread();
