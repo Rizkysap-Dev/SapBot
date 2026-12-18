@@ -63,10 +63,12 @@ export class BridgeIngressService {
 
   async drainOutboundDeliveries(now: Date = new Date()): Promise<number> {
     if (this.deps.isDisposed() || this.deps.isEstopEngaged?.()) return 0;
-    const due = this.deps.db.claimDueOutboundDeliveries(now.toISOString(), 25);
+
     let deliveredCount = 0;
-    for (const item of due) {
-      if (this.deps.isDisposed()) break;
+    for (let i = 0; i < 25; i++) {
+      if (this.deps.isDisposed() || this.deps.isEstopEngaged?.()) break;
+      const [item] = this.deps.db.claimDueOutboundDeliveries(now.toISOString(), 1);
+      if (!item) break;
       try {
         await this.#executeSingleOutboundDelivery(item.targetType, item.targetId, item.payload);
         this.deps.db.markOutboundDeliverySucceeded(item.id);
@@ -143,6 +145,7 @@ export class BridgeIngressService {
     targetId: string,
     payload: Record<string, unknown>,
   ): Promise<void> {
+    if (this.deps.isDisposed() || this.deps.isEstopEngaged?.()) throw new Error("Delivery paused by ESTOP");
     const content = String(payload.content ?? "");
     if (targetType === "channel" && targetId) {
       await this.deps.sendChannelMessage(

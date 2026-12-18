@@ -409,7 +409,7 @@ export class TurnRunner {
   >();
   private readonly agentTurnTimestamps = new Map<string, number[]>();
   private readonly emittedBudgetAlertKeys = new Set<string>();
-  private readonly executionWaiters: Array<() => void> = [];
+  private readonly executionWaiters = new Set<() => void>();
   private readonly reservedAgentIds = new Set<string>();
 
   constructor(deps: TurnRunnerDeps) {
@@ -483,6 +483,7 @@ export class TurnRunner {
       controller.abort();
       count += 1;
     }
+    this.notifyExecutionWaiters();
     return count;
   }
 
@@ -497,23 +498,65 @@ export class TurnRunner {
     return updated;
   }
 
+  resumeQueuedTurns() {
+    if (this.deps.isDisposed()) return;
+    const agents = new Set<string>();
+    for (const row of this.deps.db.queuedContexts()) {
+      // Legacy items lack provenance and must not inherit owner privileges on restart.
+      if (!row.context) {
+        this.deps.db.finishQueueItem(row.id, "failed");
+        continue;
+      }
+      try {
+        const context = JSON.parse(row.context) as PendingSteerItem;
+        if (!context.userMessageId || !this.deps.db.getMessage(context.userMessageId))
+          throw new Error("Missing queued message");
+        if (context.nonInteractive) this.nonInteractiveQueueItemIds.add(row.id);
+        if (context.triggerOrigin) this.queueItemOrigins.set(row.id, context.triggerOrigin);
+        this.queueItemOverrides.set(row.id, context);
+        agents.add(row.agentId);
+      } catch {
+        this.deps.db.finishQueueItem(row.id, "failed");
+      }
+    }
+    if (!this.deps.isEstopEngaged?.()) for (const id of agents) void this.#drainAgentQueue(id);
+  }
+
+  reconcileClearedThread(agentId: string) {
+    const items = this.deps.db.listPendingQueue(agentId);
+    for (const id of this.queueItemOverrides.keys()) {
+      const item = this.deps.db.getQueueItem(id);
+      if (!item || item.status === "cancelled") {
+        this.nonInteractiveQueueItemIds.delete(id);
+        this.queueItemOrigins.delete(id);
+        this.queueItemOverrides.delete(id);
+      }
+    }
+    this.deps.emit({ type: "queue.updated", agentId, items });
+  }
+
   listQueue(agentId: string): QueueItem[] {
     return this.deps.db.listPendingQueue(agentId);
   }
 
-  cancelQueueItem(itemId: string): boolean {
+  cancelQueueItem(itemId: string, steering = false): boolean {
     const item = this.deps.db.getQueueItem(itemId);
     const cancelledUserMessageId = this.queueItemOverrides.get(itemId)?.userMessageId;
+    const ok = this.deps.db.cancelQueueItem(itemId, steering);
+    if (!ok) return false;
     this.nonInteractiveQueueItemIds.delete(itemId);
     this.queueItemOrigins.delete(itemId);
     this.queueItemOverrides.delete(itemId);
-    const ok = this.deps.db.cancelQueueItem(itemId);
+    if (!steering && cancelledUserMessageId) {
+      const message = this.deps.db.getMessage(cancelledUserMessageId);
+      if (message) this.deps.emit({ type: "message.completed", message });
+    }
     if (ok && item) {
       this.deps.emit({
         type: "queue.updated",
         agentId: item.agentId,
         items: this.deps.db.listPendingQueue(item.agentId),
-        ...(cancelledUserMessageId ? { cancelledUserMessageId } : {}),
+        ...(!steering && cancelledUserMessageId ? { cancelledUserMessageId } : {}),
       });
     }
     return ok;
@@ -521,6 +564,9 @@ export class TurnRunner {
 
   updateQueueItem(itemId: string, prompt: string): QueueItem | null {
     const updated = this.deps.db.updateQueueItemPrompt(itemId, prompt);
+    const userId = this.queueItemOverrides.get(itemId)?.userMessageId;
+    const message = updated && userId ? this.deps.db.getMessage(userId) : null;
+    if (message) this.deps.emit({ type: "message.completed", message });
     if (updated) {
       this.deps.emit({
         type: "queue.updated",
@@ -609,6 +655,7 @@ export class TurnRunner {
   }
 
   async steerQueueItemNow(itemId: string): Promise<boolean> {
+    if (this.deps.isDisposed() || this.deps.isEstopEngaged?.()) return false;
     const item = this.deps.db.getQueueItem(itemId);
     if (item?.status !== "queued") return false;
     const existingOverrides = this.queueItemOverrides.get(item.id);
@@ -623,7 +670,7 @@ export class TurnRunner {
         overrideReasoningEffort: existingOverrides?.overrideReasoningEffort,
       })
     ) {
-      this.cancelQueueItem(item.id);
+      if (!this.cancelQueueItem(item.id, true)) return false;
       const steers = this.pendingSteers.get(item.agentId) ?? [];
       const attachmentSuffix =
         item.attachments.length > 0 ? `\n[Attached: ${item.attachments.map((a) => a.name).join(", ")}]` : "";
@@ -722,6 +769,8 @@ export class TurnRunner {
         ? assertSafeSystemAttachmentPaths(input.attachmentPaths, this.deps.workspaceManager.sharedRoot)
         : [];
     const attachments = await resolveAttachments(validatedAttachmentPaths);
+    if (this.deps.isDisposed() || this.deps.isEstopEngaged?.())
+      throw new Error("Execution stopped before enqueue.");
     const userMessage = this.deps.db.createMessage({
       threadId: thread.id,
       agentId: agent.id,
@@ -782,6 +831,15 @@ export class TurnRunner {
       threadId: thread.id,
       prompt: input.prompt,
       attachments,
+      context: {
+        userMessageId: userMessage.id,
+        voiceTurn: input.voiceTurn,
+        overrideProviderId: input.overrideProviderId,
+        overrideModel: input.overrideModel,
+        overrideReasoningEffort: input.overrideReasoningEffort,
+        nonInteractive: options?.nonInteractive,
+        triggerOrigin: options?.triggerOrigin,
+      },
     });
     if (options?.nonInteractive) {
       this.nonInteractiveQueueItemIds.add(enqueued.id);
@@ -818,10 +876,8 @@ export class TurnRunner {
   }
 
   private notifyExecutionWaiters(): void {
-    while (this.executionWaiters.length > 0) {
-      const resolve = this.executionWaiters.shift();
-      resolve?.();
-    }
+    for (const resolve of this.executionWaiters) resolve();
+    this.executionWaiters.clear();
   }
 
   private countInFlightSlots(): number {
@@ -834,15 +890,22 @@ export class TurnRunner {
     return inUse;
   }
 
-  private async waitForExecutionSlot(agentId: string): Promise<void> {
-    while (!this.deps.isDisposed()) {
+  private async waitForExecutionSlot(agentId: string, signal?: AbortSignal): Promise<void> {
+    while (!this.deps.isDisposed() && !this.deps.isEstopEngaged?.()) {
+      signal?.throwIfAborted();
       const maxParallel = Math.max(1, this.deps.db.getServerSettings().maxParallelTasks || 4);
       if (this.reservedAgentIds.has(agentId) || this.countInFlightSlots() < maxParallel) {
         this.reservedAgentIds.add(agentId);
         return;
       }
       await new Promise<void>((resolve) => {
-        this.executionWaiters.push(resolve);
+        const wake = () => {
+          this.executionWaiters.delete(wake);
+          signal?.removeEventListener("abort", wake);
+          resolve();
+        };
+        this.executionWaiters.add(wake);
+        signal?.addEventListener("abort", wake, { once: true });
       });
     }
   }
@@ -853,10 +916,10 @@ export class TurnRunner {
     let lastOutcome: "completed" | "error" | "interrupted" = "completed";
 
     try {
-      while (!this.deps.isDisposed()) {
+      while (!this.deps.isDisposed() && !this.deps.isEstopEngaged?.()) {
         await this.waitForExecutionSlot(agentId);
         try {
-          if (this.deps.isDisposed()) break;
+          if (this.deps.isDisposed() || this.deps.isEstopEngaged?.()) break;
 
           const queuedItem = this.deps.db.claimNextQueuedItem(agentId);
           if (!queuedItem) {
@@ -1125,8 +1188,7 @@ export class TurnRunner {
       this.deps.emit({ type: "agent.upserted", agent: runningAgent });
     }
 
-    // Two-stage automatic context window compaction when tokenCount exceeds 85% of effective compact limit:
-    // Stage 1 prunes bulky older tool outputs deterministically; Stage 2 compacts middle messages if still above 85%.
+    // Keep the original messages intact when trimming the active provider context.
     const serverSettings = this.deps.db.getServerSettings();
     const effectiveTurnAgent = resolveEffectiveTurnAgent(agent, serverSettings);
     let thread = this.deps.db.getThread(item.threadId);
@@ -1134,14 +1196,10 @@ export class TurnRunner {
       ? Math.min(thread.contextLimit, serverSettings.claudeCompactWindowTokens || thread.contextLimit)
       : serverSettings.claudeCompactWindowTokens || 200_000;
     if (thread && thread.tokenCount > effectiveContextLimit * 0.85) {
-      this.deps.db.pruneThreadToolOutputs(thread.id, { keepRecentMessages: 6 });
-      thread = this.deps.db.getThread(thread.id) ?? thread;
-      if (thread.tokenCount > effectiveContextLimit * 0.85) {
-        const compactCount = this.deps.getConsecutiveCompactions(thread.id);
-        if (compactCount < 2) {
-          thread = this.deps.compactThread(thread.id, 6, true);
-          this.deps.setConsecutiveCompactions(thread.id, compactCount + 1);
-        }
+      const compactCount = this.deps.getConsecutiveCompactions(thread.id);
+      if (compactCount < 2) {
+        thread = this.deps.compactThread(thread.id, 6, true);
+        this.deps.setConsecutiveCompactions(thread.id, compactCount + 1);
       }
     } else if (thread) {
       this.deps.setConsecutiveCompactions(thread.id, 0);
@@ -1183,6 +1241,7 @@ export class TurnRunner {
       (msg, idx) =>
         idx !== fallbackExcludeIndex &&
         !excludedMessageIds.has(msg.id) &&
+        !(msg.role === "user" && msg.status === "interrupted") &&
         !(msg.role === "assistant" && msg.status === "streaming"),
     );
 
@@ -1246,15 +1305,20 @@ export class TurnRunner {
     const sharedKv = this.deps.db.listSharedKv();
     const allAgents = this.deps.db.listAgents();
     const buildPromptPartsForThread = (compactedSummary: string) => {
-      const parts = this.deps.workspaceManager.buildCacheSafePromptParts(agent, memories, skills, {
-        compactedSummary,
-        threadId: item.threadId,
-        mcpServers,
-        sharedKv,
-        serverSettings,
-        activePrompt: item.prompt,
-        allAgents,
-      });
+      const parts = this.deps.workspaceManager.buildCacheSafePromptParts(
+        effectiveTurnAgent,
+        memories,
+        skills,
+        {
+          compactedSummary,
+          threadId: item.threadId,
+          mcpServers,
+          sharedKv,
+          serverSettings,
+          activePrompt: item.prompt,
+          allAgents,
+        },
+      );
       let turnContext = parts.turnContext;
       if (turnOverrides?.voiceTurn) {
         const otherAgents = allAgents
@@ -1301,6 +1365,7 @@ export class TurnRunner {
 
     const controller = new AbortController();
     this.activeRuns.set(agent.id, controller);
+    if (this.deps.isEstopEngaged?.()) controller.abort();
 
     const turnStartedAt = Date.now();
     const itemQueuedAtMs = Date.parse(item.createdAt);
@@ -1855,7 +1920,7 @@ export class TurnRunner {
       this.activeSteerableRuns.delete(agent.id);
       const unconsumedSteers = this.pendingSteers.get(agent.id) ?? [];
       this.pendingSteers.delete(agent.id);
-      if (unconsumedSteers.length > 0 && !this.deps.isDisposed() && !this.deps.isEstopEngaged?.()) {
+      if (unconsumedSteers.length > 0 && !this.deps.isDisposed()) {
         for (const steer of unconsumedSteers) {
           try {
             const requeued = this.deps.db.enqueueMessage({
@@ -1863,6 +1928,15 @@ export class TurnRunner {
               threadId: steer.threadId,
               prompt: steer.rawPrompt,
               attachments: steer.attachments,
+              context: {
+                userMessageId: steer.userMessageId,
+                voiceTurn: steer.voiceTurn,
+                overrideProviderId: steer.overrideProviderId,
+                overrideModel: steer.overrideModel,
+                overrideReasoningEffort: steer.overrideReasoningEffort,
+                nonInteractive: steer.nonInteractive,
+                triggerOrigin: steer.triggerOrigin,
+              },
             });
             if (steer.nonInteractive) {
               this.nonInteractiveQueueItemIds.add(requeued.id);
@@ -1925,8 +1999,9 @@ export class TurnRunner {
         : Math.ceil((textContent.length + reasoningContent.length) / 4);
 
     if (
-      !controller.signal.aborted &&
-      (textContent.length > 0 || totalInputTokens > 0 || totalOutputTokens > 0)
+      (!controller.signal.aborted && textContent.length > 0) ||
+      totalInputTokens > 0 ||
+      totalOutputTokens > 0
     ) {
       const durationMs = Date.now() - turnStartedAt;
       const { toolMs, llmMs } = turnToolTimer.finalize(durationMs);
@@ -1937,8 +2012,8 @@ export class TurnRunner {
         providerId: usedProviderId,
         accountId: usedAccountId,
         model: usedModel,
-        inputTokens: recordedInput,
-        outputTokens: recordedOutput,
+        inputTokens: controller.signal.aborted ? totalInputTokens : recordedInput,
+        outputTokens: controller.signal.aborted ? totalOutputTokens : recordedOutput,
         durationMs,
         queueMs: turnQueueMs,
         llmMs,
@@ -2057,6 +2132,26 @@ export class TurnRunner {
       onStatusChange?: (status: { stage: "thinking" | "tool"; toolName?: string }) => void;
     },
   ): Promise<string> {
+    // A synchronous child is awaited by its parent, which already owns a slot.
+    const slot = overrides?.delegationChain?.length ? null : `quick:${randomUUID()}`;
+    try {
+      if (slot) await this.waitForExecutionSlot(slot, overrides?.signal);
+      overrides?.signal?.throwIfAborted();
+      return await this.#executeQuickPrompt(agentId, prompt, history, overrides);
+    } finally {
+      if (slot) {
+        this.reservedAgentIds.delete(slot);
+        this.notifyExecutionWaiters();
+      }
+    }
+  }
+
+  async #executeQuickPrompt(
+    agentId: string,
+    prompt: string,
+    history: TurnHistoryEntry[],
+    overrides: Parameters<TurnRunner["runQuickPrompt"]>[3],
+  ): Promise<string> {
     if (this.deps.isDisposed()) {
       throw new Error("Orchestrator is disposed.");
     }
@@ -2107,15 +2202,20 @@ export class TurnRunner {
             systemPrompt: overrides.forkFromSystemPrefix,
             turnContext: "",
           }
-        : this.deps.workspaceManager.buildCacheSafePromptParts(baseAgent, memories, skills, {
-            channelId: overrides?.channelId,
-            mcpServers,
-            sharedKv,
-            serverSettings,
-            activePrompt: prompt,
-            minimalBackgroundMode: minimalContext,
-            allAgents,
-          });
+        : this.deps.workspaceManager.buildCacheSafePromptParts(
+            resolveEffectiveTurnAgent(baseAgent, serverSettings, { disableTools }),
+            memories,
+            skills,
+            {
+              channelId: overrides?.channelId,
+              mcpServers,
+              sharedKv,
+              serverSettings,
+              activePrompt: prompt,
+              minimalBackgroundMode: minimalContext,
+              allAgents,
+            },
+          );
     const allowedToolSet = overrides?.allowedToolNames ? new Set(overrides.allowedToolNames) : null;
     const effectiveHistory =
       history.length > (overrides?.historyKeepFullCount ?? 6)
@@ -2391,25 +2491,6 @@ export class TurnRunner {
             }
           }
 
-          if (controller.signal.aborted || this.deps.isDisposed()) {
-            break outer;
-          }
-
-          if (!errText) {
-            if (pickedAccount.accountId) {
-              this.deps.db.markProviderAccountUsed(pickedAccount.accountId);
-              if (acctAttempt > 0 && poolStrategy !== "round-robin") {
-                this.deps.db.activateProviderAccount(pickedAccount.accountId);
-              }
-            }
-            break outer;
-          }
-
-          const isRateLimit =
-            /(rate.?limit|\b429\b|quota|too many requests|overloaded|capacity|resource_exhausted)/i.test(
-              errText,
-            );
-          const hasMoreCandidates = candidate !== candidates[candidates.length - 1];
           const recordQuickPartialUsage = () => {
             if (inputTokens > 0 || outputTokens > 0) {
               const durationMs = Date.now() - startedAt;
@@ -2431,6 +2512,25 @@ export class TurnRunner {
             }
           };
 
+          if (controller.signal.aborted || this.deps.isDisposed()) {
+            if (!this.deps.isDisposed()) recordQuickPartialUsage();
+            break outer;
+          }
+
+          if (!errText) {
+            if (pickedAccount.accountId) {
+              this.deps.db.markProviderAccountUsed(pickedAccount.accountId);
+              if (acctAttempt > 0 && poolStrategy !== "round-robin") {
+                this.deps.db.activateProviderAccount(pickedAccount.accountId);
+              }
+            }
+            break outer;
+          }
+
+          const isRateLimit =
+            /(rate.?limit|\b429\b|quota|too many requests|overloaded|capacity|resource_exhausted)/i.test(
+              errText,
+            );
           if (pickedAccount.accountId && isRateLimit) {
             recordQuickPartialUsage();
             const cooldownSeconds = parseQuotaResetSeconds(errText, 120);
@@ -2444,9 +2544,7 @@ export class TurnRunner {
             recordQuickPartialUsage();
             break outer;
           }
-          if (hasMoreCandidates) {
-            recordQuickPartialUsage();
-          }
+          recordQuickPartialUsage();
           break;
         }
       }

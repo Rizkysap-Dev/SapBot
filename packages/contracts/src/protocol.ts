@@ -172,6 +172,7 @@ export const WsServerEventSchema = z.discriminatedUnion("type", [
   }),
   z.object({
     type: z.literal("thread.upserted"),
+    historyChanged: z.boolean().optional(),
     thread: ThreadSchema,
   }),
   z.object({
@@ -210,6 +211,7 @@ export const WsServerEventSchema = z.discriminatedUnion("type", [
   }),
   z.object({
     type: z.literal("channel.upserted"),
+    historyChanged: z.boolean().optional(),
     channel: ChannelSchema,
   }),
   z.object({

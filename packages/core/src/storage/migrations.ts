@@ -988,4 +988,18 @@ export const MIGRATIONS: readonly Migration[] = [
       }
     },
   },
+  {
+    version: 31,
+    name: "durable_queue_history_and_workflow_runs",
+    sql: `
+      ALTER TABLE messages ADD COLUMN archived INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE channel_messages ADD COLUMN archived INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE message_queue ADD COLUMN context_json TEXT;
+      ALTER TABLE workflow_runs ADD COLUMN snapshot_json TEXT;
+      ALTER TABLE workflow_runs ADD COLUMN schedule_slot TEXT;
+      CREATE UNIQUE INDEX idx_run_slot ON workflow_runs(workflow_id,schedule_slot) WHERE schedule_slot IS NOT NULL;
+      CREATE INDEX idx_active_chat ON messages(thread_id,archived,created_at);
+      CREATE INDEX idx_active_channel ON channel_messages(channel_id,archived,created_at);
+    `,
+  },
 ];

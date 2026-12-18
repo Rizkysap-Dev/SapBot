@@ -1306,8 +1306,17 @@ export class SapBotDatabase {
     threadId: string;
     prompt: string;
     attachments: AttachmentRef[];
+    context?: object;
   }): QueueItem {
     return this.#messagingStore.enqueueMessage(params);
+  }
+
+  queuedContexts() {
+    return this.#db
+      .prepare(
+        "SELECT id,agent_id AS agentId,context_json AS context FROM message_queue WHERE status='queued' ORDER BY position ASC",
+      )
+      .all() as Array<{ id: string; agentId: string; context: string | null }>;
   }
 
   getQueueItem(id: string): QueueItem | null {
@@ -1326,8 +1335,8 @@ export class SapBotDatabase {
     this.#messagingStore.finishQueueItem(id, status);
   }
 
-  cancelQueueItem(id: string): boolean {
-    return this.#messagingStore.cancelQueueItem(id);
+  cancelQueueItem(id: string, steering = false): boolean {
+    return this.#messagingStore.cancelQueueItem(id, steering);
   }
 
   updateQueueItemPrompt(id: string, prompt: string): QueueItem | null {

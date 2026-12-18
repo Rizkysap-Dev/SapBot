@@ -564,6 +564,7 @@ export class SapBotOrchestrator {
     queueMicrotask(() => {
       if (!this.disposed) {
         this.recoverOpenAgentWaits();
+        this.turnRunner.resumeQueuedTurns();
       }
     });
 
@@ -686,11 +687,14 @@ export class SapBotOrchestrator {
 
   releaseEmergencyStop(options?: { by?: string }): EstopStatus {
     const status = this.estop.release();
+    if (!status.engaged) this.turnRunner.resumeQueuedTurns();
     this.db.appendAuditLog({
       actor: options?.by?.trim() || "Owner",
       category: "security",
-      action: "Emergency Stop Released",
-      detail: "Global ESTOP sentinel cleared; agent/automation execution resumed.",
+      action: status.engaged ? "Emergency Stop Release Failed" : "Emergency Stop Released",
+      detail: status.engaged
+        ? "Still paused. Unable to clear ESTOP."
+        : "Global ESTOP sentinel cleared; agent/automation execution resumed.",
     });
     this.emit({ type: "estop.updated", status });
     return status;
@@ -1801,9 +1805,10 @@ export class SapBotOrchestrator {
   }
 
   clearThreadMessages(threadId: string): Thread {
-    this.toolEngine.clearThreadScope(threadId);
     const updated = this.db.clearThreadMessages(threadId);
-    this.emit({ type: "thread.upserted", thread: updated });
+    this.toolEngine.clearThreadScope(threadId);
+    this.turnRunner.reconcileClearedThread(updated.agentId);
+    this.emit({ type: "thread.upserted", historyChanged: true, thread: updated });
     return updated;
   }
 

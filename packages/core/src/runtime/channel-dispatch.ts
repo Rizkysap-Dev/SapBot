@@ -228,7 +228,7 @@ export class ChannelDispatchService {
   clearChannelMessages(channelId: string): boolean {
     const ok = this.deps.db.clearChannelMessages(channelId);
     const ch = this.deps.db.getChannel(channelId);
-    if (ch) this.deps.emit({ type: "channel.upserted", channel: ch });
+    if (ch) this.deps.emit({ type: "channel.upserted", historyChanged: true, channel: ch });
     return ok;
   }
 
