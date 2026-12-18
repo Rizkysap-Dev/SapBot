@@ -1,4 +1,5 @@
 import type {
+  Agent,
   AttachmentRef,
   AutomationHealthSummary,
   Channel,
@@ -51,6 +52,7 @@ import {
 import { WorkflowEditorModal } from "../src/components/agents/WorkflowEditorModal";
 import { WorkflowsTabView } from "../src/components/agents/WorkflowsTabView";
 import { BiometricRemotePinButton } from "../src/components/BiometricRemotePinButton";
+import { ExpandableTextArea } from "../src/components/ExpandableTextArea";
 import { KeyboardSheetModal } from "../src/components/KeyboardSheetModal";
 import { MobileBotAvatar, MobileChannelCluster } from "../src/components/MobileBotAvatar";
 import { MobileIcon } from "../src/components/MobileIcons";
@@ -193,6 +195,12 @@ export default function AgentsScreen() {
   const [usage, setUsage] = useState<UsageSummary | null>(null);
   const [channels, setChannels] = useState<Channel[]>([]);
   const [selectedChannelId, setSelectedChannelId] = useState<string | null>(null);
+  const [editingAgentItem, setEditingAgentItem] = useState<Agent | null>(null);
+  const [editHubAgentName, setEditHubAgentName] = useState("");
+  const [editHubAgentRole, setEditHubAgentRole] = useState("");
+  const [editHubAgentPrompt, setEditHubAgentPrompt] = useState("");
+  const [savingHubAgentEdit, setSavingHubAgentEdit] = useState(false);
+  const [editHubAgentError, setEditHubAgentError] = useState<string | null>(null);
   const [channelMessagesById, setChannelMessagesById] = useState<Record<string, ChannelMessage[]>>({});
   const [channelAgentStatusesByChannel, setChannelAgentStatusesByChannel] = useState<
     Record<string, Record<string, ChannelAgentLiveStatus>>
@@ -1467,6 +1475,21 @@ export default function AgentsScreen() {
                 </View>
                 <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
                   <MotionPressable
+                    haptic="selection"
+                    hitSlop={8}
+                    accessibilityLabel={language === "id" ? `Edit ${item.name}` : `Edit ${item.name}`}
+                    onPress={() => {
+                      setEditingAgentItem(item);
+                      setEditHubAgentName(item.name);
+                      setEditHubAgentRole(item.role ?? "");
+                      setEditHubAgentPrompt(item.systemPrompt ?? "");
+                      setEditHubAgentError(null);
+                    }}
+                    style={shared.secondaryPillBtn}
+                  >
+                    <Text style={shared.secondaryPillText}>{language === "id" ? "Edit" : "Edit"}</Text>
+                  </MotionPressable>
+                  <MotionPressable
                     haptic="light"
                     hitSlop={8}
                     accessibilityLabel={
@@ -1763,6 +1786,91 @@ export default function AgentsScreen() {
           <Text style={shared.createSubmitText}>
             {automationPinBusy ? strings.hubVerifyingRun : strings.hubVerifyAndRun}
           </Text>
+        </Pressable>
+      </KeyboardSheetModal>
+      <KeyboardSheetModal
+        visible={Boolean(editingAgentItem)}
+        onClose={() => {
+          if (!savingHubAgentEdit) setEditingAgentItem(null);
+        }}
+        contentContainerStyle={{ gap: 12, paddingBottom: 14 }}
+        header={
+          <View style={shared.agentTopRow}>
+            <Text style={shared.modalTitle} numberOfLines={1}>
+              {language === "id" ? "Edit Instruksi Agen" : "Edit Agent Instructions"}
+            </Text>
+            <Pressable
+              hitSlop={10}
+              onPress={() => {
+                if (!savingHubAgentEdit) setEditingAgentItem(null);
+              }}
+            >
+              <Text style={shared.closeText}>{strings.close}</Text>
+            </Pressable>
+          </View>
+        }
+      >
+        {editHubAgentError ? <Text style={shared.errorText}>{editHubAgentError}</Text> : null}
+        <Text style={shared.modalLabel}>{strings.hubBotNameLabel}</Text>
+        <TextInput
+          value={editHubAgentName}
+          onChangeText={setEditHubAgentName}
+          placeholder={strings.hubBotNamePlaceholder}
+          placeholderTextColor={palette.textSubtle}
+          style={shared.modalInput}
+        />
+        <Text style={shared.modalLabel}>{strings.hubBotRoleLabel}</Text>
+        <TextInput
+          value={editHubAgentRole}
+          onChangeText={setEditHubAgentRole}
+          placeholder={strings.hubBotRolePlaceholder}
+          placeholderTextColor={palette.textSubtle}
+          style={shared.modalInput}
+        />
+        <ExpandableTextArea
+          label={language === "id" ? "Instruksi Agen (System Prompt)" : "Agent System Instructions"}
+          modalTitle={editingAgentItem ? `${editingAgentItem.name} · Instructions` : "Agent Instructions"}
+          minHeight={110}
+          maxLength={16_000}
+          value={editHubAgentPrompt}
+          onChangeText={setEditHubAgentPrompt}
+          placeholder={strings.settingsSystemPromptPlaceholder}
+        />
+        <Pressable
+          disabled={savingHubAgentEdit || !editHubAgentName.trim()}
+          onPress={async () => {
+            if (!client || !editingAgentItem || savingHubAgentEdit) return;
+            const trimmedName = editHubAgentName.trim();
+            if (!trimmedName) return;
+            setSavingHubAgentEdit(true);
+            setEditHubAgentError(null);
+            try {
+              await client.updateAgent(
+                editingAgentItem.id,
+                {
+                  name: trimmedName,
+                  role: editHubAgentRole.trim(),
+                  systemPrompt: editHubAgentPrompt,
+                },
+                sessionAdminPin.trim() || undefined,
+              );
+              await refreshAgents();
+              setEditingAgentItem(null);
+              setStatusMessage(
+                language === "id" ? "Instruksi agen diperbarui." : "Agent instructions updated.",
+              );
+            } catch (err) {
+              setEditHubAgentError(err instanceof Error ? err.message : "Failed to update agent.");
+            } finally {
+              setSavingHubAgentEdit(false);
+            }
+          }}
+          style={[
+            shared.createSubmitBtn,
+            (savingHubAgentEdit || !editHubAgentName.trim()) && { opacity: 0.45 },
+          ]}
+        >
+          <Text style={shared.createSubmitText}>{savingHubAgentEdit ? "..." : strings.save}</Text>
         </Pressable>
       </KeyboardSheetModal>
     </HorizonShell>

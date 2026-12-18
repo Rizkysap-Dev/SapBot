@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from "react";
-import { Platform, Pressable, ScrollView, Share, StyleSheet, Text, View } from "react-native";
+import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import Svg, { G, Line, Path, Rect, Text as SvgText } from "react-native-svg";
 import { useI18n } from "../../i18n";
 import { type HorizonPalette, useHorizonPalette } from "../../theme";
+import { copyToClipboard } from "../../utils/clipboard";
 import { parseMermaidDiagram } from "../../utils/mermaidParser";
 import { MobileIcon } from "../MobileIcons";
 
@@ -38,14 +39,7 @@ export function MermaidBlockView({ code, isStreaming, onCopyCode }: MermaidBlock
       if (onCopyCode) {
         await onCopyCode(code);
       } else {
-        const nav = (
-          globalThis as { navigator?: { clipboard?: { writeText?: (value: string) => Promise<void> } } }
-        ).navigator;
-        if (Platform.OS === "web" && nav?.clipboard?.writeText) {
-          await nav.clipboard.writeText(code);
-        } else {
-          await Share.share({ message: code });
-        }
+        await copyToClipboard(code);
       }
       setCopied(true);
       setTimeout(() => setCopied(false), 1600);

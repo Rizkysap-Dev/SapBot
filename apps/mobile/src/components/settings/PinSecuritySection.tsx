@@ -25,6 +25,7 @@ import type { SettingsStyles } from "../../styles/settingsStyles";
 import { type HorizonPalette, type MobileThemePreference, setMobileThemePreference } from "../../theme";
 import { isAdminPinRequiredError, isAdminPinUnconfiguredError } from "../agents/shared";
 import { BiometricRemotePinButton } from "../BiometricRemotePinButton";
+import { ExpandableTextArea } from "../ExpandableTextArea";
 import { MotionEntrance, MotionPressable, triggerHaptic } from "../MobileMotion";
 import { confirmTurboModeEnable } from "../turboWarning";
 import { HorizonSwitch } from "./HorizonSwitch";
@@ -1058,25 +1059,13 @@ export function HostTelemetryPolicySection({
           <Text style={styles.pillBtnText}>Reset</Text>
         </MotionPressable>
       </View>
-      <TextInput
+      <ExpandableTextArea
+        modalTitle="Host Personality"
+        minHeight={78}
+        maxLength={MAX_HOST_PERSONALITY_LENGTH}
         value={hostPersonalityDraft}
         onChangeText={(txt) => setHostPersonalityDraft(txt.slice(0, MAX_HOST_PERSONALITY_LENGTH))}
-        multiline
-        numberOfLines={3}
-        maxLength={MAX_HOST_PERSONALITY_LENGTH}
         placeholder={DEFAULT_HOST_PERSONALITY}
-        placeholderTextColor={palette.textSubtle}
-        style={[
-          styles.pinInput,
-          {
-            minHeight: 74,
-            textAlignVertical: "top",
-            letterSpacing: 0,
-            textAlign: "left",
-            fontSize: 13,
-            fontWeight: "400",
-          },
-        ]}
       />
       {showHostPersonalityPinPrompt ? (
         <View style={{ gap: 8 }}>

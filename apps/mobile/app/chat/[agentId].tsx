@@ -25,7 +25,6 @@ import {
   Platform,
   Pressable,
   ScrollView,
-  Share,
   Text,
   TextInput,
   useWindowDimensions,
@@ -47,6 +46,7 @@ import {
 import { FilePreviewModal, SearchMessagesModal } from "../../src/components/chat/ChatSearchAndPreviewModals";
 import { ModelPickerSheet } from "../../src/components/chat/ModelPickerSheet";
 import { ThreadDrawerModal, ThreadStrip } from "../../src/components/chat/ThreadDrawerModal";
+import { ExpandableTextArea } from "../../src/components/ExpandableTextArea";
 import { KeyboardSheetModal, useKeyboardHeight } from "../../src/components/KeyboardSheetModal";
 import { MobileBotAvatar } from "../../src/components/MobileBotAvatar";
 import { MobileIcon } from "../../src/components/MobileIcons";
@@ -69,6 +69,7 @@ import {
   type ReplyQuoteTarget,
   safeDecodeRouteParam,
 } from "../../src/utils/chatHelpers";
+import { copyToClipboard } from "../../src/utils/clipboard";
 
 export default function AgentChatScreen() {
   const router = useRouter();
@@ -178,6 +179,13 @@ export default function AgentChatScreen() {
   const [creatingThread, setCreatingThread] = useState(false);
   const [showJumpToBottom, setShowJumpToBottom] = useState(false);
   const [highlightedMessageId, setHighlightedMessageId] = useState<string | null>(null);
+  const [agentQuickSheetOpen, setAgentQuickSheetOpen] = useState(false);
+  const [editAgentSheetOpen, setEditAgentSheetOpen] = useState(false);
+  const [editAgentNameDraft, setEditAgentNameDraft] = useState("");
+  const [editAgentRoleDraft, setEditAgentRoleDraft] = useState("");
+  const [editAgentPromptDraft, setEditAgentPromptDraft] = useState("");
+  const [savingAgentEdit, setSavingAgentEdit] = useState(false);
+  const [editAgentError, setEditAgentError] = useState<string | null>(null);
 
   const listRef = useRef<FlatList<Message> | null>(null);
   const isNearBottomRef = useRef(true);
@@ -1272,15 +1280,49 @@ export default function AgentChatScreen() {
   const copyTextOut = async (text: string) => {
     const clean = text.trim();
     if (!clean) return;
-    const nav = (
-      globalThis as { navigator?: { clipboard?: { writeText?: (value: string) => Promise<void> } } }
-    ).navigator;
-    if (Platform.OS === "web" && nav?.clipboard?.writeText) {
-      await nav.clipboard.writeText(clean);
+    const ok = await copyToClipboard(clean);
+    if (ok) {
       showActionNotice(strings.chatCopiedNotice);
+    }
+  };
+
+  const openEditAgentInstructions = () => {
+    if (!agent) return;
+    setEditAgentNameDraft(agent.name);
+    setEditAgentRoleDraft(agent.role ?? "");
+    setEditAgentPromptDraft(agent.systemPrompt ?? "");
+    setEditAgentError(null);
+    setAgentQuickSheetOpen(false);
+    setEditAgentSheetOpen(true);
+  };
+
+  const handleSaveAgentQuickEdit = async () => {
+    if (!client || !agent || savingAgentEdit) return;
+    const trimmedName = editAgentNameDraft.trim();
+    if (!trimmedName) {
+      setEditAgentError(strings.hubBotNameRequired);
       return;
     }
-    await runWithPickerGuard(() => Share.share({ message: clean }));
+    setSavingAgentEdit(true);
+    setEditAgentError(null);
+    try {
+      await client.updateAgent(
+        agent.id,
+        {
+          name: trimmedName,
+          role: editAgentRoleDraft.trim(),
+          systemPrompt: editAgentPromptDraft,
+        },
+        sessionAdminPin.trim() || undefined,
+      );
+      await refreshAgents();
+      setEditAgentSheetOpen(false);
+      showActionNotice(language === "id" ? "Instruksi agen diperbarui." : "Agent instructions updated.");
+    } catch (err) {
+      setEditAgentError(err instanceof Error ? err.message : strings.chatUpdateAgentFailed);
+    } finally {
+      setSavingAgentEdit(false);
+    }
   };
 
   const handleQuickCopyLatest = () => {
@@ -1326,46 +1368,57 @@ export default function AgentChatScreen() {
           {/* MCH Header matching K2 · 05C */}
           <View style={styles.mchHeader}>
             <View style={styles.mchLeft}>
-              <MobileBotAvatar
-                shape={agent?.avatarShape ?? "bulat"}
-                color={agentColor}
-                size={30}
-                running={agent?.status === "running"}
-              />
-              <View style={{ flex: 1, minWidth: 0 }}>
-                <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-                  <Text style={styles.mchTitle} numberOfLines={1}>
-                    {agent?.name ?? strings.screenChatTitle}
-                  </Text>
-                  {agent?.permissionMode === "turbo" ? (
-                    <View
-                      style={{
-                        borderRadius: 6,
-                        borderWidth: 1,
-                        borderColor:
-                          palette.mode === "light" ? "rgba(180,83,9,0.45)" : "rgba(245,158,11,0.5)",
-                        backgroundColor:
-                          palette.mode === "light" ? "rgba(245,158,11,0.14)" : "rgba(245,158,11,0.18)",
-                        paddingHorizontal: 5,
-                        paddingVertical: 1,
-                      }}
-                    >
-                      <Text
+              <Pressable
+                onPress={() => setAgentQuickSheetOpen(true)}
+                accessibilityRole="button"
+                accessibilityLabel={
+                  language === "id"
+                    ? `Ganti atau edit ${agent?.name ?? strings.screenChatTitle}`
+                    : `Switch or edit ${agent?.name ?? strings.screenChatTitle}`
+                }
+                style={{ flexDirection: "row", alignItems: "center", gap: 8, flex: 1, minWidth: 0 }}
+              >
+                <MobileBotAvatar
+                  shape={agent?.avatarShape ?? "bulat"}
+                  color={agentColor}
+                  size={30}
+                  running={agent?.status === "running"}
+                />
+                <View style={{ flex: 1, minWidth: 0 }}>
+                  <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                    <Text style={styles.mchTitle} numberOfLines={1}>
+                      {agent?.name ?? strings.screenChatTitle} ▾
+                    </Text>
+                    {agent?.permissionMode === "turbo" ? (
+                      <View
                         style={{
-                          color: palette.mode === "light" ? "#92400E" : "#FBBF24",
-                          fontSize: 9.5,
-                          fontWeight: "800",
+                          borderRadius: 6,
+                          borderWidth: 1,
+                          borderColor:
+                            palette.mode === "light" ? "rgba(180,83,9,0.45)" : "rgba(245,158,11,0.5)",
+                          backgroundColor:
+                            palette.mode === "light" ? "rgba(245,158,11,0.14)" : "rgba(245,158,11,0.18)",
+                          paddingHorizontal: 5,
+                          paddingVertical: 1,
                         }}
                       >
-                        TURBO
-                      </Text>
-                    </View>
-                  ) : null}
+                        <Text
+                          style={{
+                            color: palette.mode === "light" ? "#92400E" : "#FBBF24",
+                            fontSize: 9.5,
+                            fontWeight: "800",
+                          }}
+                        >
+                          TURBO
+                        </Text>
+                      </View>
+                    ) : null}
+                  </View>
+                  <Text style={styles.mchSub} numberOfLines={1}>
+                    {modelShort} · {host.name}
+                  </Text>
                 </View>
-                <Text style={styles.mchSub} numberOfLines={1}>
-                  {modelShort} · {host.name}
-                </Text>
-              </View>
+              </Pressable>
             </View>
             <View style={styles.mchActions}>
               <MotionPressable
@@ -1396,33 +1449,15 @@ export default function AgentChatScreen() {
               >
                 <Text style={styles.mchPillText}>{strings.chatModelBtn}</Text>
               </MotionPressable>
-              {threadId ? (
-                <>
-                  <MotionPressable
-                    haptic="light"
-                    hitSlop={6}
-                    onPress={() => setCheckpointsModalOpen(true)}
-                    style={styles.mchPill}
-                    accessibilityLabel={strings.chatCheckpointsModalTitle}
-                  >
-                    <Text style={styles.mchPillText}>
-                      {nonEmptyCheckpointsCount > 0
-                        ? `${strings.chatCheckpointsBtn} (${nonEmptyCheckpointsCount})`
-                        : strings.chatCheckpointsBtn}
-                    </Text>
-                  </MotionPressable>
-                  <MotionPressable
-                    haptic="light"
-                    hitSlop={6}
-                    disabled={compacting}
-                    onPress={() => void handleCompact()}
-                    style={[styles.mchPill, compacting && styles.disabled]}
-                    accessibilityLabel={strings.chatCompactA11y}
-                  >
-                    <Text style={styles.mchPillText}>{compacting ? "..." : strings.chatCompactBtn}</Text>
-                  </MotionPressable>
-                </>
-              ) : null}
+              <MotionPressable
+                haptic="light"
+                hitSlop={6}
+                onPress={() => setAgentQuickSheetOpen(true)}
+                style={styles.mchPill}
+                accessibilityLabel={language === "id" ? "Menu obrolan & agen" : "Chat & agent menu"}
+              >
+                <Text style={styles.mchPillText}>⋯</Text>
+              </MotionPressable>
             </View>
           </View>
 
@@ -1482,7 +1517,8 @@ export default function AgentChatScreen() {
               keyboardDismissMode="interactive"
               scrollEventThrottle={100}
               onScroll={(e) => {
-                const { contentOffset } = e.nativeEvent;
+                const { contentOffset, contentSize, layoutMeasurement } = e.nativeEvent;
+                const scrollableOverflow = (contentSize?.height ?? 0) > (layoutMeasurement?.height ?? 0) + 80;
                 const nearBottom = contentOffset.y < 140;
                 isNearBottomRef.current = nearBottom;
                 if (nearBottom && detachedWindowRef.current && threadIdRef.current) {
@@ -1491,7 +1527,7 @@ export default function AgentChatScreen() {
                   void handleSelectThread(threadIdRef.current);
                   return;
                 }
-                setShowJumpToBottom(!nearBottom && invertedMessages.length > 0);
+                setShowJumpToBottom(scrollableOverflow && !nearBottom && invertedMessages.length > 0);
               }}
               onScrollToIndexFailed={(info) => {
                 const approxOffset = info.averageItemLength * info.index;
@@ -1560,7 +1596,9 @@ export default function AgentChatScreen() {
                   }
                   onInspectTool={setInspectedTool}
                   onInspectBlock={setInspectedBlock}
-                  onOpenFilePreview={(name, path) => void handleOpenFilePreview(name, path)}
+                  onOpenFilePreview={(name, path, fallbackPaths) =>
+                    void handleOpenFilePreview(name, path, fallbackPaths)
+                  }
                   onDownloadVideo={(att) =>
                     void handleDownloadOrShareFile({ name: att.name, path: att.path })
                   }
@@ -1923,7 +1961,9 @@ export default function AgentChatScreen() {
         resolveMediaUrl={(rel) => client.getMediaUrl(rel)}
         authHeaders={client.getAuthHeaders()}
         onOpenLightbox={setLightboxUrl}
-        onOpenWorkspaceFile={(relativePath, label) => void handleOpenFilePreview(label, relativePath)}
+        onOpenWorkspaceFile={(relativePath, label, fallbackPaths) =>
+          void handleOpenFilePreview(label, relativePath, fallbackPaths)
+        }
         onClose={() => setPreviewFile(null)}
         onDownloadOrShare={(file) => void handleDownloadOrShareFile(file)}
       />
@@ -2005,6 +2045,164 @@ export default function AgentChatScreen() {
             </Text>
           </Pressable>
         </View>
+      </KeyboardSheetModal>
+      <KeyboardSheetModal
+        visible={agentQuickSheetOpen}
+        onClose={() => setAgentQuickSheetOpen(false)}
+        contentContainerStyle={{ gap: 12, paddingBottom: 14 }}
+        header={
+          <View style={styles.modalHeader}>
+            <Text style={styles.modalTitle} numberOfLines={1}>
+              {language === "id" ? "Agen & Aksi Utas" : "Agents & Thread Actions"}
+            </Text>
+            <Pressable hitSlop={8} onPress={() => setAgentQuickSheetOpen(false)} style={styles.mchPill}>
+              <Text style={styles.mchPillText}>{strings.close}</Text>
+            </Pressable>
+          </View>
+        }
+      >
+        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+          <MotionPressable haptic="light" onPress={openEditAgentInstructions} style={styles.mchPill}>
+            <Text style={styles.mchPillText}>
+              {language === "id" ? "Edit Instruksi Agen" : "Edit Agent Instructions"}
+            </Text>
+          </MotionPressable>
+          {threadId ? (
+            <>
+              <MotionPressable
+                haptic="light"
+                onPress={() => {
+                  setAgentQuickSheetOpen(false);
+                  setCheckpointsModalOpen(true);
+                }}
+                style={styles.mchPill}
+              >
+                <Text style={styles.mchPillText}>
+                  {nonEmptyCheckpointsCount > 0
+                    ? `${strings.chatCheckpointsBtn} (${nonEmptyCheckpointsCount})`
+                    : strings.chatCheckpointsBtn}
+                </Text>
+              </MotionPressable>
+              <MotionPressable
+                haptic="light"
+                disabled={compacting}
+                onPress={() => {
+                  setAgentQuickSheetOpen(false);
+                  void handleCompact();
+                }}
+                style={[styles.mchPill, compacting && styles.disabled]}
+              >
+                <Text style={styles.mchPillText}>{compacting ? "..." : strings.chatCompactBtn}</Text>
+              </MotionPressable>
+            </>
+          ) : null}
+        </View>
+
+        <Text style={styles.sectionLabel}>
+          {language === "id" ? `Ganti Agen (${agents.length})` : `Switch Agent (${agents.length})`}
+        </Text>
+        <View style={{ gap: 6 }}>
+          {agents.map((ag) => {
+            const active = ag.id === agentId;
+            const swatch = ag.chatColor || MOBILE_ACCENT_HEX[ag.accent] || palette.sky;
+            return (
+              <Pressable
+                key={ag.id}
+                onPress={() => {
+                  setAgentQuickSheetOpen(false);
+                  if (!active) {
+                    router.replace(`/chat/${encodeURIComponent(ag.id)}`);
+                  }
+                }}
+                style={[styles.providerRow, active && styles.providerRowSelected]}
+              >
+                <View style={{ flexDirection: "row", alignItems: "center", gap: 10, flex: 1 }}>
+                  <MobileBotAvatar
+                    shape={ag.avatarShape}
+                    color={swatch}
+                    size={26}
+                    running={ag.status === "running"}
+                  />
+                  <View style={{ flex: 1, minWidth: 0 }}>
+                    <Text style={styles.mchTitle} numberOfLines={1}>
+                      {ag.name}
+                    </Text>
+                    <Text style={styles.providerMeta} numberOfLines={1}>
+                      {ag.role || ag.providerId}
+                    </Text>
+                  </View>
+                </View>
+                {active ? (
+                  <Text style={{ color: palette.emerald, fontSize: 11, fontWeight: "700" }}>
+                    {language === "id" ? "Aktif" : "Active"}
+                  </Text>
+                ) : null}
+              </Pressable>
+            );
+          })}
+        </View>
+      </KeyboardSheetModal>
+
+      <KeyboardSheetModal
+        visible={editAgentSheetOpen}
+        onClose={() => {
+          if (!savingAgentEdit) setEditAgentSheetOpen(false);
+        }}
+        contentContainerStyle={{ gap: 12, paddingBottom: 14 }}
+        header={
+          <View style={styles.modalHeader}>
+            <Text style={styles.modalTitle} numberOfLines={1}>
+              {language === "id" ? "Edit Agen & Instruksi" : "Edit Agent & Instructions"}
+            </Text>
+            <Pressable
+              hitSlop={8}
+              onPress={() => {
+                if (!savingAgentEdit) setEditAgentSheetOpen(false);
+              }}
+              style={styles.mchPill}
+            >
+              <Text style={styles.mchPillText}>{strings.close}</Text>
+            </Pressable>
+          </View>
+        }
+      >
+        {editAgentError ? <Text style={styles.errorLine}>{editAgentError}</Text> : null}
+        <View style={{ gap: 6 }}>
+          <Text style={styles.sectionLabel}>{strings.hubBotNameLabel}</Text>
+          <TextInput
+            value={editAgentNameDraft}
+            onChangeText={setEditAgentNameDraft}
+            placeholder={strings.hubBotNamePlaceholder}
+            placeholderTextColor={palette.textSubtle}
+            style={styles.modalInput}
+          />
+        </View>
+        <View style={{ gap: 6 }}>
+          <Text style={styles.sectionLabel}>{strings.hubBotRoleLabel}</Text>
+          <TextInput
+            value={editAgentRoleDraft}
+            onChangeText={setEditAgentRoleDraft}
+            placeholder={strings.hubBotRolePlaceholder}
+            placeholderTextColor={palette.textSubtle}
+            style={styles.modalInput}
+          />
+        </View>
+        <ExpandableTextArea
+          label={language === "id" ? "Instruksi Agen (System Prompt)" : "Agent System Instructions"}
+          modalTitle={agent ? `${agent.name} · Instructions` : "Agent Instructions"}
+          minHeight={110}
+          maxLength={16_000}
+          value={editAgentPromptDraft}
+          onChangeText={setEditAgentPromptDraft}
+          placeholder={strings.settingsSystemPromptPlaceholder}
+        />
+        <Pressable
+          disabled={savingAgentEdit || !editAgentNameDraft.trim()}
+          onPress={() => void handleSaveAgentQuickEdit()}
+          style={[styles.modalPrimaryBtn, (savingAgentEdit || !editAgentNameDraft.trim()) && styles.disabled]}
+        >
+          <Text style={styles.sendBtnText}>{savingAgentEdit ? "..." : strings.save}</Text>
+        </Pressable>
       </KeyboardSheetModal>
     </HorizonShell>
   );

@@ -6,6 +6,7 @@ import { useHost } from "../../context/HostContext";
 import { useI18n } from "../../i18n";
 import { useHorizonPalette } from "../../theme";
 import { BiometricRemotePinButton } from "../BiometricRemotePinButton";
+import { ExpandableTextArea } from "../ExpandableTextArea";
 import { KeyboardSheetModal } from "../KeyboardSheetModal";
 import { createAgentsSharedStyles, isAdminPinRequiredError, isAdminPinUnconfiguredError } from "./shared";
 
@@ -127,13 +128,13 @@ export function CreateChannelModal({ visible, client, agents, onClose, onCreated
         style={styles.modalInput}
       />
 
-      <Text style={styles.modalLabel}>{strings.hubChannelTopicLabel}</Text>
-      <TextInput
+      <ExpandableTextArea
+        label={strings.hubChannelTopicLabel}
+        modalTitle={strings.hubChannelTopicLabel}
+        minHeight={72}
         value={newChannelTopic}
         onChangeText={setNewChannelTopic}
         placeholder={strings.hubChannelTopicPlaceholder}
-        placeholderTextColor={palette.textSubtle}
-        style={styles.modalInput}
       />
 
       {agents.length > 0 ? (

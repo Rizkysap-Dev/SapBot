@@ -21,6 +21,7 @@ import {
   StyleSheet,
   Text,
   TextInput,
+  useWindowDimensions,
   View,
 } from "react-native";
 import type { SapBotMobileClient } from "../../client";
@@ -28,6 +29,7 @@ import { useHost } from "../../context/HostContext";
 import { useI18n } from "../../i18n";
 import { type HorizonPalette, MOBILE_ACCENT_HEX, useHorizonPalette } from "../../theme";
 import { isMarkdownFile, isPdfAttachment, isVideoAttachment } from "../../utils/chatHelpers";
+import { copyToClipboard } from "../../utils/clipboard";
 import {
   filterChannelMentionAgents,
   findAtMentionToken,
@@ -38,6 +40,8 @@ import { BiometricRemotePinButton } from "../BiometricRemotePinButton";
 import { AuthenticatedImage } from "../chat/AuthenticatedImage";
 import { MobilePdfAttachmentCard } from "../chat/MobilePdfAttachmentCard";
 import { MobileVideoAttachmentCard } from "../chat/MobileVideoAttachmentCard";
+import { ExpandableTextArea } from "../ExpandableTextArea";
+import { KeyboardSheetModal } from "../KeyboardSheetModal";
 import { MobileChannelCluster } from "../MobileBotAvatar";
 import { MobileIcon } from "../MobileIcons";
 import { MobileInteractionCard } from "../MobileInteractionCard";
@@ -152,15 +156,21 @@ export function ChannelsTabView({
   const [editChannelName, setEditChannelName] = useState("");
   const [editChannelTopic, setEditChannelTopic] = useState("");
   const [editMemberIds, setEditMemberIds] = useState<string[]>([]);
+  const { height: windowHeight } = useWindowDimensions();
   const [editLeadAgentId, setEditLeadAgentId] = useState<string | null>(null);
+  const [editChannelInstructions, setEditChannelInstructions] = useState("");
   const [savingChannelEdit, setSavingChannelEdit] = useState(false);
   const [confirmDeleteChannel, setConfirmDeleteChannel] = useState(false);
   const [editChannelError, setEditChannelError] = useState<string | null>(null);
+  const [expandedComposerChannel, setExpandedComposerChannel] = useState<Channel | null>(null);
+  const [copiedPreviewText, setCopiedPreviewText] = useState(false);
+  const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
 
   const openChannelEditor = (ch: Channel) => {
     setEditingChannel(ch);
     setEditChannelName(ch.name);
     setEditChannelTopic(ch.topic ?? "");
+    setEditChannelInstructions(ch.instructions ?? "");
     setEditMemberIds([...ch.memberAgentIds]);
     setEditLeadAgentId(ch.ownerAgentId ?? ch.memberAgentIds[0] ?? null);
     setConfirmDeleteChannel(false);
@@ -191,6 +201,7 @@ export function ChannelsTabView({
           id: editingChannel.id,
           name: trimmedName,
           topic: editChannelTopic.trim(),
+          instructions: editChannelInstructions,
           memberAgentIds: editMemberIds,
           ownerAgentId:
             editLeadAgentId && editMemberIds.includes(editLeadAgentId)
@@ -370,9 +381,13 @@ export function ChannelsTabView({
     }
   };
 
-  const handleOpenChannelFilePreview = async (att: AttachmentRef) => {
+  const handleOpenChannelFilePreview = async (
+    att: AttachmentRef,
+    options?: { fallbackPaths?: string[]; preferredAgentId?: string; channel?: Channel },
+  ) => {
     if (!client) return;
     setChannelMdMode("preview");
+    setCopiedPreviewText(false);
     setPreviewFile({
       name: att.name,
       path: att.path,
@@ -381,30 +396,71 @@ export function ChannelsTabView({
       loading: true,
       error: null,
     });
+    const candidates = [att.path, ...(options?.fallbackPaths ?? [])].filter(
+      (p, idx, arr) => Boolean(p) && arr.indexOf(p) === idx,
+    );
+    const agentIdsToTry = [
+      options?.preferredAgentId,
+      options?.channel?.ownerAgentId ?? undefined,
+      ...(options?.channel?.memberAgentIds ?? []),
+      agents[0]?.id,
+    ].filter((id, idx, arr): id is string => Boolean(id) && arr.indexOf(id) === idx);
+
     try {
-      const res = await client.readMediaTextPreview(att.path);
-      if (res.content || res.contentType.startsWith("text/")) {
-        setPreviewFile({
-          name: att.name,
-          path: att.path,
-          content: res.content || strings.chatEmptyTextFile,
-          contentType: res.contentType,
-          truncated: res.truncated,
-          loading: false,
-          error: null,
-        });
-        return;
+      let lastError: unknown = null;
+      for (const candidatePath of candidates) {
+        try {
+          const res = await client.readMediaTextPreview(candidatePath);
+          if (res.content || res.contentType.startsWith("text/")) {
+            setPreviewFile({
+              name: att.name,
+              path: candidatePath,
+              content: res.content || strings.chatEmptyTextFile,
+              contentType: res.contentType,
+              truncated: res.truncated,
+              loading: false,
+              error: null,
+            });
+            return;
+          }
+          if (res.contentType) {
+            setPreviewFile({
+              name: att.name,
+              path: candidatePath,
+              content: "",
+              contentType: res.contentType || att.mimeType,
+              truncated: false,
+              loading: false,
+              isBinary: true,
+              error: null,
+            });
+            return;
+          }
+        } catch (err) {
+          lastError = err;
+        }
+
+        for (const targetAgentId of agentIdsToTry) {
+          try {
+            const preview = await client.readFilePreview(targetAgentId, candidatePath);
+            setPreviewFile({
+              name: att.name,
+              path: candidatePath,
+              content: preview.content || strings.chatEmptyTextFile,
+              contentType: att.mimeType,
+              truncated: preview.truncated,
+              loading: false,
+              error: null,
+            });
+            return;
+          } catch (previewErr) {
+            if (!candidatePath.startsWith("/")) {
+              lastError = previewErr;
+            }
+          }
+        }
       }
-      setPreviewFile({
-        name: att.name,
-        path: att.path,
-        content: "",
-        contentType: res.contentType || att.mimeType,
-        truncated: false,
-        loading: false,
-        isBinary: true,
-        error: null,
-      });
+      throw lastError instanceof Error ? lastError : new Error(strings.chatPreviewLoadFailed);
     } catch (err) {
       setPreviewFile({
         name: att.name,
@@ -417,16 +473,13 @@ export function ChannelsTabView({
     }
   };
 
-  const handleShareOrCopyPreviewText = async () => {
+  const handleCopyPreviewText = async () => {
     if (!previewFile?.content) return;
-    const nav = (
-      globalThis as { navigator?: { clipboard?: { writeText?: (value: string) => Promise<void> } } }
-    ).navigator;
-    if (Platform.OS === "web" && nav?.clipboard?.writeText) {
-      await nav.clipboard.writeText(previewFile.content);
-      return;
+    const ok = await copyToClipboard(previewFile.content);
+    if (ok) {
+      setCopiedPreviewText(true);
+      setTimeout(() => setCopiedPreviewText(false), 1600);
     }
-    await Share.share({ message: previewFile.content, title: previewFile.name });
   };
 
   return (
@@ -519,7 +572,6 @@ export function ChannelsTabView({
                 <>
                   {(() => {
                     const liveStatuses = Object.values(channelAgentStatusesByChannel[item.id] ?? {});
-                    const liveDrafts = Object.values(channelStreamingDraftsByChannel[item.id] ?? {});
                     const activeRunning = liveStatuses.filter(
                       (st) => st.stage === "queued" || st.stage === "thinking" || st.stage === "tool",
                     );
@@ -586,16 +638,6 @@ export function ChannelsTabView({
                             {st.agentName}: {st.error || (language === "id" ? "Gagal" : "Failed")}
                           </Text>
                         ))}
-                        {liveDrafts.map((dr) =>
-                          dr.text.trim() ? (
-                            <View key={dr.processId} style={styles.channelMsgRow}>
-                              <Text style={styles.channelMsgSender} numberOfLines={1}>
-                                {dr.agentName} · {language === "id" ? "mengetik..." : "streaming..."}
-                              </Text>
-                              <MobileMarkdown content={dr.text} tone="default" mentionAgents={agents} />
-                            </View>
-                          ) : null,
-                        )}
                       </View>
                     );
                   })()}
@@ -617,9 +659,52 @@ export function ChannelsTabView({
                     ) : visibleMessages.length > 0 ? (
                       visibleMessages.map((msg) => (
                         <View key={msg.id} style={styles.channelMsgRow}>
-                          <Text style={styles.channelMsgSender} numberOfLines={1}>
-                            {msg.senderName}
-                          </Text>
+                          <View
+                            style={{
+                              flexDirection: "row",
+                              alignItems: "center",
+                              justifyContent: "space-between",
+                              gap: 8,
+                            }}
+                          >
+                            <Text style={[styles.channelMsgSender, { flex: 1 }]} numberOfLines={1}>
+                              {msg.senderName}
+                            </Text>
+                            {msg.content.trim().length > 0 ? (
+                              <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                                <Pressable
+                                  hitSlop={6}
+                                  onPress={() => {
+                                    void copyToClipboard(msg.content).then((ok) => {
+                                      if (ok) {
+                                        setCopiedMsgId(msg.id);
+                                        setTimeout(
+                                          () => setCopiedMsgId((prev) => (prev === msg.id ? null : prev)),
+                                          1500,
+                                        );
+                                      }
+                                    });
+                                  }}
+                                  style={styles.previewBtn}
+                                >
+                                  <Text style={styles.previewBtnText}>
+                                    {copiedMsgId === msg.id ? strings.copiedCode : strings.copy}
+                                  </Text>
+                                </Pressable>
+                                <Pressable
+                                  hitSlop={6}
+                                  onPress={() => {
+                                    const snippet = msg.content.replace(/\s+/g, " ").slice(0, 140);
+                                    const quoted = `> [${msg.senderName}]: ${snippet}\n\n`;
+                                    onChangeDraft(item.id, `${quoted}${draftVal}`);
+                                  }}
+                                  style={styles.previewBtn}
+                                >
+                                  <Text style={styles.previewBtnText}>{strings.chatQuoteBtn}</Text>
+                                </Pressable>
+                              </View>
+                            ) : null}
+                          </View>
                           {msg.content.trim().length > 0 ? (
                             <MobileMarkdown
                               content={msg.content}
@@ -628,14 +713,21 @@ export function ChannelsTabView({
                               resolveMediaUrl={client ? (rel) => client.getMediaUrl(rel) : undefined}
                               authHeaders={client?.getAuthHeaders()}
                               onOpenLightbox={(uri) => setLightboxUri(uri)}
-                              onOpenWorkspaceFile={(relPath, label) =>
-                                void handleOpenChannelFilePreview({
-                                  id: relPath,
-                                  name: label || relPath.split("/").pop() || relPath,
-                                  path: relPath,
-                                  mimeType: "text/plain",
-                                  sizeBytes: 0,
-                                })
+                              onOpenWorkspaceFile={(relPath, label, fallbackPaths) =>
+                                void handleOpenChannelFilePreview(
+                                  {
+                                    id: relPath,
+                                    name: label || relPath.split("/").pop() || relPath,
+                                    path: relPath,
+                                    mimeType: "text/plain",
+                                    sizeBytes: 0,
+                                  },
+                                  {
+                                    fallbackPaths,
+                                    preferredAgentId: msg.senderType === "agent" ? msg.senderId : undefined,
+                                    channel: item,
+                                  },
+                                )
                               }
                             />
                           ) : null}
@@ -666,7 +758,9 @@ export function ChannelsTabView({
                                       uri={client.getMediaUrl(att.path)}
                                       name={att.name}
                                       headers={client.getAuthHeaders()}
-                                      onOpenVideo={() => void handleOpenChannelFilePreview(att)}
+                                      onOpenVideo={() =>
+                                        void handleOpenChannelFilePreview(att, { channel: item })
+                                      }
                                     />
                                   );
                                 }
@@ -675,7 +769,7 @@ export function ChannelsTabView({
                                     key={att.id}
                                     haptic="light"
                                     accessibilityLabel={att.name}
-                                    onPress={() => void handleOpenChannelFilePreview(att)}
+                                    onPress={() => void handleOpenChannelFilePreview(att, { channel: item })}
                                     style={styles.channelAttachChip}
                                   >
                                     <MobileIcon name="paperclip" size={10} color={palette.textSecondary} />
@@ -691,6 +785,16 @@ export function ChannelsTabView({
                       ))
                     ) : (
                       <Text style={styles.channelEmptyText}>{strings.hubNoChannelMessages}</Text>
+                    )}
+                    {Object.values(channelStreamingDraftsByChannel[item.id] ?? {}).map((dr) =>
+                      dr.text.trim() ? (
+                        <View key={`live-${dr.processId}`} style={styles.channelMsgRow}>
+                          <Text style={styles.channelMsgSender} numberOfLines={1}>
+                            {dr.agentName} · {language === "id" ? "mengetik..." : "streaming..."}
+                          </Text>
+                          <MobileMarkdown content={dr.text} tone="default" mentionAgents={agents} />
+                        </View>
+                      ) : null,
                     )}
                   </View>
 
@@ -810,6 +914,7 @@ export function ChannelsTabView({
                       </MotionPressable>
                     ) : null}
                     <TextInput
+                      multiline
                       value={draftVal}
                       onChangeText={(txt) => {
                         onChangeDraft(item.id, txt);
@@ -826,8 +931,19 @@ export function ChannelsTabView({
                       }}
                       placeholder={strings.hubChannelInputPlaceholder}
                       placeholderTextColor={palette.textSubtle}
-                      style={shared.inlineInput}
+                      style={[shared.inlineInput, { maxHeight: 110, textAlignVertical: "top" }]}
                     />
+                    {draftVal.length > 60 || draftVal.includes("\n") ? (
+                      <MotionPressable
+                        haptic="selection"
+                        hitSlop={6}
+                        accessibilityLabel={language === "id" ? "Perbesar kotak pesan" : "Expand composer"}
+                        onPress={() => setExpandedComposerChannel(item)}
+                        style={styles.attachBtn}
+                      >
+                        <Text style={{ color: palette.sky, fontSize: 13, fontWeight: "700" }}>⤢</Text>
+                      </MotionPressable>
+                    ) : null}
                     <MotionPressable
                       haptic="light"
                       disabled={isSendingChannel || isStagingChannel || !canSend}
@@ -871,289 +987,340 @@ export function ChannelsTabView({
         </View>
       </Modal>
 
-      <Modal
+      <KeyboardSheetModal
         visible={Boolean(previewFile)}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setPreviewFile(null)}
-      >
-        <View style={styles.previewOverlay}>
-          <View style={styles.previewSheet}>
-            <View style={styles.previewHeader}>
-              <Text style={styles.previewTitle} numberOfLines={1}>
-                {previewFile?.name ?? strings.chatFilePreviewDefaultTitle}
-              </Text>
-              <View style={styles.previewActions}>
-                {previewFile &&
-                isMarkdownFile(previewFile.name, previewFile.contentType, previewFile.path) &&
-                !previewFile.loading &&
-                !previewFile.error &&
-                !previewFile.isBinary ? (
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel={
-                      channelMdMode === "preview"
-                        ? strings.chatMarkdownViewRaw
-                        : strings.chatMarkdownViewRendered
-                    }
-                    onPress={() => setChannelMdMode((m) => (m === "preview" ? "source" : "preview"))}
-                    style={styles.previewBtn}
-                  >
-                    <Text style={styles.previewBtnText}>
-                      {channelMdMode === "preview"
-                        ? strings.chatMarkdownViewRaw
-                        : strings.chatMarkdownViewRendered}
-                    </Text>
-                  </Pressable>
-                ) : null}
-                {previewFile && !previewFile.loading && !previewFile.error && !previewFile.isBinary ? (
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel={
-                      Platform.OS === "web" ? strings.copy : language === "id" ? "Bagikan" : "Share"
-                    }
-                    onPress={() => void handleShareOrCopyPreviewText()}
-                    style={styles.previewBtn}
-                  >
-                    <Text style={styles.previewBtnText}>
-                      {Platform.OS === "web" ? strings.copy : language === "id" ? "Bagikan" : "Share"}
-                    </Text>
-                  </Pressable>
-                ) : null}
+        onClose={() => setPreviewFile(null)}
+        scrollable={false}
+        sheetStyle={{ height: Math.max(320, Math.round(windowHeight * 0.86)) }}
+        contentContainerStyle={{ flex: 1, gap: 10 }}
+        header={
+          <View style={styles.previewHeader}>
+            <Text style={styles.previewTitle} numberOfLines={1}>
+              {previewFile?.name ?? strings.chatFilePreviewDefaultTitle}
+            </Text>
+            <View style={styles.previewActions}>
+              {previewFile &&
+              isMarkdownFile(previewFile.name, previewFile.contentType, previewFile.path) &&
+              !previewFile.loading &&
+              !previewFile.error &&
+              !previewFile.isBinary ? (
                 <Pressable
                   accessibilityRole="button"
-                  accessibilityLabel={strings.close}
-                  onPress={() => setPreviewFile(null)}
-                  hitSlop={8}
+                  accessibilityLabel={
+                    channelMdMode === "preview"
+                      ? strings.chatMarkdownViewRaw
+                      : strings.chatMarkdownViewRendered
+                  }
+                  onPress={() => setChannelMdMode((m) => (m === "preview" ? "source" : "preview"))}
                   style={styles.previewBtn}
                 >
-                  <Text style={styles.previewBtnText}>{strings.close}</Text>
-                </Pressable>
-              </View>
-            </View>
-
-            {previewFile?.loading ? (
-              <View style={styles.previewLoadingBox}>
-                <ActivityIndicator color={palette.accent} />
-                <Text style={styles.previewMeta}>{strings.chatLoadingFileContent}</Text>
-              </View>
-            ) : previewFile?.error ? (
-              <Text style={styles.previewError}>{previewFile.error}</Text>
-            ) : previewFile?.isBinary ? (
-              client && isVideoAttachment(previewFile.name, previewFile.contentType) ? (
-                <MobileVideoAttachmentCard
-                  uri={client.getMediaUrl(previewFile.path)}
-                  name={previewFile.name}
-                  headers={client.getAuthHeaders()}
-                  onOpenVideo={() => void downloadOrShareChannelMedia(previewFile)}
-                />
-              ) : client && isPdfAttachment(previewFile.name, previewFile.contentType, previewFile.path) ? (
-                <MobilePdfAttachmentCard
-                  uri={client.getMediaUrl(previewFile.path)}
-                  name={previewFile.name}
-                  headers={client.getAuthHeaders()}
-                  onDownloadOrShare={() => void downloadOrShareChannelMedia(previewFile)}
-                />
-              ) : (
-                <View style={styles.previewBinaryBox}>
-                  <Text style={styles.previewBinaryTitle}>{strings.chatBinaryFileTitle}</Text>
-                  <Text style={styles.previewMeta}>
-                    {t("chatBinaryFileType", { type: previewFile.contentType || "application/octet-stream" })}
+                  <Text style={styles.previewBtnText}>
+                    {channelMdMode === "preview"
+                      ? strings.chatMarkdownViewRaw
+                      : strings.chatMarkdownViewRendered}
                   </Text>
-                  <Text style={styles.previewMeta}>{strings.chatBinaryFileDesc}</Text>
-                </View>
-              )
-            ) : (
-              <View style={styles.previewTextWrap}>
-                {previewFile?.truncated ? (
-                  <Text style={styles.previewMeta}>{strings.chatTruncatedNotice}</Text>
-                ) : null}
-                <ScrollView style={styles.previewScroll}>
-                  {isMarkdownFile(previewFile?.name, previewFile?.contentType, previewFile?.path) &&
-                  channelMdMode === "preview" ? (
-                    <MobileMarkdown
-                      content={previewFile?.content ?? ""}
-                      tone="default"
-                      resolveMediaUrl={client ? (rel) => client.getMediaUrl(rel) : undefined}
-                      authHeaders={client?.getAuthHeaders()}
-                      onOpenLightbox={(uri) => setLightboxUri(uri)}
-                      onOpenWorkspaceFile={(relPath, label) =>
-                        void handleOpenChannelFilePreview({
-                          id: relPath,
-                          name: label || relPath.split("/").pop() || relPath,
-                          path: relPath,
-                          mimeType: "text/plain",
-                          sizeBytes: 0,
-                        })
-                      }
-                    />
-                  ) : (
-                    <Text style={styles.previewCodeText} selectable>
-                      {previewFile?.content ?? ""}
-                    </Text>
-                  )}
-                </ScrollView>
-              </View>
-            )}
-          </View>
-        </View>
-      </Modal>
-      <Modal
-        visible={Boolean(editingChannel)}
-        transparent
-        animationType="slide"
-        onRequestClose={() => {
-          if (!savingChannelEdit) setEditingChannel(null);
-        }}
-      >
-        <View style={styles.previewOverlay}>
-          <View style={[styles.previewSheet, { maxHeight: "82%" }]}>
-            <View style={styles.previewHeader}>
-              <Text style={styles.previewTitle} numberOfLines={1}>
-                {language === "id" ? "Pengaturan Kanal" : "Channel Settings"}
-              </Text>
+                </Pressable>
+              ) : null}
+              {previewFile && !previewFile.loading && !previewFile.error && !previewFile.isBinary ? (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={strings.copy}
+                  onPress={() => void handleCopyPreviewText()}
+                  style={styles.previewBtn}
+                >
+                  <Text style={styles.previewBtnText}>
+                    {copiedPreviewText ? strings.copiedCode : strings.copy}
+                  </Text>
+                </Pressable>
+              ) : null}
               <Pressable
-                hitSlop={10}
-                onPress={() => {
-                  if (!savingChannelEdit) setEditingChannel(null);
-                }}
+                accessibilityRole="button"
+                accessibilityLabel={strings.close}
+                onPress={() => setPreviewFile(null)}
+                hitSlop={8}
                 style={styles.previewBtn}
               >
                 <Text style={styles.previewBtnText}>{strings.close}</Text>
               </Pressable>
             </View>
-            <ScrollView contentContainerStyle={{ padding: 14, gap: 12 }} keyboardShouldPersistTaps="handled">
-              {editChannelError ? (
-                <Text style={{ color: palette.danger, fontSize: 12 }}>{editChannelError}</Text>
-              ) : null}
-              <View style={{ gap: 6 }}>
-                <Text style={shared.sectionHeader}>{strings.hubChannelNameLabel}</Text>
-                <TextInput
-                  value={editChannelName}
-                  onChangeText={setEditChannelName}
-                  placeholder={strings.hubChannelNameLabel}
-                  placeholderTextColor={palette.textSubtle}
-                  style={shared.inlineInput}
+          </View>
+        }
+      >
+        {previewFile?.loading ? (
+          <View style={styles.previewLoadingBox}>
+            <ActivityIndicator color={palette.accent} />
+            <Text style={styles.previewMeta}>{strings.chatLoadingFileContent}</Text>
+          </View>
+        ) : previewFile?.error ? (
+          <Text style={styles.previewError}>{previewFile.error}</Text>
+        ) : previewFile?.isBinary ? (
+          client && isVideoAttachment(previewFile.name, previewFile.contentType) ? (
+            <MobileVideoAttachmentCard
+              uri={client.getMediaUrl(previewFile.path)}
+              name={previewFile.name}
+              headers={client.getAuthHeaders()}
+              onOpenVideo={() => void downloadOrShareChannelMedia(previewFile)}
+            />
+          ) : client && isPdfAttachment(previewFile.name, previewFile.contentType, previewFile.path) ? (
+            <MobilePdfAttachmentCard
+              uri={client.getMediaUrl(previewFile.path)}
+              name={previewFile.name}
+              headers={client.getAuthHeaders()}
+              onDownloadOrShare={() => void downloadOrShareChannelMedia(previewFile)}
+            />
+          ) : (
+            <View style={styles.previewBinaryBox}>
+              <Text style={styles.previewBinaryTitle}>{strings.chatBinaryFileTitle}</Text>
+              <Text style={styles.previewMeta}>
+                {t("chatBinaryFileType", { type: previewFile.contentType || "application/octet-stream" })}
+              </Text>
+              <Text style={styles.previewMeta}>{strings.chatBinaryFileDesc}</Text>
+            </View>
+          )
+        ) : (
+          <View style={{ flex: 1, gap: 8 }}>
+            {previewFile?.truncated ? (
+              <Text style={styles.previewMeta}>{strings.chatTruncatedNotice}</Text>
+            ) : null}
+            <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingBottom: 16 }}>
+              {isMarkdownFile(previewFile?.name, previewFile?.contentType, previewFile?.path) &&
+              channelMdMode === "preview" ? (
+                <MobileMarkdown
+                  content={previewFile?.content ?? ""}
+                  tone="default"
+                  resolveMediaUrl={client ? (rel) => client.getMediaUrl(rel) : undefined}
+                  authHeaders={client?.getAuthHeaders()}
+                  onOpenLightbox={(uri) => setLightboxUri(uri)}
+                  onOpenWorkspaceFile={(relPath, label, fallbackPaths) =>
+                    void handleOpenChannelFilePreview(
+                      {
+                        id: relPath,
+                        name: label || relPath.split("/").pop() || relPath,
+                        path: relPath,
+                        mimeType: "text/plain",
+                        sizeBytes: 0,
+                      },
+                      { fallbackPaths },
+                    )
+                  }
                 />
-              </View>
-              <View style={{ gap: 6 }}>
-                <Text style={shared.sectionHeader}>{strings.hubChannelTopicLabel}</Text>
-                <TextInput
-                  value={editChannelTopic}
-                  onChangeText={setEditChannelTopic}
-                  placeholder={strings.hubChannelTopicLabel}
-                  placeholderTextColor={palette.textSubtle}
-                  style={shared.inlineInput}
-                />
-              </View>
-              <View style={{ gap: 6 }}>
-                <Text style={shared.sectionHeader}>
-                  {language === "id"
-                    ? "Anggota & Ketua (Tekan lama untuk Ketua)"
-                    : "Members & Lead (Long-press for Lead)"}
+              ) : (
+                <Text style={styles.previewCodeText} selectable>
+                  {previewFile?.content ?? ""}
                 </Text>
-                <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
-                  {agents.map((ag) => {
-                    const selected = editMemberIds.includes(ag.id);
-                    const isLead = editLeadAgentId === ag.id;
-                    return (
-                      <MotionPressable
-                        key={ag.id}
-                        haptic="selection"
-                        hitSlop={4}
-                        onPress={() => {
-                          setEditMemberIds((prev) =>
-                            prev.includes(ag.id) ? prev.filter((id) => id !== ag.id) : [...prev, ag.id],
-                          );
-                        }}
-                        onLongPress={() => {
-                          if (!editMemberIds.includes(ag.id)) {
-                            setEditMemberIds((prev) => [...prev, ag.id]);
-                          }
-                          setEditLeadAgentId(ag.id);
-                        }}
-                        style={[
-                          styles.memberChip,
-                          selected && { borderColor: palette.accent, backgroundColor: palette.surfaceActive },
-                        ]}
-                      >
-                        <Text
-                          style={{ color: palette.text, fontSize: 12, fontWeight: selected ? "700" : "500" }}
-                        >
-                          {ag.name}
-                          {isLead ? ` · ${language === "id" ? "Ketua" : "Lead"}` : ""}
-                        </Text>
-                      </MotionPressable>
-                    );
-                  })}
-                </View>
-              </View>
-              {channelNeedsPin ? (
-                <View style={{ gap: 8 }}>
-                  <Text style={shared.sectionHeader}>
-                    {language === "id" ? "Admin PIN diperlukan" : "Admin PIN required"}
-                  </Text>
-                  <TextInput
-                    value={channelAdminPinDraft}
-                    onChangeText={(val) => {
-                      setChannelAdminPinDraft(val);
-                      if (val.trim()) setSessionAdminPin(val.trim());
-                    }}
-                    secureTextEntry
-                    autoCapitalize="none"
-                    autoCorrect={false}
-                    placeholder="Admin PIN"
-                    placeholderTextColor={palette.textSubtle}
-                    style={shared.inlineInput}
-                  />
-                  <BiometricRemotePinButton
-                    disabled={savingChannelEdit}
-                    onUnlocked={(unlockedPin) => {
-                      setSessionAdminPin(unlockedPin);
-                      setChannelAdminPinDraft(unlockedPin);
-                      setChannelNeedsPin(false);
-                      setEditChannelError(null);
-                    }}
-                  />
-                </View>
-              ) : null}
-              <View style={{ flexDirection: "row", gap: 8, marginTop: 4 }}>
-                <MotionPressable
-                  disabled={savingChannelEdit}
-                  haptic="light"
-                  onPress={() => void handleSaveChannelEdit()}
-                  style={[styles.primaryActionBtn, savingChannelEdit && { opacity: 0.5 }]}
-                >
-                  <Text style={styles.primaryActionText}>{strings.save}</Text>
-                </MotionPressable>
-                {confirmDeleteChannel ? (
-                  <MotionPressable
-                    disabled={savingChannelEdit}
-                    haptic="warning"
-                    onPress={() => void handleDeleteChannel()}
-                    style={[styles.dangerActionBtn, savingChannelEdit && { opacity: 0.5 }]}
-                  >
-                    <Text style={styles.dangerActionText}>
-                      {language === "id" ? "Konfirmasi Hapus" : "Confirm Delete"}
-                    </Text>
-                  </MotionPressable>
-                ) : (
-                  <MotionPressable
-                    disabled={savingChannelEdit}
-                    haptic="warning"
-                    onPress={() => setConfirmDeleteChannel(true)}
-                    style={styles.secondaryActionBtn}
-                  >
-                    <Text style={styles.secondaryActionText}>
-                      {language === "id" ? "Hapus Kanal" : "Delete Channel"}
-                    </Text>
-                  </MotionPressable>
-                )}
-              </View>
+              )}
             </ScrollView>
           </View>
+        )}
+      </KeyboardSheetModal>
+
+      <KeyboardSheetModal
+        visible={Boolean(expandedComposerChannel)}
+        onClose={() => setExpandedComposerChannel(null)}
+        scrollable={false}
+        sheetStyle={{ height: Math.max(320, Math.round(windowHeight * 0.8)) }}
+        contentContainerStyle={{ flex: 1, gap: 10 }}
+        header={
+          <View style={styles.previewHeader}>
+            <Text style={styles.previewTitle} numberOfLines={1}>
+              #{expandedComposerChannel?.name ?? ""}
+            </Text>
+            <Pressable hitSlop={8} onPress={() => setExpandedComposerChannel(null)} style={styles.previewBtn}>
+              <Text style={styles.previewBtnText}>{strings.done}</Text>
+            </Pressable>
+          </View>
+        }
+      >
+        {expandedComposerChannel ? (
+          <>
+            <TextInput
+              multiline
+              autoFocus
+              textAlignVertical="top"
+              value={channelDrafts[expandedComposerChannel.id] ?? ""}
+              onChangeText={(txt) => onChangeDraft(expandedComposerChannel.id, txt)}
+              placeholder={strings.hubChannelInputPlaceholder}
+              placeholderTextColor={palette.textSubtle}
+              style={[shared.inlineInput, { flex: 1, minHeight: 160 }]}
+            />
+            <MotionPressable
+              haptic="light"
+              disabled={!(channelDrafts[expandedComposerChannel.id] ?? "").trim()}
+              onPress={() => {
+                const targetId = expandedComposerChannel.id;
+                setExpandedComposerChannel(null);
+                onSendPost(targetId);
+              }}
+              style={[
+                styles.primaryActionBtn,
+                !(channelDrafts[expandedComposerChannel.id] ?? "").trim() && { opacity: 0.45 },
+              ]}
+            >
+              <Text style={styles.primaryActionText}>{strings.send}</Text>
+            </MotionPressable>
+          </>
+        ) : null}
+      </KeyboardSheetModal>
+
+      <KeyboardSheetModal
+        visible={Boolean(editingChannel)}
+        onClose={() => {
+          if (!savingChannelEdit) setEditingChannel(null);
+        }}
+        contentContainerStyle={{ gap: 12, paddingBottom: 16 }}
+        header={
+          <View style={styles.previewHeader}>
+            <Text style={styles.previewTitle} numberOfLines={1}>
+              {language === "id" ? "Pengaturan Kanal" : "Channel Settings"}
+            </Text>
+            <Pressable
+              hitSlop={10}
+              onPress={() => {
+                if (!savingChannelEdit) setEditingChannel(null);
+              }}
+              style={styles.previewBtn}
+            >
+              <Text style={styles.previewBtnText}>{strings.close}</Text>
+            </Pressable>
+          </View>
+        }
+      >
+        {editChannelError ? (
+          <Text style={{ color: palette.danger, fontSize: 12 }}>{editChannelError}</Text>
+        ) : null}
+        <View style={{ gap: 6 }}>
+          <Text style={shared.sectionHeader}>{strings.hubChannelNameLabel}</Text>
+          <TextInput
+            value={editChannelName}
+            onChangeText={setEditChannelName}
+            placeholder={strings.hubChannelNameLabel}
+            placeholderTextColor={palette.textSubtle}
+            style={shared.inlineInput}
+          />
         </View>
-      </Modal>
+        <ExpandableTextArea
+          label={strings.hubChannelTopicLabel}
+          modalTitle={strings.hubChannelTopicLabel}
+          minHeight={68}
+          value={editChannelTopic}
+          onChangeText={setEditChannelTopic}
+          placeholder={strings.hubChannelTopicLabel}
+        />
+        <ExpandableTextArea
+          label={language === "id" ? "Instruksi Kanal" : "Channel Instructions"}
+          modalTitle={language === "id" ? "Instruksi Kanal" : "Channel Instructions"}
+          minHeight={96}
+          value={editChannelInstructions}
+          onChangeText={setEditChannelInstructions}
+          placeholder={
+            language === "id"
+              ? "Aturan bersama yang diikuti semua agen di kanal ini..."
+              : "Shared rules every agent follows in this channel..."
+          }
+        />
+        <View style={{ gap: 6 }}>
+          <Text style={shared.sectionHeader}>
+            {language === "id"
+              ? "Anggota & Ketua (Tekan lama untuk Ketua)"
+              : "Members & Lead (Long-press for Lead)"}
+          </Text>
+          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+            {agents.map((ag) => {
+              const selected = editMemberIds.includes(ag.id);
+              const isLead = editLeadAgentId === ag.id;
+              return (
+                <MotionPressable
+                  key={ag.id}
+                  haptic="selection"
+                  hitSlop={4}
+                  onPress={() => {
+                    setEditMemberIds((prev) =>
+                      prev.includes(ag.id) ? prev.filter((id) => id !== ag.id) : [...prev, ag.id],
+                    );
+                  }}
+                  onLongPress={() => {
+                    if (!editMemberIds.includes(ag.id)) {
+                      setEditMemberIds((prev) => [...prev, ag.id]);
+                    }
+                    setEditLeadAgentId(ag.id);
+                  }}
+                  style={[
+                    styles.memberChip,
+                    selected && { borderColor: palette.accent, backgroundColor: palette.surfaceActive },
+                  ]}
+                >
+                  <Text style={{ color: palette.text, fontSize: 12, fontWeight: selected ? "700" : "500" }}>
+                    {ag.name}
+                    {isLead ? ` · ${language === "id" ? "Ketua" : "Lead"}` : ""}
+                  </Text>
+                </MotionPressable>
+              );
+            })}
+          </View>
+        </View>
+        {channelNeedsPin ? (
+          <View style={{ gap: 8 }}>
+            <Text style={shared.sectionHeader}>
+              {language === "id" ? "Admin PIN diperlukan" : "Admin PIN required"}
+            </Text>
+            <TextInput
+              value={channelAdminPinDraft}
+              onChangeText={(val) => {
+                setChannelAdminPinDraft(val);
+                if (val.trim()) setSessionAdminPin(val.trim());
+              }}
+              secureTextEntry
+              autoCapitalize="none"
+              autoCorrect={false}
+              placeholder="Admin PIN"
+              placeholderTextColor={palette.textSubtle}
+              style={shared.inlineInput}
+            />
+            <BiometricRemotePinButton
+              disabled={savingChannelEdit}
+              onUnlocked={(unlockedPin) => {
+                setSessionAdminPin(unlockedPin);
+                setChannelAdminPinDraft(unlockedPin);
+                setChannelNeedsPin(false);
+                setEditChannelError(null);
+              }}
+            />
+          </View>
+        ) : null}
+        <View style={{ flexDirection: "row", gap: 8, marginTop: 4 }}>
+          <MotionPressable
+            disabled={savingChannelEdit}
+            haptic="light"
+            onPress={() => void handleSaveChannelEdit()}
+            style={[styles.primaryActionBtn, savingChannelEdit && { opacity: 0.5 }]}
+          >
+            <Text style={styles.primaryActionText}>{strings.save}</Text>
+          </MotionPressable>
+          {confirmDeleteChannel ? (
+            <MotionPressable
+              disabled={savingChannelEdit}
+              haptic="warning"
+              onPress={() => void handleDeleteChannel()}
+              style={[styles.dangerActionBtn, savingChannelEdit && { opacity: 0.5 }]}
+            >
+              <Text style={styles.dangerActionText}>
+                {language === "id" ? "Konfirmasi Hapus" : "Confirm Delete"}
+              </Text>
+            </MotionPressable>
+          ) : (
+            <MotionPressable
+              disabled={savingChannelEdit}
+              haptic="warning"
+              onPress={() => setConfirmDeleteChannel(true)}
+              style={styles.secondaryActionBtn}
+            >
+              <Text style={styles.secondaryActionText}>
+                {language === "id" ? "Hapus Kanal" : "Delete Channel"}
+              </Text>
+            </MotionPressable>
+          )}
+        </View>
+      </KeyboardSheetModal>
     </>
   );
 }

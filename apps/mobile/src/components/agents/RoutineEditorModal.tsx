@@ -6,6 +6,7 @@ import { useHost } from "../../context/HostContext";
 import { useI18n } from "../../i18n";
 import { type HorizonPalette, useHorizonPalette } from "../../theme";
 import { BiometricRemotePinButton } from "../BiometricRemotePinButton";
+import { ExpandableTextArea } from "../ExpandableTextArea";
 import { KeyboardSheetModal } from "../KeyboardSheetModal";
 import { MobileIcon } from "../MobileIcons";
 import {
@@ -399,14 +400,13 @@ export function RoutineEditorModal({
         </>
       ) : null}
 
-      <Text style={shared.modalLabel}>{strings.hubRoutinePromptLabel}</Text>
-      <TextInput
+      <ExpandableTextArea
+        label={strings.hubRoutinePromptLabel}
+        modalTitle={strings.hubRoutinePromptLabel}
+        minHeight={88}
         value={prompt}
         onChangeText={setPrompt}
-        multiline
         placeholder={strings.hubRoutinePromptPlaceholder}
-        placeholderTextColor={palette.textSubtle}
-        style={shared.modalMultilineInput}
       />
 
       <Text style={shared.modalLabel}>{strings.hubRoutineScheduleTypeLabel}</Text>
