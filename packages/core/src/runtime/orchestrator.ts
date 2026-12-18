@@ -556,7 +556,7 @@ export class SapBotOrchestrator {
         this.runQuickPrompt(agentId, prompt, history, overrides),
       runWorkflow: (workflowId, initialInput, triggeredBy, trigger) =>
         this.runWorkflow(workflowId, initialInput, triggeredBy, trigger),
-      cancelQueuedTurn: (agentId, id) => this.turnRunner.cancelRoutineTurn(agentId, id),
+      cancelQueuedTurn: (agentId, id) => this.turnRunner.cancelTurn(agentId, id),
       sendMessage: (input, sendOptions) => this.sendMessage(input, sendOptions),
       sendChannelMessage: (input, channelOptions) => this.sendChannelMessage(input, channelOptions),
     });
@@ -2017,6 +2017,9 @@ export class SapBotOrchestrator {
     return this.turnRunner.sendMessage(input, options);
   }
 
+  abortTurn(agentId: string, userMessageId: string) {
+    return this.turnRunner.cancelTurn(agentId, userMessageId);
+  }
   abortAgent(agentId: string): boolean {
     this.interactions.cancelAllForAgent(agentId);
     const abortedTurn = this.turnRunner.abortAgentRuns(agentId);

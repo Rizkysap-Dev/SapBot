@@ -471,6 +471,15 @@ export async function handleAgentsThreadsRoutes(ctx: RouteContext): Promise<bool
     return true;
   }
 
+  const cancelTurn = pathname.match(/^\/api\/agents\/([^/]+)\/turns\/([^/]+)\/abort$/);
+  if (cancelTurn && method === "POST") {
+    const aborted = orchestrator.abortTurn(
+      decodeRouteParam(cancelTurn[1], "agentId"),
+      decodeRouteParam(cancelTurn[2], "userMessageId"),
+    );
+    writeJson(res, 200, { aborted });
+    return true;
+  }
   const abortMatch = pathname.match(/^\/api\/agents\/([^/]+)\/abort$/);
   if (abortMatch && method === "POST") {
     const agentId = decodeRouteParam(abortMatch[1], "agentId");

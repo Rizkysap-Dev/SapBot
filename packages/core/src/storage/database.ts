@@ -1251,6 +1251,7 @@ export class SapBotDatabase {
   }
 
   createMessage(params: {
+    replyToMessageId?: string;
     id?: string;
     threadId: string;
     agentId: string;

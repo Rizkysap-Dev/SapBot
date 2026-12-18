@@ -478,10 +478,9 @@ async function waitForAssistantReply(threadId, userMessageId, timeoutMs, apiOpti
       apiOptions,
     );
     const messages = Array.isArray(data?.messages) ? data.messages : [];
-    const userIdx = messages.findIndex((m) => m.id === userMessageId);
-    const tail = userIdx >= 0 ? messages.slice(userIdx + 1) : messages;
-    const reply = tail.find(
+    const reply = messages.find(
       (m) =>
+        m.replyToMessageId === userMessageId &&
         m.role === "assistant" &&
         (m.status === "completed" || m.status === "error" || m.status === "interrupted"),
     );
@@ -540,12 +539,25 @@ async function streamAgentSend({
   const onSigInt = () => {
     if (settled || sigIntHandled) return;
     sigIntHandled = true;
-    const abortReq = api("POST", `/api/agents/${encodeURIComponent(agentId)}/abort`, undefined, {
-      adminPin,
-    }).catch(() => {});
-    const waitCap = new Promise((resolve) => setTimeout(resolve, 2000));
-    void Promise.race([abortReq, waitCap]).finally(() => {
-      fail(new Error("Interrupted by SIGINT; aborted agent turn."));
+    if (!targetUserMessageId) {
+      fail(new Error("Interrupted before request ID was available. Stop not confirmed."));
+      return;
+    }
+    const abortReq = api(
+      "POST",
+      `/api/agents/${encodeURIComponent(agentId)}/turns/${encodeURIComponent(targetUserMessageId)}/abort`,
+      undefined,
+      { adminPin },
+    ).catch(() => null);
+    const waitCap = new Promise((resolve) => setTimeout(() => resolve(null), 2000));
+    void Promise.race([abortReq, waitCap]).then((result) => {
+      fail(
+        new Error(
+          result?.aborted
+            ? "Interrupted by SIGINT. Stop request accepted."
+            : "Interrupted by SIGINT. Stop not confirmed.",
+        ),
+      );
     });
   };
 
@@ -605,14 +617,27 @@ async function streamAgentSend({
 
   const handleEvent = (event) => {
     if (settled || !event || typeof event !== "object") return;
-    if (!targetThreadId) {
+    if (!targetThreadId || !targetUserMessageId) {
       bufferedEvents.push(event);
       return;
     }
 
+    if (
+      event.type === "message.created" &&
+      event.message?.role === "assistant" &&
+      event.message.threadId === targetThreadId &&
+      (event.replyToMessageId ?? event.message.replyToMessageId) === targetUserMessageId
+    ) {
+      activeAssistantMessageId = event.message.id;
+      return;
+    }
     if (event.type === "interaction.requested" && event.interaction) {
       const inter = event.interaction;
-      if (inter.threadId === targetThreadId || inter.agentId === agentId) {
+      if (
+        inter.threadId === targetThreadId &&
+        activeAssistantMessageId &&
+        inter.messageId === activeAssistantMessageId
+      ) {
         if (json) {
           process.stdout.write(`${JSON.stringify(event)}\n`);
           return;
@@ -640,11 +665,8 @@ async function streamAgentSend({
     }
 
     if (event.type === "message.delta" && event.threadId === targetThreadId) {
-      if (activeAssistantMessageId && event.messageId && event.messageId !== activeAssistantMessageId) {
+      if (!activeAssistantMessageId || event.messageId !== activeAssistantMessageId) {
         return;
-      }
-      if (!activeAssistantMessageId && event.messageId) {
-        activeAssistantMessageId = event.messageId;
       }
       if (json) {
         process.stdout.write(`${JSON.stringify(event)}\n`);
@@ -662,7 +684,7 @@ async function streamAgentSend({
     }
 
     if (event.type === "message.block" && event.threadId === targetThreadId) {
-      if (activeAssistantMessageId && event.messageId && event.messageId !== activeAssistantMessageId) {
+      if (!activeAssistantMessageId || event.messageId !== activeAssistantMessageId) {
         return;
       }
       if (json) {
@@ -678,7 +700,12 @@ async function streamAgentSend({
       return;
     }
 
-    if (event.type === "turn.error" && event.threadId === targetThreadId) {
+    if (
+      event.type === "turn.error" &&
+      event.threadId === targetThreadId &&
+      activeAssistantMessageId &&
+      event.messageId === activeAssistantMessageId
+    ) {
       if (json) {
         process.stdout.write(`${JSON.stringify(event)}\n`);
       }
@@ -691,7 +718,7 @@ async function streamAgentSend({
       const msg = event.message;
       if (!msg || msg.threadId !== targetThreadId) return;
       if (msg.role && msg.role !== "assistant") return;
-      if (event.replyToMessageId && targetUserMessageId && event.replyToMessageId !== targetUserMessageId) {
+      if ((event.replyToMessageId ?? msg.replyToMessageId) !== targetUserMessageId) {
         return;
       }
       if (json) {
@@ -800,13 +827,14 @@ async function streamAgentSend({
       `/api/agents/${encodeURIComponent(agentId)}/messages`,
       {
         prompt,
+        separateTurn: true,
         attachmentPaths,
         ...(threadId ? { threadId } : {}),
       },
       { adminPin },
     );
-    if (!result?.thread?.id) {
-      throw new Error("Missing thread.id in send message response.");
+    if (!result?.thread?.id || !result?.userMessage?.id) {
+      throw new Error("Missing thread or message ID in send response.");
     }
     targetThreadId = result.thread.id;
     targetUserMessageId = result?.userMessage?.id ?? null;
@@ -901,6 +929,7 @@ async function main() {
       `/api/agents/${encodeURIComponent(agentId)}/messages`,
       {
         prompt,
+        separateTurn: true,
         attachmentPaths,
         ...(threadId ? { threadId } : {}),
       },

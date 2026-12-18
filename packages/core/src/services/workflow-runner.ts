@@ -713,19 +713,24 @@ export async function executeWorkflowGraph(
         const alreadySent =
           deliveryKey && hooks.hasCompletedDelivery ? await hooks.hasCompletedDelivery(deliveryKey) : false;
         if (!alreadySent) {
-          const delivery = await runWithAbortAndTimeout<void | {
-            deliveredImmediately: boolean;
-            deliveryId?: string;
-          }>(
+          const delivery = await runWithAbortAndTimeout<
+            | undefined
+            | {
+                deliveredImmediately: boolean;
+                deliveryId?: string;
+              }
+          >(
             (signal) =>
-              hooks.deliverOutput({
-                signal,
-                targetType: node.outputTargetType,
-                targetId: node.outputTargetId,
-                content: textToDeliver,
-                stepId: node.id,
-                deliveryKey,
-              }),
+              hooks
+                .deliverOutput({
+                  signal,
+                  targetType: node.outputTargetType,
+                  targetId: node.outputTargetId,
+                  content: textToDeliver,
+                  stepId: node.id,
+                  deliveryKey,
+                })
+                .then((result) => result ?? undefined),
             Math.min(nodeTimeoutMs, 60_000),
             hooks.signal,
           );

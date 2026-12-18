@@ -612,6 +612,7 @@ export class MessagingStore {
   }
 
   createMessage(params: {
+    replyToMessageId?: string;
     id?: string;
     threadId: string;
     agentId: string;
@@ -633,8 +634,8 @@ export class MessagingStore {
         .prepare(
           `INSERT INTO messages (
             id, thread_id, agent_id, role, status, content, reasoning,
-            tool_calls_json, attachments_json, blocks_json, reactions_json, error_message, created_at, updated_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            tool_calls_json, attachments_json, blocks_json, reactions_json, error_message, created_at, updated_at,reply_to_message_id
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
           id,
@@ -651,6 +652,7 @@ export class MessagingStore {
           params.errorMessage ?? null,
           now,
           now,
+          params.replyToMessageId ?? null,
         );
 
       this.#db

@@ -222,6 +222,7 @@ export interface PromptTemplateRow {
 }
 
 export interface MessageRow {
+  reply_to_message_id?: string | null;
   id: string;
   thread_id: string;
   agent_id: string;
@@ -618,6 +619,7 @@ export function mapPromptTemplateRow(row: PromptTemplateRow): PromptTemplate {
 
 export function mapMessageRow(row: MessageRow): Message {
   return {
+    ...(row.reply_to_message_id ? { replyToMessageId: row.reply_to_message_id } : {}),
     id: row.id,
     threadId: row.thread_id,
     agentId: row.agent_id,

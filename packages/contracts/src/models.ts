@@ -433,6 +433,7 @@ export const MessageBlockSchema = z.discriminatedUnion("type", [
 export type MessageBlock = z.infer<typeof MessageBlockSchema>;
 
 export const MessageSchema = z.object({
+  replyToMessageId: z.string().optional(),
   id: z.string().min(1),
   threadId: z.string().min(1),
   agentId: z.string().min(1),
@@ -469,6 +470,7 @@ export const QueueItemSchema = z.object({
 export type QueueItem = z.infer<typeof QueueItemSchema>;
 
 export const SendMessageInputSchema = z.object({
+  separateTurn: z.boolean().optional(),
   agentId: z.string().min(1),
   threadId: z.string().min(1).optional(),
   prompt: z.string().trim().min(1).max(100_000),

@@ -506,12 +506,15 @@ export class TurnRunner {
     return updated;
   }
 
-  cancelRoutineTurn(agentId: string, messageId: string) {
+  cancelTurn(agentId: string, messageId: string): boolean {
     for (const item of this.deps.db.listPendingQueue(agentId)) {
       if (item.status === "queued" && this.queueItemOverrides.get(item.id)?.userMessageId === messageId)
-        this.cancelQueueItem(item.id);
+        return this.cancelQueueItem(item.id);
     }
-    if (this.currentMessageIds.get(agentId) === messageId) this.activeRuns.get(agentId)?.abort();
+    const run = this.activeRuns.get(agentId);
+    if (this.currentMessageIds.get(agentId) !== messageId || !run) return false;
+    run.abort();
+    return true;
   }
 
   private readonly currentMessageIds = new Map<string, string>();
@@ -817,7 +820,7 @@ export class TurnRunner {
         ? agent.busyMessageMode
         : this.deps.db.getPersonalSettings().busyMessageMode;
 
-    if (canLiveSteer && effectiveBusyMode === "steer") {
+    if (!input.separateTurn && canLiveSteer && effectiveBusyMode === "steer") {
       const steers = this.pendingSteers.get(agent.id) ?? [];
       const attachmentSuffix =
         attachments.length > 0 ? `\n[Attached: ${attachments.map((a) => a.name).join(", ")}]` : "";
@@ -1126,6 +1129,7 @@ export class TurnRunner {
       threadId: item.threadId,
       agentId: agent.id,
       role: "assistant",
+      replyToMessageId: turnOverrides?.userMessageId,
       content: "",
       status: "error",
       errorMessage: formatted,
@@ -1299,6 +1303,7 @@ export class TurnRunner {
       threadId: item.threadId,
       agentId: agent.id,
       role: "assistant",
+      replyToMessageId: turnOverrides?.userMessageId,
       content: "",
       status: "streaming",
     });
