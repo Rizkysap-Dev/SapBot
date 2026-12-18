@@ -139,9 +139,10 @@ describe("Wave 14A — Smart File Resolution, Spacious Reader Modal, Shared File
     assert.ok(!frameSrc.includes('overflow-hidden rounded-[18px] border select-none"'));
     assert.ok(!channelSrc.includes('overflow-hidden border-l select-none"'));
 
-    // 14A-5: Persisted Channel Inspector state + collision-proof header + overflow message toolbar
+    // 14A-5: Persisted Channel Inspector state + centered collision-proof grid header (never clipping dropdown) + overflow message toolbar
     assert.ok(channelSrc.includes("sapbot.channel.inspectorOpen"));
-    assert.ok(channelSrc.includes("overflow-hidden border-b"));
+    assert.ok(channelSrc.includes("grid-cols-[minmax(0,1fr)_minmax(0,auto)_minmax(min-content,1fr)]"));
+    assert.ok(!channelSrc.includes("overflow-hidden border-b"));
     assert.ok(msgCardSrc.includes("moreActionsOpen"));
   });
 });

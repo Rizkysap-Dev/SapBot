@@ -718,6 +718,7 @@ export function ChannelWorkspaceView({
   const highlightTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const messagesCacheRef = useRef<Map<string, ChannelMessage[]>>(new Map());
   const channelSwitcherRef = useRef<HTMLDivElement | null>(null);
+  const channelSwitcherMenuRef = useRef<HTMLDivElement | null>(null);
   const channelSwitcherTriggerRef = useRef<HTMLButtonElement | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [confirmClearHistory, setConfirmClearHistory] = useState(false);
@@ -950,9 +951,15 @@ export function ChannelWorkspaceView({
   // Dismiss header channel switcher on Escape or outside pointerdown
   useEffect(() => {
     if (!channelSwitcherOpen) return;
-    channelSwitcherRef.current?.querySelector<HTMLElement>('[role="option"][aria-selected="true"]')?.focus();
+    channelSwitcherMenuRef.current
+      ?.querySelector<HTMLElement>('[role="option"][aria-selected="true"]')
+      ?.focus();
     const onPointerDown = (e: PointerEvent) => {
-      if (channelSwitcherRef.current && !channelSwitcherRef.current.contains(e.target as Node)) {
+      const target = e.target as Node;
+      if (
+        !channelSwitcherRef.current?.contains(target) &&
+        !channelSwitcherMenuRef.current?.contains(target)
+      ) {
         setChannelSwitcherOpen(false);
       }
     };
@@ -1936,138 +1943,15 @@ export function ChannelWorkspaceView({
           </div>
         )}
         {/* Channel Header */}
-        <header className="app-drag-region flex h-13 shrink-0 items-center justify-between gap-2 overflow-hidden border-b border-[color:var(--k3-border-subtle)] px-4">
-          <div className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden">
-            <div ref={channelSwitcherRef} className="app-no-drag relative min-w-0 max-w-full shrink">
-              <button
-                ref={channelSwitcherTriggerRef}
-                type="button"
-                onClick={() => setChannelSwitcherOpen((v) => !v)}
-                aria-haspopup="listbox"
-                aria-expanded={channelSwitcherOpen}
-                aria-label={t("Switch collaboration channel", "Pindah kanal kolaborasi")}
-                title={t("Switch channel", "Ganti kanal")}
-                className="k3-cta-secondary sapbot-press inline-flex max-w-full min-w-0 items-center gap-1.5 rounded-full px-3 py-1 transition"
-              >
-                <ChannelLogo
-                  channelId={channel.id}
-                  channelName={channel.name}
-                  active
-                  size={20}
-                  memberColors={memberAgents.map((a) => a.chatColor || ACCENT_HEX[a.accent] || "#71717A")}
-                />
-                <span className="min-w-0 truncate text-[13px] font-semibold text-[color:var(--k3-text-primary)]">
-                  #{channel.name}
-                </span>
-                <span className="hidden shrink-0 text-[11px] text-[color:var(--k3-text-secondary)] sm:inline">
-                  · {t(`${memberAgents.length} agents`, `${memberAgents.length} agen`)}
-                </span>
-                <ChevronDown
-                  className={`h-3.5 w-3.5 shrink-0 text-[color:var(--k3-text-secondary)] transition-transform ${
-                    channelSwitcherOpen ? "rotate-180" : ""
-                  }`}
-                />
-              </button>
-
-              {channelSwitcherOpen && (
-                <div
-                  role="listbox"
-                  aria-label={t("Available channels", "Daftar kanal")}
-                  onKeyDown={(event) => {
-                    const options = Array.from(
-                      event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="option"]'),
-                    );
-                    const current = options.indexOf(document.activeElement as HTMLButtonElement);
-                    const next =
-                      event.key === "ArrowDown"
-                        ? (current + 1) % options.length
-                        : event.key === "ArrowUp"
-                          ? (current - 1 + options.length) % options.length
-                          : -1;
-                    if (options[next]) {
-                      event.preventDefault();
-                      options[next].focus();
-                    }
-                  }}
-                  className="k3-elevated absolute top-full left-0 z-40 mt-2 w-72 overflow-hidden rounded-2xl p-1.5 shadow-2xl"
-                >
-                  <div className="px-2.5 py-1 text-[10px] font-semibold tracking-wider text-[color:var(--k3-text-secondary)] uppercase">
-                    {t("Switch Channel", "Pilih Kanal")}
-                  </div>
-                  <div className="max-h-64 divide-y divide-[color:var(--k3-border-subtle)] overflow-y-auto">
-                    {switcherChannels.map((ch) => {
-                      const isCurrent = ch.id === channel.id;
-                      const chOwner = ch.ownerAgentId ? agents.find((a) => a.id === ch.ownerAgentId) : null;
-                      const chMembers = agents.filter(
-                        (a) => a.id === ch.ownerAgentId || ch.memberAgentIds.includes(a.id),
-                      );
-                      return (
-                        <button
-                          key={ch.id}
-                          type="button"
-                          role="option"
-                          aria-selected={isCurrent}
-                          onClick={() => {
-                            setChannelSwitcherOpen(false);
-                            if (isCurrent) {
-                              channelSwitcherTriggerRef.current?.focus();
-                            } else {
-                              onSelectChannel?.(ch.id);
-                            }
-                          }}
-                          className={`flex w-full items-center justify-between gap-2.5 rounded-xl px-2.5 py-2 text-left text-xs transition ${
-                            isCurrent ? "sapbot-active-row" : "k3-row-hover"
-                          }`}
-                        >
-                          <div className="flex min-w-0 items-center gap-2">
-                            <ChannelLogo
-                              channelId={ch.id}
-                              channelName={ch.name}
-                              active={isCurrent}
-                              size={18}
-                              memberColors={chMembers.map(
-                                (a) => a.chatColor || ACCENT_HEX[a.accent] || "#71717A",
-                              )}
-                            />
-                            <div className="min-w-0">
-                              <div className="truncate font-semibold text-[color:var(--k3-text-primary)]">
-                                #{ch.name}
-                              </div>
-                              <div className="truncate text-[10.5px] text-[color:var(--k3-text-secondary)]">
-                                {chOwner
-                                  ? t(`Lead: ${chOwner.name}`, `Ketua: ${chOwner.name}`)
-                                  : ch.topic || t(`${chMembers.length} agents`, `${chMembers.length} agen`)}
-                              </div>
-                            </div>
-                          </div>
-                          <span className="flex shrink-0 items-center gap-1.5">
-                            {ch.status !== "active" && (
-                              <span className="text-[10.5px] text-[color:var(--k3-text-secondary)]">
-                                {ch.status === "paused" ? t("Paused", "Dijeda") : t("Archived", "Diarsipkan")}
-                              </span>
-                            )}
-                            {!isCurrent && unreadChannelIds?.has(ch.id) && (
-                              <span className="h-2 w-2 rounded-full bg-sky-400">
-                                <span className="sr-only">{t("Unread", "Belum dibaca")}</span>
-                              </span>
-                            )}
-                            {isCurrent && <Check className="h-3.5 w-3.5 text-[#14C16F]" />}
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
-            </div>
-
+        <header className="app-drag-region relative z-30 grid h-13 shrink-0 grid-cols-[minmax(0,1fr)_minmax(0,auto)_minmax(min-content,1fr)] items-center gap-2 border-b border-[color:var(--k3-border-subtle)] px-4">
+          <div className="flex min-w-0 items-center gap-1.5 overflow-hidden">
             {ownerAgent && (
               <span
                 title={t(
                   `Channel Lead: ${ownerAgent.name} (handles messages without @mention)`,
                   `Ketua Kanal: ${ownerAgent.name} (menangani pesan tanpa @sebut)`,
                 )}
-                className="app-no-drag hidden min-w-0 max-w-[140px] shrink items-center gap-1 rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[10.5px] font-medium text-amber-300 lg:inline-flex"
+                className="app-no-drag hidden min-w-0 max-w-[170px] shrink items-center gap-1 rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[10.5px] font-medium text-amber-300 lg:inline-flex"
               >
                 <Crown className="h-2.5 w-2.5 shrink-0" />
                 <span className="truncate">{ownerAgent.name}</span>
@@ -2079,6 +1963,130 @@ export function ChannelWorkspaceView({
               </span>
             )}
           </div>
+
+          <div ref={channelSwitcherRef} className="app-no-drag flex min-w-0 max-w-full justify-center">
+            <button
+              ref={channelSwitcherTriggerRef}
+              type="button"
+              onClick={() => setChannelSwitcherOpen((v) => !v)}
+              aria-haspopup="listbox"
+              aria-expanded={channelSwitcherOpen}
+              aria-label={t("Switch collaboration channel", "Pindah kanal kolaborasi")}
+              title={t("Switch channel", "Ganti kanal")}
+              className="k3-cta-secondary sapbot-press inline-flex max-w-full min-w-0 items-center gap-1.5 rounded-full px-3 py-1 transition"
+            >
+              <ChannelLogo
+                channelId={channel.id}
+                channelName={channel.name}
+                active
+                size={20}
+                memberColors={memberAgents.map((a) => a.chatColor || ACCENT_HEX[a.accent] || "#71717A")}
+              />
+              <span className="min-w-0 truncate text-[13px] font-semibold text-[color:var(--k3-text-primary)]">
+                #{channel.name}
+              </span>
+              <span className="hidden shrink-0 text-[11px] text-[color:var(--k3-text-secondary)] sm:inline">
+                · {t(`${memberAgents.length} agents`, `${memberAgents.length} agen`)}
+              </span>
+              <ChevronDown
+                className={`h-3.5 w-3.5 shrink-0 text-[color:var(--k3-text-secondary)] transition-transform ${
+                  channelSwitcherOpen ? "rotate-180" : ""
+                }`}
+              />
+            </button>
+          </div>
+
+          {channelSwitcherOpen && (
+            <div
+              ref={channelSwitcherMenuRef}
+              role="listbox"
+              aria-label={t("Available channels", "Daftar kanal")}
+              onKeyDown={(event) => {
+                const options = Array.from(
+                  event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="option"]'),
+                );
+                const current = options.indexOf(document.activeElement as HTMLButtonElement);
+                const next =
+                  event.key === "ArrowDown"
+                    ? (current + 1) % options.length
+                    : event.key === "ArrowUp"
+                      ? (current - 1 + options.length) % options.length
+                      : -1;
+                if (options[next]) {
+                  event.preventDefault();
+                  options[next].focus();
+                }
+              }}
+              className="k3-elevated app-no-drag absolute top-full left-1/2 z-50 mt-2 w-72 max-w-[calc(100%-1.5rem)] -translate-x-1/2 overflow-hidden rounded-2xl p-1.5 shadow-2xl"
+            >
+              <div className="px-2.5 py-1 text-[10px] font-semibold tracking-wider text-[color:var(--k3-text-secondary)] uppercase">
+                {t("Switch Channel", "Pilih Kanal")}
+              </div>
+              <div className="max-h-64 divide-y divide-[color:var(--k3-border-subtle)] overflow-y-auto">
+                {switcherChannels.map((ch) => {
+                  const isCurrent = ch.id === channel.id;
+                  const chOwner = ch.ownerAgentId ? agents.find((a) => a.id === ch.ownerAgentId) : null;
+                  const chMembers = agents.filter(
+                    (a) => a.id === ch.ownerAgentId || ch.memberAgentIds.includes(a.id),
+                  );
+                  return (
+                    <button
+                      key={ch.id}
+                      type="button"
+                      role="option"
+                      aria-selected={isCurrent}
+                      onClick={() => {
+                        setChannelSwitcherOpen(false);
+                        if (isCurrent) {
+                          channelSwitcherTriggerRef.current?.focus();
+                        } else {
+                          onSelectChannel?.(ch.id);
+                        }
+                      }}
+                      className={`flex w-full items-center justify-between gap-2.5 rounded-xl px-2.5 py-2 text-left text-xs transition ${
+                        isCurrent ? "sapbot-active-row" : "k3-row-hover"
+                      }`}
+                    >
+                      <div className="flex min-w-0 items-center gap-2">
+                        <ChannelLogo
+                          channelId={ch.id}
+                          channelName={ch.name}
+                          active={isCurrent}
+                          size={18}
+                          memberColors={chMembers.map(
+                            (a) => a.chatColor || ACCENT_HEX[a.accent] || "#71717A",
+                          )}
+                        />
+                        <div className="min-w-0">
+                          <div className="truncate font-semibold text-[color:var(--k3-text-primary)]">
+                            #{ch.name}
+                          </div>
+                          <div className="truncate text-[10.5px] text-[color:var(--k3-text-secondary)]">
+                            {chOwner
+                              ? t(`Lead: ${chOwner.name}`, `Ketua: ${chOwner.name}`)
+                              : ch.topic || t(`${chMembers.length} agents`, `${chMembers.length} agen`)}
+                          </div>
+                        </div>
+                      </div>
+                      <span className="flex shrink-0 items-center gap-1.5">
+                        {ch.status !== "active" && (
+                          <span className="text-[10.5px] text-[color:var(--k3-text-secondary)]">
+                            {ch.status === "paused" ? t("Paused", "Dijeda") : t("Archived", "Diarsipkan")}
+                          </span>
+                        )}
+                        {!isCurrent && unreadChannelIds?.has(ch.id) && (
+                          <span className="h-2 w-2 rounded-full bg-sky-400">
+                            <span className="sr-only">{t("Unread", "Belum dibaca")}</span>
+                          </span>
+                        )}
+                        {isCurrent && <Check className="h-3.5 w-3.5 text-[#14C16F]" />}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
 
           <div className="app-no-drag flex shrink-0 items-center justify-end gap-1.5">
             <button
