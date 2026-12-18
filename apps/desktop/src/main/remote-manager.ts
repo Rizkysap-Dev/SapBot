@@ -1475,6 +1475,7 @@ export class DesktopRemoteManager {
         const status = estopRes.data as EstopStatus;
         if (typeof status.engaged === "boolean") {
           this.#remoteEstopStatus = status;
+          this.#emitStream({ type: "estop.updated", status });
         }
       }
       if (interactionsRes?.ok && interactionsRes.data && typeof interactionsRes.data === "object") {

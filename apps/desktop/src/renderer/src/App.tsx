@@ -736,6 +736,8 @@ export function App() {
 
   useEffect(() => {
     return window.sapbot.onStreamEvent((event) => {
+      if (event.type === "settings.changed")
+        setServerSettings((prev) => ({ ...prev, globalTurboModeEnabled: event.globalTurboModeEnabled }));
       if (event.type === "estop.updated") {
         setEstopStatus(event.status);
       }
@@ -744,13 +746,30 @@ export function App() {
 
   useEffect(() => {
     if (remoteState?.status !== "connected") return;
+    let live = true;
+    void window.sapbot
+      .getServerSettings()
+      .then((s) => {
+        if (live) setServerSettings(s);
+      })
+      .catch(() => {});
+    void window.sapbot
+      .getEstopStatus()
+      .then((s) => {
+        if (live) setEstopStatus(s);
+      })
+      .catch(() => {});
+    void refreshAutomationData().catch(() => {});
     void window.sapbot
       .listInteractions()
       .then((list) => {
-        setPendingInteractions(list.filter((item) => item.status === "pending"));
+        if (live) setPendingInteractions(list.filter((item) => item.status === "pending"));
       })
       .catch(() => {});
-  }, [remoteState?.status]);
+    return () => {
+      live = false;
+    };
+  }, [remoteState?.status, refreshAutomationData, activeServerId]);
 
   const handleToggleEstop = useCallback(async () => {
     try {

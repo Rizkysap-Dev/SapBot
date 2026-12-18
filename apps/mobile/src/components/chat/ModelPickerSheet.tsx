@@ -16,6 +16,7 @@ import { MobileBotAvatar } from "../MobileBotAvatar";
 import { MobileIcon } from "../MobileIcons";
 
 export function ModelPickerSheet({
+  globalTurbo = false,
   visible,
   agent,
   agentColor,
@@ -52,6 +53,7 @@ export function ModelPickerSheet({
   onQuickBranchLatest,
 }: {
   visible: boolean;
+  globalTurbo?: boolean;
   agent: Agent | null;
   agentColor: string;
   providers: ProviderAvailability[];
@@ -311,7 +313,10 @@ export function ModelPickerSheet({
         )}
       </View>
 
-      <Text style={styles.sectionLabel}>{strings.chatPermissionModeSection}</Text>
+      <Text style={styles.sectionLabel}>
+        {strings.chatPermissionModeSection}
+        {globalTurbo ? " (Turbo Global)" : ""}
+      </Text>
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
         {(
           [
@@ -324,12 +329,15 @@ export function ModelPickerSheet({
           <Pressable
             key={mode.id}
             onPress={() => onSelectPermissionMode(mode.id)}
-            style={[styles.threadChip, agent?.permissionMode === mode.id && styles.threadChipActive]}
+            style={[
+              styles.threadChip,
+              (globalTurbo ? "turbo" : agent?.permissionMode) === mode.id && styles.threadChipActive,
+            ]}
           >
             <Text
               style={[
                 styles.threadChipText,
-                agent?.permissionMode === mode.id && styles.threadChipTextActive,
+                (globalTurbo ? "turbo" : agent?.permissionMode) === mode.id && styles.threadChipTextActive,
               ]}
             >
               {mode.label}

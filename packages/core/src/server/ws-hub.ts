@@ -290,9 +290,13 @@ export class BridgeWsHub {
     this.unsubscribeOrchestrator = this.orchestrator.subscribe((event) => {
       const payload = JSON.stringify(event);
       for (const client of this.authenticatedWsClients) {
-        if (client.readyState === WebSocket.OPEN && client.bufferedAmount <= 1_048_576) {
-          client.send(payload);
+        if (client.readyState !== WebSocket.OPEN) continue;
+        // Force a snapshot refresh instead of silently skipping terminal or control events.
+        if (client.bufferedAmount > 1_048_576) {
+          client.close(1013, "Resync required");
+          continue;
         }
+        client.send(payload);
       }
     });
 

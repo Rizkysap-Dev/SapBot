@@ -94,6 +94,30 @@ export default function AgentChatScreen() {
     subscribeEvents,
     setChatVoiceActive,
   } = useHost();
+  const [globalTurbo, setGlobalTurbo] = useState(false);
+  useEffect(() => {
+    if (!client) {
+      setGlobalTurbo(false);
+      return;
+    }
+    let live = true;
+    void client
+      .getServerSettings()
+      .then((s) => {
+        if (live) setGlobalTurbo(s.globalTurboModeEnabled);
+      })
+      .catch(() => {});
+    const off = subscribeEvents((e) => {
+      if (e.type === "settings.changed") {
+        live = false;
+        setGlobalTurbo(e.globalTurboModeEnabled);
+      }
+    });
+    return () => {
+      live = false;
+      off();
+    };
+  }, [client, wsConnectedEpoch, subscribeEvents]);
   const isVpsHost = host?.mode === "vps" || hostPlatform === "linux";
   const hostBadgeName = isVpsHost ? "VPS" : hostPlatform === "win32" ? "Windows" : "Mac";
   const { runWithPickerGuard } = useAppPinLock();
@@ -1393,7 +1417,7 @@ export default function AgentChatScreen() {
                     <Text style={styles.mchTitle} numberOfLines={1}>
                       {agent?.name ?? strings.screenChatTitle} ▾
                     </Text>
-                    {agent?.permissionMode === "turbo" ? (
+                    {globalTurbo || agent?.permissionMode === "turbo" ? (
                       <View
                         style={{
                           borderRadius: 6,
@@ -1413,7 +1437,7 @@ export default function AgentChatScreen() {
                             fontWeight: "800",
                           }}
                         >
-                          TURBO
+                          {globalTurbo ? "TURBO GLOBAL" : "TURBO"}
                         </Text>
                       </View>
                     ) : null}
@@ -1713,6 +1737,7 @@ export default function AgentChatScreen() {
       </View>
 
       <ModelPickerSheet
+        globalTurbo={globalTurbo}
         visible={modelPickerOpen}
         agent={agent}
         agentColor={agentColor}

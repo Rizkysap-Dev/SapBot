@@ -876,7 +876,7 @@ export class SapBotOrchestrator {
     return this.db.clearAuditLogs(actor);
   }
 
-  updateServerSettings(patch: Partial<ServerSettings>): ServerSettings {
+  updateServerSettings(patch: Partial<ServerSettings>, actor = "Owner"): ServerSettings {
     const prev = this.db.getServerSettings();
     let updated = this.db.updateServerSettings(patch);
     const nextIds = new Set((updated.customProviders ?? []).map((cp) => cp.id));
@@ -931,6 +931,15 @@ export class SapBotOrchestrator {
     ) {
       clearModelSyncCache();
     }
+    if (prev.globalTurboModeEnabled !== updated.globalTurboModeEnabled) {
+      this.db.appendAuditLog({
+        actor,
+        category: "permission",
+        action: updated.globalTurboModeEnabled ? "Global Turbo Mode Enabled" : "Global Turbo Mode Disabled",
+        detail: `Global Turbo ${prev.globalTurboModeEnabled} → ${updated.globalTurboModeEnabled}`,
+      });
+    }
+    this.emit({ type: "settings.changed", globalTurboModeEnabled: updated.globalTurboModeEnabled });
     return updated;
   }
 
@@ -1555,7 +1564,15 @@ export class SapBotOrchestrator {
     if (input.providerId !== undefined) {
       this.registry.getDescriptor(input.providerId, this.db.getServerSettings());
     }
+    const previous = this.db.getAgent(input.id);
     const agent = this.db.updateAgent(input);
+    if (previous && previous.permissionMode !== agent.permissionMode)
+      this.db.appendAuditLog({
+        actor: "Owner",
+        category: "permission",
+        action: "Agent Permission Mode Changed",
+        detail: `${agent.name} (${agent.id}) ${previous.permissionMode} → ${agent.permissionMode}`,
+      });
     if (isAutonomousPermissionMode(agent.permissionMode)) {
       this.interactions.resolvePendingPermissionsForAgent(agent.id, {
         approved: true,

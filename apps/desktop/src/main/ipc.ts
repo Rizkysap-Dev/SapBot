@@ -728,22 +728,8 @@ export function registerIpcHandlers(options: RegisterIpcOptions): RegisteredIpcC
   });
   handleTrusted(IPC_CHANNELS.settingsGetServer, () => orchestrator.getServerSettings());
   handleTrusted(IPC_CHANNELS.settingsUpdateServer, async (_ev, rawPatch: unknown) => {
-    const prev = orchestrator.getServerSettings();
     const patch = ServerSettingsPatchSchema.parse(rawPatch ?? {});
     const updated = orchestrator.updateServerSettings(patch);
-    if (
-      patch.globalTurboModeEnabled !== undefined &&
-      patch.globalTurboModeEnabled !== prev.globalTurboModeEnabled
-    ) {
-      orchestrator.db.appendAuditLog({
-        actor: "Owner",
-        category: "permission",
-        action: updated.globalTurboModeEnabled ? "Global Turbo Mode Enabled" : "Global Turbo Mode Disabled",
-        detail: updated.globalTurboModeEnabled
-          ? `Enabled Global Turbo override at ${updated.globalTurboAcknowledgedAt ?? new Date().toISOString()}`
-          : "Disabled Global Turbo override; per-agent permission modes restored",
-      });
-    }
     if (patch.browserProfiles !== undefined && activeBrowserManager) {
       await activeBrowserManager.reapplyProxies();
     }

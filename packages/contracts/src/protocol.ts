@@ -338,6 +338,7 @@ export const WsServerEventSchema = z.discriminatedUnion("type", [
     type: z.literal("browser.state.updated"),
     state: BrowserControlStateSchema,
   }),
+  z.object({ type: z.literal("settings.changed"), globalTurboModeEnabled: z.boolean() }),
   z.object({
     type: z.literal("estop.updated"),
     status: z.object({

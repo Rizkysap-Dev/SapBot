@@ -235,15 +235,9 @@ export function FirstRunFlow({
       mode: vpsMacNodeMode,
       enabled: vpsMacNodeMode !== "off",
     });
-    // Mark local Mac onboarding complete directly via IPC so switching back to Local later never re-triggers setup,
-    // without flipping React state before switching to the fresh VPS workspace.
-    await window.sapbot.updatePersonalSettings({
-      onboardingCompleted: true,
-      language,
-      defaultBotShape,
-      chatColor: botColor,
-    });
-    await window.sapbot.remote.activateServer(connectedProfileId);
+    const connection = await window.sapbot.remote.activateServer(connectedProfileId);
+    if (connection.status !== "connected" || connection.activeServerId !== connectedProfileId)
+      throw new Error(connection.lastError || t("Server is not connected yet.", "Server belum terhubung."));
     setVpsConnectedProfileId(connectedProfileId);
     setVpsConnectionSig(currentVpsSig);
     await onServerConnected?.();
@@ -265,8 +259,14 @@ export function FirstRunFlow({
         if (activePath === "free") {
           const localCandidate =
             providers.find((p) => p.id === "ollama" && p.available) ??
-            providers.find((p) => p.id === "lmstudio" && p.available) ??
-            providers.find((p) => p.id === "ollama");
+            providers.find((p) => p.id === "lmstudio" && p.available);
+          if (!localCandidate || !(localCandidate.models[0] || localCandidate.defaultModel))
+            throw new Error(
+              t(
+                "Start Ollama or LM Studio with a local model first.",
+                "Jalankan Ollama atau LM Studio dengan model lokal terlebih dahulu.",
+              ),
+            );
           if (localCandidate) {
             effectiveProviderId = localCandidate.id;
             effectiveModel = localCandidate.models[0] ?? localCandidate.defaultModel ?? "";
@@ -537,6 +537,7 @@ export function FirstRunFlow({
               <div className="grid gap-3.5 md:grid-cols-3">
                 <button
                   type="button"
+                  aria-pressed={path === "plan"}
                   onClick={() => setPath("plan")}
                   className={`flex flex-col items-start rounded-[12px] border p-4 text-left transition ${
                     path === "plan"
@@ -569,6 +570,7 @@ export function FirstRunFlow({
 
                 <button
                   type="button"
+                  aria-pressed={path === "free"}
                   onClick={() => setPath("free")}
                   className={`flex flex-col items-start rounded-[12px] border p-4 text-left transition ${
                     path === "free"
@@ -598,6 +600,7 @@ export function FirstRunFlow({
 
                 <button
                   type="button"
+                  aria-pressed={path === "vps"}
                   onClick={() => setPath("vps")}
                   className={`flex flex-col items-start rounded-[12px] border p-4 text-left transition ${
                     path === "vps"
@@ -1305,6 +1308,7 @@ export function FirstRunFlow({
               <div className="grid gap-2.5 sm:grid-cols-3">
                 <button
                   type="button"
+                  aria-pressed={firstAgentMode === "create"}
                   onClick={() => setFirstAgentMode("create")}
                   className={`flex flex-col items-start rounded-[12px] border p-3.5 text-left transition ${
                     firstAgentMode === "create"
@@ -1317,11 +1321,15 @@ export function FirstRunFlow({
                     {t("Create First Bot Now", "Buat Bot Pertama Sekarang")}
                   </div>
                   <div className="mt-0.5 text-[11px] text-[var(--k3-text-secondary)]">
-                    {t("Ready to chat right away.", "Langsung siap diajak bekerja.")}
+                    {t(
+                      "Starts with full access to workspace and tools.",
+                      "Bot dimulai dengan akses penuh ke folder kerja dan alat.",
+                    )}
                   </div>
                 </button>
                 <button
                   type="button"
+                  aria-pressed={firstAgentMode === "import"}
                   onClick={() => setFirstAgentMode("import")}
                   className={`flex flex-col items-start rounded-[12px] border p-3.5 text-left transition ${
                     firstAgentMode === "import"
@@ -1339,6 +1347,7 @@ export function FirstRunFlow({
                 </button>
                 <button
                   type="button"
+                  aria-pressed={firstAgentMode === "skip"}
                   onClick={() => setFirstAgentMode("skip")}
                   className={`flex flex-col items-start rounded-[12px] border p-3.5 text-left transition ${
                     firstAgentMode === "skip"
