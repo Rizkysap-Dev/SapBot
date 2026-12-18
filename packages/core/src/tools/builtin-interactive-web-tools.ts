@@ -647,7 +647,7 @@ export function createInteractiveAndWebTools(deps: BuiltinToolDeps): BuiltinTool
     {
       name: "browser_action",
       description:
-        "Control SapBot's embedded browser: open, navigate, snapshot, click, type, extract_text, run_script (QuickJS sandboxed multi-step script with click/type/snapshot/extractText/waitFor), evaluate script, screenshot, autofill_vault, back, forward, reload, wait.",
+        "Control SapBot's embedded browser: open, navigate, snapshot, click, type, batch (execute up to 20 sequential click/type/wait/navigate/snapshot/screenshot steps in a single round-trip to avoid slow multi-turn loops), extract_text, run_script (QuickJS sandboxed multi-step script with click/type/snapshot/extractText/waitFor), evaluate script, screenshot (compressed JPEG by default; pass format:'png' if lossless is required), autofill_vault, back, forward, reload, wait.",
       risk: "external",
       parameters: {
         type: "object",
@@ -663,6 +663,7 @@ export function createInteractiveAndWebTools(deps: BuiltinToolDeps): BuiltinTool
               "type",
               "evaluate",
               "run_script",
+              "batch",
               "screenshot",
               "autofill_vault",
               "back",
@@ -681,6 +682,15 @@ export function createInteractiveAndWebTools(deps: BuiltinToolDeps): BuiltinTool
           profileId: { type: "string" },
           waitMs: { type: "number" },
           vaultItemId: { type: "string" },
+          format: { type: "string", enum: ["jpeg", "png"] },
+          quality: { type: "number" },
+          maxWidth: { type: "number" },
+          steps: {
+            type: "array",
+            description:
+              "For action='batch': ordered list of up to 20 sub-actions ({ action, url?, selector?, text?, clearFirst?, submit?, waitMs?, script?, format?, quality? }). Prefer batch over separate single-step calls.",
+            items: { type: "object" },
+          },
         },
         required: ["action"],
       },
@@ -711,7 +721,7 @@ export function createInteractiveAndWebTools(deps: BuiltinToolDeps): BuiltinTool
     {
       name: "computer_use",
       description:
-        "Interact with the macOS/desktop UI when computerUse is enabled on the agent (status, screenshot, active_window, click, double_click, right_click, move, scroll, type, press_keys, launch_app, open_url, clipboard_get, clipboard_set).",
+        "Interact with the macOS/desktop UI when computerUse is enabled on the agent (status, screenshot [compressed JPEG by default], active_window, click, double_click, right_click, move, scroll, type, press_keys, launch_app, open_url, wait, batch [chain up to 20 GUI steps like click + type + press_keys + wait + screenshot in one fast round-trip], clipboard_get, clipboard_set).",
       risk: "exec",
       parameters: {
         type: "object",
@@ -734,6 +744,8 @@ export function createInteractiveAndWebTools(deps: BuiltinToolDeps): BuiltinTool
               "launch_app",
               "open_app",
               "open_url",
+              "wait",
+              "batch",
               "clipboard_get",
               "clipboard_set",
             ],
@@ -743,9 +755,20 @@ export function createInteractiveAndWebTools(deps: BuiltinToolDeps): BuiltinTool
           text: { type: "string" },
           key: { type: "string" },
           keys: { type: "array", items: { type: "string" } },
+          deltaX: { type: "number" },
           deltaY: { type: "number" },
           appName: { type: "string" },
           url: { type: "string" },
+          waitMs: { type: "number" },
+          format: { type: "string", enum: ["jpeg", "png"] },
+          quality: { type: "number" },
+          maxWidth: { type: "number" },
+          steps: {
+            type: "array",
+            description:
+              "For action='batch': ordered list of up to 20 GUI steps ({ action, x?, y?, text?, key?, keys?, deltaX?, deltaY?, appName?, url?, waitMs?, format?, quality?, maxWidth? }). Prefer batch to avoid slow multi-turn loops.",
+            items: { type: "object" },
+          },
         },
         required: ["action"],
       },

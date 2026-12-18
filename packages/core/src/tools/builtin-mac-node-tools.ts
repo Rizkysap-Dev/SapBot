@@ -306,7 +306,7 @@ export function createMacNodeTools(deps: BuiltinToolDeps): BuiltinTool[] {
     {
       name: "mac_node_computer_use",
       description:
-        "Control the owner's connected Mac desktop GUI (take screenshots, click, type, press shortcuts, launch apps, inspect active window, or read/write Mac clipboard).",
+        "Control the owner's connected Mac desktop GUI (take compressed JPEG screenshots, click, type, press shortcuts, launch apps, wait, batch up to 20 GUI steps in one fast round-trip, inspect active window, or read/write Mac clipboard).",
       risk: "external",
       parameters: {
         type: "object",
@@ -328,6 +328,8 @@ export function createMacNodeTools(deps: BuiltinToolDeps): BuiltinTool[] {
               "press_keys",
               "launch_app",
               "open_url",
+              "wait",
+              "batch",
               "clipboard_get",
               "clipboard_set",
             ],
@@ -345,6 +347,15 @@ export function createMacNodeTools(deps: BuiltinToolDeps): BuiltinTool[] {
           deltaY: { type: "number", description: "Vertical scroll delta" },
           appName: { type: "string", description: "Application name for launch_app" },
           url: { type: "string", description: "URL to open for open_url" },
+          waitMs: { type: "number", description: "Milliseconds to wait (0-15000)" },
+          format: { type: "string", enum: ["jpeg", "png"], description: "Screenshot format (default jpeg)" },
+          quality: { type: "number", description: "JPEG quality 30-95 (default 78)" },
+          maxWidth: { type: "number", description: "Max screenshot width in px (default 1440)" },
+          steps: {
+            type: "array",
+            description: "For action='batch': up to 20 sequential GUI steps to execute in one fast call",
+            items: { type: "object" },
+          },
         },
         required: ["action"],
       },
@@ -437,7 +448,7 @@ export function createMacNodeTools(deps: BuiltinToolDeps): BuiltinTool[] {
     {
       name: "mac_node_browser_action",
       description:
-        "Control the Embedded Browser inside SapBot Desktop on the owner's connected Mac Node: open, navigate, snapshot, extract_text, click, type, run_script, evaluate script, screenshot, autofill_vault, back, forward, reload, wait.",
+        "Control the Embedded Browser inside SapBot Desktop on the owner's connected Mac Node: open, navigate, snapshot, extract_text, click, type, batch (up to 20 sequential steps in one round-trip), run_script, evaluate script, screenshot (compressed JPEG by default), autofill_vault, back, forward, reload, wait.",
       risk: "external",
       parameters: {
         type: "object",
@@ -453,6 +464,7 @@ export function createMacNodeTools(deps: BuiltinToolDeps): BuiltinTool[] {
               "type",
               "evaluate",
               "run_script",
+              "batch",
               "screenshot",
               "autofill_vault",
               "back",
@@ -478,6 +490,14 @@ export function createMacNodeTools(deps: BuiltinToolDeps): BuiltinTool[] {
           profileId: { type: "string", description: "Optional browser profile ID on the Mac" },
           waitMs: { type: "number", description: "Milliseconds to wait (for wait action)" },
           vaultItemId: { type: "string", description: "Vault item ID on the Mac (for autofill_vault)" },
+          format: { type: "string", enum: ["jpeg", "png"], description: "Screenshot format (default jpeg)" },
+          quality: { type: "number", description: "JPEG quality 30-95 (default 78)" },
+          maxWidth: { type: "number", description: "Max screenshot width in px (default 1440)" },
+          steps: {
+            type: "array",
+            description: "For action='batch': up to 20 sequential browser steps to execute in one fast call",
+            items: { type: "object" },
+          },
         },
         required: ["action"],
       },

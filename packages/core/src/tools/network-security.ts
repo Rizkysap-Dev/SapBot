@@ -191,6 +191,15 @@ export function assertSafePublicUrlSync(rawUrl: string, options: { allowHttp?: b
   return parsed;
 }
 
+const PUBLIC_HOST_DNS_CACHE_TTL_MS = 60_000;
+const PUBLIC_HOST_DNS_CACHE_MAX_ENTRIES = 1024;
+const publicHostDnsCache = new Map<string, { addresses: ResolvedPublicAddress[]; expiresAt: number }>();
+
+/** Clears the positive public-host DNS validation cache (intended for tests or network reconfiguration). */
+export function clearPublicHostDnsCache(): void {
+  publicHostDnsCache.clear();
+}
+
 export async function resolveAndValidatePublicHost(host: string): Promise<ResolvedPublicAddress[]> {
   const cleanHost = stripIpBrackets(host);
   const ipFamily = isIP(cleanHost);
@@ -199,6 +208,16 @@ export async function resolveAndValidatePublicHost(host: string): Promise<Resolv
       throw new Error(`Refusing private/local network address: ${host}`);
     }
     return [{ address: cleanHost, family: ipFamily }];
+  }
+
+  const cacheKey = cleanHost.toLowerCase();
+  const now = Date.now();
+  const cached = publicHostDnsCache.get(cacheKey);
+  if (cached && cached.expiresAt > now) {
+    return cached.addresses;
+  }
+  if (cached) {
+    publicHostDnsCache.delete(cacheKey);
   }
 
   const records = await lookup(cleanHost, { all: true }).catch(() => null);
@@ -215,6 +234,16 @@ export async function resolveAndValidatePublicHost(host: string): Promise<Resolv
       family: rec.family === 6 ? 6 : 4,
     });
   }
+  if (publicHostDnsCache.size >= PUBLIC_HOST_DNS_CACHE_MAX_ENTRIES) {
+    const oldestKey = publicHostDnsCache.keys().next().value;
+    if (oldestKey !== undefined) {
+      publicHostDnsCache.delete(oldestKey);
+    }
+  }
+  publicHostDnsCache.set(cacheKey, {
+    addresses: validated,
+    expiresAt: now + PUBLIC_HOST_DNS_CACHE_TTL_MS,
+  });
   return validated;
 }
 

@@ -336,6 +336,20 @@ export class PlaywrightBrowserManager {
     }
   }
 
+  /**
+   * Pre-launches the persistent Chromium context for a profile in the background so the
+   * first agent browser call avoids a 3–6s cold-start delay on low-vCPU VPS hosts.
+   */
+  async warmUp(profileId = "default"): Promise<boolean> {
+    if (this.#closed) return false;
+    try {
+      await this.getOrCreateContext(profileId);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   private async getOrCreateContext(profileId: string): Promise<BrowserContext> {
     if (this.#closed) {
       throw new Error("Playwright browser manager is closed.");
@@ -408,6 +422,13 @@ export class PlaywrightBrowserManager {
   }
 
   private async attachRequestGuard(context: BrowserContext): Promise<void> {
+    // Per-context fast-path cache for already-validated public hostnames (60s TTL).
+    // Prevents 100-300 redundant async DNS validations per page while still running
+    // synchronous private/loopback/metadata checks on every single request.
+    const validatedHostExpiry = new Map<string, number>();
+    const HOST_TTL_MS = 60_000;
+    const resolveDns = this.#options.resolveDns ?? true;
+
     await context.route("**/*", async (route) => {
       const reqUrl = route.request().url();
       if (reqUrl.startsWith("data:") || reqUrl.startsWith("blob:") || reqUrl === "about:blank") {
@@ -415,10 +436,23 @@ export class PlaywrightBrowserManager {
         return;
       }
       try {
+        const parsed = assertSafePublicUrlSync(reqUrl, { allowHttp: true });
+        const hostKey = parsed.hostname.toLowerCase();
+        const now = Date.now();
+        const cachedUntil = validatedHostExpiry.get(hostKey);
+        if (cachedUntil !== undefined && cachedUntil > now) {
+          await route.continue().catch(() => {});
+          return;
+        }
         await assertSafePublicUrl(reqUrl, {
           allowHttp: true,
-          resolveDns: this.#options.resolveDns ?? true,
+          resolveDns,
         });
+        if (validatedHostExpiry.size >= 512) {
+          const oldest = validatedHostExpiry.keys().next().value;
+          if (oldest !== undefined) validatedHostExpiry.delete(oldest);
+        }
+        validatedHostExpiry.set(hostKey, now + HOST_TTL_MS);
         await route.continue().catch(() => {});
       } catch {
         await route.abort("accessdenied").catch(() => {});
@@ -1311,15 +1345,108 @@ export class PlaywrightBrowserManager {
         }
 
         case "screenshot": {
-          const buf = await page.screenshot({ type: "png", fullPage: false, timeout: 15_000 });
+          const wantPng = input.format === "png";
+          const quality = Math.min(95, Math.max(30, Math.round(input.quality ?? 78)));
+          const buf = await page.screenshot(
+            wantPng
+              ? { type: "png", fullPage: false, timeout: 15_000 }
+              : { type: "jpeg", quality, fullPage: false, timeout: 15_000 },
+          );
+          const isPngBytes =
+            buf.length >= 4 && buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47;
+          const mime = isPngBytes ? "image/png" : "image/jpeg";
           const state = await this.buildStateSnapshot(tab);
           return {
             ...state,
             ok: true,
             action: "screenshot",
+            format: isPngBytes ? "png" : "jpeg",
+            bytes: buf.byteLength,
             url: page.url(),
             title: await page.title().catch(() => ""),
-            dataUrl: `data:image/png;base64,${buf.toString("base64")}`,
+            dataUrl: `data:${mime};base64,${buf.toString("base64")}`,
+          };
+        }
+
+        case "batch": {
+          const rawSteps = Array.isArray(input.steps) ? input.steps.slice(0, 20) : [];
+          if (rawSteps.length === 0) {
+            return {
+              ...(await this.buildStateSnapshot(tab)),
+              ok: false,
+              action: "batch",
+              error: "Provide at least 1 step in `steps` for batch browser action.",
+            };
+          }
+          const results: Array<{ index: number; action: string; ok: boolean; error?: string }> = [];
+          let lastSnapshot: Record<string, unknown> | undefined;
+          let lastScreenshotDataUrl: string | undefined;
+          let lastExtractedText: string | undefined;
+          for (let i = 0; i < rawSteps.length; i += 1) {
+            const step = rawSteps[i];
+            if (!step) continue;
+            const stepRes = await this.#executeActionUnlocked(
+              {
+                ...step,
+                tabId: tab.id,
+                profileId: input.profileId,
+              } as BrowserActionInput,
+              agentId,
+            );
+            const ok = stepRes.ok === true;
+            results.push({
+              index: i,
+              action: step.action,
+              ok,
+              error: typeof stepRes.error === "string" ? stepRes.error : undefined,
+            });
+            if (step.action === "snapshot" && ok) {
+              lastSnapshot = {
+                url: stepRes.url,
+                title: stepRes.title,
+                textExcerpt: stepRes.textExcerpt,
+                elements: stepRes.elements,
+                capturedAt: stepRes.capturedAt,
+              };
+            }
+            if (step.action === "screenshot" && ok && typeof stepRes.dataUrl === "string") {
+              lastScreenshotDataUrl = stepRes.dataUrl;
+            }
+            if (step.action === "extract_text" && ok && typeof stepRes.text === "string") {
+              lastExtractedText = stepRes.text;
+            }
+            if (!ok) {
+              const state = await this.emitState(tab);
+              return {
+                ...state,
+                ok: false,
+                action: "batch",
+                completedSteps: i,
+                totalSteps: rawSteps.length,
+                results,
+                lastSnapshot,
+                lastScreenshotDataUrl,
+                lastExtractedText,
+                error:
+                  typeof stepRes.error === "string"
+                    ? `Batch step ${i} (${step.action}) failed: ${stepRes.error}`
+                    : `Batch step ${i} (${step.action}) failed.`,
+              };
+            }
+          }
+          const state = await this.emitState(tab);
+          return {
+            ...state,
+            ok: true,
+            action: "batch",
+            completedSteps: rawSteps.length,
+            totalSteps: rawSteps.length,
+            results,
+            ...(lastSnapshot ? { lastSnapshot } : {}),
+            ...(lastScreenshotDataUrl ? { dataUrl: lastScreenshotDataUrl } : {}),
+            ...(lastExtractedText !== undefined ? { text: lastExtractedText } : {}),
+            url: page.url(),
+            title: await page.title().catch(() => ""),
           };
         }
 

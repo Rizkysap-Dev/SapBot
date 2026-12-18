@@ -923,6 +923,33 @@ export const BrowserSnapshotSchema = z.object({
 });
 export type BrowserSnapshot = z.infer<typeof BrowserSnapshotSchema>;
 
+export const BrowserBatchStepSchema = z.object({
+  action: z.enum([
+    "navigate",
+    "snapshot",
+    "extract_text",
+    "click",
+    "type",
+    "evaluate",
+    "screenshot",
+    "back",
+    "forward",
+    "reload",
+    "wait",
+  ]),
+  url: z.string().optional(),
+  selector: z.string().optional(),
+  text: z.string().optional(),
+  clearFirst: z.boolean().optional(),
+  waitMs: z.number().optional(),
+  submit: z.boolean().optional(),
+  script: z.string().optional(),
+  format: z.enum(["jpeg", "png"]).optional(),
+  quality: z.number().int().min(30).max(95).optional(),
+  maxWidth: z.number().int().min(320).max(3840).optional(),
+});
+export type BrowserBatchStep = z.infer<typeof BrowserBatchStepSchema>;
+
 export const BrowserActionInputSchema = z.object({
   action: z.enum([
     "open",
@@ -937,6 +964,7 @@ export const BrowserActionInputSchema = z.object({
     "type",
     "evaluate",
     "run_script",
+    "batch",
     "screenshot",
     "autofill_vault",
     "back",
@@ -955,8 +983,53 @@ export const BrowserActionInputSchema = z.object({
   script: z.string().optional(),
   vaultItemId: z.string().optional(),
   agentId: z.string().optional(),
+  format: z.enum(["jpeg", "png"]).optional(),
+  quality: z.number().int().min(30).max(95).optional(),
+  maxWidth: z.number().int().min(320).max(3840).optional(),
+  steps: z.array(BrowserBatchStepSchema).max(20).optional(),
 });
 export type BrowserActionInput = z.infer<typeof BrowserActionInputSchema>;
+
+export const ComputerUseBatchStepSchema = z.object({
+  action: z.enum([
+    "screenshot",
+    "active_window",
+    "list_apps",
+    "click",
+    "double_click",
+    "right_click",
+    "mouse_down",
+    "mouse_drag",
+    "mouse_up",
+    "move",
+    "scroll",
+    "type",
+    "type_text",
+    "paste_text",
+    "press_keys",
+    "key_press",
+    "launch_app",
+    "open_app",
+    "open_url",
+    "wait",
+    "clipboard_get",
+    "clipboard_set",
+  ]),
+  x: z.number().int().optional(),
+  y: z.number().int().optional(),
+  text: z.string().optional(),
+  key: z.string().optional(),
+  keys: z.array(z.string()).optional(),
+  deltaX: z.number().int().optional(),
+  deltaY: z.number().int().optional(),
+  appName: z.string().optional(),
+  url: z.string().optional(),
+  waitMs: z.number().int().min(0).max(15_000).optional(),
+  format: z.enum(["jpeg", "png"]).optional(),
+  quality: z.number().int().min(30).max(95).optional(),
+  maxWidth: z.number().int().min(320).max(3840).optional(),
+});
+export type ComputerUseBatchStep = z.infer<typeof ComputerUseBatchStepSchema>;
 
 export const ComputerUseActionInputSchema = z.object({
   action: z.enum([
@@ -980,6 +1053,8 @@ export const ComputerUseActionInputSchema = z.object({
     "launch_app",
     "open_app",
     "open_url",
+    "wait",
+    "batch",
     "clipboard_get",
     "clipboard_set",
   ]),
@@ -992,6 +1067,11 @@ export const ComputerUseActionInputSchema = z.object({
   deltaY: z.number().int().optional(),
   appName: z.string().optional(),
   url: z.string().optional(),
+  waitMs: z.number().int().min(0).max(15_000).optional(),
+  format: z.enum(["jpeg", "png"]).optional(),
+  quality: z.number().int().min(30).max(95).optional(),
+  maxWidth: z.number().int().min(320).max(3840).optional(),
+  steps: z.array(ComputerUseBatchStepSchema).max(20).optional(),
 });
 export type ComputerUseActionInput = z.infer<typeof ComputerUseActionInputSchema>;
 

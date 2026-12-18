@@ -90,7 +90,11 @@ export {
   installOrUpdateCliProvider,
   removeCliProvider,
 } from "./services/cli-importer.js";
-export { ComputerUseController } from "./services/computer-use.js";
+export {
+  ComputerUseController,
+  MacOsJxaInputWorker,
+  type MacOsJxaPipeFactory,
+} from "./services/computer-use.js";
 export { ConnectorsManager } from "./services/connectors-manager.js";
 export {
   type EvalSuiteCaseResult,
@@ -293,6 +297,7 @@ export {
   assertSafePublicUrl,
   assertSafePublicUrlSync,
   type ChromiumSandboxResolution,
+  clearPublicHostDnsCache,
   isDisallowedIpAddress,
   resolveAndValidatePublicHost,
   resolveChromiumSandboxArgs,
