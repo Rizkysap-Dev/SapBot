@@ -93,6 +93,8 @@ interface ChannelsTabViewProps {
   onRefresh: () => void;
   onSelectChannel: (channelId: string | null) => void;
   onOpenCreateChannel: () => void;
+  moreChannels: Record<string, boolean>;
+  onLoadEarlier: (id: string) => void;
   onExpandHistory: (channelId: string) => void;
   onChangeDraft: (channelId: string, text: string) => void;
   onPickAttachment?: (channelId: string) => void;
@@ -121,6 +123,8 @@ export function ChannelsTabView({
   onRefresh,
   onSelectChannel,
   onOpenCreateChannel,
+  moreChannels,
+  onLoadEarlier,
   onExpandHistory,
   onChangeDraft,
   onPickAttachment,
@@ -642,6 +646,17 @@ export function ChannelsTabView({
                     );
                   })()}
                   <View style={[styles.channelFeedScroll, styles.channelFeed]}>
+                    {!hasOlderChannelMsgs && moreChannels[item.id] && !isLoadingMsgs && (
+                      <MotionPressable
+                        accessibilityRole="button"
+                        onPress={() => onLoadEarlier(item.id)}
+                        style={styles.channelLoadMoreBtn}
+                      >
+                        <Text style={styles.channelLoadMoreText}>
+                          {language === "id" ? "Muat pesan sebelumnya" : "Load earlier messages"}
+                        </Text>
+                      </MotionPressable>
+                    )}
                     {hasOlderChannelMsgs ? (
                       <MotionPressable
                         haptic="light"

@@ -57,7 +57,9 @@ import { confirmTurboModeEnable } from "../../src/components/turboWarning";
 import { useHost } from "../../src/context/HostContext";
 import { useChatAttachments } from "../../src/hooks/useChatAttachments";
 import { useChatVoice } from "../../src/hooks/useChatVoice";
+import { useThreadDraft } from "../../src/hooks/useThreadDraft";
 import { useI18n } from "../../src/i18n";
+import { getPairedHostKey } from "../../src/pairing";
 import { createChatStyles } from "../../src/styles/chatStyles";
 import { MOBILE_ACCENT_HEX, useHorizonPalette } from "../../src/theme";
 import {
@@ -72,6 +74,11 @@ import {
 import { copyToClipboard } from "../../src/utils/clipboard";
 
 export default function AgentChatScreen() {
+  const { host } = useHost();
+  const { agentId } = useLocalSearchParams<{ agentId: string }>();
+  return <AgentChatWorkspace key={JSON.stringify([host ? getPairedHostKey(host) : null, agentId])} />;
+}
+function AgentChatWorkspace() {
   const router = useRouter();
   const palette = useHorizonPalette();
   const { language, strings, t } = useI18n();
@@ -139,7 +146,7 @@ export default function AgentChatScreen() {
   const [providers, setProviders] = useState<ProviderAvailability[]>([]);
   const [accounts, setAccounts] = useState<ProviderAccount[]>([]);
   const [workspaceFiles, setWorkspaceFiles] = useState<WorkspaceFileEntry[]>([]);
-  const [draft, setDraft] = useState("");
+  const [draft, setDraft] = useThreadDraft(threadId, "");
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
   const [actionNotice, setActionNotice] = useState<string | null>(null);
@@ -180,7 +187,7 @@ export default function AgentChatScreen() {
       }
     | null
   >(null);
-  const [replyTarget, setReplyTarget] = useState<ReplyQuoteTarget | null>(null);
+  const [replyTarget, setReplyTarget] = useThreadDraft<ReplyQuoteTarget | null>(threadId, null);
   const [threadCheckpoints, setThreadCheckpoints] = useState<TurnCheckpoint[]>([]);
   const [checkpointsModalOpen, setCheckpointsModalOpen] = useState(false);
   const [restoringCheckpointId, setRestoringCheckpointId] = useState<string | null>(null);
@@ -221,9 +228,12 @@ export default function AgentChatScreen() {
   const { keyboardVisible } = useKeyboardHeight();
   const { height: windowHeight } = useWindowDimensions();
 
-  const handleVoiceTranscript = useCallback((transcript: string) => {
-    setDraft((prev) => (prev ? `${prev} ${transcript}` : transcript));
-  }, []);
+  const handleVoiceTranscript = useCallback(
+    (transcript: string) => {
+      setDraft((prev) => (prev ? `${prev} ${transcript}` : transcript));
+    },
+    [setDraft],
+  );
 
   const {
     dictating,
@@ -270,6 +280,7 @@ export default function AgentChatScreen() {
     handleOpenFilePreview,
     handleDownloadOrShareFile,
   } = useChatAttachments({
+    threadId,
     client,
     agentId,
     mountedRef,
@@ -317,8 +328,47 @@ export default function AgentChatScreen() {
     [pendingInteractions, agentId],
   );
 
+  const mergeIncomingMessages = useCallback((prev: Message[], incoming: Message[]): Message[] => {
+    if (!incoming.length) return [];
+    prev = prev.filter((m) => m.threadId === incoming[0]?.threadId);
+    if (!prev.length) return incoming;
+    const prevById = new Map(prev.map((m) => [m.id, m]));
+    const incomingIds = new Set(incoming.map((m) => m.id));
+    const merged = incoming.map((msg) => {
+      const existing = prevById.get(msg.id);
+      if (!existing) return msg;
+      if (
+        existing.status !== "streaming" &&
+        (msg.status === "streaming" || existing.updatedAt > msg.updatedAt)
+      )
+        return existing;
+      if (msg.status === "streaming" && existing.status === "streaming") {
+        return {
+          ...msg,
+          content: existing.content.length > msg.content.length ? existing.content : msg.content,
+          reasoning:
+            (existing.reasoning?.length ?? 0) > (msg.reasoning?.length ?? 0)
+              ? existing.reasoning
+              : msg.reasoning,
+        };
+      }
+      return msg;
+    });
+    for (const existing of prev) {
+      if (!incomingIds.has(existing.id)) {
+        merged.push(existing);
+      }
+    }
+    return merged.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  }, []);
+
+  const loadErrorLabel = useRef(strings.chatLoadError);
+  loadErrorLabel.current = strings.chatLoadError;
   const loadInitial = useCallback(async () => {
-    if (!client || !agentId) return;
+    if (!client || !agentId) {
+      setLoadingMessages(false);
+      return;
+    }
     const seq = ++loadSeqRef.current;
     setLoadingMessages(true);
     try {
@@ -352,7 +402,7 @@ export default function AgentChatScreen() {
         ]);
         if (!mountedRef.current || loadSeqRef.current !== seq || threadIdRef.current !== active) return;
         detachedWindowRef.current = false;
-        setMessages(windowed);
+        setMessages((prev) => mergeIncomingMessages(prev, windowed));
         setThreadCheckpoints(checkpoints);
         setHasEarlierMessages(windowed.length >= INITIAL_MESSAGE_WINDOW_LIMIT);
         isNearBottomRef.current = true;
@@ -368,13 +418,13 @@ export default function AgentChatScreen() {
       }
     } catch (err) {
       if (!mountedRef.current || loadSeqRef.current !== seq) return;
-      setSendError(err instanceof Error ? err.message : strings.chatLoadError);
+      setSendError(err instanceof Error ? err.message : loadErrorLabel.current);
     } finally {
       if (mountedRef.current && loadSeqRef.current === seq) {
         setLoadingMessages(false);
       }
     }
-  }, [client, agentId, strings.chatLoadError]);
+  }, [client, agentId, mergeIncomingMessages]);
 
   const handleSelectThread = async (nextThreadId: string) => {
     if (!client) return;
@@ -386,7 +436,7 @@ export default function AgentChatScreen() {
     setThreadId(nextThreadId);
     setMessages([]);
     setThreadCheckpoints([]);
-    setReplyTarget(null);
+    awaitingFirstThreadAgentRef.current = null;
     setLoadingMessages(true);
     setHasEarlierMessages(false);
     try {
@@ -396,7 +446,7 @@ export default function AgentChatScreen() {
       ]);
       if (!mountedRef.current || loadSeqRef.current !== seq || threadIdRef.current !== nextThreadId) return;
       detachedWindowRef.current = false;
-      setMessages(windowed);
+      setMessages((prev) => mergeIncomingMessages(prev, windowed));
       setThreadCheckpoints(checkpoints);
       setHasEarlierMessages(windowed.length >= INITIAL_MESSAGE_WINDOW_LIMIT);
       requestAnimationFrame(() => listRef.current?.scrollToOffset({ offset: 0, animated: false }));
@@ -475,6 +525,9 @@ export default function AgentChatScreen() {
     isNearBottomRef.current = false;
     threadIdRef.current = hit.threadId;
     setThreadId(hit.threadId);
+    setMessages([]);
+    setThreadCheckpoints([]);
+    setLoadingMessages(false);
     try {
       const windowMsgs = await client.readMessageWindow(hit.threadId, {
         aroundMessageId: hit.messageId,
@@ -575,7 +628,12 @@ export default function AgentChatScreen() {
     setCreatingThread(true);
     setSendError(null);
     try {
+      const source = threadIdRef.current;
       const created = await client.createThread(agentId);
+      if (!mountedRef.current || threadIdRef.current !== source) return;
+      loadSeqRef.current++;
+      setLoadingMessages(false);
+      setThreadCheckpoints([]);
       setThreads((prev) => [created, ...prev]);
       threadIdRef.current = created.id;
       setThreadId(created.id);
@@ -602,8 +660,7 @@ export default function AgentChatScreen() {
     setMessages([]);
     setHasEarlierMessages(false);
     setQueueItems([]);
-    setDraft("");
-    setAttachments([]);
+
     setSendError(null);
     setLoadingMessages(true);
     isNearBottomRef.current = true;
@@ -615,33 +672,6 @@ export default function AgentChatScreen() {
 
   const lastSyncedEpochRef = useRef<number>(wsConnectedEpoch);
 
-  const mergeIncomingMessages = useCallback((prev: Message[], incoming: Message[]): Message[] => {
-    if (prev.length === 0) return incoming;
-    const prevById = new Map(prev.map((m) => [m.id, m]));
-    const incomingIds = new Set(incoming.map((m) => m.id));
-    const merged = incoming.map((msg) => {
-      const existing = prevById.get(msg.id);
-      if (!existing) return msg;
-      if (msg.status === "streaming" && existing.status === "streaming") {
-        return {
-          ...msg,
-          content: existing.content.length > msg.content.length ? existing.content : msg.content,
-          reasoning:
-            (existing.reasoning?.length ?? 0) > (msg.reasoning?.length ?? 0)
-              ? existing.reasoning
-              : msg.reasoning,
-        };
-      }
-      return msg;
-    });
-    for (const existing of prev) {
-      if (!incomingIds.has(existing.id) && existing.status === "streaming") {
-        merged.push(existing);
-      }
-    }
-    return merged;
-  }, []);
-
   useEffect(() => {
     void loadInitial();
   }, [loadInitial]);
@@ -651,55 +681,17 @@ export default function AgentChatScreen() {
     // Skip duplicate fetch on initial mount (handled by loadInitial); only reconcile on true WS reconnects.
     if (wsConnectedEpoch === lastSyncedEpochRef.current) return;
     lastSyncedEpochRef.current = wsConnectedEpoch;
-    const seq = ++loadSeqRef.current;
-    void client
-      .listThreads(agentId)
-      .then((threadList) => {
-        if (!mountedRef.current || loadSeqRef.current !== seq) return;
-        setThreads(threadList);
-        if (!threadIdRef.current && threadList.length > 0) {
-          const fallbackId =
-            threadList.find((tItem) => tItem.id === activeThreadFallbackRef.current)?.id ?? threadList[0]?.id;
-          if (!fallbackId) return;
-          threadIdRef.current = fallbackId;
-          setThreadId(fallbackId);
-          void client
-            .readMessageWindow(fallbackId, { limit: INITIAL_MESSAGE_WINDOW_LIMIT })
-            .then((windowed) => {
-              if (!mountedRef.current || threadIdRef.current !== fallbackId || loadSeqRef.current !== seq)
-                return;
-              setMessages((prev) => mergeIncomingMessages(prev, windowed));
-              setHasEarlierMessages(windowed.length >= INITIAL_MESSAGE_WINDOW_LIMIT);
-            })
-            .catch(() => {});
-        }
-      })
-      .catch(() => {});
-    const active = threadIdRef.current;
-    void client
-      .listQueue(agentId)
-      .then((pending) => {
-        if (mountedRef.current) setQueueItems(pending);
-      })
-      .catch(() => {});
-    if (!active || detachedWindowRef.current) return;
-    void client
-      .readMessageWindow(active, { limit: INITIAL_MESSAGE_WINDOW_LIMIT })
-      .then((windowed) => {
-        if (
-          !mountedRef.current ||
-          threadIdRef.current !== active ||
-          loadSeqRef.current !== seq ||
-          detachedWindowRef.current
-        ) {
-          return;
-        }
-        setShowJumpToBottom(false);
-        setMessages((prev) => mergeIncomingMessages(prev, windowed));
-        setHasEarlierMessages(windowed.length >= INITIAL_MESSAGE_WINDOW_LIMIT);
-      })
-      .catch(() => {});
-  }, [wsConnectedEpoch, client, agentId, mergeIncomingMessages]);
+    // Use the same sequence and finally block as initial load. A reconnect
+    // that supersedes initial loading must finish the spinner on errors too.
+    if (!detachedWindowRef.current) void loadInitial();
+    else
+      void client
+        .listQueue(agentId)
+        .then((items) => {
+          if (mountedRef.current) setQueueItems(items);
+        })
+        .catch(() => {});
+  }, [wsConnectedEpoch, client, agentId, loadInitial]);
 
   useEffect(() => {
     return subscribeEvents((event) => {
@@ -717,6 +709,13 @@ export default function AgentChatScreen() {
         return;
       }
       if (event.type === "thread.upserted" && event.thread.agentId === agentId) {
+        if (event.historyChanged && event.thread.id === threadIdRef.current) {
+          detachedWindowRef.current = false;
+          setMessages([]);
+          setThreadCheckpoints([]);
+          setHasEarlierMessages(false);
+          void loadInitial();
+        }
         setThreads((prev) => {
           const exists = prev.some((tItem) => tItem.id === event.thread.id);
           return exists
@@ -806,7 +805,7 @@ export default function AgentChatScreen() {
         });
       }
     });
-  }, [agentId, subscribeEvents]);
+  }, [agentId, subscribeEvents, loadInitial]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -962,7 +961,8 @@ export default function AgentChatScreen() {
     setSending(true);
     isNearBottomRef.current = true;
     setShowJumpToBottom(false);
-    const wasNewThread = !threadIdRef.current;
+    const sourceThread = threadIdRef.current;
+    const wasNewThread = !sourceThread;
     if (wasNewThread) {
       awaitingFirstThreadAgentRef.current = agentId;
     }
@@ -977,6 +977,7 @@ export default function AgentChatScreen() {
         threadId,
         sentAttachments.map((a) => a.path),
       );
+      if (!mountedRef.current) return;
       if (!isRetryOrResend) {
         setDraft((curr) => (curr === sentDraft ? "" : curr));
         if (sentReplyTarget) {
@@ -985,6 +986,7 @@ export default function AgentChatScreen() {
         const sentIds = new Set(sentAttachments.map((a) => a.id));
         setAttachments((curr) => curr.filter((a) => !sentIds.has(a.id)));
       }
+      if (threadIdRef.current !== sourceThread && threadIdRef.current !== res.thread.id) return;
       awaitingFirstThreadAgentRef.current = null;
       if (res.thread.id !== threadIdRef.current || wasNewThread) {
         threadIdRef.current = res.thread.id;
@@ -1004,8 +1006,11 @@ export default function AgentChatScreen() {
           setMessages((prev) => mergeIncomingMessages(prev, reloaded));
         }
       }
-      requestAnimationFrame(() => scrollMessagesToEnd(true));
+      requestAnimationFrame(() => {
+        if (threadIdRef.current === res.thread.id) scrollMessagesToEnd(true);
+      });
     } catch (err) {
+      if (threadIdRef.current !== sourceThread) return;
       awaitingFirstThreadAgentRef.current = null;
       setSendError(err instanceof Error ? err.message : strings.chatSendFailed);
     } finally {

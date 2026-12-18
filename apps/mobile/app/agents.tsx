@@ -12,7 +12,7 @@ import type {
   Workflow,
   WorkflowRun,
 } from "@sapbot/contracts";
-import { getProviderDescriptor } from "@sapbot/contracts";
+import { getProviderDescriptor, mergeHistoryPage } from "@sapbot/contracts";
 import * as DocumentPicker from "expo-document-picker";
 import { File as ExpoFile } from "expo-file-system";
 import { Redirect, router, useLocalSearchParams } from "expo-router";
@@ -61,6 +61,7 @@ import { MotionEntrance, MotionPressable } from "../src/components/MobileMotion"
 import { HorizonShell, type MobileDockTab } from "../src/components/MobileShell";
 import { useHost } from "../src/context/HostContext";
 import { useI18n } from "../src/i18n";
+import { getPairedHostKey } from "../src/pairing";
 import { type HorizonPalette, MOBILE_ACCENT_HEX, useHorizonPalette } from "../src/theme";
 import { bytesToBase64, type WebHostGlobals } from "../src/utils/chatHelpers";
 
@@ -141,6 +142,10 @@ function formatCompactTokens(tokens: number): string {
 }
 
 export default function AgentsScreen() {
+  const { host } = useHost();
+  return <AgentsWorkspace key={JSON.stringify([host ? getPairedHostKey(host) : null])} />;
+}
+function AgentsWorkspace() {
   const palette = useHorizonPalette();
   const { language, strings, t } = useI18n();
   const shared = useMemo(() => createAgentsSharedStyles(palette), [palette]);
@@ -271,23 +276,49 @@ export default function AgentsScreen() {
     return channels.length === 1 ? (channels[0]?.id ?? null) : null;
   }, [activeTab, channels, selectedChannelId]);
 
+  const activeClientRef = useRef(client);
+  activeClientRef.current = client;
+  const labels = useRef({ t, hostShortLabel, strings });
+  labels.current = { t, hostShortLabel, strings };
+  const extrasRequest = useRef(0);
+  const channelRequests = useRef(new Map<string, symbol>());
+  const loadedChannels = useRef(new Set<string>());
+  const historyRef = useRef(channelMessagesById);
+  historyRef.current = channelMessagesById;
+  const [moreChannels, setMoreChannels] = useState<Record<string, boolean>>({});
   const fetchChannelMessages = useCallback(
-    async (channelId: string) => {
-      if (!client) return;
+    async (channelId: string, before?: string, reset = false) => {
+      if (!client || activeClientRef.current !== client) return;
+      const marker = Symbol();
+      channelRequests.current.set(channelId, marker);
+      const valid = () =>
+        activeClientRef.current === client && channelRequests.current.get(channelId) === marker;
+      const snapshot = historyRef.current[channelId] ?? [];
       setLoadingChannelId(channelId);
       try {
-        const msgs = await client.listChannelMessages(channelId);
-        setChannelMessagesById((prev) => ({ ...prev, [channelId]: msgs }));
+        const page = await client.listChannelMessages(channelId, before);
+        if (!valid()) return;
+        loadedChannels.current.add(channelId);
+        if (reset || !snapshot.length || before || page.length < 200 || snapshot.length < 200)
+          setMoreChannels((prev) => ({ ...prev, [channelId]: page.length >= 200 }));
+        setChannelMessagesById((prev) => {
+          const current = prev[channelId] ?? [];
+          const rows = reset ? current.filter((row) => !snapshot.includes(row)) : current;
+          return { ...prev, [channelId]: mergeHistoryPage(page, rows, snapshot) };
+        });
         setLoadError(null);
       } catch (err) {
-        setLoadError(err instanceof Error ? err.message : strings.hubChannelMsgsLoadFailed);
+        if (valid())
+          setLoadError(err instanceof Error ? err.message : labels.current.strings.hubChannelMsgsLoadFailed);
       } finally {
-        setLoadingChannelId((curr) => (curr === channelId ? null : curr));
+        if (valid()) {
+          channelRequests.current.delete(channelId);
+          setLoadingChannelId((curr) => (curr === channelId ? null : curr));
+        }
       }
     },
-    [client, strings.hubChannelMsgsLoadFailed],
+    [client],
   );
-
   const refreshRoutineFlowLinks = useCallback(async () => {
     if (!client) return;
     const links = await client.listRoutineFlowLinks().catch(() => []);
@@ -297,6 +328,7 @@ export default function AgentsScreen() {
   const loadExtras = useCallback(async () => {
     if (!client) return;
     const activeClient = client;
+    const marker = ++extrasRequest.current;
     try {
       const [ch, rt, rfLinks, wfData, prov, usg, autoHealth] = await Promise.all([
         activeClient.listChannels(),
@@ -307,7 +339,7 @@ export default function AgentsScreen() {
         activeClient.getUsageSummary(30).catch(() => null),
         activeClient.getAutomationHealthSummary().catch(() => null),
       ]);
-      if (activeClient !== client) return;
+      if (marker !== extrasRequest.current || activeClient !== activeClientRef.current) return;
       setChannels(ch);
       setRoutines(rt);
       setRoutineFlowLinks(rfLinks);
@@ -318,15 +350,28 @@ export default function AgentsScreen() {
       setAutomationHealth(autoHealth);
       setLoadError(null);
     } catch (err) {
-      if (activeClient !== client) return;
-      setLoadError(err instanceof Error ? err.message : t("hubHostDataLoadFailed", { host: hostShortLabel }));
+      if (marker !== extrasRequest.current || activeClient !== activeClientRef.current) return;
+      setLoadError(
+        err instanceof Error
+          ? err.message
+          : labels.current.t("hubHostDataLoadFailed", { host: labels.current.hostShortLabel }),
+      );
     }
-  }, [client, hostShortLabel, t]);
+  }, [client]);
 
   useEffect(() => {
     setUsage(null);
     setChannels([]);
-    setSelectedChannelId(null);
+
+    loadedChannels.current.clear();
+    channelRequests.current.clear();
+    setMoreChannels({});
+    setLoadingChannelId(null);
+    setChannelAttachments({});
+    setStagingChannelId(null);
+    setSendingChannelId(null);
+    setChannelAgentStatusesByChannel({});
+    setChannelStreamingDraftsByChannel({});
     setChannelMessagesById({});
     setRoutines([]);
     setRoutineFlowLinks([]);
@@ -345,18 +390,23 @@ export default function AgentsScreen() {
 
   useEffect(() => {
     if (!expandedChannelId) return;
-    if (channelMessagesById[expandedChannelId] !== undefined) return;
-    void fetchChannelMessages(expandedChannelId);
-  }, [expandedChannelId, channelMessagesById, fetchChannelMessages]);
+    if (loadedChannels.current.has(expandedChannelId) || channelRequests.current.has(expandedChannelId))
+      return;
+    void fetchChannelMessages(expandedChannelId, undefined, true);
+  }, [expandedChannelId, fetchChannelMessages]);
 
   const expandedChannelIdRef = useRef<string | null>(expandedChannelId);
   expandedChannelIdRef.current = expandedChannelId;
 
   useEffect(() => {
     if (wsConnectedEpoch > 0) {
+      loadedChannels.current.clear();
+      channelRequests.current.clear();
+      setChannelAgentStatusesByChannel({});
+      setChannelStreamingDraftsByChannel({});
       void loadExtras();
       if (expandedChannelIdRef.current) {
-        void fetchChannelMessages(expandedChannelIdRef.current);
+        void fetchChannelMessages(expandedChannelIdRef.current, undefined, true);
       }
     }
   }, [wsConnectedEpoch, loadExtras, fetchChannelMessages]);
@@ -367,7 +417,8 @@ export default function AgentsScreen() {
         const msg = event.message;
         setChannelMessagesById((prev) => {
           const current = prev[msg.channelId] ?? [];
-          if (current.some((item) => item.id === msg.id)) return prev;
+          if (current.some((item) => item.id === msg.id))
+            return { ...prev, [msg.channelId]: current.map((m) => (m.id === msg.id ? msg : m)) };
           return { ...prev, [msg.channelId]: [...current, msg] };
         });
       } else if (event.type === "channel.agent.delta") {
@@ -421,7 +472,13 @@ export default function AgentsScreen() {
             ? prev.map((c) => (c.id === nextChannel.id ? nextChannel : c))
             : [...prev, nextChannel];
         });
-        setChannelMessagesById((prev) => (prev[nextChannel.id] ? prev : { ...prev, [nextChannel.id]: [] }));
+        if (event.historyChanged) {
+          const id = nextChannel.id;
+          loadedChannels.current.delete(id);
+          channelRequests.current.delete(id);
+          setChannelMessagesById((prev) => ({ ...prev, [id]: [] }));
+          if (expandedChannelIdRef.current === id) void fetchChannelMessages(id, undefined, true);
+        }
       } else if (event.type === "channel.deleted") {
         setChannels((prev) => prev.filter((c) => c.id !== event.channelId));
         setChannelMessagesById((prev) => {
@@ -442,7 +499,9 @@ export default function AgentsScreen() {
         } else {
           void client
             ?.listRoutines()
-            .then(setRoutines)
+            .then((rows) => {
+              if (activeClientRef.current === client) setRoutines(rows);
+            })
             .catch(() => {});
         }
       } else if (event.type === "workflow.run.updated") {
@@ -450,13 +509,14 @@ export default function AgentsScreen() {
         void client
           ?.listWorkflowsWithRuns()
           .then((wfData) => {
+            if (activeClientRef.current !== client) return;
             setWorkflows(wfData.workflows);
             setWorkflowRuns(wfData.runs);
           })
           .catch(() => {});
       }
     });
-  }, [subscribeEvents, client]);
+  }, [subscribeEvents, client, fetchChannelMessages]);
 
   if (booting) {
     return (
@@ -658,6 +718,7 @@ export default function AgentsScreen() {
       }
       const b64 = bytesToBase64(new Uint8Array(buffer));
       const staged = await client.stageTempAttachment(fileName, b64, false);
+      if (client !== activeClientRef.current) return;
       setChannelAttachments((prev) => ({
         ...prev,
         [channelId]: [...(prev[channelId] ?? []), staged],
@@ -729,11 +790,17 @@ export default function AgentsScreen() {
     setSendingChannelId(channelId);
     try {
       const sent = await client.sendChannelMessage(channelId, text, effectivePin, attachmentPaths);
+      if (activeClientRef.current !== client) return false;
       if (pinOverride?.trim()) {
         setSessionAdminPin(pinOverride.trim());
       }
-      setChannelDrafts((prev) => ({ ...prev, [channelId]: "" }));
-      setChannelAttachments((prev) => ({ ...prev, [channelId]: [] }));
+      setChannelDrafts((prev) =>
+        (prev[channelId] ?? "").trim() === text ? { ...prev, [channelId]: "" } : prev,
+      );
+      setChannelAttachments((prev) => ({
+        ...prev,
+        [channelId]: (prev[channelId] ?? []).filter((att) => !attachmentPaths.includes(att.path)),
+      }));
       setChannelMessagesById((prev) => {
         const current = prev[channelId] ?? [];
         if (current.some((item) => item.id === sent.id)) return prev;
@@ -756,7 +823,8 @@ export default function AgentsScreen() {
       );
       return false;
     } finally {
-      setSendingChannelId((curr) => (curr === channelId ? null : curr));
+      if (activeClientRef.current === client)
+        setSendingChannelId((curr) => (curr === channelId ? null : curr));
     }
   };
 
@@ -1572,6 +1640,8 @@ export default function AgentsScreen() {
           onRefresh={() => void handleRefresh()}
           onSelectChannel={setSelectedChannelId}
           onOpenCreateChannel={() => setCreateChannelModalOpen(true)}
+          moreChannels={moreChannels}
+          onLoadEarlier={(id) => void fetchChannelMessages(id, channelMessagesById[id]?.[0]?.id)}
           onExpandHistory={(channelId) =>
             setExpandedChannelHistoryIds((prev) => ({ ...prev, [channelId]: true }))
           }

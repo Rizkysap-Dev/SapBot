@@ -9,6 +9,7 @@ import type {
   SharedKvItem,
   WorkspaceFileEntry,
 } from "@sapbot/contracts";
+import { mergeHistoryPage } from "@sapbot/contracts";
 import {
   Archive,
   ArrowDown,
@@ -55,6 +56,7 @@ import {
   useCallback,
   useEffect,
   useId,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -111,6 +113,9 @@ import {
 } from "./ResizableInspectorFrame";
 
 interface ChannelWorkspaceViewProps {
+  serverId: string;
+  retries: import("@sapbot/contracts").SendChannelMessageInput[];
+  setRetries: React.Dispatch<React.SetStateAction<import("@sapbot/contracts").SendChannelMessageInput[]>>;
   channel: Channel;
   channels?: Channel[];
   agents: Agent[];
@@ -607,6 +612,9 @@ const ChannelMessagesStream = memo(function ChannelMessagesStream({
 });
 
 export function ChannelWorkspaceView({
+  serverId,
+  retries,
+  setRetries,
   channel,
   channels,
   agents,
@@ -630,10 +638,10 @@ export function ChannelWorkspaceView({
   const [composerCursor, setComposerCursor] = useState(0);
   const composerTextRef = useRef(composerText);
   composerTextRef.current = composerText;
-  const draftStorageKey = `sapbot.channel.draft.${channel.id}`;
+  const draftStorageKey = `sapbot.channel.draft.${serverId}.${channel.id}`;
   const draftStorageKeyRef = useRef(draftStorageKey);
   draftStorageKeyRef.current = draftStorageKey;
-  const attachmentDraftKey = `sapbot.channel.attachments.${channel.id}`;
+  const attachmentDraftKey = `sapbot.channel.attachments.${serverId}.${channel.id}`;
   const attachmentDraftKeyRef = useRef(attachmentDraftKey);
   attachmentDraftKeyRef.current = attachmentDraftKey;
   const draftStorageRef = useRef<ReturnType<typeof createDebouncedDraftStorage> | null>(null);
@@ -673,7 +681,11 @@ export function ChannelWorkspaceView({
         const resolved = typeof next === "function" ? next(prev) : next;
         const key = attachmentDraftKeyRef.current;
         try {
-          if (resolved.length > 0) window.localStorage.setItem(key, JSON.stringify(resolved));
+          if (resolved.length > 0)
+            window.localStorage.setItem(
+              key,
+              JSON.stringify({ expires: Date.now() + 86400000, items: resolved }),
+            );
           else window.localStorage.removeItem(key);
         } catch {
           // Ignore storage quota issues
@@ -1035,31 +1047,79 @@ export function ChannelWorkspaceView({
     }
   }, [channel.id, memberAgents, agents, sharedSubPath]);
 
-  const loadMessages = useCallback(async () => {
-    const targetChannelId = channel.id;
-    try {
-      const [list, kvList] = await Promise.all([
-        window.sapbot.listChannelMessages(targetChannelId),
-        window.sapbot.listSharedKv().catch(() => [] as SharedKvItem[]),
-      ]);
-      if (channelIdRef.current !== targetChannelId) return;
-      messagesCacheRef.current.set(targetChannelId, list);
-      setMessages(list);
-      setSharedKv(kvList);
-      if (loadFailedRef.current) {
-        setLoadFailed(false);
-        setSendError(null);
-      }
-    } catch (err) {
-      if (channelIdRef.current !== targetChannelId) return;
-      setLoadFailed(true);
-      setSendError(
-        err instanceof Error
-          ? err.message
-          : t("Failed to load channel messages.", "Gagal memuat pesan kanal."),
-      );
+  const channelRequest = useRef(0);
+  const [hasMore, setHasMore] = useState(false);
+  const [paging, setPaging] = useState(false);
+  const prependHeight = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    const node = scrollContainerRef.current;
+    if (node && prependHeight.current !== null) {
+      node.scrollTop += node.scrollHeight - prependHeight.current;
+      prependHeight.current = null;
     }
-  }, [channel.id, t]);
+  }, [messages]);
+  const loadEarlier = async () => {
+    const first = messages[0];
+    if (!first || paging) return;
+    const version = channelRequest.current;
+    setPaging(true);
+    try {
+      const page = await window.sapbot.listChannelMessages(channel.id, 200, first.id);
+      if (version !== channelRequest.current) return;
+      setHasMore(page.length === 200);
+      if (page.length) {
+        prependHeight.current = scrollContainerRef.current?.scrollHeight ?? null;
+        setMessages((prev) => {
+          const next = mergeHistoryPage(page, prev, messages);
+          messagesCacheRef.current.set(channel.id, next);
+          return next;
+        });
+      }
+    } catch (e) {
+      setSendError(String(e));
+    } finally {
+      setPaging(false);
+    }
+  };
+  const loadMessages = useCallback(
+    async (reset = false) => {
+      const version = ++channelRequest.current;
+      const snapshot = messagesCacheRef.current.get(channel.id) ?? [];
+      if (reset) {
+        messagesCacheRef.current.delete(channel.id);
+        setMessages([]);
+        setHasMore(false);
+      }
+      const targetChannelId = channel.id;
+      try {
+        const [list, kvList] = await Promise.all([
+          window.sapbot.listChannelMessages(targetChannelId, 200),
+          window.sapbot.listSharedKv().catch(() => [] as SharedKvItem[]),
+        ]);
+        if (version !== channelRequest.current || channelIdRef.current !== targetChannelId) return;
+        if (reset || !snapshot.length || list.length < 200) setHasMore(list.length === 200);
+        setMessages((prev) => {
+          const next = mergeHistoryPage(list, prev, snapshot);
+          messagesCacheRef.current.set(targetChannelId, next);
+          return next;
+        });
+        setSharedKv(kvList);
+        if (loadFailedRef.current) {
+          setLoadFailed(false);
+          setSendError(null);
+        }
+      } catch (err) {
+        if (version !== channelRequest.current || channelIdRef.current !== targetChannelId) return;
+        setLoadFailed(true);
+        setSendError(
+          err instanceof Error
+            ? err.message
+            : t("Failed to load channel messages.", "Gagal memuat pesan kanal."),
+        );
+      }
+    },
+    [channel.id, t],
+  );
 
   useEffect(() => {
     scrollStateRef.current = createChatAutoScrollState(true);
@@ -1090,7 +1150,9 @@ export function ChannelWorkspaceView({
       setComposerText(restoredDraft);
       setComposerCursor(restoredDraft.length);
       const rawAtts = window.localStorage.getItem(attachmentDraftKey);
-      const parsedAtts = rawAtts ? (JSON.parse(rawAtts) as unknown) : [];
+      const data = rawAtts ? JSON.parse(rawAtts) : null;
+      const parsedAtts: unknown = data?.expires > Date.now() ? data.items : [];
+      if (rawAtts && !(data?.expires > Date.now())) window.localStorage.removeItem(attachmentDraftKey);
       setAttachmentsState(
         Array.isArray(parsedAtts)
           ? parsedAtts.filter((item): item is AttachmentRef =>
@@ -1142,6 +1204,12 @@ export function ChannelWorkspaceView({
     };
 
     const unsub = window.sapbot.onStreamEvent((event) => {
+      if (event.type === "channel.upserted" && event.historyChanged && event.channel.id === channel.id) {
+        pendingDeltas.clear();
+        setStreamingDrafts({});
+        void loadMessages(true);
+        return;
+      }
       if (loadFailedRef.current) {
         const matchesChannel =
           (event.type === "channel.message" && event.message.channelId === channel.id) ||
@@ -1217,7 +1285,7 @@ export function ChannelWorkspaceView({
           pendingDeltas.clear();
           setStreamingDrafts({});
         }
-        void loadMessages();
+        void loadMessages(transitionedToConnected);
       }
     });
     return () => {
@@ -1320,6 +1388,7 @@ export function ChannelWorkspaceView({
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== "ArrowUp" && e.key !== "PageUp" && e.key !== "Home") return;
       const target = e.target as HTMLElement | null;
+      if (!target || !scrollContainerRef.current?.contains(target)) return;
       if (
         target &&
         (target.tagName === "INPUT" ||
@@ -1531,26 +1600,21 @@ export function ChannelWorkspaceView({
     setMentionPickerOpen(false);
     setDismissedMentionStart(null);
     pinAndSnapChannelToBottom();
+    const payload = {
+      channelId: channel.id,
+      senderType: "user" as const,
+      senderId: "user",
+      senderName: t("You", "Anda"),
+      content: text,
+      replyToId: pendingReply?.id ?? null,
+      attachmentPaths: pendingAttachments.map((a) => a.path),
+      targetAgentId: targetAgentId || undefined,
+    };
     try {
-      await window.sapbot.sendChannelMessage({
-        channelId: channel.id,
-        senderType: "user",
-        senderId: "user",
-        senderName: t("You", "Anda"),
-        content: text,
-        replyToId: pendingReply?.id ?? null,
-        attachmentPaths: pendingAttachments.map((a) => a.path),
-        targetAgentId: targetAgentId || undefined,
-      });
+      await window.sapbot.sendChannelMessage(payload);
       await loadMessages();
     } catch (err) {
-      updateComposerText((prev) => prev || text);
-      if (pendingAttachments.length > 0) {
-        setAttachments((prev) => (prev.length > 0 ? prev : pendingAttachments));
-      }
-      if (pendingReply) {
-        setReplyTarget((prev) => prev ?? pendingReply);
-      }
+      setRetries((prev) => [...prev, payload]);
       setSendError(
         err instanceof Error
           ? err.message
@@ -2307,6 +2371,35 @@ export function ChannelWorkspaceView({
           </form>
         )}
 
+        {retries.map((item, index) => (
+          <div key={index} className="flex gap-3 items-center px-3 py-1 text-xs">
+            <span className="truncate">
+              {t("Send failed", "Gagal terkirim")} · {item.content || item.attachmentPaths?.[0]}
+            </span>
+            <button
+              type="button"
+              disabled={sending}
+              onClick={async () => {
+                setSending(true);
+                try {
+                  await window.sapbot.sendChannelMessage(item);
+                  setRetries((prev) => prev.filter((x) => x !== item));
+                  setSendError(null);
+                  await loadMessages();
+                } catch (e) {
+                  setSendError(String(e));
+                } finally {
+                  setSending(false);
+                }
+              }}
+            >
+              {t("Retry", "Coba lagi")}
+            </button>
+            <button type="button" onClick={() => setRetries((prev) => prev.filter((x) => x !== item))}>
+              {t("Dismiss", "Tutup")}
+            </button>
+          </div>
+        ))}
         {sendError && (
           <div
             role="alert"
@@ -2340,8 +2433,11 @@ export function ChannelWorkspaceView({
 
         {/* Messages Canvas */}
         <div className="relative flex min-h-0 flex-1 flex-col">
-          <div
+          <section
             ref={scrollContainerRef}
+            // biome-ignore lint/a11y/noNoninteractiveTabindex: keyboard users need to focus the history to page through it.
+            tabIndex={0}
+            aria-label={t("Conversation history", "Riwayat percakapan")}
             onWheel={(e) => {
               const el = e.currentTarget;
               const res = handleUserWheelUp(scrollStateRef.current, e.deltaY, {
@@ -2387,6 +2483,16 @@ export function ChannelWorkspaceView({
             className="flex-1 overflow-y-auto px-5 pt-6 pb-8"
           >
             <div ref={scrollInnerRef} className="space-y-5">
+              {hasMore && (
+                <button
+                  className="w-full py-2 text-xs"
+                  type="button"
+                  disabled={paging}
+                  onClick={() => void loadEarlier()}
+                >
+                  {t("Load earlier messages", "Muat pesan sebelumnya")}
+                </button>
+              )}
               {loadFailed && messages.length === 0 ? (
                 <div className="mx-auto mt-10 flex max-w-md flex-col items-center gap-3 rounded-2xl border border-rose-500/35 bg-rose-950/25 p-6 text-center text-xs">
                   <p className="font-semibold text-rose-200">
@@ -2472,7 +2578,7 @@ export function ChannelWorkspaceView({
                 );
               })}
             </div>
-          </div>
+          </section>
 
           {showScrollBottom && (
             <button
@@ -3876,8 +3982,8 @@ export function ChannelWorkspaceView({
 
                   <div className="k3-surface rounded-xl p-3 text-[11px] text-[color:var(--k3-text-secondary)]">
                     {t(
-                      `${messages.length} total messages synced across ${memberAgents.length} member agents.`,
-                      `${messages.length} pesan tersinkronisasi di ${memberAgents.length} agen anggota.`,
+                      `${messages.length} messages loaded for ${memberAgents.length} member agents.`,
+                      `${messages.length} pesan dimuat untuk ${memberAgents.length} agen anggota.`,
                     )}
                   </div>
                 </div>

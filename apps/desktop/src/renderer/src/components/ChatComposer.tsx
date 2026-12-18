@@ -74,6 +74,7 @@ export interface ChatComposerProps {
   agent: Agent;
   allAgents: Agent[];
   threads: Thread[];
+  serverId: string;
   selectedThreadId: string | null;
   accentColor?: string;
   contextPercent?: number;
@@ -123,6 +124,7 @@ export const ChatComposer = forwardRef<ChatComposerHandle, ChatComposerProps>(fu
     agent,
     allAgents,
     threads,
+    serverId,
     selectedThreadId,
     contextPercent = 0,
     contextLabel,
@@ -151,7 +153,7 @@ export const ChatComposer = forwardRef<ChatComposerHandle, ChatComposerProps>(fu
   const micPressStartRef = useRef<number | null>(null);
   const micStartedOnPressRef = useRef(false);
   const suppressNextMicClickRef = useRef(false);
-  const draftStorageKey = `sapbot.draft.${agent.id}.${selectedThreadId ?? "main"}`;
+  const draftStorageKey = `sapbot.draft.${serverId}.${agent.id}.${selectedThreadId ?? "main"}`;
   const [composerText, setComposerText] = useState("");
   const composerTextRef = useRef(composerText);
   composerTextRef.current = composerText;
@@ -183,6 +185,7 @@ export const ChatComposer = forwardRef<ChatComposerHandle, ChatComposerProps>(fu
   }, []);
 
   const updateComposerText = useCallback((next: string) => {
+    composerTextRef.current = next;
     setComposerText(next);
     const key = draftStorageKeyRef.current;
     if (!next) {
@@ -511,10 +514,7 @@ export const ChatComposer = forwardRef<ChatComposerHandle, ChatComposerProps>(fu
     const rawDraft = composerTextRef.current;
     if (!rawDraft.trim() && attachments.length === 0) return;
     updateComposerText("");
-    const ok = await onSend(rawDraft);
-    if (!ok) {
-      updateComposerText(rawDraft);
-    }
+    await onSend(rawDraft);
   };
 
   const applySelection = (item: AutocompleteItem) => {

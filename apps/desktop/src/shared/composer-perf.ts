@@ -247,12 +247,15 @@ export function mergeLoadedThreadMessages(
   loadedSlice: Message[],
   prev: Message[],
   targetThreadId: string,
+  preserveConcurrent = false,
 ): Message[] {
   const liveForThread = prev.filter((m) => m.threadId === targetThreadId);
   if (liveForThread.length === 0) return loadedSlice;
   const liveById = new Map(liveForThread.map((m) => [m.id, m]));
   const merged = loadedSlice.map((m) => {
     const live = liveById.get(m.id);
+    if (live && live.status !== "streaming" && (m.status === "streaming" || live.updatedAt > m.updatedAt))
+      return live;
     if (
       m.status === "streaming" &&
       live?.status === "streaming" &&
@@ -272,7 +275,7 @@ export function mergeLoadedThreadMessages(
     if (seenIds.has(live.id)) continue;
     if (oldestLoadedCreatedAt && live.createdAt < oldestLoadedCreatedAt) {
       earlierPreserved.push(live);
-    } else if (live.status === "streaming") {
+    } else if (preserveConcurrent || live.status === "streaming") {
       trailingStreaming.push(live);
     }
   }

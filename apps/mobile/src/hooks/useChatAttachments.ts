@@ -8,9 +8,11 @@ import { Platform, Share } from "react-native";
 import type { SapBotMobileClient } from "../client";
 import type { MobileTranslator, SapBotMobileStrings } from "../i18n";
 import { bytesToBase64, type FilePreviewState, type WebHostGlobals } from "../utils/chatHelpers";
+import { useThreadDraft } from "./useThreadDraft";
 
 export function useChatAttachments({
   client,
+  threadId,
   agentId,
   mountedRef,
   strings,
@@ -18,6 +20,7 @@ export function useChatAttachments({
   runWithPickerGuard,
   showActionNotice,
 }: {
+  threadId: string | null;
   client: SapBotMobileClient | null;
   agentId: string;
   mountedRef: MutableRefObject<boolean>;
@@ -26,7 +29,7 @@ export function useChatAttachments({
   runWithPickerGuard: <T>(fn: () => Promise<T>) => Promise<T>;
   showActionNotice: (msg: string) => void;
 }) {
-  const [attachments, setAttachments] = useState<AttachmentRef[]>([]);
+  const [attachments, setAttachments] = useThreadDraft<AttachmentRef[]>(threadId, []);
   const [previewFile, setPreviewFile] = useState<FilePreviewState | null>(null);
   const [attachModalOpen, setAttachModalOpen] = useState(false);
   const [attachFileName, setAttachFileName] = useState("note.txt");
