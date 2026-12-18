@@ -29,6 +29,12 @@ import {
 import { AnimatePresence, motion } from "motion/react";
 import { memo, useEffect, useRef, useState } from "react";
 import { formatCompactToolLabel } from "../../../../shared/channel-ux.js";
+import {
+  createChatAutoScrollState,
+  handleScrollUpdate,
+  handleUserWheelUp,
+  markProgrammaticSnap,
+} from "../../../../shared/chat-scroll-state.js";
 import { createRafScrollScheduler } from "../../../../shared/composer-perf.js";
 import {
   reduceStepsAutoExpand,
@@ -102,7 +108,7 @@ export function StepsDrawerCard({
   const [collapsedToolIds, setCollapsedToolIds] = useState<Set<string>>(() => new Set());
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
-  const pinnedToBottomRef = useRef(true);
+  const scrollStateRef = useRef(createChatAutoScrollState(true));
   const scrollSchedulerRef = useRef<ReturnType<typeof createRafScrollScheduler> | null>(null);
   if (!scrollSchedulerRef.current) {
     scrollSchedulerRef.current = createRafScrollScheduler();
@@ -157,8 +163,17 @@ export function StepsDrawerCard({
   }, []);
 
   useEffect(() => {
-    if (!isStreaming || !pinnedToBottomRef.current) return;
-    scrollSchedulerRef.current?.schedule(scrollRef.current);
+    const el = scrollRef.current;
+    if (!isStreaming || !scrollStateRef.current.pinnedToBottom || !el) return;
+    scrollSchedulerRef.current?.schedule(el, (nextTop) => {
+      if (!scrollStateRef.current.pinnedToBottom) return;
+      markProgrammaticSnap(scrollStateRef.current, {
+        scrollTop: nextTop,
+        scrollHeight: el.scrollHeight,
+        clientHeight: el.clientHeight,
+      });
+      scrollStateRef.current.lastScrollTop = nextTop;
+    });
   }, [isStreaming, toolCalls.length, reasoning]);
 
   const toggleToolCollapsed = (id: string) => {
@@ -175,14 +190,29 @@ export function StepsDrawerCard({
       <div
         ref={scrollRef}
         data-steps-drawer="true"
-        onScroll={(e) => {
+        onWheel={(e) => {
           const el = e.currentTarget;
-          const atBottom = el.scrollTop + el.clientHeight >= el.scrollHeight - 16;
-          pinnedToBottomRef.current = atBottom;
-          if (!atBottom) {
+          const res = handleUserWheelUp(scrollStateRef.current, e.deltaY, {
+            scrollTop: el.scrollTop,
+            scrollHeight: el.scrollHeight,
+            clientHeight: el.clientHeight,
+          });
+          if (res.unpinned) {
             scrollSchedulerRef.current?.cancel();
           }
         }}
+        onScroll={(e) => {
+          const el = e.currentTarget;
+          const update = handleScrollUpdate(scrollStateRef.current, {
+            scrollTop: el.scrollTop,
+            scrollHeight: el.scrollHeight,
+            clientHeight: el.clientHeight,
+          });
+          if (update.shouldCancelScheduled) {
+            scrollSchedulerRef.current?.cancel();
+          }
+        }}
+        style={{ overflowAnchor: "none" }}
         className="k3-surface max-h-80 overflow-y-auto overflow-x-hidden space-y-2 rounded-2xl p-3 text-xs"
       >
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[color:var(--k3-border-subtle)] pb-1.5 text-[10.5px] text-[color:var(--k3-text-secondary)]">

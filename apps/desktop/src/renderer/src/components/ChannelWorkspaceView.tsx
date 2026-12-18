@@ -68,6 +68,13 @@ import {
   tokenizeMentionSegments,
 } from "../../../shared/channel-ux.js";
 import {
+  createChatAutoScrollState,
+  handleScrollUpdate,
+  handleUserScrollIntentUp,
+  handleUserWheelUp,
+  markProgrammaticSnap,
+} from "../../../shared/chat-scroll-state.js";
+import {
   createDebouncedDraftStorage,
   createRafScrollScheduler,
   createRafTextareaResizer,
@@ -580,12 +587,10 @@ const ChannelMessagesStream = memo(function ChannelMessagesStream({
             t={t}
           />
         );
-        return idx < messages.length - 6 ? (
-          <div key={msg.id} className="sapbot-message-item">
+        return (
+          <div key={msg.id} className={idx < messages.length - 12 ? "sapbot-message-item" : undefined}>
             {row}
           </div>
-        ) : (
-          row
         );
       })}
 
@@ -769,6 +774,9 @@ export function ChannelWorkspaceView({
   const [inviteOpen, setInviteOpen] = useState(false);
   const [showScrollBottom, setShowScrollBottom] = useState(false);
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+  const scrollInnerRef = useRef<HTMLDivElement | null>(null);
+  const scrollStateRef = useRef(createChatAutoScrollState(true));
+  const touchStartYRef = useRef<number | null>(null);
   const isNearBottomRef = useRef(true);
   const composerBoxRef = useRef<HTMLDivElement | null>(null);
   const composerInputRef = useRef<HTMLTextAreaElement | null>(null);
@@ -1054,6 +1062,7 @@ export function ChannelWorkspaceView({
   }, [channel.id, t]);
 
   useEffect(() => {
+    scrollStateRef.current = createChatAutoScrollState(true);
     isNearBottomRef.current = true;
     setShowScrollBottom(false);
     setConfirmDelete(false);
@@ -1253,6 +1262,42 @@ export function ChannelWorkspaceView({
   if (!channelScrollSchedulerRef.current) {
     channelScrollSchedulerRef.current = createRafScrollScheduler();
   }
+  const snapChannelToBottom = useCallback(() => {
+    const el = scrollContainerRef.current;
+    if (!el) return;
+    markProgrammaticSnap(scrollStateRef.current, {
+      scrollTop: el.scrollTop,
+      scrollHeight: el.scrollHeight,
+      clientHeight: el.clientHeight,
+    });
+    isNearBottomRef.current = true;
+    el.scrollTop = el.scrollHeight;
+    scrollStateRef.current.lastScrollTop = el.scrollTop;
+  }, []);
+
+  const scheduleChannelSnapToBottom = useCallback(() => {
+    const el = scrollContainerRef.current;
+    if (!el || !scrollStateRef.current.pinnedToBottom) return;
+    channelScrollSchedulerRef.current?.schedule(el, (nextTop) => {
+      if (!scrollStateRef.current.pinnedToBottom) return;
+      markProgrammaticSnap(scrollStateRef.current, {
+        scrollTop: nextTop,
+        scrollHeight: el.scrollHeight,
+        clientHeight: el.clientHeight,
+      });
+      scrollStateRef.current.lastScrollTop = nextTop;
+      isNearBottomRef.current = true;
+    });
+  }, []);
+
+  const pinAndSnapChannelToBottom = useCallback(() => {
+    scrollStateRef.current.pinnedToBottom = true;
+    isNearBottomRef.current = true;
+    setShowScrollBottom(false);
+    snapChannelToBottom();
+    scheduleChannelSnapToBottom();
+  }, [snapChannelToBottom, scheduleChannelSnapToBottom]);
+
   useEffect(() => {
     const scheduler = channelScrollSchedulerRef.current;
     return () => scheduler?.cancel();
@@ -1260,9 +1305,42 @@ export function ChannelWorkspaceView({
   useEffect(() => {
     void lastChannelMsgContent;
     void streamingDraftLength;
-    if (!isNearBottomRef.current) return;
-    channelScrollSchedulerRef.current?.schedule(scrollContainerRef.current);
-  }, [messages.length, lastChannelMsgContent, streamingDraftLength]);
+    if (!scrollStateRef.current.pinnedToBottom) return;
+    scheduleChannelSnapToBottom();
+  }, [messages.length, lastChannelMsgContent, streamingDraftLength, scheduleChannelSnapToBottom]);
+
+  useEffect(() => {
+    const inner = scrollInnerRef.current;
+    const scroller = scrollContainerRef.current;
+    if ((!inner && !scroller) || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => {
+      if (!scrollStateRef.current.pinnedToBottom) return;
+      scheduleChannelSnapToBottom();
+    });
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== "ArrowUp" && e.key !== "PageUp" && e.key !== "Home") return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      handleUserScrollIntentUp(scrollStateRef.current);
+      isNearBottomRef.current = false;
+      channelScrollSchedulerRef.current?.cancel();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    if (inner) observer.observe(inner);
+    if (scroller) observer.observe(scroller);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      observer.disconnect();
+    };
+  }, [channel.id, scheduleChannelSnapToBottom]);
 
   useEffect(() => {
     void Promise.all(channel.memberAgentIds.map((id) => window.sapbot.listRoutines(id).catch(() => [])))
@@ -1452,7 +1530,7 @@ export function ChannelWorkspaceView({
     setReplyTarget(null);
     setMentionPickerOpen(false);
     setDismissedMentionStart(null);
-    isNearBottomRef.current = true;
+    pinAndSnapChannelToBottom();
     try {
       await window.sapbot.sendChannelMessage({
         channelId: channel.id,
@@ -2264,108 +2342,143 @@ export function ChannelWorkspaceView({
         <div className="relative flex min-h-0 flex-1 flex-col">
           <div
             ref={scrollContainerRef}
+            onWheel={(e) => {
+              const el = e.currentTarget;
+              const res = handleUserWheelUp(scrollStateRef.current, e.deltaY, {
+                scrollTop: el.scrollTop,
+                scrollHeight: el.scrollHeight,
+                clientHeight: el.clientHeight,
+              });
+              if (res.unpinned) {
+                isNearBottomRef.current = false;
+                channelScrollSchedulerRef.current?.cancel();
+              }
+            }}
+            onTouchStart={(e) => {
+              touchStartYRef.current = e.touches[0]?.clientY ?? null;
+            }}
+            onTouchMove={(e) => {
+              const prevY = touchStartYRef.current;
+              const nextY = e.touches[0]?.clientY ?? null;
+              touchStartYRef.current = nextY;
+              if (prevY !== null && nextY !== null && nextY > prevY + 2) {
+                handleUserScrollIntentUp(scrollStateRef.current);
+                isNearBottomRef.current = false;
+                channelScrollSchedulerRef.current?.cancel();
+              }
+            }}
             onScroll={() => {
               const el = scrollContainerRef.current;
               if (!el) return;
-              const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
-              const nearBottom = distanceFromBottom <= 100;
-              isNearBottomRef.current = nearBottom;
-              setShowScrollBottom(!nearBottom && messages.length > 0);
+              const update = handleScrollUpdate(scrollStateRef.current, {
+                scrollTop: el.scrollTop,
+                scrollHeight: el.scrollHeight,
+                clientHeight: el.clientHeight,
+              });
+              isNearBottomRef.current = update.pinnedToBottom;
+              if (update.shouldCancelScheduled) {
+                channelScrollSchedulerRef.current?.cancel();
+              } else if (update.shouldSnapToBottom) {
+                scheduleChannelSnapToBottom();
+              }
+              setShowScrollBottom(update.showScrollToBottom && messages.length > 0);
             }}
-            className="flex-1 space-y-5 overflow-y-auto px-5 pt-6 pb-8"
+            style={{ overflowAnchor: "none" }}
+            className="flex-1 overflow-y-auto px-5 pt-6 pb-8"
           >
-            {loadFailed && messages.length === 0 ? (
-              <div className="mx-auto mt-10 flex max-w-md flex-col items-center gap-3 rounded-2xl border border-rose-500/35 bg-rose-950/25 p-6 text-center text-xs">
-                <p className="font-semibold text-rose-200">
-                  {t("Could not load channel messages right now.", "Belum bisa memuat pesan kanal saat ini.")}
-                </p>
-                <p className="text-[11px] text-rose-200/75">{sendError}</p>
-                <button
-                  type="button"
-                  onClick={() => void loadMessages()}
-                  className="k3-cta-primary inline-flex items-center gap-1.5 rounded-full px-4 py-1.5 text-xs font-semibold"
-                >
-                  <RotateCcw className="h-3.5 w-3.5" />
-                  <span>{t("Retry loading messages", "Coba muat ulang pesan")}</span>
-                </button>
-              </div>
-            ) : null}
-            <ChannelMessagesStream
-              messages={displayedMessages}
-              agents={agents}
-              ownerAgentId={channel.ownerAgentId}
-              memberAgentIds={channel.memberAgentIds}
-              onInviteMember={handleInviteMember}
-              compactedSummary={channel.compactedSummary}
-              channelName={channel.name}
-              hasActiveProcesses={activeProcesses.length > 0 || streamingDraftLength > 0 || loadFailed}
-              highlightedMessageId={highlightedMessageId}
-              onJumpToMessage={handleJumpToChannelMessage}
-              copiedMessageId={copiedMessageId}
-              onReact={handleReact}
-              onCopy={handleCopyMessage}
-              onQuote={handleQuoteMessage}
-              onPreviewAttachment={handlePreviewChannelAttachment}
-              onOpenExternalLink={handleOpenChannelExternalLink}
-              onOpenWorkspaceFile={handleOpenChannelWorkspaceFile}
-              t={t}
-            />
-            {Object.entries(streamingDrafts).map(([processId, draft]) => {
-              if (!draft.text.trim()) return null;
-              const draftAgent = agents.find((a) => a.id === draft.agentId);
-              const draftColor = draftAgent
-                ? resolveAgentAccentColor(draftAgent.accent, draftAgent.chatColor)
-                : "#71717A";
-              return (
-                <div key={processId} className="mx-auto mt-6 max-w-3xl">
-                  <div className="mb-1.5 flex items-center gap-2">
-                    {draftAgent ? (
-                      <BotAvatar
-                        accent={draftAgent.accent}
-                        shape={draftAgent.avatarShape}
-                        color={draftAgent.chatColor}
-                        size={20}
-                        running
-                      />
-                    ) : (
-                      <Loader2 className="h-4 w-4 animate-spin text-emerald-400" />
+            <div ref={scrollInnerRef} className="space-y-5">
+              {loadFailed && messages.length === 0 ? (
+                <div className="mx-auto mt-10 flex max-w-md flex-col items-center gap-3 rounded-2xl border border-rose-500/35 bg-rose-950/25 p-6 text-center text-xs">
+                  <p className="font-semibold text-rose-200">
+                    {t(
+                      "Could not load channel messages right now.",
+                      "Belum bisa memuat pesan kanal saat ini.",
                     )}
-                    <span style={{ color: draftColor }} className="text-xs font-semibold">
-                      {draft.agentName}
-                    </span>
-                    {draft.guest ? (
-                      <span className="inline-flex items-center rounded-full border border-sky-500/30 bg-sky-500/10 px-1.5 py-0.5 text-[9.5px] font-medium text-sky-300">
-                        {t("Guest", "Tamu")}
-                      </span>
-                    ) : null}
-                    <span className="inline-flex items-center gap-1 text-[10.5px] text-emerald-300">
-                      <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-400" />
-                      {t("Streaming...", "Mengetik...")}
-                    </span>
-                  </div>
-                  <div className="k3-surface w-fit max-w-2xl rounded-[18px] rounded-bl-[4px] px-4 py-3 text-[14.5px] leading-relaxed text-[color:var(--k3-text-primary)]">
-                    <MarkdownBody
-                      content={draft.text}
-                      isStreaming
-                      mentionAgents={agents}
-                      onOpenExternalLink={handleOpenChannelExternalLink}
-                      onOpenWorkspaceFile={(rel) => handleOpenChannelWorkspaceFile(rel, draft.agentId)}
-                    />
-                  </div>
+                  </p>
+                  <p className="text-[11px] text-rose-200/75">{sendError}</p>
+                  <button
+                    type="button"
+                    onClick={() => void loadMessages()}
+                    className="k3-cta-primary inline-flex items-center gap-1.5 rounded-full px-4 py-1.5 text-xs font-semibold"
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" />
+                    <span>{t("Retry loading messages", "Coba muat ulang pesan")}</span>
+                  </button>
                 </div>
-              );
-            })}
+              ) : null}
+              <ChannelMessagesStream
+                messages={displayedMessages}
+                agents={agents}
+                ownerAgentId={channel.ownerAgentId}
+                memberAgentIds={channel.memberAgentIds}
+                onInviteMember={handleInviteMember}
+                compactedSummary={channel.compactedSummary}
+                channelName={channel.name}
+                hasActiveProcesses={activeProcesses.length > 0 || streamingDraftLength > 0 || loadFailed}
+                highlightedMessageId={highlightedMessageId}
+                onJumpToMessage={handleJumpToChannelMessage}
+                copiedMessageId={copiedMessageId}
+                onReact={handleReact}
+                onCopy={handleCopyMessage}
+                onQuote={handleQuoteMessage}
+                onPreviewAttachment={handlePreviewChannelAttachment}
+                onOpenExternalLink={handleOpenChannelExternalLink}
+                onOpenWorkspaceFile={handleOpenChannelWorkspaceFile}
+                t={t}
+              />
+              {Object.entries(streamingDrafts).map(([processId, draft]) => {
+                if (!draft.text.trim()) return null;
+                const draftAgent = agents.find((a) => a.id === draft.agentId);
+                const draftColor = draftAgent
+                  ? resolveAgentAccentColor(draftAgent.accent, draftAgent.chatColor)
+                  : "#71717A";
+                return (
+                  <div key={processId} className="mx-auto mt-6 max-w-3xl">
+                    <div className="mb-1.5 flex items-center gap-2">
+                      {draftAgent ? (
+                        <BotAvatar
+                          accent={draftAgent.accent}
+                          shape={draftAgent.avatarShape}
+                          color={draftAgent.chatColor}
+                          size={20}
+                          running
+                        />
+                      ) : (
+                        <Loader2 className="h-4 w-4 animate-spin text-emerald-400" />
+                      )}
+                      <span style={{ color: draftColor }} className="text-xs font-semibold">
+                        {draft.agentName}
+                      </span>
+                      {draft.guest ? (
+                        <span className="inline-flex items-center rounded-full border border-sky-500/30 bg-sky-500/10 px-1.5 py-0.5 text-[9.5px] font-medium text-sky-300">
+                          {t("Guest", "Tamu")}
+                        </span>
+                      ) : null}
+                      <span className="inline-flex items-center gap-1 text-[10.5px] text-emerald-300">
+                        <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-400" />
+                        {t("Streaming...", "Mengetik...")}
+                      </span>
+                    </div>
+                    <div className="k3-surface w-fit max-w-2xl rounded-[18px] rounded-bl-[4px] px-4 py-3 text-[14.5px] leading-relaxed text-[color:var(--k3-text-primary)]">
+                      <MarkdownBody
+                        content={draft.text}
+                        isStreaming
+                        mentionAgents={agents}
+                        onOpenExternalLink={handleOpenChannelExternalLink}
+                        onOpenWorkspaceFile={(rel) => handleOpenChannelWorkspaceFile(rel, draft.agentId)}
+                      />
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
           </div>
 
           {showScrollBottom && (
             <button
               type="button"
               onClick={() => {
-                const el = scrollContainerRef.current;
-                if (!el) return;
-                el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
-                isNearBottomRef.current = true;
-                setShowScrollBottom(false);
+                pinAndSnapChannelToBottom();
               }}
               aria-label={t("Scroll to latest messages", "Gulir ke pesan terbaru")}
               className="k3-elevated sapbot-press absolute bottom-3 left-1/2 z-20 inline-flex -translate-x-1/2 items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium text-[color:var(--k3-text-primary)] shadow-lg"
