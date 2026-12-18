@@ -554,8 +554,9 @@ export class SapBotOrchestrator {
       deliverOrEnqueueOutbound: (input) => this.deliverOrEnqueueOutbound(input),
       runQuickPrompt: (agentId, prompt, history, overrides) =>
         this.runQuickPrompt(agentId, prompt, history, overrides),
-      runWorkflow: (workflowId, initialInput, triggeredBy) =>
-        this.runWorkflow(workflowId, initialInput, triggeredBy),
+      runWorkflow: (workflowId, initialInput, triggeredBy, trigger) =>
+        this.runWorkflow(workflowId, initialInput, triggeredBy, trigger),
+      cancelQueuedTurn: (agentId, id) => this.turnRunner.cancelRoutineTurn(agentId, id),
       sendMessage: (input, sendOptions) => this.sendMessage(input, sendOptions),
       sendChannelMessage: (input, channelOptions) => this.sendChannelMessage(input, channelOptions),
     });
@@ -2371,6 +2372,7 @@ export class SapBotOrchestrator {
     targetId: string;
     payload: Record<string, unknown>;
     maxAttempts?: number;
+    signal?: AbortSignal;
   }): Promise<{ deliveredImmediately: boolean; deliveryId?: string }> {
     return this.bridgeIngress.deliverOrEnqueueOutbound(input);
   }
@@ -2703,8 +2705,9 @@ export class SapBotOrchestrator {
     workflowId: string,
     initialInput: string,
     triggeredBy: "manual" | "schedule" | "webhook" = "manual",
+    trigger?: { triggerNodeId: string; scheduleSlot: string },
   ): Promise<WorkflowRun> {
-    return this.routineWorkflows.runWorkflow(workflowId, initialInput, triggeredBy);
+    return this.routineWorkflows.runWorkflow(workflowId, initialInput, triggeredBy, trigger);
   }
 
   resumeWorkflowRun(

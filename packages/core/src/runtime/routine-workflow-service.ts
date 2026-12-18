@@ -24,6 +24,7 @@ import type {
   WorkflowStepResult,
   WsServerEvent,
 } from "@sapbot/contracts";
+import { resolveEffectiveTurnAgent } from "@sapbot/contracts";
 import type { TurnHistoryEntry } from "../providers/driver.js";
 import type { MacNodeTriggerOrigin } from "../services/mac-node-hub.js";
 import { executeWorkflowGraph, generateRoutinesIcsCalendar } from "../services/workflow-runner.js";
@@ -53,6 +54,7 @@ export interface RoutineWorkflowServiceDeps {
     targetId: string;
     payload: Record<string, unknown>;
     maxAttempts?: number;
+    signal?: AbortSignal;
   }) => Promise<{ deliveredImmediately: boolean; deliveryId?: string }>;
   runQuickPrompt: (
     agentId: string,
@@ -70,7 +72,9 @@ export interface RoutineWorkflowServiceDeps {
     workflowId: string,
     initialInput: string,
     triggeredBy?: "manual" | "schedule" | "webhook",
+    trigger?: { triggerNodeId: string; scheduleSlot: string },
   ) => Promise<WorkflowRun>;
+  cancelQueuedTurn?: (agentId: string, id: string) => void;
   sendMessage: (
     input: SendMessageInput,
     options?: { nonInteractive?: boolean; triggerOrigin?: MacNodeTriggerOrigin },
@@ -95,6 +99,7 @@ export class RoutineWorkflowService {
   private readonly webhookReplayCache = new Map<string, number>();
   private readonly activeRoutineIds = new Set<string>();
   private tickingRoutines = false;
+  private drainingDeliveries = false;
 
   constructor(deps: RoutineWorkflowServiceDeps) {
     this.deps = deps;
@@ -211,7 +216,10 @@ export class RoutineWorkflowService {
   ): RoutineImpactPreview {
     const agents = this.deps.db.listAgents();
     const agentById = new Map(agents.map((a) => [a.id, a]));
-    const agent = agentById.get(spec.agentId);
+    const rawAgent = agentById.get(spec.agentId);
+    const agent = rawAgent
+      ? resolveEffectiveTurnAgent(rawAgent, this.deps.db.getServerSettings())
+      : undefined;
     const links = spec.routineId ? this.deps.db.listRoutineFlowLinks(spec.routineId) : [];
     const downstreamHandoffs = links.map((link) => ({
       linkId: link.id,
@@ -414,7 +422,16 @@ export class RoutineWorkflowService {
       const now = new Date();
       void this.deps.pruneTempAttachments();
       if (!this.deps.isDisposed()) {
-        await this.deps.drainOutboundDeliveries(now).catch(() => {});
+        if (!this.drainingDeliveries) {
+          this.drainingDeliveries = true;
+          void this.deps
+            .drainOutboundDeliveries(now)
+            .then(() => this.reconcileDeliveries())
+            .catch(() => {})
+            .finally(() => {
+              this.drainingDeliveries = false;
+            });
+        }
       }
       if (!this.deps.isDisposed()) {
         await this.tickScheduledWorkflows(now).catch(() => {});
@@ -646,6 +663,7 @@ export class RoutineWorkflowService {
           timer = setTimeout(
             () => {
               finish({ ok: false, summary: "Routine turn timed out waiting for completion" });
+              if (targetUserMessageId) this.deps.cancelQueuedTurn?.(routine.agentId, targetUserMessageId);
             },
             30 * 60 * 1000,
           );
@@ -666,6 +684,10 @@ export class RoutineWorkflowService {
                 return;
               }
               targetUserMessageId = sent.userMessage.id;
+              if (settled) {
+                this.deps.cancelQueuedTurn?.(routine.agentId, targetUserMessageId);
+                return;
+              }
               if (bufferedCancelledUserMessageIds.has(targetUserMessageId)) {
                 finish({ ok: false, summary: "Routine queue item cancelled" });
                 return;
@@ -694,7 +716,7 @@ export class RoutineWorkflowService {
     const routines = agentId
       ? this.deps.db.listRoutines(agentId)
       : agents.flatMap((a) => this.deps.db.listRoutines(a.id));
-    return generateRoutinesIcsCalendar(routines, agents);
+    return generateRoutinesIcsCalendar(routines, agents, this.deps.db.getServerSettings().timezone);
   }
 
   listRoutineFlowLinks(routineId?: string): RoutineFlowLink[] {
@@ -965,16 +987,21 @@ export class RoutineWorkflowService {
         const expr = node.scheduleCron?.trim() ?? "";
         if (!isValidCronExpression(expr) || !matchesCron(expr, now, timeZone)) continue;
         const dedupeKey = `${wf.id}:${node.id}`;
-        if (this.lastWorkflowCronMinuteKey.get(dedupeKey) === minuteKey) continue;
+        const scheduleSlot = `${node.id}:${minuteKey}`;
+        if (
+          this.lastWorkflowCronMinuteKey.get(dedupeKey) === minuteKey ||
+          this.deps.db.hasScheduleSlot(wf.id, scheduleSlot)
+        )
+          continue;
         this.lastWorkflowCronMinuteKey.set(dedupeKey, minuteKey);
         try {
           await this.deps.runWorkflow(
             wf.id,
             node.promptTemplate.trim() || `Scheduled cron run (${expr})`,
             "schedule",
+            { triggerNodeId: node.id, scheduleSlot },
           );
           triggeredCount += 1;
-          break;
         } catch (err) {
           const msg = err instanceof Error ? err.message : "Failed to start scheduled workflow";
           this.deps.db.appendAuditLog({
@@ -1033,6 +1060,7 @@ export class RoutineWorkflowService {
     workflowId: string,
     initialInput: string,
     triggeredBy: "manual" | "schedule" | "webhook" = "manual",
+    trigger?: { triggerNodeId: string; scheduleSlot: string },
   ): Promise<WorkflowRun> {
     if (this.deps.isEstopEngaged?.()) {
       throw new Error("Emergency Stop (ESTOP) is active. Release ESTOP before running workflows.");
@@ -1063,12 +1091,16 @@ export class RoutineWorkflowService {
             completedAt: null,
           }));
 
-    const run = this.deps.db.createWorkflowRun(wf.id, initialInput, initialStepResults, triggeredBy);
+    const run = this.deps.db.createWorkflowRun(wf.id, initialInput, initialStepResults, triggeredBy, {
+      wf,
+      ...trigger,
+    });
     this.deps.emit({ type: "workflow.run.updated", run });
 
     this.#launchWorkflowExecution({
       wf,
       run,
+      triggerNodeId: trigger?.triggerNodeId,
       initialInput,
       fallbackAgentId,
       involvedAgentIds,
@@ -1076,6 +1108,31 @@ export class RoutineWorkflowService {
     });
 
     return run;
+  }
+
+  async reconcileDeliveries() {
+    if (this.deps.isDisposed() || this.deps.isEstopEngaged?.()) return;
+    for (const { id } of this.deps.db.pendingWorkflowDeliveries()) {
+      const run = this.deps.db.getWorkflowRun(id);
+      const pending = run?.stepResults.find((s) => s.sideEffectStatus === "pending");
+      if (!run || !pending?.deliveryKey || this.activeWorkflowRuns.has(id)) continue;
+      const delivery = this.deps.db.findOutboundByKey(pending.deliveryKey);
+      if (!delivery || delivery.id !== pending.deliveryId || delivery.status === "pending") continue;
+      const failed = delivery.status === "failed";
+      const stamp = new Date().toISOString();
+      pending.sideEffectStatus = failed ? "uncertain" : "confirmed";
+      pending.status = failed ? "failed" : "completed";
+      pending.completedAt = stamp;
+      const finished = run.stepResults.every((s) => s.status === "completed");
+      const updated = this.deps.db.updateWorkflowRun(
+        id,
+        failed ? "failed" : finished ? "completed" : "interrupted",
+        run.stepResults,
+        failed || finished ? stamp : null,
+      );
+      if (updated) this.deps.emit({ type: "workflow.run.updated", run: updated });
+      if (!failed && !finished) await this.resumeWorkflowRun(id);
+    }
   }
 
   async resumeWorkflowRun(runId: string, options?: Partial<ResumeWorkflowRunInput>): Promise<WorkflowRun> {
@@ -1086,6 +1143,8 @@ export class RoutineWorkflowService {
     if (!existingRun) {
       throw new Error(`Workflow run "${runId}" not found`);
     }
+    if (existingRun.stepResults.some((step) => step.sideEffectStatus === "pending"))
+      throw new Error("Waiting for delivery");
     if (existingRun.status !== "interrupted") {
       throw new Error(
         `Workflow run "${runId}" cannot be resumed because its status is "${existingRun.status}" (expected "interrupted").`,
@@ -1095,7 +1154,8 @@ export class RoutineWorkflowService {
       throw new Error(`Workflow run "${runId}" is already running.`);
     }
 
-    const wf = this.deps.db.getWorkflow(existingRun.workflowId);
+    const snapshot = this.deps.db.getRunSnapshot(runId);
+    const wf = snapshot?.wf ?? this.deps.db.getWorkflow(existingRun.workflowId);
     if (!wf) {
       throw new Error(`Workflow "${existingRun.workflowId}" not found`);
     }
@@ -1141,6 +1201,7 @@ export class RoutineWorkflowService {
     this.#launchWorkflowExecution({
       wf,
       run: resumedRun,
+      triggerNodeId: snapshot?.triggerNodeId,
       initialInput: existingRun.input,
       fallbackAgentId,
       involvedAgentIds,
@@ -1154,6 +1215,7 @@ export class RoutineWorkflowService {
   }
 
   #launchWorkflowExecution(params: {
+    triggerNodeId?: string;
     wf: Workflow;
     run: WorkflowRun;
     initialInput: string;
@@ -1185,6 +1247,7 @@ export class RoutineWorkflowService {
         const outcome = await executeWorkflowGraph(wf, initialInput, fallbackAgentId, {
           signal: workflowController.signal,
           runId: run.id,
+          triggerNodeId: params.triggerNodeId,
           previousResults,
           confirmUncertainSideEffects,
           rerunUncertainStepIds,
@@ -1212,13 +1275,14 @@ export class RoutineWorkflowService {
             });
             return res.confirmed;
           },
-          deliverOutput: async ({ targetType, targetId, content, stepId, deliveryKey }) => {
+          deliverOutput: async ({ targetType, targetId, content, stepId, deliveryKey, signal }) => {
             if (!targetId || targetType === "none") return;
             const key = deliveryKey || (stepId ? `wf:${run.id}:step:${stepId}` : `wf:${run.id}`);
             if (this.deps.db.hasDeliveredOutboundByDeliveryKey(key)) {
               return;
             }
-            await this.deps.deliverOrEnqueueOutbound({
+            return this.deps.deliverOrEnqueueOutbound({
+              signal,
               targetType,
               targetId,
               payload: {
@@ -1246,7 +1310,7 @@ export class RoutineWorkflowService {
           run.id,
           outcome.status,
           outcome.results,
-          new Date().toISOString(),
+          outcome.status === "interrupted" ? null : new Date().toISOString(),
         );
         if (finalRun) this.deps.emit({ type: "workflow.run.updated", run: finalRun });
       } catch (err) {

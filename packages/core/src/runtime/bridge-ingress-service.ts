@@ -71,11 +71,12 @@ export class BridgeIngressService {
       if (!item) break;
       try {
         await this.#executeSingleOutboundDelivery(item.targetType, item.targetId, item.payload);
-        this.deps.db.markOutboundDeliverySucceeded(item.id);
-        deliveredCount += 1;
       } catch (err) {
         this.deps.db.markOutboundDeliveryFailed(item.id, err instanceof Error ? err.message : String(err));
+        continue;
       }
+      this.deps.db.markOutboundDeliverySucceeded(item.id);
+      deliveredCount++;
     }
     return deliveredCount;
   }
@@ -85,37 +86,36 @@ export class BridgeIngressService {
     targetId: string;
     payload: Record<string, unknown>;
     maxAttempts?: number;
+    signal?: AbortSignal;
   }): Promise<{ deliveredImmediately: boolean; deliveryId?: string }> {
     const deliveryKey =
       typeof input.payload.deliveryKey === "string" && input.payload.deliveryKey.trim()
         ? input.payload.deliveryKey.trim()
         : null;
-    if (deliveryKey && this.deps.db.hasDeliveredOutboundByDeliveryKey(deliveryKey)) {
-      return { deliveredImmediately: true };
-    }
+    input.signal?.throwIfAborted();
+    const existing = deliveryKey ? this.deps.db.findOutboundByKey(deliveryKey) : undefined;
+    if (existing && existing.status !== "failed")
+      return { deliveredImmediately: existing.status === "delivered", deliveryId: existing.id };
+    // Persist one leased outbox record before any external operation. A storage failure
+    // after acknowledgement must never enqueue a second copy.
+    const record = this.deps.db.enqueueOutboundDelivery({ ...input, initialLease: true });
     try {
-      await this.#executeSingleOutboundDelivery(input.targetType, input.targetId, input.payload);
-      if (deliveryKey) {
-        const record = this.deps.db.enqueueOutboundDelivery({
-          targetType: input.targetType,
-          targetId: input.targetId,
-          payload: input.payload,
-          maxAttempts: input.maxAttempts,
-        });
-        this.deps.db.markOutboundDeliverySucceeded(record.id);
-        return { deliveredImmediately: true, deliveryId: record.id };
-      }
-      return { deliveredImmediately: true };
+      await this.#executeSingleOutboundDelivery(
+        input.targetType,
+        input.targetId,
+        input.payload,
+        input.signal,
+      );
     } catch (err) {
-      const queued = this.deps.db.enqueueOutboundDelivery({
-        targetType: input.targetType,
-        targetId: input.targetId,
-        payload: input.payload,
-        maxAttempts: input.maxAttempts,
-      });
-      this.deps.db.markOutboundDeliveryFailed(queued.id, err instanceof Error ? err.message : String(err));
-      return { deliveredImmediately: false, deliveryId: queued.id };
+      const result = this.deps.db.markOutboundDeliveryFailed(
+        record.id,
+        err instanceof Error ? err.message : String(err),
+      );
+      if (result.status === "failed") throw err;
+      return { deliveredImmediately: false, deliveryId: record.id };
     }
+    this.deps.db.markOutboundDeliverySucceeded(record.id);
+    return { deliveredImmediately: true, deliveryId: record.id };
   }
 
   enqueueFailedBridgeOutbound(input: {
@@ -144,7 +144,9 @@ export class BridgeIngressService {
     targetType: "channel" | "bridge" | "webhook",
     targetId: string,
     payload: Record<string, unknown>,
+    signal?: AbortSignal,
   ): Promise<void> {
+    signal?.throwIfAborted();
     if (this.deps.isDisposed() || this.deps.isEstopEngaged?.()) throw new Error("Delivery paused by ESTOP");
     const content = String(payload.content ?? "");
     if (targetType === "channel" && targetId) {
@@ -188,9 +190,12 @@ export class BridgeIngressService {
     if (targetType === "webhook" && targetId) {
       const webhookRes = await safePublicFetch(targetId, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          ...(typeof payload.deliveryKey === "string" ? { "Idempotency-Key": payload.deliveryKey } : {}),
+        },
         body: JSON.stringify(payload),
-        signal: AbortSignal.timeout(15_000),
+        signal: AbortSignal.any([AbortSignal.timeout(15_000), ...(signal ? [signal] : [])]),
       });
       await webhookRes.response.body?.cancel().catch(() => {});
       if (!webhookRes.response.ok) {

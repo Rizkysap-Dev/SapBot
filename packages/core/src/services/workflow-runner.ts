@@ -6,6 +6,7 @@ import type {
   WorkflowNode,
   WorkflowStepResult,
 } from "@sapbot/contracts";
+import { computeNextRunIso } from "../runtime/cron.js";
 
 /**
  * Evaluates a workflow Condition node expression safely without arbitrary code execution.
@@ -303,7 +304,8 @@ export interface WorkflowDagRunnerHooks {
     content: string;
     stepId?: string;
     deliveryKey?: string | null;
-  }) => Promise<void>;
+    signal?: AbortSignal;
+  }) => Promise<void> | Promise<{ deliveredImmediately: boolean; deliveryId?: string } | undefined>;
   onProgress: (results: WorkflowStepResult[]) => void;
   signal?: AbortSignal;
   nodeTimeoutMs?: number;
@@ -364,7 +366,11 @@ export async function executeWorkflowGraph(
   initialInput: string,
   fallbackAgentId: string,
   hooks: WorkflowDagRunnerHooks,
-): Promise<{ status: "completed" | "failed"; results: WorkflowStepResult[]; finalOutput: string }> {
+): Promise<{
+  status: "completed" | "interrupted" | "failed";
+  results: WorkflowStepResult[];
+  finalOutput: string;
+}> {
   const nodeTimeoutMs = Math.max(1_000, hooks.nodeTimeoutMs ?? DEFAULT_WORKFLOW_NODE_TIMEOUT_MS);
   const previousByStepId = new Map((hooks.previousResults ?? []).map((prev) => [prev.stepId, prev] as const));
   const confirmedUncertainIds = new Set(hooks.rerunUncertainStepIds ?? []);
@@ -428,7 +434,7 @@ export async function executeWorkflowGraph(
       try {
         const prompt = step.promptTemplate
           .replace(/\{\{\s*input\s*\}\}/gi, () => initialInput)
-          .replace(/\{\{\s*previous\s*\}\}/gi, () => prevOutput);
+          .replace(/\{\{\s*(?:prev|previous)\s*\}\}/gi, () => prevOutput);
         const answer = await runWithAbortAndTimeout(
           (signal) =>
             hooks.runAgentPrompt({
@@ -550,8 +556,8 @@ export async function executeWorkflowGraph(
     if (slot.status === "completed") {
       const skipped = slot.output === "(skipped: upstream branch did not fire)";
       if (!skipped) {
-        nodeOutputs.set(node.id, slot.output);
-        latestOutput = slot.output;
+        nodeOutputs.set(node.id, slot.forwardedOutput ?? slot.output);
+        latestOutput = slot.forwardedOutput ?? slot.output;
         if (node.kind === "condition") {
           const matched =
             slot.conditionMatched !== undefined ? slot.conditionMatched : slot.output.startsWith("yes:");
@@ -617,6 +623,7 @@ export async function executeWorkflowGraph(
       nodeOutputs.set(node.id, prevText);
       slot.status = "completed";
       slot.sideEffectStatus = "none";
+      slot.forwardedOutput = prevText;
       slot.output = node.promptTemplate || "(note)";
       slot.completedAt = new Date().toISOString();
       for (const edge of outgoingEdges.get(node.id) ?? []) activeEdges.add(edge.id);
@@ -642,7 +649,7 @@ export async function executeWorkflowGraph(
       let outputText = prevText;
       const resolvedPrompt = (node.promptTemplate || "{{previous}}")
         .replace(/\{\{\s*input\s*\}\}/gi, () => initialInput)
-        .replace(/\{\{\s*previous\s*\}\}/gi, () => prevText);
+        .replace(/\{\{\s*(?:prev|previous)\s*\}\}/gi, () => prevText);
 
       if (node.kind === "trigger" || node.kind === "prompt") {
         outputText = node.promptTemplate.trim() ? resolvedPrompt : initialInput || prevText;
@@ -706,9 +713,13 @@ export async function executeWorkflowGraph(
         const alreadySent =
           deliveryKey && hooks.hasCompletedDelivery ? await hooks.hasCompletedDelivery(deliveryKey) : false;
         if (!alreadySent) {
-          await runWithAbortAndTimeout(
-            () =>
+          const delivery = await runWithAbortAndTimeout<void | {
+            deliveredImmediately: boolean;
+            deliveryId?: string;
+          }>(
+            (signal) =>
               hooks.deliverOutput({
+                signal,
                 targetType: node.outputTargetType,
                 targetId: node.outputTargetId,
                 content: textToDeliver,
@@ -718,6 +729,14 @@ export async function executeWorkflowGraph(
             Math.min(nodeTimeoutMs, 60_000),
             hooks.signal,
           );
+          if (delivery && !delivery.deliveredImmediately) {
+            slot.deliveryId = delivery.deliveryId;
+            slot.status = "interrupted";
+            slot.sideEffectStatus = "pending";
+            slot.output = textToDeliver;
+            hooks.onProgress([...results]);
+            return { status: "interrupted", results, finalOutput: latestOutput };
+          }
         }
         outputText = textToDeliver;
         slot.sideEffectStatus = "confirmed";
@@ -820,7 +839,11 @@ function buildCronIcsRrule(cronExpression: string | null | undefined): string | 
  * Generates an RFC 5545 iCalendar (`.ics`) feed of all enabled scheduled routines
  * so the user can subscribe or import them into Apple Calendar / Google Calendar.
  */
-export function generateRoutinesIcsCalendar(routines: RoutineItem[], agents: Agent[]): string {
+export function generateRoutinesIcsCalendar(
+  routines: RoutineItem[],
+  agents: Agent[],
+  timeZone?: string,
+): string {
   const agentMap = new Map(agents.map((a) => [a.id, a.name]));
   const lines = [
     "BEGIN:VCALENDAR",
@@ -842,13 +865,37 @@ export function generateRoutinesIcsCalendar(routines: RoutineItem[], agents: Age
     lines.push("BEGIN:VEVENT");
     lines.push(`UID:${routine.id}@sapbot.local`);
     lines.push(`DTSTAMP:${formatIcsDateUtc(routine.createdAt)}`);
-    lines.push(`DTSTART:${startDate}`);
-    lines.push(`DTEND:${endDate}`);
+    const zone =
+      routine.cronExpression && timeZone
+        ? new Intl.DateTimeFormat("sv-SE", {
+            timeZone,
+            year: "numeric",
+            month: "2-digit",
+            day: "2-digit",
+            hour: "2-digit",
+            minute: "2-digit",
+            second: "2-digit",
+            hourCycle: "h23",
+          })
+        : null;
+    const formatLocal = (ms: number) => zone?.format(ms).replace(/[-:]/g, "").replace(" ", "T");
+    const tz = zone ? `;TZID=${zone.resolvedOptions().timeZone}` : "";
+    lines.push(`DTSTART${tz}:${formatLocal(safeStartMs) ?? startDate}`);
+    lines.push(`DTEND${tz}:${formatLocal(safeStartMs + 900000) ?? endDate}`);
     lines.push(`SUMMARY:${escapeIcsText(`[${agentName}] ${routine.name}`)}`);
-    lines.push(`DESCRIPTION:${escapeIcsText(routine.prompt.slice(0, 600))}`);
+    // Do not publish the private task prompt to calendar subscribers.
     const cronRrule = buildCronIcsRrule(routine.cronExpression);
     if (cronRrule) {
       lines.push(cronRrule);
+    } else if (routine.cronExpression?.trim()) {
+      // Preserve non-uniform schedules as the next 12 real occurrences.
+      let cursor = new Date(safeStartMs);
+      for (let i = 0; i < 11; i++) {
+        cursor = new Date(
+          computeNextRunIso(routine.cronExpression, routine.intervalMinutes, cursor, timeZone),
+        );
+        lines.push(`RDATE:${formatIcsDateUtc(cursor.toISOString())}`);
+      }
     } else {
       const rawInterval = Number(routine.intervalMinutes);
       const safeMinutes = Number.isFinite(rawInterval) && rawInterval >= 1 ? Math.floor(rawInterval) : 60;

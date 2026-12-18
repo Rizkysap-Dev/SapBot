@@ -498,6 +498,15 @@ export class TurnRunner {
     return updated;
   }
 
+  cancelRoutineTurn(agentId: string, messageId: string) {
+    for (const item of this.deps.db.listPendingQueue(agentId)) {
+      if (item.status === "queued" && this.queueItemOverrides.get(item.id)?.userMessageId === messageId)
+        this.cancelQueueItem(item.id);
+    }
+    if (this.currentMessageIds.get(agentId) === messageId) this.activeRuns.get(agentId)?.abort();
+  }
+
+  private readonly currentMessageIds = new Map<string, string>();
   resumeQueuedTurns() {
     if (this.deps.isDisposed()) return;
     const agents = new Set<string>();
@@ -1365,6 +1374,7 @@ export class TurnRunner {
 
     const controller = new AbortController();
     this.activeRuns.set(agent.id, controller);
+    if (turnOverrides?.userMessageId) this.currentMessageIds.set(agent.id, turnOverrides.userMessageId);
     if (this.deps.isEstopEngaged?.()) controller.abort();
 
     const turnStartedAt = Date.now();
@@ -1970,6 +1980,7 @@ export class TurnRunner {
         });
       }
       mcpBridgeRun?.unregister();
+      this.currentMessageIds.delete(agent.id);
       this.activeRuns.delete(agent.id);
       this.deps.interactions.cancelAllForAgent(agent.id);
       this.notifyExecutionWaiters();

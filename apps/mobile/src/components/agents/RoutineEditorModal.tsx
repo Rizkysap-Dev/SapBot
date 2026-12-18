@@ -46,7 +46,7 @@ export function RoutineEditorModal({
   onLinksChanged,
 }: RoutineEditorModalProps) {
   const palette = useHorizonPalette();
-  const { strings, t } = useI18n();
+  const { strings, t, language } = useI18n();
   const shared = useMemo(() => createAgentsSharedStyles(palette), [palette]);
   const styles = useMemo(() => createStyles(palette), [palette]);
   const { sessionAdminPin, setSessionAdminPin } = useHost();
@@ -308,20 +308,10 @@ export function RoutineEditorModal({
             cronExpression: nextCron,
             enabled,
             catchUpMissed,
+            handoffs: pendingHandoffs.map(({ toAgentId, instruction }) => ({ toAgentId, instruction })),
           },
           effectivePin,
         );
-        for (const draft of pendingHandoffs) {
-          await client.createRoutineFlowLink(
-            {
-              routineId: savedRoutine.id,
-              fromAgentId: savedRoutine.agentId,
-              toAgentId: draft.toAgentId,
-              instruction: draft.instruction,
-            },
-            effectivePin,
-          );
-        }
       }
       if (effectivePin) {
         setSessionAdminPin(effectivePin);
@@ -497,6 +487,8 @@ export function RoutineEditorModal({
                 <Pressable
                   disabled={handoffBusy}
                   hitSlop={8}
+                  accessibilityRole="button"
+                  accessibilityLabel={`${language === "id" ? "Hapus hubungan ke" : "Remove handoff to"} ${agentNameMap.get(link.toAgentId) ?? link.toAgentId}`}
                   onPress={() => void handleDeleteLink(link.id)}
                   style={shared.dangerPillBtn}
                 >
@@ -522,6 +514,8 @@ export function RoutineEditorModal({
               </View>
               <Pressable
                 hitSlop={8}
+                accessibilityRole="button"
+                accessibilityLabel={`${language === "id" ? "Hapus hubungan ke" : "Remove handoff to"} ${agentNameMap.get(draft.toAgentId) ?? draft.toAgentId}`}
                 onPress={() =>
                   setPendingHandoffs((prev) => prev.filter((item) => item.localId !== draft.localId))
                 }

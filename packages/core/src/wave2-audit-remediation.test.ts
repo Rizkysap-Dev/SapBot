@@ -156,7 +156,8 @@ describe("Wave 2 Audit Remediation (Core Security & Runtime)", () => {
       targetId: "telegram:12345",
       payload: { text: "hello", deliveryKey: "key-alpha-1" },
     });
-    assert.equal(db.hasDeliveredOutboundByDeliveryKey("key-alpha-1"), true);
+    assert.equal(db.hasDeliveredOutboundByDeliveryKey("key-alpha-1"), false);
+    assert.equal(db.findOutboundByKey("key-alpha-1")?.status, "pending");
     assert.equal(db.hasDeliveredOutboundByDeliveryKey("key-alpha"), false);
 
     db.markOutboundDeliverySucceeded(record.id);

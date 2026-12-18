@@ -2205,7 +2205,16 @@ export class SapBotDatabase {
   }
 
   createRoutine(input: CreateRoutineInput): RoutineItem {
-    return this.#automationStore.createRoutine(input);
+    return this.#withTransaction(() => {
+      const routine = this.#automationStore.createRoutine(input);
+      for (const link of input.handoffs ?? [])
+        this.#automationStore.createRoutineFlowLink({
+          ...link,
+          routineId: routine.id,
+          fromAgentId: routine.agentId,
+        });
+      return routine;
+    });
   }
 
   toggleRoutine(routineId: string, enabled: boolean): RoutineItem | null {
@@ -2282,6 +2291,19 @@ export class SapBotDatabase {
     return this.#automationStore.listWorkflowRuns(workflowId);
   }
 
+  getRunSnapshot(id: string): { wf: Workflow; triggerNodeId?: string } | null {
+    const row = this.#db.prepare("SELECT snapshot_json FROM workflow_runs WHERE id=?").get(id) as
+      | { snapshot_json: string | null }
+      | undefined;
+    return row?.snapshot_json ? JSON.parse(row.snapshot_json) : null;
+  }
+
+  hasScheduleSlot(workflowId: string, slot: string) {
+    return !!this.#db
+      .prepare("SELECT 1 FROM workflow_runs WHERE workflow_id=? AND schedule_slot=?")
+      .get(workflowId, slot);
+  }
+
   getWorkflowRun(runId: string): WorkflowRun | null {
     return this.#automationStore.getWorkflowRun(runId);
   }
@@ -2291,8 +2313,9 @@ export class SapBotDatabase {
     input: string,
     stepResults: WorkflowStepResult[],
     triggeredBy: "manual" | "schedule" | "webhook" = "manual",
+    snapshot?: { wf: Workflow; triggerNodeId?: string; scheduleSlot?: string },
   ): WorkflowRun {
-    return this.#automationStore.createWorkflowRun(workflowId, input, stepResults, triggeredBy);
+    return this.#automationStore.createWorkflowRun(workflowId, input, stepResults, triggeredBy, snapshot);
   }
 
   updateWorkflowRun(
@@ -2304,6 +2327,20 @@ export class SapBotDatabase {
     return this.#automationStore.updateWorkflowRun(runId, status, stepResults, completedAt);
   }
 
+  findOutboundByKey(key: string) {
+    return this.#db
+      .prepare(
+        "SELECT id,status FROM outbound_deliveries WHERE json_extract(payload_json,'$.deliveryKey')=? ORDER BY rowid DESC LIMIT 1",
+      )
+      .get(key) as { id: string; status: "delivered" | "failed" | "pending" } | undefined;
+  }
+  pendingWorkflowDeliveries() {
+    return this.#db
+      .prepare(
+        `SELECT id FROM workflow_runs WHERE status='interrupted' AND step_results_json LIKE '%"sideEffectStatus":"pending"%'`,
+      )
+      .all() as Array<{ id: string }>;
+  }
   hasDeliveredOutboundByDeliveryKey(deliveryKey: string): boolean {
     return this.#automationStore.hasDeliveredOutboundByDeliveryKey(deliveryKey);
   }
@@ -2395,6 +2432,7 @@ export class SapBotDatabase {
     targetId: string;
     payload: Record<string, unknown>;
     maxAttempts?: number;
+    initialLease?: boolean;
   }): OutboundDeliveryRecord {
     return this.#automationStore.enqueueOutboundDelivery(input);
   }
