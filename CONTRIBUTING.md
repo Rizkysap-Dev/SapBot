@@ -67,9 +67,9 @@ For source changes, run the relevant repository checks. The standard CI verifica
 ```bash
 bun run lint
 bun run typecheck
-bun run test
 bun run build
 bun run server:build
+SAPBOT_REQUIRE_PRELOAD=1 bun run test
 ```
 
 Run affected platform checks as applicable, including `bun run test:desktop` and `bun run test:mobile`. Test cross-client compatibility when changing shared contracts. For database changes, verify migration from supported prior versions and recovery or rollback using disposable data. For documentation-only changes, review links, formatting and accuracy; record non-applicable build checks as such.
@@ -84,7 +84,7 @@ When preparing a release candidate or substituting for hosted CI runs, execute t
 bun run verify:release
 ```
 
-This runs `bun install --frozen-lockfile`, `bun run lint`, `bun run typecheck`, `bun run test`, `bun run build`, `bun run server:build`, `bun run audit:secrets` (redacted Git history secret scan), and dependency auditing (`bun audit --audit-level=high`), reporting the active branch and commit SHA.
+This runs `bun install --frozen-lockfile`, `bun run lint`, `bun run typecheck`, `bun run build`, `bun run server:build`, `SAPBOT_REQUIRE_PRELOAD=1 bun run test`, `bun run audit:secrets` (redacted Git history secret scan), and dependency auditing (`bun audit --audit-level=high`), reporting the active branch and commit SHA.
 
 ## Security and confidentiality
 

@@ -30,8 +30,9 @@ This verifies:
 - `bun install --frozen-lockfile`
 - `bun run lint`
 - `bun run typecheck` across all 5 packages (`contracts`, `core`, `desktop`, `server`, `mobile`) and `scripts/`
-- `bun run test` full test suite
-- `bun run build` & `bun run server:build`
+- `bun run build` and `bun run server:build`
+- `SAPBOT_REQUIRE_PRELOAD=1 bun run test` against the fresh desktop preload
+- [ ] Confirm tagged Android builds verify the APK certificate against the release key and verify the uploaded APK digest before publication. Debug signing is limited to untagged manual builds.
 - `bun run audit:secrets` (`0` non-test leaks across full Git history; requires `fetch-depth: 0` in CI)
 - `bun audit --audit-level=high` (`0` high/critical dependency advisories; enforced in both CI and release workflows)
 
@@ -41,9 +42,9 @@ When hosted GitHub Actions quota is available, verify green CI runs matching the
 
 Using synthetic disposable data (**never** unbacked production data):
 
-- [ ] Upgrade a `v0.1.0` (`schema_migrations` v17) SQLite database through the latest migration (`v23`, covering `v18 → v19 → v20 → v21 → v22 → v23`) and verify all agents, threads, messages, channels, settings, audit logs, and memories preserve integrity.
+- [ ] Upgrade a `v0.1.0` (`schema_migrations` v17) SQLite database through the latest migration (`v31`) and verify all agents, threads, messages, channels, settings, audit logs, and memories preserve integrity.
 - [ ] Treat SQLite schema migrations as **forward-only**: run `./apps/server/scripts/backup-pull.sh` (verifying its `.sha256` manifest) or `--export-backup` *before* upgrading server containers (`SAPBOT_IMAGE_TAG`) or macOS bundles (`scripts/install-mac.sh`); rolling back across schema versions requires restoring the pre-upgrade database backup alongside the prior image/bundle.
-- [ ] Export an encrypted portable backup with passphrase protection (`--export-backup ... --passphrase ...`) and verify restore fails closed on wrong passphrase or tampered bytes before modifying an active database.
+- [ ] Export a full portable ZIP with a passphrase and verify restore fails closed on wrong passphrase or tampered bytes before modifying an active database. Test the CLI backup separately. Its passphrase encrypts only the vault key.
 - [ ] Verify backup restore succeeds cleanly across macOS and Linux paths (`reconcilePortablePaths()`).
 
 ### 3. Physical 3-Device Smoke Matrix (VPS + Mac Desktop + Mobile)

@@ -17,6 +17,6 @@
 This is a private repository. If you discover a security issue or credential exposure while operating or extending SapBot:
 
 1. Avoid committing plaintext secrets, `.env` files, database snapshots, backup archives, vault-key files, or signing credentials into Git. `.gitignore` and `.dockerignore` exclude common local forms by default; review staged files and the Docker build context before sharing them. Ignore rules do not protect a file that was already committed.
-2. Protect exported backups separately: existing portable backups can include both the database and its vault key. Store and transfer them as sensitive data until encrypted backup support is available.
+2. Protect every backup in transit and at rest. With a passphrase, the full portable ZIP encrypts the database, vault key and included workspace files. Its manifest remains readable. The CLI passphrase only protects the separate vault key. The SQLite file and workspace archive require separate protection. See [backup formats](apps/server/README.md#data-portability-mac--vps).
 3. Rotate any affected pairing tokens, device sessions, or provider API keys immediately from **Settings → Security / Devices / Vault**.
 4. Open a private issue or document remediation steps directly in the repository before deploying a new build.

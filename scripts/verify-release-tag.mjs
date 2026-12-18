@@ -64,6 +64,24 @@ export function verifyReleaseTag(options = {}) {
     throw new Error(`CHANGELOG.md does not contain a heading section "## [${tagVersion}]".`);
   }
 
+  const migrations = path.join(rootDir, "packages/core/src/storage/migrations.ts");
+  if (existsSync(migrations)) {
+    const versions = Array.from(
+      readFileSync(migrations, "utf8").matchAll(/^\s*version:\s*(\d+),/gm),
+      (match) => Number(match[1]),
+    );
+    const latest = Math.max(...versions);
+    const architecture = readFileSync(path.join(rootDir, "docs/ARCHITECTURE.md"), "utf8");
+    const checklist = readFileSync(path.join(rootDir, "docs/release-checklist.md"), "utf8");
+    if (
+      !Number.isInteger(latest) ||
+      !architecture.includes(`\`v1\`–\`v${latest}\``) ||
+      !checklist.includes(`latest migration (\`v${latest}\`)`)
+    ) {
+      throw new Error(`Update architecture and release checklist for database migration v${latest}`);
+    }
+  }
+
   const mobileAppJsonPath = path.join(rootDir, "apps/mobile/app.json");
   if (existsSync(mobileAppJsonPath)) {
     const appJson = JSON.parse(readFileSync(mobileAppJsonPath, "utf8"));
