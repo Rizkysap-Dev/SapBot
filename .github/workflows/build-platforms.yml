@@ -55,7 +55,7 @@ jobs:
         run: node scripts/verify-release-tag.mjs
 
       - name: Lint, Typecheck, Test, Secret Audit & Dependency Audit
-        run: bun run lint && bun run typecheck && bun run test && bun run audit:secrets && bun run audit:deps
+        run: bun run lint && bun run typecheck && bun run build && SAPBOT_REQUIRE_PRELOAD=1 bun run test && bun run audit:secrets && bun run audit:deps
 
   prepare-release:
     name: Prepare Draft GitHub Release
@@ -144,6 +144,8 @@ jobs:
 
   build-android:
     name: Android Mobile (.apk)
+    outputs:
+      apk_sha256: ${{ steps.android.outputs.apk_sha256 }}
     needs: [verify, prepare-release]
     if: (!cancelled() && needs.verify.result == 'success' && (needs.prepare-release.result == 'success' || needs.prepare-release.result == 'skipped')) && (github.event_name != 'workflow_dispatch' || inputs.build_android)
     runs-on: ubuntu-latest
@@ -190,6 +192,7 @@ jobs:
         run: bunx expo prebuild --platform android --no-install
 
       - name: Build Android Release APK
+        id: android
         working-directory: apps/mobile/android
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -207,7 +210,7 @@ jobs:
           if [ -n "${ANDROID_KEYSTORE_BASE64:-}" ] && [ -n "${ANDROID_KEYSTORE_PASSWORD:-}" ] && [ -n "${ANDROID_KEY_ALIAS:-}" ] && [ -n "${ANDROID_KEY_PASSWORD:-}" ]; then
             echo "[android-signing] Release keystore secrets found; configuring release signingConfig."
             printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > app/release.keystore
-            node -e '
+            node <<'NODE'
               const fs = require("node:fs");
               const gradlePath = "app/build.gradle";
               let gradle = fs.readFileSync(gradlePath, "utf8");
@@ -226,9 +229,15 @@ jobs:
                   /(buildTypes\s*\{[\s\S]*?release\s*\{[\s\S]*?)signingConfig\s+signingConfigs\.debug/,
                   "$1signingConfig signingConfigs.release"
                 );
-                fs.writeFileSync(gradlePath, gradle, "utf8");
               }
-            '
+              if (!/buildTypes\s*\{[\s\S]*?release\s*\{[\s\S]*?signingConfig\s+signingConfigs\.release/.test(gradle)) {
+                throw new Error("Could not select Android release signing configuration.");
+              }
+              fs.writeFileSync(gradlePath, gradle, "utf8");
+          NODE
+          elif [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            echo "::error::A tagged release requires all Android release signing secrets."
+            exit 1
           else
             echo "::warning::ANDROID_KEYSTORE_BASE64 signing secrets not configured; falling back to Expo debug signing. Configure ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, and ANDROID_KEY_PASSWORD for production release signing."
           fi
@@ -237,8 +246,15 @@ jobs:
 
           APP_VERSION="$(node -p "require('../package.json').version")"
           RELEASE_DIR="app/build/outputs/apk/release"
-          if [ -f "${RELEASE_DIR}/app-release.apk" ]; then
-            mv -f "${RELEASE_DIR}/app-release.apk" "${RELEASE_DIR}/SapBot-${APP_VERSION}-android.apk"
+          apk="${RELEASE_DIR}/SapBot-${APP_VERSION}-android.apk"
+          mv "${RELEASE_DIR}/app-release.apk" "$apk"
+          if [[ -f app/release.keystore ]]; then
+            signer="$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)"
+            expected="$(keytool -exportcert -keystore app/release.keystore -storepass:env ANDROID_KEYSTORE_PASSWORD -alias "$ANDROID_KEY_ALIAS" | sha256sum | cut -d' ' -f1)"
+            info="$("$signer" verify --print-certs "$apk")"
+            actual="$(awk '/^Signer #[0-9]+ certificate SHA-256 digest:/ {print tolower($NF)}' <<< "$info")"
+            [[ "$expected" == "$actual" ]] || { echo "::error::Unexpected Android signing certificate"; exit 1; }
+            echo "apk_sha256=$(sha256sum "$apk" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Upload Android APK to draft release
@@ -411,6 +427,17 @@ jobs:
         run: |
           mkdir -p release-assets
           gh release download "$GITHUB_REF_NAME" --dir release-assets --clobber
+
+      - name: Verify the draft contains exactly the signed Android build
+        working-directory: release-assets
+        env:
+          EXPECTED_SHA: ${{ needs.build-android.outputs.apk_sha256 }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          apks=(*.apk)
+          [[ ${#apks[@]} == 1 && -n "$EXPECTED_SHA" ]]
+          [[ "$(sha256sum "${apks[0]}" | cut -d' ' -f1)" == "$EXPECTED_SHA" ]]
 
       - name: Generate SHA256SUMS.txt
         working-directory: release-assets

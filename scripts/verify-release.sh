@@ -22,14 +22,14 @@ bun run lint
 echo "[3/8] Running workspace typecheck..."
 bun run typecheck
 
-echo "[4/8] Running test suite..."
-bun run test
-
-echo "[5/8] Building desktop bundle..."
+echo "[4/8] Building desktop bundle..."
 bun run build
 
-echo "[6/8] Building server bundle..."
+echo "[5/8] Building server bundle..."
 bun run server:build
+
+echo "[6/8] Running test suite against fresh bundles..."
+SAPBOT_REQUIRE_PRELOAD=1 bun run test
 
 echo "[7/8] Scanning full git history for leaked secrets..."
 bun run audit:secrets
