@@ -1139,7 +1139,7 @@ export function MessageCard({
                   )}
                 </button>
 
-                {onRestoreCheckpoint && !checkpoint.restoredAt && (
+                {onRestoreCheckpoint && (!checkpoint.restoredAt || checkpoint.restoredSafetyCheckpointId) && (
                   <div className="flex items-center gap-1.5">
                     {confirmUndoCheckpoint ? (
                       <>
@@ -1148,7 +1148,11 @@ export function MessageCard({
                           disabled={isRestoringCheckpoint}
                           onClick={() => {
                             setConfirmUndoCheckpoint(false);
-                            void onRestoreCheckpoint(checkpoint);
+                            void onRestoreCheckpoint(
+                              checkpoint.restoredSafetyCheckpointId
+                                ? { ...checkpoint, id: checkpoint.restoredSafetyCheckpointId }
+                                : checkpoint,
+                            );
                           }}
                           className="k3-badge-warn inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[10.5px] font-semibold transition hover:opacity-85 disabled:opacity-50"
                         >
@@ -1156,7 +1160,10 @@ export function MessageCard({
                           <span>
                             {isRestoringCheckpoint
                               ? t("Restoring...", "Memulihkan...")
-                              : t("Confirm Undo", "Konfirmasi Undo")}
+                              : t(
+                                  "Restore workspace including later edits",
+                                  "Pulihkan folder termasuk perubahan sesudahnya",
+                                )}
                           </span>
                         </button>
                         <button
@@ -1179,7 +1186,11 @@ export function MessageCard({
                         className="k3-cta-secondary inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[10.5px] font-medium transition hover:border-amber-400/50 hover:text-amber-300 disabled:opacity-50"
                       >
                         <RotateCcw className="h-3 w-3" />
-                        <span>{t("Undo Turn", "Undo Turn")}</span>
+                        <span>
+                          {checkpoint.restoredSafetyCheckpointId
+                            ? t("Undo restore", "Batalkan pemulihan")
+                            : t("Undo Turn", "Undo Turn")}
+                        </span>
                       </button>
                     )}
                   </div>

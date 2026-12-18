@@ -468,16 +468,28 @@ export function CheckpointDiffCard({
             ) : null}
           </View>
         </Pressable>
-        {!checkpoint.restoredAt && onRestoreCheckpoint ? (
+        {(!checkpoint.restoredAt || checkpoint.restoredSafetyCheckpointId) && onRestoreCheckpoint ? (
           <MotionPressable
             haptic="warning"
             hitSlop={6}
             disabled={restoring}
-            onPress={() => onRestoreCheckpoint(checkpoint)}
+            onPress={() =>
+              onRestoreCheckpoint(
+                checkpoint.restoredSafetyCheckpointId
+                  ? { ...checkpoint, id: checkpoint.restoredSafetyCheckpointId }
+                  : checkpoint,
+              )
+            }
             style={[styles.checkpointUndoBtn, restoring && styles.disabled]}
           >
             <MobileIcon name="rotate-ccw" size={11} color={palette.amber} />
-            <Text style={styles.checkpointUndoText}>{restoring ? "..." : strings.chatCheckpointUndoBtn}</Text>
+            <Text style={styles.checkpointUndoText}>
+              {restoring
+                ? "..."
+                : checkpoint.restoredSafetyCheckpointId
+                  ? strings.chatCheckpointUndoRestore
+                  : strings.chatCheckpointUndoBtn}
+            </Text>
           </MotionPressable>
         ) : null}
       </View>

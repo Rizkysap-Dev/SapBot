@@ -949,6 +949,7 @@ export interface SapBotMobileStrings {
   chatCheckpointFilesChanged: string;
   chatCheckpointRestoredBadge: string;
   chatCheckpointUndoBtn: string;
+  chatCheckpointUndoRestore: string;
   chatCheckpointUndoConfirmTitle: string;
   chatCheckpointUndoConfirmBody: string;
   chatCheckpointUndoSuccess: string;
@@ -2007,9 +2008,10 @@ const ID: SapBotMobileStrings = {
   chatCheckpointFilesChanged: "Checkpoint · {count} file diubah",
   chatCheckpointRestoredBadge: "Dipulihkan ({count} file)",
   chatCheckpointUndoBtn: "Pulihkan",
+  chatCheckpointUndoRestore: "Batalkan pemulihan",
   chatCheckpointUndoConfirmTitle: "Pulihkan Checkpoint?",
   chatCheckpointUndoConfirmBody:
-    "Kembalikan {count} file workspace ke kondisi sebelum giliran ini? Safety checkpoint akan dibuat otomatis.",
+    "Giliran ini mengubah {count} file. Pulihkan seluruh folder, termasuk perubahan yang dibuat sesudahnya? Titik pemulihan akan disimpan.",
   chatCheckpointUndoSuccess: "Berhasil memulihkan {count} file workspace.",
   chatCheckpointUndoFailed: "Gagal memulihkan checkpoint.",
   chatCheckpointRestorePinLabel: "Masukkan Admin PIN untuk memulihkan {count} file dari checkpoint ini.",
@@ -3066,9 +3068,10 @@ const EN: SapBotMobileStrings = {
   chatCheckpointFilesChanged: "Checkpoint · {count} files changed",
   chatCheckpointRestoredBadge: "Restored ({count} files)",
   chatCheckpointUndoBtn: "Undo Turn",
+  chatCheckpointUndoRestore: "Undo restore",
   chatCheckpointUndoConfirmTitle: "Restore Checkpoint?",
   chatCheckpointUndoConfirmBody:
-    "Revert {count} workspace file(s) back to before this turn? A safety checkpoint will be created automatically.",
+    "This turn changed {count} files. Restore the workspace, including later changes? A safety checkpoint will be saved.",
   chatCheckpointUndoSuccess: "Restored {count} workspace file(s).",
   chatCheckpointUndoFailed: "Failed to restore checkpoint.",
   chatCheckpointRestorePinLabel: "Enter Admin PIN to restore {count} file(s) from this checkpoint.",

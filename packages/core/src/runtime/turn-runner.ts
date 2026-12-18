@@ -452,6 +452,14 @@ export class TurnRunner {
     }
   }
 
+  get busy() {
+    return (
+      this.activeRuns.size > 0 ||
+      this.ephemeralRuns.size > 0 ||
+      this.drainingAgents.size > 0 ||
+      this.reservedAgentIds.size > 0
+    );
+  }
   hasActiveRun(agentId: string): boolean {
     return this.activeRuns.has(agentId);
   }

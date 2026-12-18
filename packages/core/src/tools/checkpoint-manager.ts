@@ -500,57 +500,75 @@ export class ShadowCheckpointManager {
         });
       }
 
-      const filesToDelete: string[] = [];
-      const filesToCheckout: string[] = [];
-      for (const entry of restorePlan) {
-        const resolved = path.resolve(workspacePath, entry.path);
-        const rel = path.relative(workspacePath, resolved);
-        if (!rel || rel.startsWith("..") || path.isAbsolute(rel)) {
-          continue;
+      const applyTree = async (treeHash: string, restorePlan: CheckpointChangedFile[]) => {
+        const filesToDelete: string[] = [];
+        const filesToCheckout: string[] = [];
+        for (const entry of restorePlan) {
+          const resolved = path.resolve(workspacePath, entry.path);
+          const rel = path.relative(workspacePath, resolved);
+          if (!rel || rel.startsWith("..") || path.isAbsolute(rel)) {
+            continue;
+          }
+          if (entry.status === "deleted") {
+            filesToDelete.push(entry.path);
+          } else {
+            filesToCheckout.push(entry.path);
+          }
         }
-        if (entry.status === "deleted") {
-          filesToDelete.push(entry.path);
-        } else {
-          filesToCheckout.push(entry.path);
-        }
-      }
 
-      for (const relPath of filesToDelete) {
-        const absPath = path.resolve(workspacePath, relPath);
-        if (existsSync(absPath)) {
-          rmSync(absPath, { force: true });
+        for (const relPath of filesToDelete) {
+          const absPath = path.resolve(workspacePath, relPath);
+          if (existsSync(absPath)) {
+            rmSync(absPath, { force: true });
+          }
         }
-      }
 
-      if (filesToCheckout.length > 0) {
-        const tempIndex = path.join(this.#indexesDir, `${workspaceHash}.restore`);
-        try {
-          await this.#runGit(["--git-dir", this.#storeDir, "read-tree", target.preTreeHash], {
-            cwd: workspacePath,
-            indexFile: tempIndex,
-          });
-          await this.#runGit(
-            [
-              "--git-dir",
-              this.#storeDir,
-              "--work-tree",
-              workspacePath,
-              "checkout-index",
-              "-f",
-              "--stdin",
-              "-z",
-            ],
-            {
+        if (filesToCheckout.length > 0) {
+          const tempIndex = path.join(this.#indexesDir, `${workspaceHash}.restore`);
+          try {
+            await this.#runGit(["--git-dir", this.#storeDir, "read-tree", treeHash], {
               cwd: workspacePath,
               indexFile: tempIndex,
-              input: `${filesToCheckout.join("\0")}\0`,
-            },
-          );
-        } finally {
-          rmSync(tempIndex, { force: true });
+            });
+            await this.#runGit(
+              [
+                "--git-dir",
+                this.#storeDir,
+                "--work-tree",
+                workspacePath,
+                "checkout-index",
+                "-f",
+                "--stdin",
+                "-z",
+              ],
+              {
+                cwd: workspacePath,
+                indexFile: tempIndex,
+                input: `${filesToCheckout.join("\0")}\0`,
+              },
+            );
+          } finally {
+            rmSync(tempIndex, { force: true });
+          }
         }
+      };
+      try {
+        await applyTree(target.preTreeHash, restorePlan);
+      } catch (error) {
+        try {
+          const partial = await this.#captureWorkspaceTree(workspacePath, workspaceHash);
+          await applyTree(
+            currentTreeHash,
+            await this.#diffTrees(partial, currentTreeHash, Number.POSITIVE_INFINITY),
+          );
+        } catch (rollback) {
+          throw new AggregateError(
+            [error, rollback],
+            `Restore and rollback failed. Safety checkpoint: ${safetyCheckpointId}`,
+          );
+        }
+        throw error;
       }
-
       await this.#captureWorkspaceTree(workspacePath, workspaceHash);
       const updated =
         this.#db.markTurnCheckpointRestored(checkpointId, safetyCheckpointId) ??

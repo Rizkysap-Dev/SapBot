@@ -105,6 +105,14 @@ export class RoutineWorkflowService {
     this.deps = deps;
   }
 
+  get busy() {
+    return (
+      this.activeWorkflowRuns.size > 0 ||
+      this.activeRoutineIds.size > 0 ||
+      this.drainingDeliveries ||
+      this.tickingRoutines
+    );
+  }
   dispose(): void {
     for (const wfRun of this.activeWorkflowRuns.values()) {
       wfRun.controller.abort();

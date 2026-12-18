@@ -42,7 +42,7 @@ async function main(): Promise<void> {
       const exported = db.exportPortableBackup(action.backupDest, {
         passphrase: action.passphrase ?? process.env.SAPBOT_BACKUP_PASSPHRASE,
       });
-      console.log(JSON.stringify({ ok: true, ...exported }, null, 2));
+      console.log(JSON.stringify({ ok: true, ...exported, databaseEncrypted: false }, null, 2));
     } finally {
       db.close();
     }

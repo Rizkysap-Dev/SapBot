@@ -3324,36 +3324,64 @@ export class SapBotOrchestrator {
     zipBuffer: Buffer,
     options?: { passphrase?: string; allowLegacyUnencrypted?: boolean },
   ): PullBackupResult {
-    for (const agent of this.listAgents()) {
-      this.abortAgent(agent.id);
-    }
-    for (const channel of this.channelDispatch.listChannels()) {
-      this.channelDispatch.stopChannelDispatch(channel.id);
-    }
-    this.routineWorkflows.abortAllWorkflowRuns();
-    void this.hostedSites.stopAll().catch(() => {});
-    this.bridgeManager.stop();
     let applied: ReturnType<typeof applyFullPortableBackupZip>;
+    let stopped = false;
+    let reopened = false;
+    let stoppingSites: Promise<void> | undefined;
     try {
-      this.db.close();
-      this.agentDataDb.close();
       applied = applyFullPortableBackupZip({
         zipBuffer,
         targetDbPath: this.db.path,
         targetWorkspaceRoot: this.workspaceManager.baseRoot,
         passphrase: options?.passphrase,
         allowLegacyUnencrypted: options?.allowLegacyUnencrypted,
+        beforeApply: () => {
+          if (this.turnRunner.busy || this.routineWorkflows.busy)
+            throw new Error("Wait for running tasks and deliveries to finish before restoring.");
+          stopped = true;
+          stoppingSites = this.hostedSites.stopAll();
+          this.bridgeManager.stop();
+          this.db.close();
+          this.agentDataDb.close();
+        },
+        verifyApplied: () => {
+          try {
+            this.db.reload();
+            this.agentDataDb.reload();
+            this.db.recoverInterruptedState();
+            this.reconcilePortablePaths();
+            reopened = true;
+          } catch (error) {
+            this.db.close();
+            this.agentDataDb.close();
+            throw error;
+          }
+        },
       });
     } finally {
-      this.db.reload();
-      this.agentDataDb.reload();
+      if (stopped) {
+        if (!reopened) {
+          this.db.reload();
+          this.agentDataDb.reload();
+        }
+        if (this.routineTimer !== null) {
+          this.bridgeManager.start(6000);
+          void stoppingSites
+            ?.catch(() => {})
+            .then(async () => {
+              if (this.disposed) return;
+              for (const site of this.db.listHostedSites()) {
+                if (site.status === "running")
+                  await this.hostedSites.startSite(site).catch(() => {
+                    if (!this.disposed) this.db.updateHostedSiteStatus(site.id, "stopped");
+                  });
+              }
+            })
+            .catch(() => {});
+        }
+      }
     }
-    this.db.recoverInterruptedState();
-    this.reconcilePortablePaths();
     this.recoverOpenAgentWaits();
-    if (this.routineTimer !== null) {
-      this.bridgeManager.start(6_000);
-    }
     const agents = this.listAgents();
     const threadsCount = agents.reduce((acc, a) => acc + this.listThreads(a.id).length, 0);
     const vaultItemsCount = this.listVaultItems().length;

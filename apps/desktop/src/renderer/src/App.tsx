@@ -1473,7 +1473,7 @@ export function App() {
         const result = await window.sapbot.restoreCheckpoint(checkpoint.id);
         setThreadCheckpoints((prev) => ({
           ...prev,
-          [result.checkpoint.messageId]: result.checkpoint,
+          [result.checkpoint.messageId]: { ...result.checkpoint, filesChanged: result.restoredFiles },
         }));
       } catch (err) {
         setBannerError(

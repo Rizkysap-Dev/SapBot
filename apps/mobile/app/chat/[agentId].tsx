@@ -1100,7 +1100,11 @@ export default function AgentChatScreen() {
         const next = prev.some((cp) => cp.id === result.checkpoint.id)
           ? prev.map((cp) => (cp.id === result.checkpoint.id ? result.checkpoint : cp))
           : [...prev, result.checkpoint];
-        return next;
+        return next.map((cp) =>
+          cp.messageId === result.checkpoint.messageId
+            ? { ...result.checkpoint, filesChanged: result.restoredFiles }
+            : cp,
+        );
       });
       showActionNotice(t("chatCheckpointUndoSuccess", { count: result.restoredFiles.length }));
       return true;
