@@ -437,12 +437,25 @@ export class ShadowCheckpointManager {
     });
   }
 
+  async previewCheckpoint(checkpointId: string) {
+    const target = this.#db.getTurnCheckpoint(checkpointId);
+    if (!target) throw new Error("Checkpoint not found.");
+    const path = resolveRealSafeWorkspace(target.workspacePath);
+    if (!path) throw new Error("Checkpoint workspace unavailable.");
+    const hash = hashWorkspacePath(path);
+    return this.#withWorkspaceLock(hash, async () => {
+      await this.#ensureStoreInitialized();
+      const tree = await this.#captureWorkspaceTree(path, hash);
+      const files = await this.#diffTrees(tree, target.preTreeHash, Number.POSITIVE_INFINITY);
+      return { tree, count: files.length };
+    });
+  }
   /**
    * Restores the workspace back to the checkpoint's pre-turn tree while leaving
    * ignored user secrets (`.env`, `.git`, `node_modules`) untouched, recording a
    * safety checkpoint of the pre-restore state first.
    */
-  async restoreCheckpoint(checkpointId: string): Promise<RestoreCheckpointResult> {
+  async restoreCheckpoint(checkpointId: string, expectedTree?: string): Promise<RestoreCheckpointResult> {
     const target = this.#db.getTurnCheckpoint(checkpointId);
     if (!target) {
       throw new Error(`Checkpoint not found: ${checkpointId}`);
@@ -456,6 +469,8 @@ export class ShadowCheckpointManager {
     return await this.#withWorkspaceLock(workspaceHash, async () => {
       await this.#ensureStoreInitialized();
       const currentTreeHash = await this.#captureWorkspaceTree(workspacePath, workspaceHash);
+      if (expectedTree && expectedTree !== currentTreeHash)
+        throw new Error("Workspace changed since preview. Review the restore again.");
       // Never truncate the restore plan at MAX_FILES_RECORDED so undoing >500 changed files is complete.
       const restorePlan = await this.#diffTrees(
         currentTreeHash,

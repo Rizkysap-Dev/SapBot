@@ -494,7 +494,7 @@ export interface MessageCardProps {
   onDelete: (messageId: string) => void;
   checkpoint?: TurnCheckpoint;
   isRestoringCheckpoint?: boolean;
-  onRestoreCheckpoint?: (checkpoint: TurnCheckpoint) => void | Promise<void>;
+  onRestoreCheckpoint?: (checkpoint: TurnCheckpoint, tree: string) => void | Promise<void>;
 }
 
 export function MessageCard({
@@ -533,7 +533,10 @@ export function MessageCard({
     () => defaultExpandSteps || (message.status === "streaming" && hasSteps),
   );
   const [confirmDelete, setConfirmDelete] = useState(false);
-  const [confirmUndoCheckpoint, setConfirmUndoCheckpoint] = useState(false);
+  const [plan, setPlan] = useState<{ id: string; tree: string; count: number } | null>(null);
+  const [previewError, setPreviewError] = useState("");
+  const restoreId = checkpoint?.restoredSafetyCheckpointId ?? checkpoint?.id;
+  const confirmUndoCheckpoint = plan?.id === restoreId ? plan : null;
   const [showCheckpointFiles, setShowCheckpointFiles] = useState(false);
   const [reactionsOpen, setReactionsOpen] = useState(false);
   const [moreActionsOpen, setMoreActionsOpen] = useState(false);
@@ -568,7 +571,7 @@ export function MessageCard({
 
   useEffect(() => {
     if (!confirmUndoCheckpoint) return;
-    const timer = setTimeout(() => setConfirmUndoCheckpoint(false), 5000);
+    const timer = setTimeout(() => setPlan(null), 5000);
     return () => clearTimeout(timer);
   }, [confirmUndoCheckpoint]);
 
@@ -1141,18 +1144,15 @@ export function MessageCard({
 
                 {onRestoreCheckpoint && (!checkpoint.restoredAt || checkpoint.restoredSafetyCheckpointId) && (
                   <div className="flex items-center gap-1.5">
+                    {previewError && <span role="alert">{previewError}</span>}
                     {confirmUndoCheckpoint ? (
                       <>
                         <button
                           type="button"
                           disabled={isRestoringCheckpoint}
                           onClick={() => {
-                            setConfirmUndoCheckpoint(false);
-                            void onRestoreCheckpoint(
-                              checkpoint.restoredSafetyCheckpointId
-                                ? { ...checkpoint, id: checkpoint.restoredSafetyCheckpointId }
-                                : checkpoint,
-                            );
+                            setPlan(null);
+                            void onRestoreCheckpoint(checkpoint, confirmUndoCheckpoint.tree);
                           }}
                           className="k3-badge-warn inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[10.5px] font-semibold transition hover:opacity-85 disabled:opacity-50"
                         >
@@ -1161,14 +1161,14 @@ export function MessageCard({
                             {isRestoringCheckpoint
                               ? t("Restoring...", "Memulihkan...")
                               : t(
-                                  "Restore workspace including later edits",
-                                  "Pulihkan folder termasuk perubahan sesudahnya",
+                                  `Restore ${confirmUndoCheckpoint.count} files including later edits`,
+                                  `Pulihkan ${confirmUndoCheckpoint.count} file termasuk perubahan sesudahnya`,
                                 )}
                           </span>
                         </button>
                         <button
                           type="button"
-                          onClick={() => setConfirmUndoCheckpoint(false)}
+                          onClick={() => setPlan(null)}
                           className="rounded-md px-1.5 py-0.5 text-[10.5px] text-[color:var(--k3-text-secondary)] hover:text-[color:var(--k3-text-primary)]"
                         >
                           {t("Cancel", "Batal")}
@@ -1178,7 +1178,15 @@ export function MessageCard({
                       <button
                         type="button"
                         disabled={isRestoringCheckpoint}
-                        onClick={() => setConfirmUndoCheckpoint(true)}
+                        onClick={async () => {
+                          if (!restoreId) return;
+                          setPreviewError("");
+                          try {
+                            setPlan({ id: restoreId, ...(await window.sapbot.previewCheckpoint(restoreId)) });
+                          } catch (e) {
+                            setPreviewError(String(e));
+                          }
+                        }}
                         title={t(
                           "Revert workspace files back to before this agent turn",
                           "Kembalikan file workspace ke kondisi sebelum giliran agen ini",

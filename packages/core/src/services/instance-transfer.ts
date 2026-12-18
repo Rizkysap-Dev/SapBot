@@ -2224,6 +2224,7 @@ async function writeZipFromSourcesToFileAsync(
 ): Promise<{ filePath: string; byteLength: number }> {
   const centralParts: Buffer[] = [];
   let offset = 0;
+  let totalBytes = 0;
   const fh = await openFileAsync(outZipPath, "w", 0o600);
   try {
     for (let i = 0; i < sources.length; i += 1) {
@@ -2237,6 +2238,9 @@ async function writeZipFromSourcesToFileAsync(
           : Buffer.isBuffer(src.data)
             ? src.data
             : Buffer.from(src.data, "utf8");
+      assertRestoreEntryFits(rawBuf.length);
+      totalBytes += rawBuf.length;
+      assertRestoreTotalFits(totalBytes);
       const compressed = await deflateRawAsync(rawBuf);
       const useDeflate = compressed.length < rawBuf.length;
       const payload = useDeflate ? compressed : rawBuf;
@@ -3093,6 +3097,12 @@ export function exportFullPortableBackupZip(params: ExportFullBackupParams): Buf
       ...collected.entries,
     ];
 
+    assertRestoreTotalFits(
+      payloadEntries.reduce(
+        (total, entry) => total + Buffer.byteLength(entry.data),
+        cleanPassphrase ? 0 : Buffer.byteLength(JSON.stringify(manifest, null, 2)),
+      ),
+    );
     if (cleanPassphrase) {
       const innerPayloadZip = createZipArchive(payloadEntries);
       const encryptedEnvelope = encryptPortableBackupPayload(innerPayloadZip, cleanPassphrase);
@@ -3223,6 +3233,9 @@ export function cleanupStaleSapBotTempDirs(maxAgeMs = 60 * 60_000): number {
   return removed;
 }
 
+function assertRestoreTotalFits(total: number) {
+  if (total > 384 * 1024 * 1024) throw new Error("Unpacked backup exceeds the 384 MiB restore limit.");
+}
 function assertRestoreEntryFits(bytes: number) {
   if (bytes > 256 * 1024 * 1024)
     throw new Error("Backup exceeds the restore entry limit. Reduce workspace size before exporting.");

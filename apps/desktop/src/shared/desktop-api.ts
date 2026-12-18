@@ -346,7 +346,12 @@ export interface SapBotDesktopApi {
   compactThread(threadId: string): Promise<Thread>;
   clearThreadMessages(threadId: string): Promise<Thread>;
   listThreadCheckpoints(threadId: string): Promise<TurnCheckpoint[]>;
-  restoreCheckpoint(checkpointId: string, adminPin?: string): Promise<RestoreCheckpointResult>;
+  previewCheckpoint(id: string): Promise<{ tree: string; count: number }>;
+  restoreCheckpoint(
+    checkpointId: string,
+    adminPin?: string,
+    expectedTree?: string,
+  ): Promise<RestoreCheckpointResult>;
   listPromptTemplates(): Promise<PromptTemplate[]>;
   createPromptTemplate(input: CreatePromptTemplateInput): Promise<PromptTemplate>;
   updatePromptTemplate(input: UpdatePromptTemplateInput): Promise<PromptTemplate | null>;

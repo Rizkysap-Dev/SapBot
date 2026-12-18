@@ -609,9 +609,18 @@ export class SapBotMobileClient {
     return Array.isArray(res.checkpoints) ? res.checkpoints : [];
   }
 
-  async restoreCheckpoint(checkpointId: string, adminPin?: string | null): Promise<RestoreCheckpointResult> {
+  previewCheckpoint(id: string) {
+    return this.request<{ tree: string; count: number }>(
+      `/api/checkpoints/${encodeURIComponent(id)}/preview`,
+    );
+  }
+  async restoreCheckpoint(
+    checkpointId: string,
+    adminPin?: string | null,
+    tree?: string,
+  ): Promise<RestoreCheckpointResult> {
     const res = await this.request<{ result: RestoreCheckpointResult }>(
-      `/api/checkpoints/${encodeURIComponent(checkpointId)}/restore`,
+      `/api/checkpoints/${encodeURIComponent(checkpointId)}/restore${tree ? `?expectedTree=${encodeURIComponent(tree)}` : ""}`,
       {
         method: "POST",
         headers: this.adminHeaders(adminPin),

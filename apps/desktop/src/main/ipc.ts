@@ -830,9 +830,12 @@ export function registerIpcHandlers(options: RegisterIpcOptions): RegisteredIpcC
     const threadId = z.string().min(1).parse(rawThreadId);
     return orchestrator.listThreadCheckpoints(threadId);
   });
-  handleTrusted(IPC_CHANNELS.checkpointsRestore, (_ev, rawCheckpointId: unknown) => {
+  handleTrusted(IPC_CHANNELS.checkpointsPreview, (_ev, id: unknown) =>
+    orchestrator.previewCheckpoint(z.string().min(1).parse(id)),
+  );
+  handleTrusted(IPC_CHANNELS.checkpointsRestore, (_ev, rawCheckpointId: unknown, tree: unknown) => {
     const checkpointId = z.string().min(1).parse(rawCheckpointId);
-    return orchestrator.restoreCheckpoint(checkpointId);
+    return orchestrator.restoreCheckpoint(checkpointId, z.string().optional().parse(tree));
   });
   handleTrusted(IPC_CHANNELS.commandCenterOverview, () => orchestrator.getCommandCenterOverview());
   handleTrusted(IPC_CHANNELS.memoriesGraph, (_ev, rawQuery: unknown) => {

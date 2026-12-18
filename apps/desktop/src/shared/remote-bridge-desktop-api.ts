@@ -828,11 +828,13 @@ export function createRemoteBridgeDesktopApi(transport: RemoteBridgeTransport): 
     listThreadCheckpoints: async (threadId) =>
       (await req<{ checkpoints: TurnCheckpoint[] }>("GET", `/api/threads/${enc(threadId)}/checkpoints`))
         .checkpoints,
-    restoreCheckpoint: async (checkpointId, adminPin) =>
+    previewCheckpoint: (id) =>
+      req<{ tree: string; count: number }>("GET", `/api/checkpoints/${enc(id)}/preview`),
+    restoreCheckpoint: async (checkpointId, adminPin, tree) =>
       (
         await req<{ result: RestoreCheckpointResult }>(
           "POST",
-          `/api/checkpoints/${enc(checkpointId)}/restore`,
+          `/api/checkpoints/${enc(checkpointId)}/restore${tree ? `?expectedTree=${enc(tree)}` : ""}`,
           {},
           adminPin,
         )

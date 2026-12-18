@@ -198,7 +198,7 @@ export interface ChatWorkspaceViewProps {
   onMessageDelete: (messageId: string) => void;
   threadCheckpoints?: Record<string, TurnCheckpoint>;
   restoringCheckpointId?: string | null;
-  onRestoreCheckpoint?: (checkpoint: TurnCheckpoint) => void | Promise<void>;
+  onRestoreCheckpoint?: (checkpoint: TurnCheckpoint, tree: string) => void | Promise<void>;
 }
 
 export const ChatWorkspaceView = memo(function ChatWorkspaceView({

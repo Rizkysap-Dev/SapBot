@@ -1892,8 +1892,11 @@ export class SapBotOrchestrator {
     return this.db.listThreadCheckpoints(threadId, limit);
   }
 
-  async restoreCheckpoint(checkpointId: string): Promise<RestoreCheckpointResult> {
-    const result = await this.checkpoints.restoreCheckpoint(checkpointId);
+  previewCheckpoint(id: string) {
+    return this.checkpoints.previewCheckpoint(id);
+  }
+  async restoreCheckpoint(checkpointId: string, expectedTree?: string): Promise<RestoreCheckpointResult> {
+    const result = await this.checkpoints.restoreCheckpoint(checkpointId, expectedTree);
     this.emit({ type: "checkpoint.updated", checkpoint: result.checkpoint });
     return result;
   }

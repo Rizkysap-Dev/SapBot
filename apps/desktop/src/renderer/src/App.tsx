@@ -1524,10 +1524,15 @@ export function App() {
   }, []);
 
   const handleRestoreCheckpoint = useCallback(
-    async (checkpoint: TurnCheckpoint) => {
+    async (checkpoint: TurnCheckpoint, tree: string) => {
       setRestoringCheckpointId(checkpoint.id);
       try {
-        const result = await window.sapbot.restoreCheckpoint(checkpoint.id);
+        const result = await window.sapbot.restoreCheckpoint(
+          checkpoint.restoredSafetyCheckpointId ?? checkpoint.id,
+          undefined,
+          tree,
+        );
+        if (currentScope.current !== chatScope) return;
         setThreadCheckpoints((prev) => ({
           ...prev,
           [result.checkpoint.messageId]: { ...result.checkpoint, filesChanged: result.restoredFiles },
@@ -1542,7 +1547,7 @@ export function App() {
         setRestoringCheckpointId(null);
       }
     },
-    [t],
+    [t, chatScope],
   );
 
   const onMessageTogglePin = useCallback((id: string) => void handleTogglePin(id), [handleTogglePin]);

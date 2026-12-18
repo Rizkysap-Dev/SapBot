@@ -180,6 +180,8 @@ function AgentChatWorkspace() {
     | {
         kind: "checkpoint";
         checkpoint: TurnCheckpoint;
+        tree: string;
+        count: number;
         label: string;
         error: string | null;
         busy: boolean;
@@ -1114,27 +1116,28 @@ function AgentChatWorkspace() {
 
   const executeRestoreCheckpoint = async (
     checkpoint: TurnCheckpoint,
+    tree: string,
+    count: number,
     adminPin?: string,
     fromPinModal = false,
   ): Promise<boolean> => {
     setRestoringCheckpointId(checkpoint.id);
     setSendError(null);
     try {
-      const result = await client.restoreCheckpoint(checkpoint.id, adminPin);
+      const result = await client.restoreCheckpoint(
+        checkpoint.restoredSafetyCheckpointId ?? checkpoint.id,
+        adminPin,
+        tree,
+      );
       if (!mountedRef.current) return true;
       if (adminPin) {
         setSessionAdminPin(adminPin);
       }
-      setThreadCheckpoints((prev) => {
-        const next = prev.some((cp) => cp.id === result.checkpoint.id)
-          ? prev.map((cp) => (cp.id === result.checkpoint.id ? result.checkpoint : cp))
-          : [...prev, result.checkpoint];
-        return next.map((cp) =>
-          cp.messageId === result.checkpoint.messageId
-            ? { ...result.checkpoint, filesChanged: result.restoredFiles }
-            : cp,
-        );
-      });
+      if (threadIdRef.current === result.checkpoint.threadId)
+        setThreadCheckpoints((prev) => [
+          { ...result.checkpoint, filesChanged: result.restoredFiles },
+          ...prev.filter((cp) => cp.messageId !== result.checkpoint.messageId),
+        ]);
       showActionNotice(t("chatCheckpointUndoSuccess", { count: result.restoredFiles.length }));
       return true;
     } catch (err) {
@@ -1147,7 +1150,9 @@ function AgentChatWorkspace() {
           setPendingAdminPinAction({
             kind: "checkpoint",
             checkpoint,
-            label: t("chatCheckpointRestorePinLabel", { count: checkpoint.filesChanged.length }),
+            tree,
+            count,
+            label: t("chatCheckpointRestorePinLabel", { count }),
             error: err instanceof Error ? err.message : strings.chatAdminPinRejected,
             busy: false,
             configured: status ? status.configured : null,
@@ -1165,18 +1170,27 @@ function AgentChatWorkspace() {
     }
   };
 
-  const handleRequestRestoreCheckpoint = (checkpoint: TurnCheckpoint) => {
-    confirmDestructiveAction(
-      strings.chatCheckpointUndoConfirmTitle,
-      t("chatCheckpointUndoConfirmBody", { count: checkpoint.filesChanged.length }),
-      strings,
-      () => {
-        void executeRestoreCheckpoint(checkpoint, sessionAdminPin.trim() || undefined);
-      },
-      strings.chatCheckpointUndoBtn,
-    );
+  const handleRequestRestoreCheckpoint = async (checkpoint: TurnCheckpoint) => {
+    try {
+      const { tree, count } = await client.previewCheckpoint(
+        checkpoint.restoredSafetyCheckpointId ?? checkpoint.id,
+      );
+      if (!mountedRef.current || threadIdRef.current !== checkpoint.threadId) return;
+      confirmDestructiveAction(
+        strings.chatCheckpointUndoConfirmTitle,
+        t("chatCheckpointUndoConfirmBody", { count }),
+        strings,
+        () => {
+          void executeRestoreCheckpoint(checkpoint, tree, count, sessionAdminPin.trim() || undefined);
+        },
+        checkpoint.restoredSafetyCheckpointId
+          ? strings.chatCheckpointUndoRestore
+          : strings.chatCheckpointUndoBtn,
+      );
+    } catch (e) {
+      setSendError(String(e));
+    }
   };
-
   const handleConfirmAdminPinAction = async (overridePin?: string) => {
     if (!pendingAdminPinAction || pendingAdminPinAction.busy) return;
     const pin = (overridePin ?? sessionAdminPin).trim();
@@ -1188,7 +1202,13 @@ function AgentChatWorkspace() {
         setSessionAdminPin(pin);
         setPendingAdminPinAction(null);
       } else {
-        const ok = await executeRestoreCheckpoint(pendingAdminPinAction.checkpoint, pin, true);
+        const ok = await executeRestoreCheckpoint(
+          pendingAdminPinAction.checkpoint,
+          pendingAdminPinAction.tree,
+          pendingAdminPinAction.count,
+          pin,
+          true,
+        );
         if (ok) {
           setPendingAdminPinAction(null);
         } else {

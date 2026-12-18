@@ -473,13 +473,7 @@ export function CheckpointDiffCard({
             haptic="warning"
             hitSlop={6}
             disabled={restoring}
-            onPress={() =>
-              onRestoreCheckpoint(
-                checkpoint.restoredSafetyCheckpointId
-                  ? { ...checkpoint, id: checkpoint.restoredSafetyCheckpointId }
-                  : checkpoint,
-              )
-            }
+            onPress={() => onRestoreCheckpoint(checkpoint)}
             style={[styles.checkpointUndoBtn, restoring && styles.disabled]}
           >
             <MobileIcon name="rotate-ccw" size={11} color={palette.amber} />

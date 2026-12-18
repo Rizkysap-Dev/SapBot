@@ -699,6 +699,12 @@ export async function handleAgentsThreadsRoutes(ctx: RouteContext): Promise<bool
     return true;
   }
 
+  const previewMatch = pathname.match(/^\/api\/checkpoints\/([^/]+)\/preview$/);
+  if (previewMatch && method === "GET") {
+    const id = decodeRouteParam(previewMatch[1], "checkpointId");
+    writeJson(res, 200, await orchestrator.previewCheckpoint(id));
+    return true;
+  }
   const checkpointRestoreMatch = pathname.match(/^\/api\/checkpoints\/([^/]+)\/restore$/);
   if (checkpointRestoreMatch && method === "POST") {
     const checkpointId = decodeRouteParam(checkpointRestoreMatch[1], "checkpointId");
@@ -706,7 +712,10 @@ export async function handleAgentsThreadsRoutes(ctx: RouteContext): Promise<bool
       return true;
     }
     try {
-      const result = await orchestrator.restoreCheckpoint(checkpointId);
+      const result = await orchestrator.restoreCheckpoint(
+        checkpointId,
+        url.searchParams.get("expectedTree") ?? undefined,
+      );
       writeJson(res, 200, { result });
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
