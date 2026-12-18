@@ -703,10 +703,28 @@ export async function startSapBotServer(
   await bridge.start();
   browserManager.startMaintenance();
 
+  const prewarmEnv = parseOptionalBoolFlag(process.env.SAPBOT_BROWSER_PREWARM);
+  const shouldPrewarmBrowser =
+    prewarmEnv === true || (prewarmEnv !== false && config.port !== 0 && process.env.NODE_ENV !== "test");
+  let prewarmTimer: ReturnType<typeof setTimeout> | null = null;
+  if (shouldPrewarmBrowser) {
+    prewarmTimer = setTimeout(() => {
+      prewarmTimer = null;
+      if (!stopped) {
+        void browserManager.warmUp("default");
+      }
+    }, 1500);
+    prewarmTimer.unref?.();
+  }
+
   let stopped = false;
   const stop = async () => {
     if (stopped) return;
     stopped = true;
+    if (prewarmTimer) {
+      clearTimeout(prewarmTimer);
+      prewarmTimer = null;
+    }
     await bridge.stop();
     await browserManager.close();
     await orchestrator.disposeAsync();

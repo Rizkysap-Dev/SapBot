@@ -1300,13 +1300,123 @@ export class EmbeddedBrowserManager {
             error: "Tab closed during screenshot.",
           };
         }
+        const wantPng = input.format === "png";
+        const quality = Math.min(95, Math.max(30, Math.round(input.quality ?? 78)));
+        const maxWidth = Math.min(3840, Math.max(320, Math.round(input.maxWidth ?? 1440)));
+        let dataUrl: string;
+        let format: "jpeg" | "png" = "png";
+        const imgAny = image as unknown as {
+          getSize?: () => { width: number; height: number };
+          resize?: (opts: { width: number }) => typeof image;
+          toJPEG?: (q: number) => Buffer;
+          toDataURL: () => string;
+        };
+        if (!wantPng && typeof imgAny.toJPEG === "function") {
+          let targetImg = imgAny;
+          if (typeof imgAny.getSize === "function" && typeof imgAny.resize === "function") {
+            const sz = imgAny.getSize();
+            if (sz && sz.width > maxWidth) {
+              targetImg = imgAny.resize({ width: maxWidth }) as typeof imgAny;
+            }
+          }
+          const jpgBuf = targetImg.toJPEG?.(quality);
+          if (jpgBuf && jpgBuf.length > 0) {
+            dataUrl = `data:image/jpeg;base64,${jpgBuf.toString("base64")}`;
+            format = "jpeg";
+          } else {
+            dataUrl = image.toDataURL();
+          }
+        } else {
+          dataUrl = image.toDataURL();
+        }
         return {
           ...this.getState(),
           ok: true,
           action: "screenshot",
+          format,
           url: wc.getURL(),
           title: wc.getTitle(),
-          dataUrl: image.toDataURL(),
+          dataUrl,
+        };
+      }
+
+      case "batch": {
+        const rawSteps = Array.isArray(input.steps) ? input.steps.slice(0, 20) : [];
+        if (rawSteps.length === 0) {
+          return {
+            ...this.getState(),
+            ok: false,
+            action: "batch",
+            error: "Provide at least 1 step in `steps` for batch browser action.",
+          };
+        }
+        const results: Array<{ index: number; action: string; ok: boolean; error?: string }> = [];
+        let lastSnapshot: Record<string, unknown> | undefined;
+        let lastScreenshotDataUrl: string | undefined;
+        let lastExtractedText: string | undefined;
+        for (let i = 0; i < rawSteps.length; i += 1) {
+          const step = rawSteps[i];
+          if (!step) continue;
+          const stepRes = await this.executeAction(
+            {
+              ...step,
+              tabId: tab.id,
+              profileId: input.profileId,
+            } as BrowserActionInput,
+            lookupVaultSecret,
+          );
+          const ok = stepRes.ok === true;
+          results.push({
+            index: i,
+            action: step.action,
+            ok,
+            error: typeof stepRes.error === "string" ? stepRes.error : undefined,
+          });
+          if (step.action === "snapshot" && ok) {
+            lastSnapshot = {
+              url: stepRes.url,
+              title: stepRes.title,
+              textExcerpt: stepRes.textExcerpt,
+              elements: stepRes.elements,
+              capturedAt: stepRes.capturedAt,
+            };
+          }
+          if (step.action === "screenshot" && ok && typeof stepRes.dataUrl === "string") {
+            lastScreenshotDataUrl = stepRes.dataUrl;
+          }
+          if (step.action === "extract_text" && ok && typeof stepRes.text === "string") {
+            lastExtractedText = stepRes.text;
+          }
+          if (!ok) {
+            return {
+              ...this.getState(),
+              ok: false,
+              action: "batch",
+              completedSteps: i,
+              totalSteps: rawSteps.length,
+              results,
+              lastSnapshot,
+              lastScreenshotDataUrl,
+              lastExtractedText,
+              error:
+                typeof stepRes.error === "string"
+                  ? `Batch step ${i} (${step.action}) failed: ${stepRes.error}`
+                  : `Batch step ${i} (${step.action}) failed.`,
+            };
+          }
+        }
+        return {
+          ...this.getState(),
+          ok: true,
+          action: "batch",
+          completedSteps: rawSteps.length,
+          totalSteps: rawSteps.length,
+          results,
+          ...(lastSnapshot ? { lastSnapshot } : {}),
+          ...(lastScreenshotDataUrl ? { dataUrl: lastScreenshotDataUrl } : {}),
+          ...(lastExtractedText !== undefined ? { text: lastExtractedText } : {}),
+          url: wc.isDestroyed() ? "" : wc.getURL(),
+          title: wc.isDestroyed() ? "" : wc.getTitle(),
         };
       }
 

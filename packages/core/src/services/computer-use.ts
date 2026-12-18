@@ -223,33 +223,241 @@ export class LinuxXdotoolPipeWorker {
   }
 }
 
+export type MacOsJxaPipeFactory = () => XdotoolPipeProcess;
+
+const MACOS_JXA_PERSISTENT_WORKER_SCRIPT = `
+ObjC.import("Foundation");
+ObjC.import("CoreGraphics");
+var stdin = $.NSFileHandle.fileHandleWithStandardInput;
+var stdout = $.NSFileHandle.fileHandleWithStandardOutput;
+var buf = "";
+function writeLine(s) {
+  stdout.writeData($(s + "\\n").dataUsingEncoding($.NSUTF8StringEncoding));
+}
+var running = true;
+while (running) {
+  var data = stdin.availableData;
+  if (!data || Number(data.length) === 0) break;
+  var nsStr = $.NSString.alloc.initWithDataEncoding(data, $.NSUTF8StringEncoding);
+  if (!nsStr || nsStr.isNil()) break;
+  buf += ObjC.unwrap(nsStr);
+  var nl;
+  while ((nl = buf.indexOf("\\n")) >= 0) {
+    var line = buf.slice(0, nl).trim();
+    buf = buf.slice(nl + 1);
+    if (!line) continue;
+    if (line === "QUIT") { running = false; break; }
+    try {
+      var cmd = JSON.parse(line);
+      var pt = $.CGPointMake(cmd.x || 0, cmd.y || 0);
+      var k = cmd.kind;
+      if (k === "move") {
+        $.CGEventPost($.kCGHIDEventTap, $.CGEventCreateMouseEvent(null, $.kCGEventMouseMoved, pt, 0));
+      } else if (k === "click") {
+        $.CGEventPost($.kCGHIDEventTap, $.CGEventCreateMouseEvent(null, $.kCGEventLeftMouseDown, pt, $.kCGMouseButtonLeft));
+        $.CGEventPost($.kCGHIDEventTap, $.CGEventCreateMouseEvent(null, $.kCGEventLeftMouseUp, pt, $.kCGMouseButtonLeft));
+      } else if (k === "double_click") {
+        $.CGEventPost($.kCGHIDEventTap, $.CGEventCreateMouseEvent(null, $.kCGEventLeftMouseDown, pt, $.kCGMouseButtonLeft));
+        $.CGEventPost($.kCGHIDEventTap, $.CGEventCreateMouseEvent(null, $.kCGEventLeftMouseUp, pt, $.kCGMouseButtonLeft));
+        delay(0.05);
+        var d2 = $.CGEventCreateMouseEvent(null, $.kCGEventLeftMouseDown, pt, $.kCGMouseButtonLeft);
+        $.CGEventSetIntegerValueField(d2, $.kCGMouseEventClickState, 2);
+        var u2 = $.CGEventCreateMouseEvent(null, $.kCGEventLeftMouseUp, pt, $.kCGMouseButtonLeft);
+        $.CGEventSetIntegerValueField(u2, $.kCGMouseEventClickState, 2);
+        $.CGEventPost($.kCGHIDEventTap, d2);
+        $.CGEventPost($.kCGHIDEventTap, u2);
+      } else if (k === "right_click") {
+        $.CGEventPost($.kCGHIDEventTap, $.CGEventCreateMouseEvent(null, $.kCGEventRightMouseDown, pt, $.kCGMouseButtonRight));
+        $.CGEventPost($.kCGHIDEventTap, $.CGEventCreateMouseEvent(null, $.kCGEventRightMouseUp, pt, $.kCGMouseButtonRight));
+      } else if (k === "mouse_down") {
+        $.CGEventPost($.kCGHIDEventTap, $.CGEventCreateMouseEvent(null, $.kCGEventLeftMouseDown, pt, $.kCGMouseButtonLeft));
+      } else if (k === "mouse_drag") {
+        $.CGEventPost($.kCGHIDEventTap, $.CGEventCreateMouseEvent(null, $.kCGEventLeftMouseDragged, pt, $.kCGMouseButtonLeft));
+      } else if (k === "mouse_up") {
+        $.CGEventPost($.kCGHIDEventTap, $.CGEventCreateMouseEvent(null, $.kCGEventLeftMouseUp, pt, $.kCGMouseButtonLeft));
+      } else if (k === "scroll") {
+        $.CGEventPost($.kCGHIDEventTap, $.CGEventCreateMouseEvent(null, $.kCGEventMouseMoved, pt, 0));
+        $.CGEventPost($.kCGHIDEventTap, $.CGEventCreateScrollWheelEvent(null, 0, 2, cmd.dy || 0, cmd.dx || 0));
+      }
+      writeLine("OK:" + (cmd.id || 0));
+    } catch (e) {
+      writeLine("ERR:" + String(e));
+    }
+  }
+}
+`;
+
+/**
+ * Maintains a single persistent macOS JXA CoreGraphics worker over stdin/stdout so mouse
+ * clicks, drags, moves, and scrolls execute in ~1ms instead of spawning `osascript` per action.
+ */
+export class MacOsJxaInputWorker {
+  private readonly spawnPipe: MacOsJxaPipeFactory;
+  private proc: XdotoolPipeProcess | null = null;
+  private stdoutBuf = "";
+  private nextId = 1;
+  private queue: Promise<void> = Promise.resolve();
+  private pendingWaiters: Array<{
+    resolve: () => void;
+    reject: (err: Error) => void;
+    timer: ReturnType<typeof setTimeout>;
+  }> = [];
+
+  constructor(spawnPipe?: MacOsJxaPipeFactory) {
+    this.spawnPipe =
+      spawnPipe ??
+      (() =>
+        spawn("/usr/bin/osascript", ["-l", "JavaScript", "-e", MACOS_JXA_PERSISTENT_WORKER_SCRIPT], {
+          stdio: ["pipe", "pipe", "pipe"],
+        }) as unknown as XdotoolPipeProcess);
+  }
+
+  private rejectAllWaiters(reason: string): void {
+    while (this.pendingWaiters.length > 0) {
+      const waiter = this.pendingWaiters.shift();
+      if (!waiter) continue;
+      clearTimeout(waiter.timer);
+      waiter.reject(new Error(reason));
+    }
+  }
+
+  private ensureProcess(): XdotoolPipeProcess {
+    if (this.proc && !this.proc.killed && this.proc.stdin) {
+      return this.proc;
+    }
+    const child = this.spawnPipe();
+    this.proc = child;
+    this.stdoutBuf = "";
+
+    child.stdout?.on("data", (chunk: Uint8Array | string) => {
+      this.stdoutBuf += typeof chunk === "string" ? chunk : Buffer.from(chunk).toString("utf8");
+      let nlIdx = this.stdoutBuf.indexOf("\n");
+      while (nlIdx >= 0) {
+        const line = this.stdoutBuf.slice(0, nlIdx).trim();
+        this.stdoutBuf = this.stdoutBuf.slice(nlIdx + 1);
+        if (this.pendingWaiters.length > 0 && (line.startsWith("OK:") || line.startsWith("ERR:"))) {
+          const waiter = this.pendingWaiters.shift();
+          if (waiter) {
+            clearTimeout(waiter.timer);
+            if (line.startsWith("ERR:")) {
+              waiter.reject(new Error(line.slice(4) || "macOS JXA input error"));
+            } else {
+              waiter.resolve();
+            }
+          }
+        }
+        nlIdx = this.stdoutBuf.indexOf("\n");
+      }
+    });
+
+    child.on("error", (err) => {
+      if (this.proc === child) this.proc = null;
+      this.rejectAllWaiters(err instanceof Error ? err.message : "macOS JXA pipe error");
+    });
+
+    child.on("exit", (code) => {
+      if (this.proc === child) this.proc = null;
+      this.rejectAllWaiters(`macOS JXA pipe exited with code ${String(code)}`);
+    });
+
+    return child;
+  }
+
+  sendMouseEvent(
+    payload: { kind: string; x: number; y: number; dx: number; dy: number },
+    timeoutMs = 5_000,
+  ): Promise<void> {
+    const task = this.queue.then(
+      () =>
+        new Promise<void>((resolve, reject) => {
+          let proc: XdotoolPipeProcess;
+          try {
+            proc = this.ensureProcess();
+          } catch (err) {
+            reject(err instanceof Error ? err : new Error(String(err)));
+            return;
+          }
+          if (!proc.stdin || proc.killed) {
+            reject(new Error("macOS JXA stdin unavailable"));
+            return;
+          }
+          const timer = setTimeout(() => {
+            const idx = this.pendingWaiters.findIndex((w) => w.timer === timer);
+            if (idx >= 0) this.pendingWaiters.splice(idx, 1);
+            this.dispose();
+            reject(new Error("macOS JXA input command timed out"));
+          }, timeoutMs);
+          timer.unref?.();
+
+          const waiter = { resolve, reject, timer };
+          this.pendingWaiters.push(waiter);
+
+          try {
+            const id = this.nextId++;
+            proc.stdin.write(`${JSON.stringify({ id, ...payload })}\n`);
+          } catch (err) {
+            const idx = this.pendingWaiters.indexOf(waiter);
+            if (idx >= 0) this.pendingWaiters.splice(idx, 1);
+            clearTimeout(timer);
+            this.dispose();
+            reject(err instanceof Error ? err : new Error(String(err)));
+          }
+        }),
+    );
+
+    this.queue = task.catch(() => {});
+    return task;
+  }
+
+  dispose(): void {
+    const child = this.proc;
+    this.proc = null;
+    this.stdoutBuf = "";
+    this.rejectAllWaiters("macOS JXA pipe disposed");
+    if (child && !child.killed) {
+      try {
+        child.stdin?.write("QUIT\n");
+        child.stdin?.end();
+        child.kill("SIGTERM");
+      } catch {
+        // Ignore teardown race
+      }
+    }
+  }
+}
+
 export class ComputerUseController {
   private enabled = false;
   private onHighlight: ComputerUseHighlightHandler | null = null;
   private readonly platform: string;
   private readonly runExec: ComputerUseExecRunner;
   private readonly xdotoolWorker: LinuxXdotoolPipeWorker | null;
+  private readonly macJxaWorker: MacOsJxaInputWorker | null;
 
   constructor(
     initialEnabled = false,
     platform: string = process.platform,
     execRunner?: ComputerUseExecRunner,
     xdotoolPipeFactory?: XdotoolPipeFactory,
+    macJxaPipeFactory?: MacOsJxaPipeFactory,
   ) {
     this.enabled = initialEnabled;
     this.platform = platform;
     this.runExec = execRunner ?? defaultExecRunner;
-    const allowPipe = platform === "linux" && (!execRunner || Boolean(xdotoolPipeFactory));
-    this.xdotoolWorker = allowPipe
+    const allowLinuxPipe = platform === "linux" && (!execRunner || Boolean(xdotoolPipeFactory));
+    this.xdotoolWorker = allowLinuxPipe
       ? new LinuxXdotoolPipeWorker(
           () => ({ ...process.env, DISPLAY: this.#linuxDisplay() }),
           xdotoolPipeFactory,
         )
       : null;
+    const allowMacPipe = platform === "darwin" && (!execRunner || Boolean(macJxaPipeFactory));
+    this.macJxaWorker = allowMacPipe ? new MacOsJxaInputWorker(macJxaPipeFactory) : null;
   }
 
   dispose(): void {
     this.xdotoolWorker?.dispose();
+    this.macJxaWorker?.dispose();
   }
 
   isEnabled(): boolean {
@@ -371,6 +579,21 @@ export class ComputerUseController {
       }
       await this.#runLinuxExec("xdotool", ["mousemove", xStr, yStr, "click", "1"], { timeout: 10_000 });
       return;
+    }
+
+    if (this.macJxaWorker) {
+      try {
+        await this.macJxaWorker.sendMouseEvent({
+          kind,
+          x: safeX,
+          y: safeY,
+          dx: safeDeltaX,
+          dy: safeDeltaY,
+        });
+        return;
+      } catch {
+        // Fall back cleanly to one-shot osascript if persistent worker fails.
+      }
     }
 
     const script =
@@ -603,16 +826,45 @@ export class ComputerUseController {
     }
   }
 
-  async #captureLinuxPng(filePath: string): Promise<void> {
+  async #captureLinuxScreenshot(
+    filePath: string,
+    options: { format: "jpeg" | "png"; quality: number; maxWidth: number },
+  ): Promise<void> {
     const display = this.#linuxDisplay();
-    const attempts: Array<{ bin: string; args: string[] }> = [
-      { bin: "scrot", args: ["-o", filePath] },
-      { bin: "import", args: ["-window", "root", filePath] },
-      {
-        bin: "ffmpeg",
-        args: ["-y", "-loglevel", "error", "-f", "x11grab", "-i", display, "-frames:v", "1", filePath],
-      },
-    ];
+    const isJpeg = options.format === "jpeg";
+    const ffmpegQuality = Math.min(12, Math.max(2, Math.round(((100 - options.quality) / 100) * 18 + 2)));
+    const attempts: Array<{ bin: string; args: string[] }> = isJpeg
+      ? [
+          { bin: "scrot", args: ["-q", String(options.quality), "-o", filePath] },
+          {
+            bin: "ffmpeg",
+            args: [
+              "-y",
+              "-loglevel",
+              "error",
+              "-f",
+              "x11grab",
+              "-i",
+              display,
+              "-frames:v",
+              "1",
+              "-vf",
+              `scale='min(${options.maxWidth},iw)':-2`,
+              "-q:v",
+              String(ffmpegQuality),
+              filePath,
+            ],
+          },
+          { bin: "import", args: ["-window", "root", "-quality", String(options.quality), filePath] },
+        ]
+      : [
+          { bin: "scrot", args: ["-o", filePath] },
+          { bin: "import", args: ["-window", "root", filePath] },
+          {
+            bin: "ffmpeg",
+            args: ["-y", "-loglevel", "error", "-f", "x11grab", "-i", display, "-frames:v", "1", filePath],
+          },
+        ];
     let lastErr: unknown = null;
     for (const attempt of attempts) {
       try {
@@ -711,22 +963,131 @@ export class ComputerUseController {
     }
 
     try {
+      if (input.action === "wait") {
+        const ms = Math.min(15_000, Math.max(0, Math.round(input.waitMs ?? 500)));
+        if (ms > 0) {
+          await new Promise((r) => setTimeout(r, ms));
+        }
+        return {
+          ok: true,
+          action: "wait",
+          summary: `Waited ${ms}ms`,
+          screenshotDataUrl: null,
+          screenshotPath: null,
+          data: String(ms),
+        };
+      }
+
+      if (input.action === "batch") {
+        const rawSteps = Array.isArray(input.steps) ? input.steps.slice(0, 20) : [];
+        if (rawSteps.length === 0) {
+          return {
+            ok: false,
+            action: "batch",
+            summary: "Provide at least 1 step in `steps` for batch computer_use action.",
+            screenshotDataUrl: null,
+            screenshotPath: null,
+            data: null,
+          };
+        }
+        const stepSummaries: Array<{ index: number; action: string; ok: boolean; summary: string }> = [];
+        let lastScreenshotDataUrl: string | null = null;
+        let lastScreenshotPath: string | null = null;
+        for (let i = 0; i < rawSteps.length; i += 1) {
+          const step = rawSteps[i];
+          if (!step) continue;
+          const res = await this.execute(step as ComputerUseActionInput, outputDir, options);
+          stepSummaries.push({
+            index: i,
+            action: step.action,
+            ok: res.ok,
+            summary: res.summary,
+          });
+          if (res.screenshotDataUrl) {
+            lastScreenshotDataUrl = res.screenshotDataUrl;
+            lastScreenshotPath = res.screenshotPath;
+          }
+          if (!res.ok) {
+            return {
+              ok: false,
+              action: "batch",
+              summary: `Batch failed at step ${i} (${step.action}): ${res.summary}`,
+              screenshotDataUrl: lastScreenshotDataUrl,
+              screenshotPath: lastScreenshotPath,
+              data: JSON.stringify({
+                completedSteps: i,
+                totalSteps: rawSteps.length,
+                steps: stepSummaries,
+              }),
+            };
+          }
+        }
+        return {
+          ok: true,
+          action: "batch",
+          summary: `Executed ${rawSteps.length}/${rawSteps.length} GUI steps in batch`,
+          screenshotDataUrl: lastScreenshotDataUrl,
+          screenshotPath: lastScreenshotPath,
+          data: JSON.stringify({
+            completedSteps: rawSteps.length,
+            totalSteps: rawSteps.length,
+            steps: stepSummaries,
+          }),
+        };
+      }
+
       if (input.action === "screenshot") {
+        const requestedFormat: "jpeg" | "png" = input.format === "png" ? "png" : "jpeg";
+        const quality = Math.min(95, Math.max(30, Math.round(input.quality ?? 78)));
+        const maxWidth = Math.min(3840, Math.max(320, Math.round(input.maxWidth ?? 1440)));
+        const ext = requestedFormat === "png" ? "png" : "jpg";
         const targetDir = outputDir ?? os.tmpdir();
-        const filePath = path.join(targetDir, `sapbot-screen-${Date.now()}-${randomUUID().slice(0, 8)}.png`);
+        const filePath = path.join(
+          targetDir,
+          `sapbot-screen-${Date.now()}-${randomUUID().slice(0, 8)}.${ext}`,
+        );
         try {
           if (this.platform === "linux") {
-            await this.#captureLinuxPng(filePath);
+            await this.#captureLinuxScreenshot(filePath, {
+              format: requestedFormat,
+              quality,
+              maxWidth,
+            });
           } else {
-            await this.runExec("/usr/sbin/screencapture", ["-x", filePath], { timeout: 15_000 });
+            await this.runExec(
+              "/usr/sbin/screencapture",
+              requestedFormat === "png" ? ["-x", "-t", "png", filePath] : ["-x", "-t", "jpg", filePath],
+              { timeout: 15_000 },
+            );
+            if (requestedFormat === "jpeg") {
+              // Best-effort Retina downscale & JPEG quality tuning via built-in macOS sips
+              await this.runExec(
+                "/usr/bin/sips",
+                [
+                  "-Z",
+                  String(maxWidth),
+                  "-s",
+                  "format",
+                  "jpeg",
+                  "-s",
+                  "formatOptions",
+                  String(quality),
+                  filePath,
+                ],
+                { timeout: 8_000 },
+              ).catch(() => {});
+            }
           }
           const buf = await readFile(filePath);
-          const dataUrl = `data:image/png;base64,${buf.toString("base64")}`;
+          const isPngBytes =
+            buf.length >= 4 && buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47;
+          const mime = isPngBytes ? "image/png" : "image/jpeg";
+          const dataUrl = `data:${mime};base64,${buf.toString("base64")}`;
           const hostLabel = this.platform === "linux" ? "Linux X11" : "macOS";
           return {
             ok: true,
             action: "screenshot",
-            summary: `Captured ${hostLabel} screen (${Math.round(buf.byteLength / 1024)} KB)`,
+            summary: `Captured ${hostLabel} screen (${Math.round(buf.byteLength / 1024)} KB ${isPngBytes ? "PNG" : "JPEG"})`,
             screenshotDataUrl: dataUrl,
             screenshotPath: outputDir ? filePath : null,
             data: null,
