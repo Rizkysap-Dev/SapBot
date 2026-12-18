@@ -10,6 +10,7 @@ import {
   isPdfAttachment,
   isVideoAttachment,
 } from "../../utils/chatHelpers";
+import { copyToClipboard } from "../../utils/clipboard";
 import { KeyboardSheetModal } from "../KeyboardSheetModal";
 import { MobileMarkdown } from "../MobileMarkdown";
 import { MobilePdfAttachmentCard } from "./MobilePdfAttachmentCard";
@@ -139,30 +140,56 @@ export function FilePreviewModal({
   resolveMediaUrl?: (relativePath: string) => string;
   authHeaders?: Record<string, string>;
   onOpenLightbox?: (uri: string) => void;
-  onOpenWorkspaceFile?: (relativePath: string, label: string) => void;
+  onOpenWorkspaceFile?: (relativePath: string, label: string, fallbackPaths?: string[]) => void;
   onClose: () => void;
   onDownloadOrShare: (file: { name: string; path: string }) => void;
 }) {
   const [mdViewMode, setMdViewMode] = useState<"preview" | "source">("preview");
+  const [copiedContent, setCopiedContent] = useState(false);
   useEffect(() => {
     setMdViewMode("preview");
+    setCopiedContent(false);
   }, [previewFile?.path]);
 
   const isMarkdown = isMarkdownFile(previewFile?.name, previewFile?.contentType, previewFile?.path);
   const isVideo = isVideoAttachment(previewFile?.name, previewFile?.contentType);
   const isPdf = isPdfAttachment(previewFile?.name, previewFile?.contentType, previewFile?.path);
+  const readerHeight = Math.max(320, Math.round(windowHeight * 0.86));
 
   return (
     <KeyboardSheetModal
       visible={previewFile !== null}
       onClose={onClose}
-      contentContainerStyle={{ gap: 10 }}
+      scrollable={false}
+      sheetStyle={{ height: readerHeight }}
+      contentContainerStyle={{ flex: 1, gap: 10 }}
       header={
         <View style={styles.modalHeader}>
-          <Text style={styles.modalTitle} numberOfLines={1}>
+          <Text style={[styles.modalTitle, { flex: 1 }]} numberOfLines={1}>
             {previewFile?.name ?? strings.chatFilePreviewDefaultTitle}
           </Text>
           <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+            {!previewFile?.loading &&
+            !previewFile?.error &&
+            !previewFile?.isBinary &&
+            previewFile?.content ? (
+              <Pressable
+                onPress={() => {
+                  void copyToClipboard(previewFile.content).then((ok) => {
+                    if (ok) {
+                      setCopiedContent(true);
+                      setTimeout(() => setCopiedContent(false), 1600);
+                    }
+                  });
+                }}
+                hitSlop={8}
+                style={styles.mchPill}
+              >
+                <Text style={styles.mchPillText}>
+                  {copiedContent ? strings.copiedCode : strings.copyCode}
+                </Text>
+              </Pressable>
+            ) : null}
             {isMarkdown && !previewFile?.loading && !previewFile?.error && !previewFile?.isBinary ? (
               <Pressable
                 onPress={() => setMdViewMode((m) => (m === "preview" ? "source" : "preview"))}
@@ -241,12 +268,13 @@ export function FilePreviewModal({
       ) : previewFile?.error ? (
         <Text style={styles.errorLine}>{previewFile.error}</Text>
       ) : (
-        <View style={{ gap: 6 }}>
+        <View style={{ flex: 1, gap: 8 }}>
           {previewFile?.truncated ? (
             <Text style={styles.providerMeta}>{strings.chatTruncatedNotice}</Text>
           ) : null}
           <ScrollView
-            style={{ maxHeight: Math.min(380, Math.round(windowHeight * 0.5)) }}
+            style={{ flex: 1 }}
+            contentContainerStyle={{ paddingBottom: 16 }}
             keyboardShouldPersistTaps="handled"
           >
             {isMarkdown && mdViewMode === "preview" ? (

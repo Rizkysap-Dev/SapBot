@@ -304,7 +304,7 @@ function findBalancedParenEnd(text: string, openParenIdx: number): number {
   let depth = 1;
   for (let i = openParenIdx + 1; i < text.length; i += 1) {
     const ch = text[i] ?? "";
-    if (ch === "\n" || ch === "\r" || ch === " " || ch === "\t") {
+    if (ch === "\n" || ch === "\r") {
       return -1;
     }
     if (ch === "(") {
@@ -422,7 +422,11 @@ export function parseInlineTokens(text: string, depth = 0): InlineToken[] {
         if (!label.includes("\n") && !label.includes("]")) {
           const urlEnd = findBalancedParenEnd(text, closeBracket + 1);
           if (urlEnd > closeBracket + 2) {
-            const url = text.slice(closeBracket + 2, urlEnd);
+            const rawLinkUrl = text.slice(closeBracket + 2, urlEnd).trim();
+            const url =
+              rawLinkUrl.startsWith("<") && rawLinkUrl.endsWith(">")
+                ? rawLinkUrl.slice(1, -1).trim()
+                : rawLinkUrl;
             const workspacePath = parseWorkspaceLinkTarget(url);
             const safeUrl = workspacePath ? null : getSafeExternalUrl(url);
             flushPlain(i);
@@ -539,13 +543,92 @@ export function isVideoAttachment(name?: string, mimeType?: string): boolean {
 export function isMarkdownFile(name?: string, contentType?: string, pathStr?: string): boolean {
   const mime = contentType?.trim().toLowerCase() ?? "";
   if (mime.includes("markdown")) return true;
-  const target = (name || pathStr || "").trim().toLowerCase();
-  return /\.(?:md|markdown|mdx)$/iu.test(target);
+  return [name, pathStr].some((candidate) => {
+    const clean = (candidate || "").trim().toLowerCase();
+    return /\.(?:md|markdown|mdx)(?:\?|$)/iu.test(clean);
+  });
 }
 
 export function isPdfAttachment(name?: string, contentType?: string, pathStr?: string): boolean {
   const mime = contentType?.trim().toLowerCase() ?? "";
   if (mime.includes("pdf")) return true;
-  const target = (name || pathStr || "").trim().toLowerCase();
-  return /\.pdf(?:\?|$)/iu.test(target);
+  return [name, pathStr].some((candidate) => {
+    const clean = (candidate || "").trim().toLowerCase();
+    return /\.pdf(?:\?|$)/iu.test(clean);
+  });
+}
+
+const INLINE_DOC_MEDIA_EXT_RE =
+  /\.(?:md|markdown|mdx|txt|json|ya?ml|csv|tsv|log|pdf|png|jpe?g|webp|gif|bmp|avif|mp4|m4v|mov|webm|mkv|mp3|wav|m4a|ogg|srt|vtt|html?|xml|toml|ini|env)$/iu;
+const INLINE_PATH_CODE_EXT_RE =
+  /\.(?:ts|tsx|js|jsx|mjs|cjs|py|sh|zsh|bash|sql|css|scss|go|rs|java|kt|swift|rb|php|c|cpp|h|hpp)$/iu;
+
+/**
+ * Resolves whether an inline backtick code span represents a workspace/shared file target.
+ * Bare code filenames without `/` (like `index.ts`) intentionally return `null`.
+ */
+export function resolveInlineFileChipTarget(rawText: string): string | null {
+  const trimmed = rawText.trim();
+  if (!trimmed || trimmed.length > 260 || /[\r\n\0]/.test(trimmed)) return null;
+  if (/^(?:https?|mailto|javascript|data):/i.test(trimmed) || trimmed.includes("://")) return null;
+  const cleaned = trimmed.replace(/^['"`]+|['"`]+$/g, "").replace(/^\.\//, "");
+  if (!cleaned || cleaned.endsWith("/")) return null;
+  if (cleaned.split(/[\\/]+/).some((seg) => seg === "..")) return null;
+  const hasSlash = cleaned.includes("/");
+  if (INLINE_DOC_MEDIA_EXT_RE.test(cleaned)) {
+    return cleaned;
+  }
+  if (hasSlash && INLINE_PATH_CODE_EXT_RE.test(cleaned)) {
+    return cleaned;
+  }
+  return null;
+}
+
+/**
+ * Extracts folder paths mentioned in a message (e.g. `/data/sapbot/SapBot/Shared/foo/` or `Shared/foo/`)
+ * so bare inline file chips like `README_FACT_SUMMARY.md` can resolve their parent folder automatically.
+ */
+export function extractMessageFolderContexts(content: string): string[] {
+  if (!content) return [];
+  const folders: string[] = [];
+  const seen = new Set<string>();
+  const rx =
+    /(?:^|[\s(`"'])((?:\/[A-Za-z0-9._-]*[A-Za-z0-9_-](?:\/[A-Za-z0-9._-]*[A-Za-z0-9_-])+|Shared\/[A-Za-z0-9._-]*[A-Za-z0-9_-](?:\/[A-Za-z0-9._-]*[A-Za-z0-9_-])*))\/?(?=[\s)`"',.:;!?]|$)/gu;
+  for (const match of content.matchAll(rx)) {
+    const raw = (match[1] ?? "").replace(/\/+$/, "");
+    if (!raw || raw.includes("..")) continue;
+    // Skip paths that clearly end with a file extension
+    if (INLINE_DOC_MEDIA_EXT_RE.test(raw) || INLINE_PATH_CODE_EXT_RE.test(raw)) continue;
+    if (!seen.has(raw)) {
+      seen.add(raw);
+      folders.push(raw);
+    }
+  }
+  return folders;
+}
+
+export function buildCandidateFilePaths(target: string, folderContexts: readonly string[]): string[] {
+  const candidates: string[] = [];
+  const seen = new Set<string>();
+  const push = (p: string) => {
+    const norm = p.replace(/\/{2,}/g, "/");
+    if (norm && !seen.has(norm)) {
+      seen.add(norm);
+      candidates.push(norm);
+    }
+  };
+  if (target.startsWith("/")) {
+    push(target);
+    return candidates;
+  }
+  if (!target.includes("/")) {
+    for (const dir of folderContexts) {
+      push(`${dir}/${target}`);
+    }
+  }
+  push(target);
+  if (!target.startsWith("Shared/")) {
+    push(`Shared/${target}`);
+  }
+  return candidates;
 }

@@ -172,7 +172,7 @@ export function useChatAttachments({
     }
   };
 
-  const handleOpenFilePreview = async (name: string, filePath: string) => {
+  const handleOpenFilePreview = async (name: string, filePath: string, fallbackPaths?: string[]) => {
     if (!client) return;
     setPreviewFile({
       name,
@@ -182,59 +182,64 @@ export function useChatAttachments({
       loading: true,
       error: null,
     });
+    const candidates = [filePath, ...(fallbackPaths ?? [])].filter(
+      (p, idx, arr) => Boolean(p) && arr.indexOf(p) === idx,
+    );
     try {
-      let mediaError: unknown = null;
-      try {
-        const res = await client.readMediaTextPreview(filePath);
-        if (!mountedRef.current) return;
-        if (res.content || res.contentType.startsWith("text/")) {
+      let lastError: unknown = null;
+      for (const candidatePath of candidates) {
+        try {
+          const res = await client.readMediaTextPreview(candidatePath);
+          if (!mountedRef.current) return;
+          if (res.content || res.contentType.startsWith("text/")) {
+            setPreviewFile({
+              name,
+              path: candidatePath,
+              content: res.content || strings.chatEmptyTextFile,
+              truncated: res.truncated,
+              loading: false,
+              error: null,
+            });
+            return;
+          }
+          if (res.contentType) {
+            setPreviewFile({
+              name,
+              path: candidatePath,
+              content: "",
+              contentType: res.contentType,
+              isBinary: true,
+              downloading: false,
+              truncated: false,
+              loading: false,
+              error: null,
+            });
+            return;
+          }
+        } catch (err) {
+          lastError = err;
+        }
+
+        try {
+          const preview = await client.readFilePreview(agentId, candidatePath);
+          if (!mountedRef.current) return;
           setPreviewFile({
             name,
-            path: filePath,
-            content: res.content || strings.chatEmptyTextFile,
-            truncated: res.truncated,
+            path: candidatePath,
+            content: preview.content || strings.chatEmptyTextFile,
+            truncated: preview.truncated,
             loading: false,
             error: null,
           });
           return;
-        }
-        if (res.contentType) {
-          setPreviewFile({
-            name,
-            path: filePath,
-            content: "",
-            contentType: res.contentType,
-            isBinary: true,
-            downloading: false,
-            truncated: false,
-            loading: false,
-            error: null,
-          });
-          return;
-        }
-      } catch (err) {
-        mediaError = err;
-      }
-
-      try {
-        const preview = await client.readFilePreview(agentId, filePath);
-        if (!mountedRef.current) return;
-        setPreviewFile({
-          name,
-          path: filePath,
-          content: preview.content || strings.chatEmptyTextFile,
-          truncated: preview.truncated,
-          loading: false,
-          error: null,
-        });
-        return;
-      } catch (previewErr) {
-        if (!filePath.startsWith("/")) {
-          mediaError = previewErr;
+        } catch (previewErr) {
+          if (!candidatePath.startsWith("/")) {
+            lastError = previewErr;
+          }
         }
       }
 
-      throw mediaError instanceof Error ? mediaError : new Error(strings.chatPreviewLoadFailed);
+      throw lastError instanceof Error ? lastError : new Error(strings.chatPreviewLoadFailed);
     } catch (err) {
       if (!mountedRef.current) return;
       setPreviewFile({

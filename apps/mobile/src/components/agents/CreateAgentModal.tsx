@@ -12,6 +12,7 @@ import { useHost } from "../../context/HostContext";
 import { useI18n } from "../../i18n";
 import { useHorizonPalette } from "../../theme";
 import { BiometricRemotePinButton } from "../BiometricRemotePinButton";
+import { ExpandableTextArea } from "../ExpandableTextArea";
 import { KeyboardSheetModal } from "../KeyboardSheetModal";
 import { MobileIcon } from "../MobileIcons";
 import { confirmTurboModeEnable } from "../turboWarning";
@@ -50,6 +51,7 @@ export function CreateAgentModal({
 
   const [newName, setNewName] = useState("");
   const [newRole, setNewRole] = useState("");
+  const [newSystemPrompt, setNewSystemPrompt] = useState("");
   const [newPermissionMode, setNewPermissionMode] = useState<PermissionMode>("workspace-only");
   const [newProviderId, setNewProviderId] = useState("");
   const [newModel, setNewModel] = useState("");
@@ -84,6 +86,7 @@ export function CreateAgentModal({
     setPinRequiredFromServer(false);
     setNewName("");
     setNewRole("");
+    setNewSystemPrompt("");
     setNewPermissionMode("workspace-only");
     setModelQuery("");
     const firstProv = providers[0];
@@ -151,7 +154,7 @@ export function CreateAgentModal({
           name: trimmedName,
           role: newRole.trim(),
           accent: "emerald",
-          systemPrompt: "",
+          systemPrompt: newSystemPrompt.trim(),
           permissionMode: newPermissionMode,
           ...(newProviderId ? { providerId: newProviderId } : {}),
           ...(newModel ? { model: newModel } : {}),
@@ -227,6 +230,16 @@ export function CreateAgentModal({
         placeholder={strings.hubBotRolePlaceholder}
         placeholderTextColor={palette.textSubtle}
         style={styles.modalInput}
+      />
+
+      <ExpandableTextArea
+        label={language === "id" ? "Instruksi Agen (opsional)" : "System Prompt (optional)"}
+        modalTitle={language === "id" ? "Instruksi Agen Baru" : "New Agent System Prompt"}
+        minHeight={76}
+        maxLength={16_000}
+        value={newSystemPrompt}
+        onChangeText={setNewSystemPrompt}
+        placeholder={strings.settingsSystemPromptPlaceholder}
       />
 
       {providers.length > 0 ? (

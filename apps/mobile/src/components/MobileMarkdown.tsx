@@ -1,12 +1,16 @@
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
-import { Image, Linking, Platform, Pressable, ScrollView, Share, StyleSheet, Text, View } from "react-native";
+import { Image, Linking, Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useI18n } from "../i18n";
 import { type HorizonPalette, useHorizonPalette } from "../theme";
+import { copyToClipboard } from "../utils/clipboard";
 import {
+  buildCandidateFilePaths,
+  extractMessageFolderContexts,
   type InlineToken,
   type MarkdownBlock,
   parseInlineTokens,
   parseMarkdownBlocks,
+  resolveInlineFileChipTarget,
 } from "../utils/markdownParser";
 import { tokenizeMentionSegments } from "../utils/mentionHelpers";
 import { AuthenticatedImage } from "./chat/AuthenticatedImage";
@@ -20,7 +24,7 @@ export interface MobileMarkdownProps {
   resolveMediaUrl?: (relativePath: string) => string;
   authHeaders?: Record<string, string>;
   onOpenLightbox?: (uri: string) => void;
-  onOpenWorkspaceFile?: (relativePath: string, label: string) => void;
+  onOpenWorkspaceFile?: (relativePath: string, label: string, fallbackPaths?: string[]) => void;
   onCopyCode?: (code: string) => void | Promise<void>;
 }
 
@@ -29,7 +33,8 @@ type MarkdownStyles = ReturnType<typeof createStyles>;
 interface RenderInlineContext {
   styles: MarkdownStyles;
   mentionAgents?: ReadonlyArray<{ id: string; name: string }>;
-  onOpenWorkspaceFile?: (relativePath: string, label: string) => void;
+  folderContexts: readonly string[];
+  onOpenWorkspaceFile?: (relativePath: string, label: string, fallbackPaths?: string[]) => void;
 }
 
 function renderInlineTokenList(
@@ -56,12 +61,31 @@ function renderInlineTokenList(
           ),
         );
       }
-      case "code":
+      case "code": {
+        const chipTarget = ctx.onOpenWorkspaceFile ? resolveInlineFileChipTarget(token.text) : null;
+        if (chipTarget && ctx.onOpenWorkspaceFile) {
+          const openWs = ctx.onOpenWorkspaceFile;
+          const candidates = buildCandidateFilePaths(chipTarget, ctx.folderContexts);
+          const primaryPath = candidates[0] ?? chipTarget;
+          const fallbacks = candidates.slice(1);
+          const displayLabel = chipTarget.split("/").pop() || chipTarget;
+          return (
+            <Text
+              key={key}
+              style={ctx.styles.workspaceLink}
+              accessibilityRole="link"
+              onPress={() => openWs(primaryPath, displayLabel, fallbacks)}
+            >
+              📄 {token.text}
+            </Text>
+          );
+        }
         return (
           <Text key={key} style={ctx.styles.inlineCode}>
             {token.text}
           </Text>
         );
+      }
       case "bold":
         return (
           <Text key={key} style={ctx.styles.bold}>
@@ -85,12 +109,13 @@ function renderInlineTokenList(
         if (wsPath) {
           if (ctx.onOpenWorkspaceFile) {
             const openWs = ctx.onOpenWorkspaceFile;
+            const candidates = buildCandidateFilePaths(wsPath, ctx.folderContexts);
             return (
               <Text
                 key={key}
                 style={ctx.styles.workspaceLink}
                 accessibilityRole="link"
-                onPress={() => openWs(wsPath, token.label)}
+                onPress={() => openWs(candidates[0] ?? wsPath, token.label, candidates.slice(1))}
               >
                 {token.label}
               </Text>
@@ -201,14 +226,7 @@ function CodeBlockView({
       if (onCopyCode) {
         await onCopyCode(block.code);
       } else {
-        const nav = (
-          globalThis as { navigator?: { clipboard?: { writeText?: (value: string) => Promise<void> } } }
-        ).navigator;
-        if (Platform.OS === "web" && nav?.clipboard?.writeText) {
-          await nav.clipboard.writeText(block.code);
-        } else {
-          await Share.share({ message: block.code });
-        }
+        await copyToClipboard(block.code);
       }
       setCopied(true);
       if (timerRef.current) clearTimeout(timerRef.current);
@@ -238,9 +256,11 @@ function CodeBlockView({
           </Text>
         </Pressable>
       </View>
-      <Text selectable style={styles.codeText}>
-        {block.code}
-      </Text>
+      <ScrollView horizontal showsHorizontalScrollIndicator nestedScrollEnabled>
+        <Text selectable style={styles.codeText}>
+          {block.code}
+        </Text>
+      </ScrollView>
     </View>
   );
 }
@@ -258,9 +278,10 @@ export function MobileMarkdown({
   const palette = useHorizonPalette();
   const styles = useMemo(() => createStyles(palette, tone), [palette, tone]);
   const blocks = useMemo(() => parseMarkdownBlocks(content), [content]);
+  const folderContexts = useMemo(() => extractMessageFolderContexts(content), [content]);
   const ctx = useMemo<RenderInlineContext>(
-    () => ({ styles, mentionAgents, onOpenWorkspaceFile }),
-    [styles, mentionAgents, onOpenWorkspaceFile],
+    () => ({ styles, mentionAgents, folderContexts, onOpenWorkspaceFile }),
+    [styles, mentionAgents, folderContexts, onOpenWorkspaceFile],
   );
 
   return (
@@ -354,7 +375,8 @@ export function MobileMarkdown({
               <ScrollView
                 key={key}
                 horizontal
-                showsHorizontalScrollIndicator={false}
+                showsHorizontalScrollIndicator
+                nestedScrollEnabled
                 style={styles.tableScroll}
               >
                 <View style={styles.tableBox}>

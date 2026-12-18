@@ -13,6 +13,7 @@ import type { SettingsStyles } from "../../styles/settingsStyles";
 import { type HorizonPalette, MOBILE_ACCENT_HEX } from "../../theme";
 import { isAdminPinRequiredError, isAdminPinUnconfiguredError } from "../agents/shared";
 import { BiometricRemotePinButton } from "../BiometricRemotePinButton";
+import { ExpandableTextArea } from "../ExpandableTextArea";
 import { MobileBotAvatar } from "../MobileBotAvatar";
 import { MotionEntrance, MotionPressable, triggerHaptic } from "../MobileMotion";
 import { SpectralHorizonMobile } from "../SpectralHorizonMobile";
@@ -409,15 +410,14 @@ export function BotStyleConfigSection({
             style={styles.pinInput}
           />
 
-          <Text style={styles.fieldLabel}>{t("settingsSystemPromptLabel", { name: targetAgent.name })}</Text>
-          <TextInput
+          <ExpandableTextArea
+            label={t("settingsSystemPromptLabel", { name: targetAgent.name })}
+            modalTitle={t("settingsSystemPromptLabel", { name: targetAgent.name })}
+            minHeight={96}
+            maxLength={16_000}
             value={promptDraft}
             onChangeText={setPromptDraft}
-            multiline
-            textAlignVertical="top"
             placeholder={strings.settingsSystemPromptPlaceholder}
-            placeholderTextColor={palette.textSubtle}
-            style={styles.promptInput}
           />
 
           {showAgentPinPrompt ? (

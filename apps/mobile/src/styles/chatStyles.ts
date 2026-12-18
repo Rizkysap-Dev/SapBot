@@ -103,6 +103,7 @@ export function createChatStyles(palette: HorizonPalette) {
       borderBottomRightRadius: 4,
     },
     assistantBubble: {
+      maxWidth: "96%",
       backgroundColor: isLight ? "#F5F6F8" : "#141518",
       borderColor: isLight ? "#E2E4E9" : "#24252B",
       borderBottomLeftRadius: 4,

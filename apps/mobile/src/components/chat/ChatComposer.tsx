@@ -1,9 +1,11 @@
 import type { Agent, AttachmentRef, PromptTemplate, QueueItem } from "@sapbot/contracts";
-import { Pressable, ScrollView, Text, TextInput, View } from "react-native";
+import { useState } from "react";
+import { Pressable, ScrollView, Text, TextInput, useWindowDimensions, View } from "react-native";
 import type { MobileTranslator, SapBotMobileStrings } from "../../i18n";
 import type { ChatStyles } from "../../styles/chatStyles";
 import type { HorizonPalette } from "../../theme";
 import type { ReplyQuoteTarget } from "../../utils/chatHelpers";
+import { KeyboardSheetModal } from "../KeyboardSheetModal";
 import { MobileIcon } from "../MobileIcons";
 import { MotionPressable } from "../MobileMotion";
 import { VoiceRecorderBar } from "./VoiceRecorderBar";
@@ -75,6 +77,8 @@ export function ChatComposer({
   onSteerQueueItem: (id: string) => void;
   onCancelQueueItem: (id: string) => void;
 }) {
+  const [composerExpanded, setComposerExpanded] = useState(false);
+  const { height: windowHeight } = useWindowDimensions();
   return (
     <>
       {queueItems.length > 0 && (
@@ -274,6 +278,17 @@ export function ChatComposer({
             placeholderTextColor={palette.textSubtle}
             style={styles.mcompInput}
           />
+          {draft.length > 80 || draft.includes("\n") ? (
+            <MotionPressable
+              haptic="selection"
+              hitSlop={8}
+              onPress={() => setComposerExpanded(true)}
+              style={styles.compIconBtn}
+              accessibilityLabel="Expand message composer"
+            >
+              <Text style={{ color: palette.sky, fontSize: 13, fontWeight: "700" }}>⤢</Text>
+            </MotionPressable>
+          ) : null}
           {agent?.status === "running" && (
             <MotionPressable haptic="warning" hitSlop={6} style={styles.stopBtn} onPress={onAbortAgent}>
               <Text style={styles.stopBtnText}>{strings.chatStopAgentBtn}</Text>
@@ -294,6 +309,54 @@ export function ChatComposer({
           </MotionPressable>
         </View>
       )}
+
+      <KeyboardSheetModal
+        visible={composerExpanded}
+        onClose={() => setComposerExpanded(false)}
+        scrollable={false}
+        sheetStyle={{ height: Math.max(320, Math.round(windowHeight * 0.82)) }}
+        contentContainerStyle={{ flex: 1, gap: 10 }}
+        header={
+          <View style={styles.modalHeader}>
+            <Text style={styles.modalTitle} numberOfLines={1}>
+              {agent?.name ?? strings.screenChatTitle} · {draft.length.toLocaleString()}
+            </Text>
+            <Pressable hitSlop={8} onPress={() => setComposerExpanded(false)} style={styles.mchPill}>
+              <Text style={styles.mchPillText}>{strings.done}</Text>
+            </Pressable>
+          </View>
+        }
+      >
+        <TextInput
+          multiline
+          autoFocus
+          textAlignVertical="top"
+          value={draft}
+          onChangeText={(txt) => {
+            onChangeDraft(txt);
+            if (sendError) onClearSendError();
+          }}
+          placeholder={t("chatComposerPlaceholder", {
+            name: agent?.name ?? strings.chatAgentFallback.toLowerCase(),
+          })}
+          placeholderTextColor={palette.textSubtle}
+          style={[styles.modalInput, { flex: 1, minHeight: 180, lineHeight: 21 }]}
+        />
+        <MotionPressable
+          disabled={sending || (!draft.trim() && attachments.length === 0)}
+          haptic="light"
+          onPress={() => {
+            setComposerExpanded(false);
+            onSend();
+          }}
+          style={[
+            styles.modalPrimaryBtn,
+            (sending || (!draft.trim() && attachments.length === 0)) && styles.disabled,
+          ]}
+        >
+          <Text style={styles.sendBtnText}>{strings.send}</Text>
+        </MotionPressable>
+      </KeyboardSheetModal>
     </>
   );
 }

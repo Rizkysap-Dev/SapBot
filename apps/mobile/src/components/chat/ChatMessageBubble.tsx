@@ -16,7 +16,7 @@ import type { HorizonPalette } from "../../theme";
 import { isVideoAttachment } from "../../utils/chatHelpers";
 import { MobileIcon } from "../MobileIcons";
 import { MobileMarkdown } from "../MobileMarkdown";
-import { MotionPressable, MotionPulseDot, triggerHaptic } from "../MobileMotion";
+import { MotionPressable, MotionPulseDot } from "../MobileMotion";
 import { AuthenticatedImage } from "./AuthenticatedImage";
 import { CheckpointDiffCard } from "./ChatModals";
 import { MobileVideoAttachmentCard } from "./MobileVideoAttachmentCard";
@@ -41,7 +41,7 @@ export interface ChatMessageBubbleProps {
   onToggleReasoning: (messageId: string) => void;
   onInspectTool: (tool: ToolCallRecord) => void;
   onInspectBlock: (block: MessageBlock) => void;
-  onOpenFilePreview: (name: string, path: string) => void;
+  onOpenFilePreview: (name: string, path: string, fallbackPaths?: string[]) => void;
   onDownloadVideo?: (att: AttachmentRef) => void;
   onCopyCode: (text: string) => void;
   onOpenLightbox: (uri: string) => void;
@@ -83,11 +83,7 @@ export function ChatMessageBubble({
 
   return (
     <View style={[styles.bubbleRow, isUser ? styles.rowEnd : styles.rowStart]}>
-      <Pressable
-        onLongPress={() => {
-          triggerHaptic("light");
-          onLongPress(item);
-        }}
+      <View
         style={[
           styles.bubble,
           isUser ? styles.userBubble : styles.assistantBubble,
@@ -155,8 +151,8 @@ export function ChatMessageBubble({
             resolveMediaUrl={(rel) => client.getMediaUrl(rel)}
             authHeaders={client.getAuthHeaders()}
             onOpenLightbox={onOpenLightbox}
-            onOpenWorkspaceFile={(relativePath, label) => {
-              onOpenFilePreview(label, relativePath);
+            onOpenWorkspaceFile={(relativePath, label, fallbackPaths) => {
+              onOpenFilePreview(label, relativePath, fallbackPaths);
             }}
             onCopyCode={onCopyCode}
           />
@@ -294,6 +290,18 @@ export function ChatMessageBubble({
           </MotionPressable>
           {item.content ? (
             <MotionPressable
+              haptic="selection"
+              hitSlop={6}
+              accessibilityRole="button"
+              accessibilityLabel={strings.copyCode}
+              style={styles.reactBtn}
+              onPress={() => onCopyCode(item.content)}
+            >
+              <Text style={styles.reactText}>{strings.copyCode}</Text>
+            </MotionPressable>
+          ) : null}
+          {item.content ? (
+            <MotionPressable
               haptic="light"
               hitSlop={6}
               accessibilityRole="button"
@@ -306,8 +314,18 @@ export function ChatMessageBubble({
               </Text>
             </MotionPressable>
           ) : null}
+          <MotionPressable
+            haptic="light"
+            hitSlop={6}
+            accessibilityRole="button"
+            accessibilityLabel="Message actions"
+            style={styles.reactBtn}
+            onPress={() => onLongPress(item)}
+          >
+            <Text style={styles.reactText}>⋯</Text>
+          </MotionPressable>
         </View>
-      </Pressable>
+      </View>
     </View>
   );
 }

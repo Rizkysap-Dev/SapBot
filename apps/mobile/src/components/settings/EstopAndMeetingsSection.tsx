@@ -16,6 +16,7 @@ import type { HorizonPalette } from "../../theme";
 import { bytesToBase64, getNativeAudioMime } from "../../utils/chatHelpers";
 import { isAdminPinRequiredError } from "../agents/shared";
 import { BiometricRemotePinButton } from "../BiometricRemotePinButton";
+import { ExpandableTextArea } from "../ExpandableTextArea";
 import { MotionEntrance, MotionPressable } from "../MobileMotion";
 
 interface EstopAndMeetingsSectionProps {
@@ -446,26 +447,17 @@ export function EstopAndMeetingsSection({
           </MotionPressable>
         </View>
 
-        <TextInput
+        <ExpandableTextArea
+          label={isEn ? "Meeting transcript" : "Transkrip rapat"}
+          modalTitle={isEn ? "Meeting Transcript" : "Transkrip Rapat"}
+          minHeight={68}
           value={manualTranscript}
           onChangeText={setManualTranscript}
-          multiline
           placeholder={
             isEn
               ? "Or paste a meeting transcript to summarize..."
               : "Atau tempel transkrip rapat untuk diringkas..."
           }
-          placeholderTextColor={palette.textMuted}
-          style={{
-            borderRadius: 10,
-            borderWidth: 1,
-            borderColor: palette.borderStrong,
-            paddingHorizontal: 10,
-            paddingVertical: 7,
-            color: palette.text,
-            fontSize: 12,
-            minHeight: 54,
-          }}
         />
 
         {manualTranscript.trim().length > 0 ? (

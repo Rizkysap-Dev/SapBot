@@ -6,7 +6,7 @@ import {
   type ProviderAvailability,
   type ReasoningEffort,
 } from "@sapbot/contracts";
-import { Platform, Pressable, Text, TextInput, View } from "react-native";
+import { Platform, Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import type { SapBotMobileStrings } from "../../i18n";
 import type { ChatStyles } from "../../styles/chatStyles";
 import type { HorizonPalette } from "../../theme";
@@ -208,7 +208,12 @@ export function ModelPickerSheet({
         placeholderTextColor={palette.textSubtle}
         style={styles.modalInput}
       />
-      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+      <ScrollView
+        style={{ maxHeight: 220 }}
+        nestedScrollEnabled
+        keyboardShouldPersistTaps="handled"
+        contentContainerStyle={{ flexDirection: "row", flexWrap: "wrap", gap: 6, paddingVertical: 2 }}
+      >
         {filteredProviderModels.length > 0 ? (
           filteredProviderModels.map((item) => {
             const isSelected = agent?.model === item.id;
@@ -231,7 +236,7 @@ export function ModelPickerSheet({
         ) : (
           <Text style={styles.providerMeta}>{t("settingsNoModelMatch", { query: modelQuery.trim() })}</Text>
         )}
-      </View>
+      </ScrollView>
       <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
         <TextInput
           value={customModelDraft}

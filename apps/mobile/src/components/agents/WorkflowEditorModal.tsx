@@ -7,6 +7,7 @@ import { useI18n } from "../../i18n";
 import { type HorizonPalette, useHorizonPalette } from "../../theme";
 import { buildLinearWorkflowGraph } from "../../utils/workflowGraph";
 import { BiometricRemotePinButton } from "../BiometricRemotePinButton";
+import { ExpandableTextArea } from "../ExpandableTextArea";
 import { KeyboardSheetModal } from "../KeyboardSheetModal";
 import { MobileIcon } from "../MobileIcons";
 import { createAgentsSharedStyles, isAdminPinRequiredError, isAdminPinUnconfiguredError } from "./shared";
@@ -321,13 +322,14 @@ export function WorkflowEditorModal({
             </ScrollView>
           ) : null}
 
-          <TextInput
+          <ExpandableTextArea
+            label={strings.hubWorkflowStepPromptPlaceholder}
+            modalTitle={step.name || strings.hubWorkflowStepPromptPlaceholder}
+            minHeight={80}
+            monospace
             value={step.promptTemplate}
             onChangeText={(txt) => updateStep(idx, { promptTemplate: txt })}
-            multiline
             placeholder={strings.hubWorkflowStepPromptPlaceholder}
-            placeholderTextColor={palette.textSubtle}
-            style={shared.modalMultilineInput}
           />
         </View>
       ))}
