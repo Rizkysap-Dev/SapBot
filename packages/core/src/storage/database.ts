@@ -1219,6 +1219,10 @@ export class SapBotDatabase {
     return this.#messagingStore.listMessages(threadId, limit);
   }
 
+  finalizeStaleStreamingMessages(threadId: string, excludeMessageId?: string): Message[] {
+    return this.#messagingStore.finalizeStaleStreamingMessages(threadId, excludeMessageId);
+  }
+
   readMessageWindow(
     threadId: string,
     options?: { aroundMessageId?: string; before?: number; after?: number; limit?: number },

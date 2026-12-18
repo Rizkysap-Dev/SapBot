@@ -36,6 +36,8 @@ import {
   Plus,
   Quote,
   RefreshCw,
+  RotateCcw,
+  Search,
   Settings2,
   Shield,
   Shrink,
@@ -203,6 +205,8 @@ const ChannelMessageRow = memo(function ChannelMessageRow({
   isMsgSenderGuest,
   onInviteMember,
   quotedParent,
+  isHighlighted = false,
+  onJumpToMessage,
   isCopied,
   onReact,
   onCopy,
@@ -220,6 +224,8 @@ const ChannelMessageRow = memo(function ChannelMessageRow({
   isMsgSenderGuest: boolean;
   onInviteMember?: (agentId: string) => void;
   quotedParent?: ChannelMessage;
+  isHighlighted?: boolean;
+  onJumpToMessage?: (messageId: string) => void;
   isCopied: boolean;
   onReact: (messageId: string, emoji: string) => void | Promise<void>;
   onCopy: (msg: ChannelMessage) => void | Promise<void>;
@@ -294,14 +300,24 @@ const ChannelMessageRow = memo(function ChannelMessageRow({
   if (msg.senderType === "user") {
     const userReactions = Object.entries(msg.reactions ?? {}).filter(([, users]) => users.length > 0);
     return (
-      <div className="flex flex-col items-end pb-1">
+      <div
+        id={`ch-msg-${msg.id}`}
+        className={`flex flex-col items-end pb-1 transition-all ${
+          isHighlighted ? "rounded-2xl ring-2 ring-sky-400/70 ring-offset-2 ring-offset-transparent" : ""
+        }`}
+      >
         <div className="group/msg relative inline-flex max-w-xl flex-col items-end">
           <div className="sapbot-user-bubble w-fit max-w-full rounded-[18px] rounded-br-[4px] border px-4 py-2.5 text-[14.5px] leading-relaxed">
             {quotedParent && (
-              <div className="mb-2 rounded-lg border-l-2 border-white/40 bg-black/20 px-2.5 py-1 text-xs opacity-90">
+              <button
+                type="button"
+                onClick={() => onJumpToMessage?.(quotedParent.id)}
+                title={t("Jump to quoted message", "Lompat ke pesan yang dikutip")}
+                className="mb-2 block w-full rounded-lg border-l-2 border-white/40 bg-black/20 px-2.5 py-1 text-left text-xs opacity-90 transition hover:bg-black/30"
+              >
                 <div className="text-[10.5px] font-semibold">{quotedParent.senderName}</div>
                 <div className="line-clamp-2 opacity-80">{quotedParent.content}</div>
-              </div>
+              </button>
             )}
             {msg.content.trim().length > 0 ? (
               <MarkdownBody
@@ -339,7 +355,12 @@ const ChannelMessageRow = memo(function ChannelMessageRow({
 
   const agentReactions = Object.entries(msg.reactions ?? {}).filter(([, users]) => users.length > 0);
   return (
-    <div className="flex flex-col items-start space-y-1.5 pb-1">
+    <div
+      id={`ch-msg-${msg.id}`}
+      className={`flex flex-col items-start space-y-1.5 pb-1 transition-all ${
+        isHighlighted ? "rounded-2xl ring-2 ring-sky-400/70 ring-offset-2 ring-offset-transparent" : ""
+      }`}
+    >
       <div className="flex items-center gap-2 px-0.5">
         {senderAgent ? (
           <BotAvatar
@@ -398,12 +419,17 @@ const ChannelMessageRow = memo(function ChannelMessageRow({
       <div className="group/msg relative inline-flex w-fit max-w-2xl flex-col items-start">
         <div className="k3-surface w-fit max-w-full rounded-[18px] rounded-bl-[4px] px-4 py-3 text-[14.5px] leading-relaxed text-[color:var(--k3-text-primary)]">
           {quotedParent && (
-            <div className="mb-2 rounded-lg border-l-2 border-[color:var(--k3-border-strong)] bg-[var(--k3-bg-sidebar)] px-2.5 py-1.5 text-xs text-[color:var(--k3-text-secondary)]">
+            <button
+              type="button"
+              onClick={() => onJumpToMessage?.(quotedParent.id)}
+              title={t("Jump to quoted message", "Lompat ke pesan yang dikutip")}
+              className="mb-2 block w-full rounded-lg border-l-2 border-[color:var(--k3-border-strong)] bg-[var(--k3-bg-sidebar)] px-2.5 py-1.5 text-left text-xs text-[color:var(--k3-text-secondary)] transition hover:bg-[var(--k3-bg-hover)]"
+            >
               <div className="text-[10.5px] font-semibold text-[color:var(--k3-text-primary)]">
                 {quotedParent.senderName}
               </div>
               <div className="line-clamp-2 text-[color:var(--k3-text-secondary)]">{quotedParent.content}</div>
-            </div>
+            </button>
           )}
           {msg.content.trim().length > 0 ? (
             <MarkdownBody
@@ -449,6 +475,8 @@ const ChannelMessagesStream = memo(function ChannelMessagesStream({
   compactedSummary,
   channelName,
   hasActiveProcesses,
+  highlightedMessageId,
+  onJumpToMessage,
   copiedMessageId,
   onReact,
   onCopy,
@@ -466,6 +494,8 @@ const ChannelMessagesStream = memo(function ChannelMessagesStream({
   compactedSummary?: string;
   channelName: string;
   hasActiveProcesses: boolean;
+  highlightedMessageId?: string | null;
+  onJumpToMessage?: (messageId: string) => void;
   copiedMessageId: string | null;
   onReact: (messageId: string, emoji: string) => void | Promise<void>;
   onCopy: (msg: ChannelMessage) => void | Promise<void>;
@@ -538,6 +568,8 @@ const ChannelMessagesStream = memo(function ChannelMessagesStream({
             isMsgSenderGuest={Boolean(senderAgent && !isSenderMember)}
             onInviteMember={onInviteMember}
             quotedParent={quotedParent}
+            isHighlighted={highlightedMessageId === msg.id}
+            onJumpToMessage={onJumpToMessage}
             isCopied={copiedMessageId === msg.id}
             onReact={onReact}
             onCopy={onCopy}
@@ -680,6 +712,11 @@ export function ChannelWorkspaceView({
     >
   >({});
   const [channelSwitcherOpen, setChannelSwitcherOpen] = useState(false);
+  const [channelSearchOpen, setChannelSearchOpen] = useState(false);
+  const [channelSearchQuery, setChannelSearchQuery] = useState("");
+  const [highlightedMessageId, setHighlightedMessageId] = useState<string | null>(null);
+  const highlightTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const messagesCacheRef = useRef<Map<string, ChannelMessage[]>>(new Map());
   const channelSwitcherRef = useRef<HTMLDivElement | null>(null);
   const channelSwitcherTriggerRef = useRef<HTMLButtonElement | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -813,6 +850,50 @@ export function ChannelWorkspaceView({
     () => Object.values(liveActivities).filter((entry) => entry.channelId === channel.id),
     [channel.id, liveActivities],
   );
+  const groupedActiveProcesses = useMemo(() => {
+    const rank = (stage: ChannelLiveActivityEntry["stage"]) =>
+      stage === "tool" ? 0 : stage === "thinking" ? 1 : 2;
+    const byAgent = new Map<
+      string,
+      { primary: ChannelLiveActivityEntry; processIds: string[]; count: number }
+    >();
+    for (const proc of activeProcesses) {
+      const existing = byAgent.get(proc.agentId);
+      if (!existing) {
+        byAgent.set(proc.agentId, { primary: proc, processIds: [proc.processId], count: 1 });
+      } else {
+        existing.processIds.push(proc.processId);
+        existing.count += 1;
+        if (
+          rank(proc.stage) < rank(existing.primary.stage) ||
+          (rank(proc.stage) === rank(existing.primary.stage) &&
+            (proc.updatedAt ?? "") > (existing.primary.updatedAt ?? ""))
+        ) {
+          existing.primary = proc;
+        }
+      }
+    }
+    return [...byAgent.values()];
+  }, [activeProcesses]);
+  const displayedMessages = useMemo(() => {
+    const q = channelSearchQuery.trim().toLowerCase();
+    if (!q) return messages;
+    return messages.filter(
+      (m) => m.content.toLowerCase().includes(q) || m.senderName.toLowerCase().includes(q),
+    );
+  }, [messages, channelSearchQuery]);
+  const directTargetAgent = useMemo(
+    () => (targetAgentId ? (agents.find((a) => a.id === targetAgentId) ?? null) : null),
+    [agents, targetAgentId],
+  );
+  const handleJumpToChannelMessage = useCallback((messageId: string) => {
+    const el = document.getElementById(`ch-msg-${messageId}`);
+    if (!el) return;
+    el.scrollIntoView({ behavior: "smooth", block: "center" });
+    setHighlightedMessageId(messageId);
+    if (highlightTimerRef.current) clearTimeout(highlightTimerRef.current);
+    highlightTimerRef.current = setTimeout(() => setHighlightedMessageId(null), 1800);
+  }, []);
   const mentionListId = useId();
   const mentionListOpen = showMentionMenu && mentionOptions.length > 0;
   const composerMentionSegments = useMemo(
@@ -947,6 +1028,7 @@ export function ChannelWorkspaceView({
         window.sapbot.listSharedKv().catch(() => [] as SharedKvItem[]),
       ]);
       if (channelIdRef.current !== targetChannelId) return;
+      messagesCacheRef.current.set(targetChannelId, list);
       setMessages(list);
       setSharedKv(kvList);
       if (loadFailedRef.current) {
@@ -974,7 +1056,9 @@ export function ChannelWorkspaceView({
     setConfirmDeleteMemoryId(null);
     setEditChannelOpen(false);
     setSending(false);
-    setMessages([]);
+    setMessages(messagesCacheRef.current.get(channel.id) ?? []);
+    setChannelSearchOpen(false);
+    setChannelSearchQuery("");
     setSendError(null);
     setLoadFailed(false);
     setMentionPickerOpen(false);
@@ -1055,12 +1139,10 @@ export function ChannelWorkspaceView({
         flushPendingChannelDeltas();
         setMessages((prev) => {
           const idx = prev.findIndex((m) => m.id === event.message.id);
-          if (idx >= 0) {
-            const copy = [...prev];
-            copy[idx] = event.message;
-            return copy;
-          }
-          return [...prev, event.message];
+          const next =
+            idx >= 0 ? prev.map((item, i) => (i === idx ? event.message : item)) : [...prev, event.message];
+          messagesCacheRef.current.set(channel.id, next);
+          return next;
         });
       } else if (event.type === "channel.agent.delta" && event.channelId === channel.id) {
         const existing = pendingDeltas.get(event.processId);
@@ -2001,6 +2083,23 @@ export function ChannelWorkspaceView({
           <div className="app-no-drag flex shrink-0 items-center justify-end gap-1.5">
             <button
               type="button"
+              onClick={() => {
+                setChannelSearchOpen((v) => {
+                  if (v) setChannelSearchQuery("");
+                  return !v;
+                });
+              }}
+              title={t("Search messages in channel", "Cari pesan di kanal")}
+              aria-label={t("Search messages in channel", "Cari pesan di kanal")}
+              aria-pressed={channelSearchOpen}
+              className={`rounded-full border p-1.5 transition ${
+                channelSearchOpen || channelSearchQuery ? "sapbot-active-chip" : "k3-cta-secondary"
+              }`}
+            >
+              <Search className="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
               onClick={() => setEditChannelOpen((v) => !v)}
               title={t("Edit channel name & topic", "Edit nama & topik kanal")}
               aria-label={t("Edit channel name & topic", "Edit nama & topik kanal")}
@@ -2050,6 +2149,39 @@ export function ChannelWorkspaceView({
             </button>
           </div>
         </header>
+
+        {channelSearchOpen && (
+          <div className="flex items-center gap-2 border-b border-[color:var(--k3-border-subtle)] bg-[var(--k3-bg-surface)] px-4 py-2 text-xs">
+            <Search className="h-3.5 w-3.5 shrink-0 text-[color:var(--k3-text-secondary)]" />
+            <input
+              type="search"
+              value={channelSearchQuery}
+              onChange={(e) => setChannelSearchQuery(e.target.value)}
+              aria-label={t("Search messages in channel", "Cari pesan di kanal")}
+              placeholder={t(
+                `Search in #${channel.name} by message or sender...`,
+                `Cari di #${channel.name} berdasarkan pesan atau pengirim...`,
+              )}
+              className="min-w-0 flex-1 bg-transparent text-xs text-[color:var(--k3-text-primary)] placeholder:text-[color:var(--k3-text-tertiary)] focus:outline-none"
+            />
+            {channelSearchQuery.trim() ? (
+              <span className="shrink-0 font-mono text-[10.5px] text-[color:var(--k3-text-tertiary)]">
+                {displayedMessages.length}/{messages.length}
+              </span>
+            ) : null}
+            <button
+              type="button"
+              onClick={() => {
+                setChannelSearchQuery("");
+                setChannelSearchOpen(false);
+              }}
+              aria-label={t("Close channel search", "Tutup pencarian kanal")}
+              className="k3-row-hover shrink-0 rounded p-1 text-[color:var(--k3-text-secondary)]"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        )}
 
         {editChannelOpen && (
           <form
@@ -2134,15 +2266,33 @@ export function ChannelWorkspaceView({
             }}
             className="flex-1 space-y-5 overflow-y-auto px-5 pt-6 pb-8"
           >
+            {loadFailed && messages.length === 0 ? (
+              <div className="mx-auto mt-10 flex max-w-md flex-col items-center gap-3 rounded-2xl border border-rose-500/35 bg-rose-950/25 p-6 text-center text-xs">
+                <p className="font-semibold text-rose-200">
+                  {t("Could not load channel messages right now.", "Belum bisa memuat pesan kanal saat ini.")}
+                </p>
+                <p className="text-[11px] text-rose-200/75">{sendError}</p>
+                <button
+                  type="button"
+                  onClick={() => void loadMessages()}
+                  className="k3-cta-primary inline-flex items-center gap-1.5 rounded-full px-4 py-1.5 text-xs font-semibold"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" />
+                  <span>{t("Retry loading messages", "Coba muat ulang pesan")}</span>
+                </button>
+              </div>
+            ) : null}
             <ChannelMessagesStream
-              messages={messages}
+              messages={displayedMessages}
               agents={agents}
               ownerAgentId={channel.ownerAgentId}
               memberAgentIds={channel.memberAgentIds}
               onInviteMember={handleInviteMember}
               compactedSummary={channel.compactedSummary}
               channelName={channel.name}
-              hasActiveProcesses={activeProcesses.length > 0 || streamingDraftLength > 0}
+              hasActiveProcesses={activeProcesses.length > 0 || streamingDraftLength > 0 || loadFailed}
+              highlightedMessageId={highlightedMessageId}
+              onJumpToMessage={handleJumpToChannelMessage}
               copiedMessageId={copiedMessageId}
               onReact={handleReact}
               onCopy={handleCopyMessage}
@@ -2218,13 +2368,13 @@ export function ChannelWorkspaceView({
           )}
         </div>
 
-        {activeProcesses.length > 0 && (
+        {groupedActiveProcesses.length > 0 && (
           <div
             role="status"
             aria-live="polite"
             className="mx-auto flex w-full max-w-3xl flex-wrap items-center gap-2 px-5 pt-1"
           >
-            {activeProcesses.map((proc) => {
+            {groupedActiveProcesses.map(({ primary: proc, processIds, count }) => {
               const ag = agents.find((a) => a.id === proc.agentId);
               const compactTool = formatCompactToolLabel(proc.toolName, 32);
               const stageLabel =
@@ -2237,7 +2387,7 @@ export function ChannelWorkspaceView({
                     : t("Thinking...", "Berpikir...");
               return (
                 <div
-                  key={`${proc.agentId}:${proc.processId}`}
+                  key={proc.agentId}
                   title={proc.toolName || stageLabel}
                   className="k3-surface inline-flex max-w-[270px] min-w-0 items-center gap-2 overflow-hidden rounded-full px-3 py-1 text-xs text-[color:var(--k3-text-primary)] shadow-sm"
                 >
@@ -2253,6 +2403,11 @@ export function ChannelWorkspaceView({
                     <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-emerald-400" />
                   )}
                   <span className="max-w-[110px] shrink-0 truncate font-semibold">{proc.agentName}</span>
+                  {count > 1 ? (
+                    <span className="shrink-0 rounded-full bg-white/10 px-1.5 py-0.5 font-mono text-[9.5px] font-semibold text-[color:var(--k3-text-secondary)]">
+                      ×{count}
+                    </span>
+                  ) : null}
                   <span
                     className={`inline-flex min-w-0 items-center gap-1 text-[11px] ${
                       proc.stage === "queued"
@@ -2271,7 +2426,11 @@ export function ChannelWorkspaceView({
                   </span>
                   <button
                     type="button"
-                    onClick={() => void handleStopChannelDispatch(proc.processId)}
+                    onClick={() => {
+                      for (const pid of processIds) {
+                        void handleStopChannelDispatch(pid);
+                      }
+                    }}
                     title={t(`Stop ${proc.agentName}`, `Hentikan ${proc.agentName}`)}
                     aria-label={t(`Stop ${proc.agentName}`, `Hentikan ${proc.agentName}`)}
                     className="ml-0.5 shrink-0 rounded-full p-0.5 text-[color:var(--k3-text-tertiary)] hover:bg-rose-500/20 hover:text-rose-300"
@@ -2314,20 +2473,60 @@ export function ChannelWorkspaceView({
                   ) : null}
                   <span className="ml-1.5 break-words">{fail.error}</span>
                 </div>
-                <button
-                  type="button"
-                  onClick={() =>
-                    setChannelFailures((prev) => {
-                      const next = { ...prev };
-                      delete next[fail.agentId];
-                      return next;
-                    })
-                  }
-                  aria-label={t(`Dismiss error for ${fail.agentName}`, `Tutup error ${fail.agentName}`)}
-                  className="shrink-0 rounded p-0.5 text-rose-300/80 hover:bg-rose-500/20 hover:text-rose-100"
-                >
-                  <X className="h-3.5 w-3.5" />
-                </button>
+                <div className="flex shrink-0 items-center gap-1">
+                  {channel.status === "active" && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const slug = fail.agentName.replace(/\s+/g, "");
+                        setChannelFailures((prev) => {
+                          const next = { ...prev };
+                          delete next[fail.agentId];
+                          return next;
+                        });
+                        void window.sapbot
+                          .sendChannelMessage({
+                            channelId: channel.id,
+                            senderType: "user",
+                            senderId: "user",
+                            senderName: t("You", "Anda"),
+                            content: t(
+                              `@${slug} please retry and continue your last interrupted step.`,
+                              `@${slug} silakan coba lagi dan lanjutkan langkah terakhir yang terhenti.`,
+                            ),
+                            attachmentPaths: [],
+                            targetAgentId: fail.agentId,
+                          })
+                          .then(() => loadMessages())
+                          .catch((err) => {
+                            setSendError(
+                              err instanceof Error
+                                ? err.message
+                                : t("Failed to retry agent.", "Gagal memicu ulang agen."),
+                            );
+                          });
+                      }}
+                      className="inline-flex items-center gap-1 rounded-md border border-emerald-400/35 bg-emerald-500/15 px-2 py-0.5 text-[10.5px] font-semibold text-emerald-200 hover:bg-emerald-500/25"
+                    >
+                      <RotateCcw className="h-3 w-3" />
+                      <span>{t("Retry", "Coba Lagi")}</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setChannelFailures((prev) => {
+                        const next = { ...prev };
+                        delete next[fail.agentId];
+                        return next;
+                      })
+                    }
+                    aria-label={t(`Dismiss error for ${fail.agentName}`, `Tutup error ${fail.agentName}`)}
+                    className="shrink-0 rounded p-0.5 text-rose-300/80 hover:bg-rose-500/20 hover:text-rose-100"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
               </div>
             ))}
           </div>
@@ -2503,27 +2702,25 @@ export function ChannelWorkspaceView({
               </div>
             )}
 
-            <div className="k3-surface flex items-end gap-2 rounded-[26px] px-3 py-2 shadow-lg shadow-black/15 focus-within:border-[color:var(--k3-border-strong)]">
-              <button
-                type="button"
-                disabled={channel.status !== "active"}
-                onClick={() => {
-                  if (showMentionMenu) {
-                    setMentionPickerOpen(false);
-                    if (activeCaretMention) setDismissedMentionStart(activeCaretMention.tokenStart);
-                  } else {
-                    setMentionPickerOpen(true);
-                  }
-                  requestAnimationFrame(() => composerInputRef.current?.focus());
-                }}
-                aria-expanded={showMentionMenu}
-                aria-label={t("Mention or summon agent (@)", "Sebut atau panggil agen (@)")}
-                title={t("Mention or summon agent (@)", "Sebut atau panggil agen (@)")}
-                className="k3-cta-secondary flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition disabled:opacity-40"
-              >
-                {showMentionMenu ? <X className="h-3.5 w-3.5" /> : <Plus className="h-4 w-4" />}
-              </button>
+            {directTargetAgent && (
+              <div className="mb-2 flex items-center gap-1.5">
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-sky-500/35 bg-sky-500/15 px-2.5 py-0.5 text-[11px] font-medium text-sky-200">
+                  <span>
+                    {t("Direct target:", "Target:")} @{directTargetAgent.name.replace(/\s+/g, "")}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setTargetAgentId("")}
+                    aria-label={t("Clear direct target", "Hapus target langsung")}
+                    className="rounded-full p-0.5 hover:bg-sky-400/20"
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                </span>
+              </div>
+            )}
 
+            <div className="k3-surface flex items-end gap-2 rounded-[26px] px-3 py-2 shadow-lg shadow-black/15 focus-within:border-[color:var(--k3-border-strong)]">
               <button
                 type="button"
                 disabled={channel.status !== "active" || stagingFiles}
@@ -2714,6 +2911,19 @@ export function ChannelWorkspaceView({
               >
                 <AtSign className="h-4 w-4" />
               </button>
+
+              {activeProcesses.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => void handleStopChannelDispatch()}
+                  aria-label={t("Stop active channel agents", "Hentikan agen aktif di kanal")}
+                  title={t("Stop active runs", "Hentikan proses berjalan")}
+                  className="inline-flex h-8 shrink-0 items-center gap-1 rounded-full border border-rose-500/45 bg-rose-500/15 px-3 text-xs font-semibold text-rose-300 transition hover:bg-rose-500/25"
+                >
+                  <Square className="h-3 w-3 fill-current" />
+                  <span>{t("Stop", "Hentikan")}</span>
+                </button>
+              )}
 
               <button
                 type="button"

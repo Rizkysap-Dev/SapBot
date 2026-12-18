@@ -19,9 +19,15 @@ import {
   ArrowDown,
   ArrowUp,
   Check,
+  Copy,
+  Edit3,
   Eraser,
+  EyeOff,
+  GitBranch,
   HelpCircle,
   Lock,
+  Maximize2,
+  Minimize2,
   MoreHorizontal,
   PanelRight,
   Paperclip,
@@ -31,6 +37,7 @@ import {
   Search,
   Settings,
   Sparkles,
+  Trash2,
   X,
   Zap,
 } from "lucide-react";
@@ -57,7 +64,8 @@ import { useI18n } from "../../i18n.js";
 import { ACCENT_HEX, BotAvatar } from "../BotAvatar.js";
 import { ChatComposer, type ChatComposerHandle, type ReplyQuoteTarget } from "../ChatComposer.js";
 import { InteractionCards } from "../InteractionCards.js";
-import { MotionReveal, SAPBOT_FAST_SPRING } from "../MotionPrimitives.js";
+import { MarkdownBody } from "../MarkdownBody.js";
+import { MotionDialog, MotionReveal, SAPBOT_FAST_SPRING } from "../MotionPrimitives.js";
 import { ProviderModelPicker } from "../ProviderModelPicker.js";
 import { SapBotMark } from "../SapBotMark.js";
 import { ThreadTabsBar } from "../ThreadTabsBar.js";
@@ -300,6 +308,12 @@ export const ChatWorkspaceView = memo(function ChatWorkspaceView({
   const activeAgentId = selectedAgent?.id ?? null;
   const hiddenThreads = threads.filter((th) => th.isHidden);
   const [isDraggingFiles, setIsDraggingFiles] = useState(false);
+  const [confirmDeleteThreadInMenu, setConfirmDeleteThreadInMenu] = useState(false);
+  const [renameThreadModalOpen, setRenameThreadModalOpen] = useState(false);
+  const [renameThreadDraft, setRenameThreadDraft] = useState("");
+  const [compactedSummaryModalOpen, setCompactedSummaryModalOpen] = useState(false);
+  const [copiedSideAnswer, setCopiedSideAnswer] = useState(false);
+  const [copiedCompactedSummary, setCopiedCompactedSummary] = useState(false);
   const rowHeightsRef = useRef<Map<string, number>>(new Map());
   const virtualScrollStateRef = useRef({ scrollTop: 0, viewportHeight: 900 });
   const virtualLastWindowRef = useRef({ startIndex: 0, endIndex: 0 });
@@ -588,6 +602,111 @@ export const ChatWorkspaceView = memo(function ChatWorkspaceView({
                         <Pin className="h-3.5 w-3.5 text-[color:var(--k3-text-secondary)]" />
                         <span>{t("All pins (across threads)", "Semua sematan (semua utas)")}</span>
                       </button>
+                      {selectedThread && (
+                        <>
+                          <div className="my-1 border-t border-[color:var(--k3-border-subtle)]" />
+                          <div className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wide text-[color:var(--k3-text-tertiary)]">
+                            {t("Active thread", "Utas aktif")}
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setHeaderMenuOpen(false);
+                              setRenameThreadDraft(selectedThread.title);
+                              setRenameThreadModalOpen(true);
+                            }}
+                            className="k3-row-hover flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-left text-[color:var(--k3-text-primary)]"
+                          >
+                            <Edit3 className="h-3.5 w-3.5 text-[color:var(--k3-text-secondary)]" />
+                            <span>{t("Rename thread", "Ubah nama utas")}</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setHeaderMenuOpen(false);
+                              void onSetThreadPinned(selectedThread.id, !selectedThread.isPinned);
+                            }}
+                            className="k3-row-hover flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-left text-[color:var(--k3-text-primary)]"
+                          >
+                            <Pin
+                              className={`h-3.5 w-3.5 ${selectedThread.isPinned ? "text-amber-400" : "text-[color:var(--k3-text-secondary)]"}`}
+                            />
+                            <span>
+                              {selectedThread.isPinned
+                                ? t("Unpin thread", "Lepas sematan utas")
+                                : t("Pin thread", "Sematkan utas")}
+                            </span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setHeaderMenuOpen(false);
+                              void onCompactThread(selectedThread.id);
+                            }}
+                            className="k3-row-hover flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-left text-[color:var(--k3-text-primary)]"
+                          >
+                            <Minimize2 className="h-3.5 w-3.5 text-[color:var(--k3-text-secondary)]" />
+                            <span>{t("Compact context", "Ringkas konteks")}</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setHeaderMenuOpen(false);
+                              void onBranchThread(undefined, selectedThread.id);
+                            }}
+                            className="k3-row-hover flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-left text-[color:var(--k3-text-primary)]"
+                          >
+                            <GitBranch className="h-3.5 w-3.5 text-violet-300" />
+                            <span>{t("Branch thread", "Cabangkan utas")}</span>
+                          </button>
+                          {threads.filter((th) => !th.isHidden).length > 1 && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setHeaderMenuOpen(false);
+                                  void onSetThreadHidden(selectedThread.id, true);
+                                }}
+                                className="k3-row-hover flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-left text-[color:var(--k3-text-primary)]"
+                              >
+                                <EyeOff className="h-3.5 w-3.5 text-[color:var(--k3-text-secondary)]" />
+                                <span>{t("Hide thread", "Sembunyikan utas")}</span>
+                              </button>
+                              {confirmDeleteThreadInMenu ? (
+                                <div className="mx-1 mt-0.5 flex items-center justify-between gap-1 rounded-xl border border-rose-500/40 bg-rose-950/50 px-2.5 py-1.5">
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setConfirmDeleteThreadInMenu(false);
+                                      setHeaderMenuOpen(false);
+                                      void onDeleteThread(selectedThread.id);
+                                    }}
+                                    className="font-semibold text-rose-300 hover:text-rose-200"
+                                  >
+                                    {t("Delete thread?", "Ya, Hapus")}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setConfirmDeleteThreadInMenu(false)}
+                                    className="text-[color:var(--k3-text-secondary)] hover:text-[color:var(--k3-text-primary)]"
+                                  >
+                                    {t("Cancel", "Batal")}
+                                  </button>
+                                </div>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmDeleteThreadInMenu(true)}
+                                  className="flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-left text-rose-300 hover:bg-rose-500/15"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                  <span>{t("Delete thread", "Hapus utas")}</span>
+                                </button>
+                              )}
+                            </>
+                          )}
+                        </>
+                      )}
                       {hiddenThreads.length > 0 && (
                         <>
                           <div className="my-1 border-t border-[color:var(--k3-border-subtle)]" />
@@ -859,7 +978,35 @@ export const ChatWorkspaceView = memo(function ChatWorkspaceView({
                 </form>
                 {sideQuestionAnswer && (
                   <div className="rounded-xl border border-[color:var(--k3-border-subtle)] bg-[var(--k3-bg-sidebar)] p-3 text-xs leading-relaxed text-[color:var(--k3-text-primary)]">
-                    <p className="whitespace-pre-wrap">{sideQuestionAnswer}</p>
+                    <div className="mb-1.5 flex items-center justify-between gap-2">
+                      <span className="text-[10.5px] font-semibold uppercase tracking-wide text-[color:var(--k3-text-tertiary)]">
+                        {t("Side answer", "Jawaban cepat")}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          void navigator.clipboard.writeText(sideQuestionAnswer).then(() => {
+                            setCopiedSideAnswer(true);
+                            window.setTimeout(() => setCopiedSideAnswer(false), 1600);
+                          });
+                        }}
+                        className="k3-cta-secondary inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[10.5px]"
+                      >
+                        {copiedSideAnswer ? (
+                          <Check className="h-3 w-3 text-emerald-400" />
+                        ) : (
+                          <Copy className="h-3 w-3" />
+                        )}
+                        <span>{copiedSideAnswer ? t("Copied", "Tersalin") : t("Copy", "Salin")}</span>
+                      </button>
+                    </div>
+                    <div className="max-h-64 overflow-y-auto pr-1">
+                      <MarkdownBody
+                        content={sideQuestionAnswer}
+                        onOpenWorkspaceFile={onMessageOpenWorkspaceFile}
+                        onOpenExternalLink={onMessageOpenExternalLink}
+                      />
+                    </div>
                   </div>
                 )}
               </div>
@@ -867,12 +1014,26 @@ export const ChatWorkspaceView = memo(function ChatWorkspaceView({
           )}
 
           {selectedThread?.compactedSummary && (
-            <div className="border-b border-[color:var(--k3-border-subtle)] bg-[var(--k3-bg-surface)] px-4 py-1.5 text-[11px] text-[color:var(--k3-text-secondary)]">
-              <strong className="text-[color:var(--k3-text-primary)]">
-                {t("Compacted Summary Active:", "Ringkasan Padat Aktif:")}
-              </strong>{" "}
-              <span className="line-clamp-1">{selectedThread.compactedSummary}</span>
-            </div>
+            <button
+              type="button"
+              onClick={() => setCompactedSummaryModalOpen(true)}
+              title={t(
+                "Click to read full compacted summary",
+                "Klik untuk membaca ringkasan padat secara penuh",
+              )}
+              className="flex w-full items-center justify-between gap-2 border-b border-[color:var(--k3-border-subtle)] bg-[var(--k3-bg-surface)] px-4 py-1.5 text-left text-[11px] text-[color:var(--k3-text-secondary)] transition hover:bg-[var(--k3-bg-hover)]"
+            >
+              <span className="min-w-0 flex-1 truncate">
+                <strong className="text-[color:var(--k3-text-primary)]">
+                  {t("Compacted Summary Active:", "Ringkasan Padat Aktif:")}
+                </strong>{" "}
+                {selectedThread.compactedSummary}
+              </span>
+              <span className="inline-flex shrink-0 items-center gap-1 text-[10.5px] font-medium text-sky-400">
+                <Maximize2 className="h-3 w-3" />
+                <span>{t("Read full", "Baca penuh")}</span>
+              </span>
+            </button>
           )}
 
           <div
@@ -1025,6 +1186,7 @@ export const ChatWorkspaceView = memo(function ChatWorkspaceView({
                           <MemoizedMessageCard
                             key={msg.id}
                             message={msg}
+                            isSuperseded={idx < visibleMessages.length - 1}
                             checkpoint={messageCheckpoint}
                             isRestoringCheckpoint={
                               Boolean(messageCheckpoint) && restoringCheckpointId === messageCheckpoint?.id
@@ -1495,6 +1657,114 @@ export const ChatWorkspaceView = memo(function ChatWorkspaceView({
           </div>
         </div>
       )}
+      <MotionDialog
+        open={renameThreadModalOpen && Boolean(selectedThread)}
+        onClose={() => setRenameThreadModalOpen(false)}
+        ariaLabel={t("Rename thread", "Ubah nama utas")}
+        panelClassName="k3-pane w-full max-w-md rounded-2xl p-5 shadow-2xl"
+      >
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            const next = renameThreadDraft.trim();
+            if (selectedThread && next && next !== selectedThread.title) {
+              void onRenameThread(selectedThread.id, next);
+            }
+            setRenameThreadModalOpen(false);
+          }}
+          className="space-y-4"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="text-sm font-semibold text-[color:var(--k3-text-primary)]">
+              {t("Rename active thread", "Ubah nama utas aktif")}
+            </h3>
+            <button
+              type="button"
+              onClick={() => setRenameThreadModalOpen(false)}
+              aria-label={t("Close", "Tutup")}
+              className="k3-row-hover rounded-lg p-1 text-[color:var(--k3-text-secondary)]"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+          <input
+            type="text"
+            value={renameThreadDraft}
+            onChange={(e) => setRenameThreadDraft(e.target.value)}
+            placeholder={t("Thread title...", "Judul utas...")}
+            className="k3-input w-full rounded-xl px-3 py-2 text-xs text-[color:var(--k3-text-primary)]"
+          />
+          <div className="flex items-center justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setRenameThreadModalOpen(false)}
+              className="k3-cta-secondary rounded-lg px-3 py-1.5 text-xs"
+            >
+              {t("Cancel", "Batal")}
+            </button>
+            <button
+              type="submit"
+              disabled={!renameThreadDraft.trim()}
+              className="sapbot-linear-cta rounded-lg px-3.5 py-1.5 text-xs font-semibold disabled:opacity-40"
+            >
+              {t("Save name", "Simpan nama")}
+            </button>
+          </div>
+        </form>
+      </MotionDialog>
+
+      <MotionDialog
+        open={compactedSummaryModalOpen && Boolean(selectedThread?.compactedSummary)}
+        onClose={() => setCompactedSummaryModalOpen(false)}
+        ariaLabel={t("Compacted thread summary", "Ringkasan padat utas")}
+        panelClassName="k3-pane flex max-h-[82vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl shadow-2xl"
+      >
+        <div className="flex items-center justify-between gap-2 border-b border-[color:var(--k3-border-subtle)] px-5 py-3.5">
+          <div className="min-w-0">
+            <h3 className="truncate text-sm font-semibold text-[color:var(--k3-text-primary)]">
+              {t("Compacted Context Summary", "Ringkasan Konteks Padat")}
+            </h3>
+            <p className="truncate text-[11px] text-[color:var(--k3-text-tertiary)]">
+              {selectedThread?.title}
+            </p>
+          </div>
+          <div className="flex shrink-0 items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => {
+                if (!selectedThread?.compactedSummary) return;
+                void navigator.clipboard.writeText(selectedThread.compactedSummary).then(() => {
+                  setCopiedCompactedSummary(true);
+                  window.setTimeout(() => setCopiedCompactedSummary(false), 1600);
+                });
+              }}
+              className="k3-cta-secondary inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs"
+            >
+              {copiedCompactedSummary ? (
+                <Check className="h-3.5 w-3.5 text-emerald-400" />
+              ) : (
+                <Copy className="h-3.5 w-3.5" />
+              )}
+              <span>{copiedCompactedSummary ? t("Copied", "Tersalin") : t("Copy", "Salin")}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setCompactedSummaryModalOpen(false)}
+              aria-label={t("Close", "Tutup")}
+              className="k3-row-hover rounded-lg p-1.5 text-[color:var(--k3-text-secondary)]"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+        </div>
+        <div className="min-h-0 flex-1 overflow-y-auto p-5 text-xs leading-relaxed text-[color:var(--k3-text-primary)]">
+          <MarkdownBody
+            content={selectedThread?.compactedSummary ?? ""}
+            onOpenWorkspaceFile={onMessageOpenWorkspaceFile}
+            onOpenExternalLink={onMessageOpenExternalLink}
+          />
+        </div>
+      </MotionDialog>
     </main>
   );
 });

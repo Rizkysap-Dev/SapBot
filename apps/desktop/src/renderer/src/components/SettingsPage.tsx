@@ -87,6 +87,7 @@ interface SettingsPageProps {
   agents: Agent[];
   channels: Channel[];
   onUpdateAgent: (input: UpdateAgentInput) => Promise<void>;
+  onEditAgent?: (agent: Agent) => void;
   onDeleteAgent?: (agentId: string) => Promise<void>;
   onDuplicateAgent?: (agentId: string) => Promise<void>;
   themes: ThemePalette[];
@@ -130,6 +131,7 @@ export function SettingsPage({
   agents,
   channels,
   onUpdateAgent,
+  onEditAgent,
   onDeleteAgent,
   onDuplicateAgent,
   themes,
@@ -428,34 +430,52 @@ export function SettingsPage({
             ) : null}
           </div>
 
-          {searchResults.length > 0 ? (
-            <div className="k3-surface no-drag max-h-52 divide-y divide-[var(--k3-border-subtle)] overflow-y-auto p-1 shadow-xl">
-              {searchResults.map((row, idx) => {
-                const displayTitle = isId ? row.titleId : row.title;
-                const displayDescription = isId ? row.descriptionId : row.description;
-                return (
-                  <button
-                    key={`${row.tab}-${idx}`}
-                    type="button"
-                    onClick={() => {
-                      setMode(row.mode);
-                      if (row.mode === "personal") {
-                        setPersonalTab(row.tab as PersonalTabId);
-                      } else {
-                        setServerSection(row.tab as ServerSectionId);
-                      }
-                      setSearchQuery("");
-                    }}
-                    className="k3-row-hover flex w-full flex-col rounded-[7px] px-2.5 py-1.5 text-left"
-                  >
-                    <span className="text-xs font-medium text-[#8A94E8]">{displayTitle}</span>
-                    <span className="line-clamp-1 text-[10px] text-[var(--k3-text-secondary)]">
-                      {displayDescription}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
+          {searchQuery.trim() ? (
+            searchResults.length > 0 ? (
+              <div className="k3-surface no-drag max-h-52 divide-y divide-[var(--k3-border-subtle)] overflow-y-auto p-1 shadow-xl">
+                {searchResults.map((row, idx) => {
+                  const displayTitle = isId ? row.titleId : row.title;
+                  const displayDescription = isId ? row.descriptionId : row.description;
+                  return (
+                    <button
+                      key={`${row.tab}-${idx}`}
+                      type="button"
+                      onClick={() => {
+                        setMode(row.mode);
+                        if (row.mode === "personal") {
+                          setPersonalTab(row.tab as PersonalTabId);
+                        } else {
+                          setServerSection(row.tab as ServerSectionId);
+                        }
+                        setSearchQuery("");
+                      }}
+                      className="k3-row-hover flex w-full flex-col rounded-[7px] px-2.5 py-1.5 text-left"
+                    >
+                      <span className="text-xs font-medium text-[#8A94E8]">{displayTitle}</span>
+                      <span className="line-clamp-1 text-[10px] text-[var(--k3-text-secondary)]">
+                        {displayDescription}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            ) : (
+              <div className="k3-surface no-drag flex flex-col items-center gap-1.5 rounded-xl px-3 py-3 text-center text-[11px] text-[var(--k3-text-secondary)]">
+                <span>
+                  {t(
+                    `No matching settings for "${searchQuery.trim()}".`,
+                    `Tidak ada pengaturan yang cocok dengan "${searchQuery.trim()}".`,
+                  )}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery("")}
+                  className="text-[10.5px] font-medium text-sky-400 hover:text-sky-300"
+                >
+                  {t("Clear search", "Hapus pencarian")}
+                </button>
+              </div>
+            )
           ) : null}
         </div>
 
@@ -727,6 +747,7 @@ export function SettingsPage({
               onUpdateServer={onUpdateServer}
               agents={agents}
               providers={providers}
+              onEditAgent={onEditAgent}
               onDeleteAgent={onDeleteAgent}
               onDuplicateAgent={onDuplicateAgent}
               hostLabelEn={hostLabelEn}

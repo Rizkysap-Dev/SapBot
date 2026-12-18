@@ -15,6 +15,7 @@ import {
   Check,
   Code,
   Download,
+  Eye,
   FileText,
   Folder,
   LayoutGrid,
@@ -39,6 +40,8 @@ import { useI18n } from "../i18n";
 import { BotAvatar } from "./BotAvatar.js";
 import { BrandIcon } from "./BrandIcon.js";
 import { K3Skeleton } from "./K3Primitives.js";
+import { MarkdownBody } from "./MarkdownBody.js";
+import { MotionDialog } from "./MotionPrimitives.js";
 import { SkillStudioModal } from "./SkillStudioModal.js";
 import { McpConfigModal } from "./settings/server/McpConfigModal.js";
 import {
@@ -111,6 +114,13 @@ export function MarketplaceCatalogView({
   const [loadingGovernance, setLoadingGovernance] = useState(false);
   const [studioOpen, setStudioOpen] = useState(false);
   const [studioSkillPath, setStudioSkillPath] = useState<string | null>(null);
+  const [previewItem, setPreviewItem] = useState<{
+    kind: "agent" | "skill";
+    title: string;
+    subtitle: string;
+    body: string;
+    onInstall: () => Promise<void>;
+  } | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -859,32 +869,66 @@ export function MarketplaceCatalogView({
                           </div>
                         </div>
                       </div>
-                      <button
-                        type="button"
-                        onClick={async () => {
-                          try {
-                            await onCreateAgent({
-                              name: tpl.name,
-                              role: localizedRole,
-                              description: localizedDesc,
-                              accent: tpl.accent,
-                              providerId: defaultProviderId || "claude",
-                              systemPrompt: tpl.systemPrompt,
-                              permissionMode: "workspace-only",
-                            });
-                            onFlash(t(`Hired ${tpl.name}!`, `${tpl.name} berhasil ditambahkan!`));
-                          } catch (err) {
-                            onFlash(
-                              err instanceof Error
-                                ? err.message
-                                : t("Failed to add agent template.", "Gagal menambahkan templat agen."),
-                            );
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setPreviewItem({
+                              kind: "agent",
+                              title: tpl.name,
+                              subtitle: localizedRole,
+                              body: tpl.systemPrompt,
+                              onInstall: async () => {
+                                await onCreateAgent({
+                                  name: tpl.name,
+                                  role: localizedRole,
+                                  description: localizedDesc,
+                                  accent: tpl.accent,
+                                  providerId: defaultProviderId || "claude",
+                                  systemPrompt: tpl.systemPrompt,
+                                  permissionMode: "workspace-only",
+                                });
+                                onFlash(t(`Hired ${tpl.name}!`, `${tpl.name} berhasil ditambahkan!`));
+                              },
+                            })
                           }
-                        }}
-                        className="k3-cta-secondary shrink-0 rounded-lg px-2.5 py-1 text-[11px] font-semibold"
-                      >
-                        + {t("Add", "Tambah")}
-                      </button>
+                          aria-label={t(`Preview ${tpl.name}`, `Pratinjau ${tpl.name}`)}
+                          title={t(
+                            "Preview instructions before adding",
+                            "Pratinjau instruksi sebelum menambahkan",
+                          )}
+                          className="k3-cta-secondary inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px]"
+                        >
+                          <Eye className="h-3 w-3" />
+                          <span>{t("Preview", "Pratinjau")}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            try {
+                              await onCreateAgent({
+                                name: tpl.name,
+                                role: localizedRole,
+                                description: localizedDesc,
+                                accent: tpl.accent,
+                                providerId: defaultProviderId || "claude",
+                                systemPrompt: tpl.systemPrompt,
+                                permissionMode: "workspace-only",
+                              });
+                              onFlash(t(`Hired ${tpl.name}!`, `${tpl.name} berhasil ditambahkan!`));
+                            } catch (err) {
+                              onFlash(
+                                err instanceof Error
+                                  ? err.message
+                                  : t("Failed to add agent template.", "Gagal menambahkan templat agen."),
+                              );
+                            }
+                          }}
+                          className="k3-cta-secondary shrink-0 rounded-lg px-2.5 py-1 text-[11px] font-semibold"
+                        >
+                          + {t("Add", "Tambah")}
+                        </button>
+                      </div>
                     </div>
                   );
                 })}
@@ -1047,40 +1091,78 @@ export function MarketplaceCatalogView({
                             </div>
                           </div>
                         </div>
-                        {isInstalled ? (
-                          <span className="k3-badge-safe inline-flex shrink-0 items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-semibold">
-                            <Check className="h-3 w-3" />
-                            {t("Installed", "Terpasang")}
-                          </span>
-                        ) : (
+                        <div className="flex shrink-0 items-center gap-1.5">
                           <button
                             type="button"
-                            onClick={async () => {
-                              try {
-                                const created = await window.sapbot.installMarketplaceSkill({
-                                  slug: skill.slug,
-                                  name: skill.name,
-                                  description: desc,
-                                  instructions: skill.instructions,
-                                });
-                                onInstalledSkillsChanged([
-                                  ...installedSkills.filter((s) => s.path !== created.path),
-                                  created,
-                                ]);
-                                onFlash(t(`Installed skill ${skill.name}`, `Skill ${skill.name} dipasang`));
-                              } catch (err) {
-                                onFlash(
-                                  err instanceof Error
-                                    ? err.message
-                                    : t(`Failed to install ${skill.name}.`, `Gagal memasang ${skill.name}.`),
-                                );
-                              }
-                            }}
-                            className="k3-cta-secondary shrink-0 rounded-lg px-2.5 py-1 text-[11px] font-semibold transition"
+                            onClick={() =>
+                              setPreviewItem({
+                                kind: "skill",
+                                title: skill.name,
+                                subtitle: desc,
+                                body: skill.instructions,
+                                onInstall: async () => {
+                                  const created = await window.sapbot.installMarketplaceSkill({
+                                    slug: skill.slug,
+                                    name: skill.name,
+                                    description: desc,
+                                    instructions: skill.instructions,
+                                  });
+                                  onInstalledSkillsChanged([
+                                    ...installedSkills.filter((s) => s.path !== created.path),
+                                    created,
+                                  ]);
+                                  onFlash(t(`Installed skill ${skill.name}`, `Skill ${skill.name} dipasang`));
+                                },
+                              })
+                            }
+                            aria-label={t(`Preview ${skill.name}`, `Pratinjau ${skill.name}`)}
+                            title={t(
+                              "Preview SKILL.md before installing",
+                              "Pratinjau SKILL.md sebelum memasang",
+                            )}
+                            className="k3-cta-secondary inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px]"
                           >
-                            + {t("Add", "Tambah")}
+                            <Eye className="h-3 w-3" />
+                            <span>{t("Preview", "Pratinjau")}</span>
                           </button>
-                        )}
+                          {isInstalled ? (
+                            <span className="k3-badge-safe inline-flex shrink-0 items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-semibold">
+                              <Check className="h-3 w-3" />
+                              {t("Installed", "Terpasang")}
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                try {
+                                  const created = await window.sapbot.installMarketplaceSkill({
+                                    slug: skill.slug,
+                                    name: skill.name,
+                                    description: desc,
+                                    instructions: skill.instructions,
+                                  });
+                                  onInstalledSkillsChanged([
+                                    ...installedSkills.filter((s) => s.path !== created.path),
+                                    created,
+                                  ]);
+                                  onFlash(t(`Installed skill ${skill.name}`, `Skill ${skill.name} dipasang`));
+                                } catch (err) {
+                                  onFlash(
+                                    err instanceof Error
+                                      ? err.message
+                                      : t(
+                                          `Failed to install ${skill.name}.`,
+                                          `Gagal memasang ${skill.name}.`,
+                                        ),
+                                  );
+                                }
+                              }}
+                              className="k3-cta-secondary shrink-0 rounded-lg px-2.5 py-1 text-[11px] font-semibold transition"
+                            >
+                              + {t("Add", "Tambah")}
+                            </button>
+                          )}
+                        </div>
                       </div>
                     );
                   });
@@ -1333,6 +1415,61 @@ export function MarketplaceCatalogView({
         }}
         onNotify={onFlash}
       />
+
+      <MotionDialog
+        open={Boolean(previewItem)}
+        onClose={() => setPreviewItem(null)}
+        ariaLabel={previewItem?.title ?? t("Marketplace preview", "Pratinjau marketplace")}
+        panelClassName="k3-pane flex max-h-[84vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl shadow-2xl"
+      >
+        <div className="flex items-center justify-between gap-2 border-b border-[color:var(--k3-border-subtle)] px-5 py-3.5">
+          <div className="min-w-0">
+            <h3 className="truncate text-sm font-semibold text-[color:var(--k3-text-primary)]">
+              {previewItem?.title}
+            </h3>
+            <p className="truncate text-[11px] text-[color:var(--k3-text-secondary)]">
+              {previewItem?.subtitle}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setPreviewItem(null)}
+            aria-label={t("Close preview", "Tutup pratinjau")}
+            className="k3-row-hover rounded-lg p-1.5 text-[color:var(--k3-text-secondary)]"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+        <div className="min-h-0 flex-1 overflow-y-auto p-5 text-xs leading-relaxed text-[color:var(--k3-text-primary)]">
+          <MarkdownBody content={previewItem?.body ?? ""} />
+        </div>
+        <div className="flex items-center justify-end gap-2 border-t border-[color:var(--k3-border-subtle)] px-5 py-3">
+          <button
+            type="button"
+            onClick={() => setPreviewItem(null)}
+            className="k3-cta-secondary rounded-lg px-3 py-1.5 text-xs"
+          >
+            {t("Close", "Tutup")}
+          </button>
+          <button
+            type="button"
+            onClick={async () => {
+              if (!previewItem) return;
+              try {
+                await previewItem.onInstall();
+                setPreviewItem(null);
+              } catch (err) {
+                onFlash(err instanceof Error ? err.message : t("Installation failed.", "Pemasangan gagal."));
+              }
+            }}
+            className="sapbot-linear-cta rounded-lg px-4 py-1.5 text-xs font-semibold"
+          >
+            {previewItem?.kind === "agent"
+              ? t("Add Agent", "Tambahkan Agen")
+              : t("Install Skill", "Pasang Skill")}
+          </button>
+        </div>
+      </MotionDialog>
 
       <SkillStudioModal
         open={studioOpen}

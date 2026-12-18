@@ -2770,6 +2770,10 @@ export function App() {
                 agents={agents}
                 channels={channels}
                 onUpdateAgent={handleUpdateAgent}
+                onEditAgent={(agent) => {
+                  setEditingAgent(agent);
+                  setAgentModalOpen(true);
+                }}
                 onDeleteAgent={handleDeleteAgent}
                 onDuplicateAgent={handleDuplicateAgent}
                 themes={themes}

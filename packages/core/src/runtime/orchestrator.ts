@@ -1880,6 +1880,10 @@ export class SapBotOrchestrator {
   }
 
   listMessages(threadId: string, limit = 200): Message[] {
+    const thread = this.db.getThread(threadId);
+    if (thread && !this.turnRunner.hasActiveRun(thread.agentId)) {
+      this.db.finalizeStaleStreamingMessages(threadId);
+    }
     return this.db.listMessages(threadId, limit);
   }
 

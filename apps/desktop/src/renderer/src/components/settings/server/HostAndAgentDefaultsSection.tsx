@@ -13,7 +13,7 @@ import {
   getProviderDescriptor,
   MAX_HOST_PERSONALITY_LENGTH,
 } from "@sapbot/contracts";
-import { Copy, RefreshCw, ShieldCheck, Trash2 } from "lucide-react";
+import { Copy, Pencil, RefreshCw, ShieldCheck, Trash2 } from "lucide-react";
 import type React from "react";
 import { useCallback, useEffect, useState } from "react";
 import { useI18n } from "../../../i18n";
@@ -154,6 +154,7 @@ export interface HostAgentDefaultsSectionProps {
   onUpdateServer: (patch: Partial<ServerSettings>) => Promise<void>;
   agents: Agent[];
   providers: ProviderAvailability[];
+  onEditAgent?: (agent: Agent) => void;
   onDeleteAgent?: (agentId: string) => Promise<void>;
   onDuplicateAgent?: (agentId: string) => Promise<void>;
   hostLabelEn: string;
@@ -168,6 +169,7 @@ export function HostAgentDefaultsSection({
   onUpdateServer,
   agents,
   providers,
+  onEditAgent,
   onDeleteAgent,
   onDuplicateAgent,
   hostLabelEn,
@@ -240,6 +242,16 @@ export function HostAgentDefaultsSection({
                     </div>
                   </div>
                   <div className="flex items-center gap-2">
+                    {onEditAgent && (
+                      <button
+                        type="button"
+                        onClick={() => onEditAgent(ag)}
+                        className="k3-cta-secondary inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-medium"
+                      >
+                        <Pencil className="h-3 w-3" />
+                        {t("Edit", "Edit")}
+                      </button>
+                    )}
                     {onDuplicateAgent && (
                       <button
                         type="button"

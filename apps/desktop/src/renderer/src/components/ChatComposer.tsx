@@ -248,15 +248,35 @@ export const ChatComposer = forwardRef<ChatComposerHandle, ChatComposerProps>(fu
   const [tplContent, setTplContent] = useState("");
   const [tplError, setTplError] = useState<string | null>(null);
 
+  const lastAutocompleteRefreshRef = useRef(0);
+
   const refreshAutocompleteSources = useCallback(async () => {
+    lastAutocompleteRefreshRef.current = Date.now();
     try {
-      const [files, agentSkills, promptList, browserState] = await Promise.all([
+      const [files, sharedFiles, agentSkills, promptList, browserState] = await Promise.all([
         window.sapbot.listFiles(agent.id).catch(() => [] as WorkspaceFileEntry[]),
+        window.sapbot.listFiles(agent.id, "Shared").catch(() => [] as WorkspaceFileEntry[]),
         window.sapbot.listSkills(agent.id).catch(() => [] as SkillSummary[]),
         window.sapbot.listPromptTemplates().catch(() => [] as PromptTemplate[]),
         window.sapbot.browserGetState().catch(() => null),
       ]);
-      setWorkspaceFiles(files.filter((f) => !f.isDirectory));
+      const seenPaths = new Set<string>();
+      const combinedFiles: WorkspaceFileEntry[] = [];
+      for (const f of files) {
+        if (f.isDirectory || seenPaths.has(f.relativePath)) continue;
+        seenPaths.add(f.relativePath);
+        combinedFiles.push(f);
+      }
+      for (const sf of sharedFiles) {
+        if (sf.isDirectory) continue;
+        const normalizedRel = sf.relativePath.startsWith("Shared/")
+          ? sf.relativePath
+          : `Shared/${sf.relativePath.replace(/^\/+/, "")}`;
+        if (seenPaths.has(normalizedRel)) continue;
+        seenPaths.add(normalizedRel);
+        combinedFiles.push({ ...sf, relativePath: normalizedRel });
+      }
+      setWorkspaceFiles(combinedFiles);
       setSkills(agentSkills);
       setTemplates(promptList);
       setBrowserTabs(
@@ -299,6 +319,9 @@ export const ChatComposer = forwardRef<ChatComposerHandle, ChatComposerProps>(fu
       setDismissedAnchor(null);
       return;
     }
+    if (Date.now() - lastAutocompleteRefreshRef.current > 8_000) {
+      void refreshAutocompleteSources();
+    }
     if (
       dismissedAnchor &&
       (dismissedAnchor.prefix !== rawTriggerMatch.prefix ||
@@ -306,7 +329,7 @@ export const ChatComposer = forwardRef<ChatComposerHandle, ChatComposerProps>(fu
     ) {
       setDismissedAnchor(null);
     }
-  }, [rawTriggerMatch, dismissedAnchor]);
+  }, [rawTriggerMatch, dismissedAnchor, refreshAutocompleteSources]);
 
   useEffect(() => {
     if (triggerMatch?.prefix !== "@") return;

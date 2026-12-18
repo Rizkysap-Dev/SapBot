@@ -884,20 +884,34 @@ export function AutomationHubModal({
                   </div>
                 )}
                 {mcpServers.some((s) => s.tools.length > 0) && (
-                  <label className="block text-[11px] text-[var(--k3-text-secondary)]">
-                    {t("Test Call Arguments (JSON)", "Argumen Uji Panggil (JSON)")}
-                    <input
-                      value={mcpTestArgsJson}
-                      onChange={(e) => setMcpTestArgsJson(e.target.value)}
-                      placeholder="{}"
-                      className="k3-input mt-1 w-full px-3 py-1 font-mono text-[11px]"
-                    />
-                  </label>
+                  <ExpandablePromptEditor
+                    label={t("Test Call Arguments (JSON)", "Argumen Uji Panggil (JSON)")}
+                    modalTitle={t("MCP Tool Test Arguments (JSON)", "Argumen Uji Alat MCP (JSON)")}
+                    rows={3}
+                    monospace
+                    enableMarkdownPreview={false}
+                    value={mcpTestArgsJson}
+                    onChange={setMcpTestArgsJson}
+                    placeholder="{}"
+                  />
                 )}
                 {mcpTestOutput && (
-                  <pre className="k3-surface max-h-40 overflow-auto p-3 font-mono text-[11px] text-[var(--k3-text-secondary)]">
-                    {mcpTestOutput}
-                  </pre>
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between text-[10.5px] text-[var(--k3-text-tertiary)]">
+                      <span>{t("MCP Test Output", "Hasil Uji MCP")}</span>
+                      <button
+                        type="button"
+                        onClick={() => void navigator.clipboard.writeText(mcpTestOutput)}
+                        className="k3-cta-secondary inline-flex items-center gap-1 rounded px-2 py-0.5 text-[10px]"
+                      >
+                        <Copy className="h-3 w-3" />
+                        <span>{t("Copy", "Salin")}</span>
+                      </button>
+                    </div>
+                    <pre className="k3-surface max-h-64 overflow-auto whitespace-pre-wrap break-words p-3 font-mono text-[11px] text-[var(--k3-text-secondary)]">
+                      {mcpTestOutput}
+                    </pre>
+                  </div>
                 )}
               </div>
             </div>

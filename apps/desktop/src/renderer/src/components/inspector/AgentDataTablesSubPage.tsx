@@ -1,7 +1,9 @@
 import type { AgentDataQueryResult, AgentDataTableSummary } from "@sapbot/contracts";
-import { Database, Trash2 } from "lucide-react";
+import { Database, Maximize2, Trash2, X } from "lucide-react";
 import { useState } from "react";
 import { useI18n } from "../../i18n";
+import { ExpandablePromptEditor } from "../ExpandablePromptEditor.js";
+import { MotionDialog } from "../MotionPrimitives.js";
 
 export interface AgentDataTablesSubPageProps {
   agentId: string;
@@ -22,6 +24,7 @@ export function AgentDataTablesSubPage({
   const [tableResult, setTableResult] = useState<AgentDataQueryResult | null>(null);
   const [tableError, setTableError] = useState<string | null>(null);
   const [confirmDropTableName, setConfirmDropTableName] = useState<string | null>(null);
+  const [expandedResultOpen, setExpandedResultOpen] = useState(false);
 
   return (
     <div className="flex flex-1 flex-col gap-3 overflow-y-auto text-xs">
@@ -135,14 +138,16 @@ export function AgentDataTablesSubPage({
       )}
 
       <div className="k3-surface space-y-2 rounded-xl p-2.5">
-        <div className="k3-eyebrow">{t("Read-Only SQL Query", "Kueri SQL Baca-Saja")}</div>
-        <textarea
-          rows={2}
+        <ExpandablePromptEditor
+          label={t("Read-Only SQL Query", "Kueri SQL Baca-Saja")}
+          ariaLabel={t("Read-only SQL query", "Kueri SQL baca-saja")}
+          modalTitle={t("SQLite Read-Only Query Editor", "Editor Kueri SQLite Baca-Saja")}
+          rows={3}
+          monospace
+          enableMarkdownPreview={false}
           value={tableSql}
-          onChange={(e) => setTableSql(e.target.value)}
-          aria-label={t("Read-only SQL query", "Kueri SQL baca-saja")}
+          onChange={setTableSql}
           placeholder='SELECT * FROM "my_table" LIMIT 50'
-          className="k3-input w-full rounded-lg p-2 font-mono text-[11px]"
         />
         <button
           type="button"
@@ -163,8 +168,18 @@ export function AgentDataTablesSubPage({
         {tableError && <div className="break-words text-[11px] text-rose-400">{tableError}</div>}
         {tableResult && (
           <div className="k3-elevated max-h-60 overflow-auto rounded-lg p-2">
-            <div className="mb-1 text-[10px] text-[var(--k3-text-tertiary)]">
-              {tableResult.rowCount} {t(tableResult.rowCount === 1 ? "row" : "rows", "baris")}
+            <div className="mb-1 flex items-center justify-between gap-2 text-[10px] text-[var(--k3-text-tertiary)]">
+              <span>
+                {tableResult.rowCount} {t(tableResult.rowCount === 1 ? "row" : "rows", "baris")}
+              </span>
+              <button
+                type="button"
+                onClick={() => setExpandedResultOpen(true)}
+                className="k3-row-hover inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] text-sky-300"
+              >
+                <Maximize2 className="h-3 w-3" />
+                <span>{t("Expand table", "Perbesar tabel")}</span>
+              </button>
             </div>
             <table className="w-full border-collapse font-mono text-[10px]">
               <thead>
@@ -194,6 +209,57 @@ export function AgentDataTablesSubPage({
           </div>
         )}
       </div>
+
+      <MotionDialog
+        open={expandedResultOpen && Boolean(tableResult)}
+        onClose={() => setExpandedResultOpen(false)}
+        ariaLabel={t("Expanded SQLite query result", "Hasil kueri SQLite penuh")}
+        panelClassName="k3-pane flex max-h-[85vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl shadow-2xl"
+      >
+        <div className="flex items-center justify-between gap-2 border-b border-[var(--k3-border-subtle)] px-5 py-3">
+          <div className="min-w-0">
+            <h3 className="truncate text-sm font-semibold text-[var(--k3-text-primary)]">
+              {selectedTableName || t("SQLite Query Results", "Hasil Kueri SQLite")}
+            </h3>
+            <p className="text-[11px] text-[var(--k3-text-tertiary)]">
+              {tableResult?.rowCount ?? 0} {t("rows", "baris")} · {tableResult?.columns.length ?? 0}{" "}
+              {t("columns", "kolom")}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setExpandedResultOpen(false)}
+            aria-label={t("Close", "Tutup")}
+            className="k3-row-hover rounded-lg p-1.5 text-[var(--k3-text-secondary)]"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+        <div className="min-h-0 flex-1 overflow-auto p-4">
+          {tableResult ? (
+            <table className="sapbot-md-table w-full border-collapse text-left font-mono text-[11px]">
+              <thead>
+                <tr>
+                  {tableResult.columns.map((col) => (
+                    <th key={`exp-${col}`}>{col}</th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {tableResult.rows.map((row, idx) => (
+                  <tr key={`exp-row-${idx}`}>
+                    {tableResult.columns.map((col) => (
+                      <td key={`exp-${idx}-${col}`} className="max-w-md whitespace-pre-wrap break-words">
+                        {row[col] === null || row[col] === undefined ? "NULL" : String(row[col])}
+                      </td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          ) : null}
+        </div>
+      </MotionDialog>
     </div>
   );
 }
