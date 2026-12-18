@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, it } from "node:test";
 import type { Message } from "@sapbot/contracts";
-import { mergeHistoryPage } from "@sapbot/contracts";
+import { createStreamCursor, mergeHistoryPage } from "@sapbot/contracts";
 import { hasStaleStreamingMessage, mergeLoadedThreadMessages } from "../shared/composer-perf.js";
 
 function makeMsg(overrides: Partial<Message> & Pick<Message, "id">): Message {
@@ -140,4 +140,13 @@ it("merges channel pages while retaining new posts and reaction changes", () => 
   const older = makeMsg({ id: "older" });
   assert.deepEqual(mergeHistoryPage([older, before], [live, newest], [before]), [older, live, newest]);
   assert.deepEqual(mergeHistoryPage([live], [before], [before]), [live]);
+});
+
+it("requests a new snapshot after a lost event and starts a new cursor per connection", () => {
+  const accepts = createStreamCursor();
+  assert.equal(accepts(undefined), true);
+  assert.equal(accepts(32), true);
+  assert.equal(accepts(33), true);
+  assert.equal(accepts(35), false);
+  assert.equal(createStreamCursor()(98), true);
 });

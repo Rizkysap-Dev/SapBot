@@ -434,7 +434,6 @@ export class RoutineWorkflowService {
           this.drainingDeliveries = true;
           void this.deps
             .drainOutboundDeliveries(now)
-            .then(() => this.reconcileDeliveries())
             .catch(() => {})
             .finally(() => {
               this.drainingDeliveries = false;
@@ -450,7 +449,7 @@ export class RoutineWorkflowService {
       const tz = this.deps.db.getServerSettings().timezone;
       const due = this.deps.db.listDueRoutines(now.toISOString());
       for (const routine of due) {
-        if (this.deps.isDisposed()) break;
+        if (this.deps.isDisposed() || this.deps.isEstopEngaged?.()) break;
         if (this.activeRoutineIds.has(routine.id)) continue;
 
         const overdueMs = routine.nextRunAt ? now.getTime() - Date.parse(routine.nextRunAt) : 0;
@@ -970,6 +969,20 @@ export class RoutineWorkflowService {
   async tickScheduledWorkflows(now: Date = new Date()): Promise<number> {
     if (this.deps.isDisposed()) return 0;
     if (this.deps.isEstopEngaged?.()) return 0;
+    // Record gaps for operators without replaying missed external side effects,
+    // especially after a deliberate emergency stop.
+    const cursor = "workflow_last_checked_minute";
+    const minute = Math.floor(now.getTime() / 60000);
+    const last = Number(this.deps.db.getSetting(cursor));
+    if (last > 0 && minute > last + 1) {
+      this.deps.db.appendAuditLog({
+        actor: "scheduler",
+        category: "tool",
+        action: "Workflow schedule gap",
+        detail: `Missed ${minute - last - 1} minute(s) from ${new Date((last + 1) * 60000).toISOString()} to ${new Date(minute * 60000).toISOString()} (exclusive). No automatic replay.`,
+      });
+    }
+    if (minute !== last) this.deps.db.setSetting(cursor, String(minute));
     const minuteKey = String(Math.floor(now.getTime() / 60_000));
     if (this.lastWorkflowCronMinuteKey.size > 256) {
       for (const [key, storedMinute] of this.lastWorkflowCronMinuteKey.entries()) {

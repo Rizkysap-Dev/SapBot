@@ -24,6 +24,7 @@ import {
   type CreateRoutineInput,
   type CreateWebhookInput,
   type CreateWorkflowInput,
+  createStreamCursor,
   decodeRemoteDesktopBinaryFrame,
   decodeRemoteDesktopVideoFrame,
   type EnvironmentDescriptor,
@@ -1072,12 +1073,17 @@ export class SapBotMobileClient {
         }
       };
 
+      const acceptSequence = createStreamCursor();
       currentSocket.onmessage = (msg) => {
         if (closedByCaller || socket !== currentSocket) return;
         clearPongWatchdog();
         if (typeof msg.data !== "string" || msg.data === "pong") return;
         try {
-          const parsed = JSON.parse(msg.data) as { type?: unknown };
+          const parsed = JSON.parse(msg.data) as { type?: unknown; sequence?: unknown };
+          if (!acceptSequence(parsed.sequence)) {
+            currentSocket.close(4001, "Resync required");
+            return;
+          }
           if (!authenticated && parsed?.type === "auth.ok") {
             authenticated = true;
             reconnectAttempt = 0;

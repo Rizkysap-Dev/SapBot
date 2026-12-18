@@ -61,6 +61,14 @@ export class BridgeIngressService {
     this.botLoopGuard.clear();
   }
 
+  #outcomeUnknown(error: unknown) {
+    return (
+      error instanceof Error &&
+      (error.name === "AbortError" ||
+        error.name === "TimeoutError" ||
+        /timed? ?out|socket hang up|ECONNRESET/i.test(error.message))
+    );
+  }
   async drainOutboundDeliveries(now: Date = new Date()): Promise<number> {
     if (this.deps.isDisposed() || this.deps.isEstopEngaged?.()) return 0;
 
@@ -69,9 +77,14 @@ export class BridgeIngressService {
       if (this.deps.isDisposed() || this.deps.isEstopEngaged?.()) break;
       const [item] = this.deps.db.claimDueOutboundDeliveries(now.toISOString(), 1);
       if (!item) break;
+      if (!this.deps.db.beginOutboundAttempt(item.id)) continue;
       try {
         await this.#executeSingleOutboundDelivery(item.targetType, item.targetId, item.payload);
       } catch (err) {
+        if (this.#outcomeUnknown(err)) {
+          this.deps.db.markDeliveryUncertain(item.id);
+          continue;
+        }
         this.deps.db.markOutboundDeliveryFailed(item.id, err instanceof Error ? err.message : String(err));
         continue;
       }
@@ -99,6 +112,7 @@ export class BridgeIngressService {
     // Persist one leased outbox record before any external operation. A storage failure
     // after acknowledgement must never enqueue a second copy.
     const record = this.deps.db.enqueueOutboundDelivery({ ...input, initialLease: true });
+    if (!this.deps.db.beginOutboundAttempt(record.id)) throw new Error("Delivery is already in progress.");
     try {
       await this.#executeSingleOutboundDelivery(
         input.targetType,
@@ -107,6 +121,10 @@ export class BridgeIngressService {
         input.signal,
       );
     } catch (err) {
+      if (input.signal?.aborted || this.#outcomeUnknown(err)) {
+        this.deps.db.markDeliveryUncertain(record.id);
+        throw err;
+      }
       const result = this.deps.db.markOutboundDeliveryFailed(
         record.id,
         err instanceof Error ? err.message : String(err),

@@ -2386,8 +2386,10 @@ export class SapBotOrchestrator {
     return resolveKnowledgeConflict(this.db, this.workspaceManager, input);
   }
 
-  drainOutboundDeliveries(now: Date = new Date()): Promise<number> {
-    return this.bridgeIngress.drainOutboundDeliveries(now);
+  async drainOutboundDeliveries(now: Date = new Date()): Promise<number> {
+    const count = await this.bridgeIngress.drainOutboundDeliveries(now);
+    await this.routineWorkflows.reconcileDeliveries();
+    return count;
   }
 
   deliverOrEnqueueOutbound(input: {
@@ -3405,6 +3407,7 @@ export class SapBotOrchestrator {
       }
     }
     this.recoverOpenAgentWaits();
+    this.turnRunner.resumeQueuedTurns();
     const agents = this.listAgents();
     const threadsCount = agents.reduce((acc, a) => acc + this.listThreads(a.id).length, 0);
     const vaultItemsCount = this.listVaultItems().length;

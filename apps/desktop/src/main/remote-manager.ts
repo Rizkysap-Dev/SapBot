@@ -7,6 +7,7 @@ import {
   type Agent,
   type AttachmentRef,
   type BundleImportResult,
+  createStreamCursor,
   DEFAULT_MAC_NODE_CONFIG,
   type DesktopServerProfile,
   decodeRemoteDesktopBinaryFrame,
@@ -1605,13 +1606,18 @@ export class DesktopRemoteManager {
         }
       };
 
+      const acceptSequence = createStreamCursor();
       ws.onmessage = (event) => {
         if (seq !== this.#connectSeq) return;
         this.#clearWsPongTimer();
         const text = decodeWsTextData(event.data);
         if (!text || text === "pong") return;
         try {
-          const parsed = JSON.parse(text) as { type?: string };
+          const parsed = JSON.parse(text) as { type?: string; sequence?: unknown };
+          if (!acceptSequence(parsed?.sequence)) {
+            ws.close(4001, "Resync required");
+            return;
+          }
           if (!parsed || typeof parsed !== "object" || parsed.type === "auth.ok") return;
           if (parsed.type === "agent.upserted") {
             const agent = (parsed as { agent?: Agent }).agent;

@@ -12,3 +12,14 @@ export function mergeHistoryPage<T extends { id: string; createdAt: string }>(
   }
   return Array.from(merged.values()).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
 }
+
+// Legacy servers send unnumbered events. Each socket owns a fresh cursor.
+export function createStreamCursor() {
+  let previous: number | undefined;
+  return (sequence: unknown) => {
+    if (typeof sequence !== "number") return true;
+    if (previous !== undefined && sequence !== previous + 1) return false;
+    previous = sequence;
+    return true;
+  };
+}

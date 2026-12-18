@@ -2328,6 +2328,24 @@ export class SapBotDatabase {
     return this.#automationStore.updateWorkflowRun(runId, status, stepResults, completedAt);
   }
 
+  // A lease alone cannot tell whether the recipient already accepted a request.
+  // Persist the dispatch boundary before calling external I/O. If the process
+  // loses the acknowledgement, a later worker must not replay it blindly.
+  beginOutboundAttempt(id: string): boolean {
+    const started = this.#db
+      .prepare("UPDATE outbound_deliveries SET in_flight=1 WHERE id=? AND status='pending' AND in_flight=0")
+      .run(id);
+    if (started.changes) return true;
+    this.markDeliveryUncertain(id);
+    return false;
+  }
+  markDeliveryUncertain(id: string) {
+    this.#db
+      .prepare(
+        "UPDATE outbound_deliveries SET status='failed',in_flight=0,last_error=?,updated_at=? WHERE id=? AND status='pending'",
+      )
+      .run("Delivery outcome unknown. Check the destination before retrying.", new Date().toISOString(), id);
+  }
   findOutboundByKey(key: string) {
     return this.#db
       .prepare(

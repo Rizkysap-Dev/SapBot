@@ -997,6 +997,7 @@ export const MIGRATIONS: readonly Migration[] = [
         ["messages", "archived", "INTEGER NOT NULL DEFAULT 0"],
         ["channel_messages", "archived", "INTEGER NOT NULL DEFAULT 0"],
         ["message_queue", "context_json", "TEXT"],
+        ["outbound_deliveries", "in_flight", "INTEGER NOT NULL DEFAULT 0"],
         ["messages", "reply_to_message_id", "TEXT"],
         ["workflow_runs", "snapshot_json", "TEXT"],
         ["workflow_runs", "schedule_slot", "TEXT"],

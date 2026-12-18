@@ -240,3 +240,36 @@ it("both previous-output aliases and a resumed note preserve workflow data", asy
     db.close();
   }
 });
+
+it("will not replay an acknowledged operation after losing the local receipt", async () => {
+  const { db } = fixture();
+  try {
+    let calls = 0;
+    const service = new BridgeIngressService({
+      db,
+      isDisposed: () => false,
+      sendChannelMessage: async () => {
+        calls++;
+        return {} as never;
+      },
+    } as unknown as ConstructorParameters<typeof BridgeIngressService>[0]);
+    const original = db.markOutboundDeliverySucceeded.bind(db);
+    db.markOutboundDeliverySucceeded = () => {
+      throw new Error("disk unavailable");
+    };
+    await assert.rejects(
+      service.deliverOrEnqueueOutbound({
+        targetType: "channel",
+        targetId: "room",
+        payload: { content: "once", deliveryKey: "once" },
+      }),
+      /disk unavailable/,
+    );
+    db.markOutboundDeliverySucceeded = original;
+    await service.drainOutboundDeliveries(new Date(Date.now() + 130000));
+    assert.equal(calls, 1);
+    assert.equal(db.findOutboundByKey("once")?.status, "failed");
+  } finally {
+    db.close();
+  }
+});

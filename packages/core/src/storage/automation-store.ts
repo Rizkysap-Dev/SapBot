@@ -1025,7 +1025,7 @@ export class AutomationStore {
     this.#db
       .prepare(
         `UPDATE outbound_deliveries
-         SET status = 'delivered', attempts = attempts + 1, last_error = NULL, updated_at = ?
+         SET status = 'delivered', in_flight=0, attempts = attempts + 1, last_error = NULL, updated_at = ?
          WHERE id = ?`,
       )
       .run(now, id);
@@ -1056,7 +1056,7 @@ export class AutomationStore {
     this.#db
       .prepare(
         `UPDATE outbound_deliveries
-         SET status = ?, attempts = ?, last_error = ?, next_retry_at = ?, updated_at = ?
+         SET status = ?, in_flight=0,attempts = ?, last_error = ?, next_retry_at = ?, updated_at = ?
          WHERE id = ?`,
       )
       .run(status, nextAttempts, errorMessage.slice(0, 500), nextRetryAt, now, id);
