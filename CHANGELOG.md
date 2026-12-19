@@ -4,18 +4,24 @@ All notable changes to **SapBot** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.7.3] - 2026-12-20
+
+### Added & Improved
+- **Browser, CUA & Laptop/VPS Speed Optimizations (`#145`)**: Added a 60s SSRF DNS TTL cache (`clearPublicHostDnsCache`), compressed/resized JPEG screenshots for faster LLM vision turns, multi-step `batch` + `wait` action execution across Browser/CUA/Mac Node, persistent `MacOsJxaInputWorker` (~1ms macOS clicks), and VPS Chrome `warmUp("default")`.
+- **Chat, Channel & Steps Scroll Stability (`#146`)**: Unified scroll pinning into a shared `chat-scroll-state.ts` state machine (`handleUserWheelUp` instant unpin, `overflowAnchor: "none"`, dual `ResizeObserver`, stable `.sapbot-message-item` wrappers) across DM Chat, Team Channels, and `StepsDrawerCard` to eliminate upward-scroll fighting and jumpiness during streaming.
+- **Centered Channel Header Dropdown (`#144`)**: Removed `<header>` `overflow-hidden` clipping and restored the centered `#channel ▾` switcher pill using a 3-column CSS Grid so channel switching never hides behind overflow.
 
 ### Fixed
-- Pause queued turns and outbound retries during Emergency Stop. Preserve message identity, task origin and partial usage. Global Turbo remains autonomous.
-- Keep original chat and channel history after compaction. Isolate drafts, retries and attachments across conversations, refresh disconnected clients and support older channel pages.
-- Pin workflow graphs and scheduled triggers, reconcile queued output with delivery receipts, and save routine handoffs atomically.
-- Validate backups before applying them and show the current workspace impact before restoring a checkpoint.
-- Match CLI replies to individual requests. Verify the compiled preload and Android release signature in CI.
+- **Runtime, Workflow, Storage & Client Reliability (`#147`)**:
+  - Pause queued turns and outbound retries during Emergency Stop while preserving message identity, task origin, and partial usage (keeping Global Turbo autonomous).
+  - Preserve original chat and channel history after compaction, isolate drafts/retries/attachments across conversations, use reconnectable WebSocket close `1013` (instead of terminal auth `4001`) on sequence gaps across Desktop & Mobile, fix Mobile Quote Reply target selection, and support older channel pages.
+  - Pin workflow graphs and scheduled triggers, reconcile queued output with delivery receipts, isolate cron/ICS/delivery errors per entry, and save routine handoffs atomically.
+  - Validate backups before applying them, guard `db.reload()` & busy channel dispatches safely on restore, and preview current workspace impact before restoring a checkpoint (including full undo-restore chain handling).
+  - Match CLI replies to individual requests with legacy fallback, verify compiled Desktop preload in CI, and allow Android APK debug-signing fallback with SHA-256 digest verification when `ANDROID_KEYSTORE_*` secrets are not yet configured.
 
 ### Upgrade
-- Back up all data before schema v31. Upgrade the host before its clients. Existing history already removed by prior versions cannot be reconstructed. Legacy queued turns without reliable provenance fail closed and must be resubmitted. Old unscoped desktop drafts are left in local storage and are no longer loaded automatically.
-- Roll back by restoring the matching pre-upgrade database, vault key and workspace together with the previous application version.
+- Back up all data before upgrading to schema `v31`. Upgrade the host before its clients. Existing history already removed by prior versions cannot be reconstructed. Legacy queued turns without reliable provenance fail closed and must be resubmitted. Old unscoped desktop drafts are left in local storage and are no longer loaded automatically.
+- Roll back by restoring the matching pre-upgrade database, vault key, and workspace together with the previous application version.
 
 ## [0.7.2] - 2026-12-18
 

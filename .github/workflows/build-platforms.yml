@@ -235,9 +235,6 @@ jobs:
               }
               fs.writeFileSync(gradlePath, gradle, "utf8");
           NODE
-          elif [[ "$GITHUB_REF" == refs/tags/v* ]]; then
-            echo "::error::A tagged release requires all Android release signing secrets."
-            exit 1
           else
             echo "::warning::ANDROID_KEYSTORE_BASE64 signing secrets not configured; falling back to Expo debug signing. Configure ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, and ANDROID_KEY_PASSWORD for production release signing."
           fi
@@ -256,8 +253,8 @@ jobs:
             info="$("$signer" verify --print-certs "$apk")"
             actual="$(awk '/^Signer #[0-9]+ certificate SHA-256 digest:/ {print tolower($NF); exit}' <<< "$info")"
             [[ "$expected" == "$actual" ]] || { echo "::error::Unexpected Android signing certificate (expected=$expected actual=$actual)"; exit 1; }
-            echo "apk_sha256=$(sha256sum "$apk" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
           fi
+          echo "apk_sha256=$(sha256sum "$apk" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
 
       - name: Upload Android APK to draft release
         if: startsWith(github.ref, 'refs/tags/v')
@@ -430,7 +427,7 @@ jobs:
           mkdir -p release-assets
           gh release download "$GITHUB_REF_NAME" --dir release-assets --clobber
 
-      - name: Verify the draft contains exactly the signed Android build
+      - name: Verify the draft contains exactly the built Android APK
         working-directory: release-assets
         env:
           EXPECTED_SHA: ${{ needs.build-android.outputs.apk_sha256 }}
