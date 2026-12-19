@@ -13,12 +13,14 @@ import {
   resolveEffectiveTurnAgent,
   type SendAgentMailInput,
   type SendMessageInput,
+  SendMessageInputSchema,
   type ServerSettings,
   type SkillSummary,
   type Thread,
   type ToolCallRecord,
   type WsServerEvent,
 } from "@sapbot/contracts";
+import { z } from "zod";
 import type { ProviderDriver, TurnHistoryEntry } from "../providers/driver.js";
 
 /**
@@ -78,6 +80,17 @@ export interface SendMessageResult {
   userMessage: Message;
   queued: boolean;
 }
+
+const QueuedContext = SendMessageInputSchema.pick({
+  voiceTurn: true,
+  overrideProviderId: true,
+  overrideModel: true,
+  overrideReasoningEffort: true,
+}).extend({
+  userMessageId: z.string().min(1),
+  nonInteractive: z.boolean().optional(),
+  triggerOrigin: z.enum(["owner", "bridge", "webhook", "routine", "workflow", "remote-desktop"]).optional(),
+});
 
 interface PendingSteerItem {
   threadId: string;
@@ -528,8 +541,15 @@ export class TurnRunner {
         continue;
       }
       try {
-        const context = JSON.parse(row.context) as PendingSteerItem;
-        if (!context.userMessageId || !this.deps.db.getMessage(context.userMessageId))
+        const context = QueuedContext.parse(JSON.parse(row.context));
+        const message = this.deps.db.getMessage(context.userMessageId);
+        if (
+          !message ||
+          message.threadId !== row.threadId ||
+          message.agentId !== row.agentId ||
+          message.role !== "user" ||
+          message.status !== "completed"
+        )
           throw new Error("Missing queued message");
         if (context.nonInteractive) this.nonInteractiveQueueItemIds.add(row.id);
         if (context.triggerOrigin) this.queueItemOrigins.set(row.id, context.triggerOrigin);

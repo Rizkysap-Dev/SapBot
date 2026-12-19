@@ -277,6 +277,7 @@ export class MessagingStore {
     threadId: string,
     keepRecentCount = 6,
     options?: {
+      onArchived?: (rows: Message[]) => void;
       customSummary?: string;
     },
   ): Thread {
@@ -368,6 +369,7 @@ export class MessagingStore {
         .run(nextSummary, tokenCount, nowIso(), threadId);
     });
 
+    options?.onArchived?.(compactableMessages);
     return this.getThread(threadId) ?? thread;
   }
 
@@ -1126,6 +1128,7 @@ export class MessagingStore {
     channelId: string,
     keepRecentCount = 8,
     options?: {
+      onArchived?: (rows: ChannelMessage[]) => void;
       customSummary?: string;
     },
   ): Channel {
@@ -1172,6 +1175,7 @@ export class MessagingStore {
         .prepare("UPDATE channels SET compacted_summary = ?, updated_at = ? WHERE id = ?")
         .run(nextSummary, nowIso(), channelId);
     });
+    options?.onArchived?.(toCompact);
     return this.getChannel(channelId) ?? channel;
   }
 

@@ -234,7 +234,7 @@ export class ChannelDispatchService {
 
   compactChannel(channelId: string): Channel {
     const channel = this.deps.db.compactChannel(channelId);
-    this.deps.emit({ type: "channel.upserted", channel });
+    this.deps.emit({ type: "channel.upserted", historyChanged: true, channel });
     return channel;
   }
 

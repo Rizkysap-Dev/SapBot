@@ -397,17 +397,12 @@ export class CompactionAndReviewService {
   compactThread(threadId: string, keepRecentCount = 6, preserveCounter = false): Thread {
     const preThread = this.deps.db.getThread(threadId);
     const priorSummary = preThread?.compactedSummary ?? "";
-    const preMessages = this.deps.db.listAllMessages(threadId);
-    const toCompact =
-      preMessages.length > keepRecentCount
-        ? preMessages
-            .slice(0, preMessages.length - keepRecentCount)
-            .filter(
-              (m) =>
-                !m.pinned && m.status !== "streaming" && !(m.role === "user" && m.status === "interrupted"),
-            )
-        : [];
-    const compacted = this.deps.db.compactThread(threadId, keepRecentCount);
+    let toCompact: Message[] = [];
+    const compacted = this.deps.db.compactThread(threadId, keepRecentCount, {
+      onArchived: (rows) => {
+        toCompact = rows.filter((row) => !(row.role === "user" && row.status === "interrupted"));
+      },
+    });
     if (!preserveCounter) {
       this.consecutiveCompactions.set(threadId, 0);
     }
@@ -536,10 +531,12 @@ export class CompactionAndReviewService {
     const preChannel = this.deps.db.getChannel(channelId);
     if (!preChannel) throw new Error(`Channel not found: ${channelId}`);
     const priorSummary = preChannel.compactedSummary ?? "";
-    const allMessages = this.deps.db.listChannelMessages(channelId, 2000);
-    const toCompact =
-      allMessages.length > keepRecentCount ? allMessages.slice(0, allMessages.length - keepRecentCount) : [];
-    const compacted = this.deps.db.compactChannel(channelId, keepRecentCount);
+    let toCompact: ChannelMessage[] = [];
+    const compacted = this.deps.db.compactChannel(channelId, keepRecentCount, {
+      onArchived: (rows) => {
+        toCompact = rows;
+      },
+    });
     this.deps.emit({ type: "channel.upserted", historyChanged: true, channel: compacted });
 
     const summaryAgentId =

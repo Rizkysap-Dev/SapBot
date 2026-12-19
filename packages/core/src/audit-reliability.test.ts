@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { it } from "node:test";
 import { WorkflowNodeSchema } from "@sapbot/contracts";
 import { BridgeIngressService } from "./runtime/bridge-ingress-service.js";
@@ -8,8 +11,8 @@ import { TurnRunner } from "./runtime/turn-runner.js";
 import { executeWorkflowGraph, generateRoutinesIcsCalendar } from "./services/workflow-runner.js";
 import { SapBotDatabase } from "./storage/database.js";
 
-function fixture() {
-  const db = new SapBotDatabase(":memory:");
+function fixture(file = ":memory:") {
+  const db = new SapBotDatabase(file);
   const { agent, defaultThread } = db.createAgent({
     name: "Test",
     role: "Assistant",
@@ -269,6 +272,117 @@ it("will not replay an acknowledged operation after losing the local receipt", a
     await service.drainOutboundDeliveries(new Date(Date.now() + 130000));
     assert.equal(calls, 1);
     assert.equal(db.findOutboundByKey("once")?.status, "failed");
+  } finally {
+    db.close();
+  }
+});
+
+it("restores only valid queue origins from disk while stopped and keeps pending prompts out of summaries", () => {
+  const root = mkdtempSync(path.join(tmpdir(), "sapbot-queue-test-"));
+  const file = path.join(root, "test.db");
+  const { db, agentId, threadId } = fixture(file);
+  try {
+    const user = db.createMessage({
+      agentId,
+      threadId,
+      role: "user",
+      status: "completed",
+      content: "future task",
+    });
+    const item = { agentId, threadId, prompt: user.content, attachments: [] };
+    const queued = db.enqueueMessage({
+      ...item,
+      context: {
+        userMessageId: user.id,
+        nonInteractive: true,
+        triggerOrigin: "routine",
+        overrideModel: "example",
+      },
+    });
+    const invalid = db.enqueueMessage({
+      ...item,
+      context: { userMessageId: user.id, triggerOrigin: "unknown" },
+    });
+    const legacy = db.enqueueMessage(item);
+    for (let i = 0; i < 8; i++)
+      db.createMessage({ agentId, threadId, role: "assistant", status: "completed", content: "prior" });
+    db.close();
+    const reopened = new SapBotDatabase(file);
+    try {
+      const runner = new TurnRunner({
+        db: reopened,
+        isDisposed: () => false,
+        isEstopEngaged: () => true,
+        emit: () => {},
+      } as unknown as ConstructorParameters<typeof TurnRunner>[0]);
+      runner.resumeQueuedTurns();
+      assert.equal(reopened.getQueueItem(queued.id)?.status, "queued");
+      assert.equal(reopened.getQueueItem(invalid.id)?.status, "failed");
+      assert.equal(reopened.getQueueItem(legacy.id)?.status, "failed");
+      let ids: string[] = [];
+      reopened.compactThread(threadId, 2, {
+        onArchived: (rows) => {
+          ids = rows.map((m) => m.id);
+        },
+      });
+      assert.equal(ids.includes(user.id), false);
+      assert.equal(ids.length, 6);
+      assert.equal(runner.cancelTurn(agentId, user.id), true);
+      assert.equal(reopened.getMessage(user.id)?.status, "interrupted");
+    } finally {
+      reopened.close();
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+it("rolls back a new routine and earlier links when a later handoff fails", () => {
+  const { db, agentId } = fixture();
+  try {
+    const routine = { agentId, name: "Morning", prompt: "go", enabled: true, intervalMinutes: 60 };
+    const { agent: recipient } = db.createAgent({
+      name: "Receiver",
+      role: "Assistant",
+      accent: "sky",
+      providerId: "openai",
+      model: "test",
+      systemPrompt: "",
+      workspacePath: "/tmp/synthetic-receiver",
+      permissionMode: "workspace-only",
+    });
+    const first = { toAgentId: recipient.id, instruction: "test" };
+    assert.throws(
+      () => db.createRoutine({ ...routine, handoffs: [first, { ...first, toAgentId: "missing-agent" }] }),
+      /target no longer exists/,
+    );
+    assert.equal(db.listRoutines(agentId).length, 0);
+    assert.equal(db.listRoutineFlowLinks().length, 0);
+    const saved = db.createRoutine({ ...routine, handoffs: [first] });
+    assert.equal(db.listRoutineFlowLinks(saved.id).length, 1);
+  } finally {
+    db.close();
+  }
+});
+it("pages backwards through a compacted channel without duplicating the boundary", () => {
+  const { db, agentId } = fixture();
+  try {
+    const channel = db.createChannel({ name: "archive", topic: "sample", memberAgentIds: [agentId] });
+    for (let i = 0; i < 210; i++)
+      db.createChannelMessage({
+        channelId: channel.id,
+        senderType: "user",
+        senderId: "user",
+        senderName: "User",
+        content: String(i),
+      });
+    db.compactChannel(channel.id);
+    assert.equal(db.listChannelMessages(channel.id).length, 8);
+    const latest = db.listChannelMessages(channel.id, 200, { includeArchive: true });
+    const older = db.listChannelMessages(channel.id, 200, { includeArchive: true, before: latest[0]?.id });
+    assert.deepEqual(
+      [...older, ...latest].map((m) => m.content),
+      Array.from({ length: 210 }, (_, i) => String(i)),
+    );
   } finally {
     db.close();
   }

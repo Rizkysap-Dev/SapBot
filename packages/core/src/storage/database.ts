@@ -1203,7 +1203,11 @@ export class SapBotDatabase {
     return this.#messagingStore.pruneThreadToolOutputs(threadId, options);
   }
 
-  compactThread(threadId: string, keepRecentCount = 6, options?: { customSummary?: string }): Thread {
+  compactThread(
+    threadId: string,
+    keepRecentCount = 6,
+    options?: { onArchived?: (rows: Message[]) => void; customSummary?: string },
+  ): Thread {
     return this.#messagingStore.compactThread(threadId, keepRecentCount, options);
   }
 
@@ -1315,9 +1319,9 @@ export class SapBotDatabase {
   queuedContexts() {
     return this.#db
       .prepare(
-        "SELECT id,agent_id AS agentId,context_json AS context FROM message_queue WHERE status='queued' ORDER BY position ASC",
+        "SELECT id,agent_id AS agentId,thread_id AS threadId,context_json AS context FROM message_queue WHERE status='queued' ORDER BY position ASC",
       )
-      .all() as Array<{ id: string; agentId: string; context: string | null }>;
+      .all() as Array<{ id: string; agentId: string; threadId: string; context: string | null }>;
   }
 
   getQueueItem(id: string): QueueItem | null {
@@ -1380,7 +1384,11 @@ export class SapBotDatabase {
     return this.#messagingStore.clearChannelMessages(channelId);
   }
 
-  compactChannel(channelId: string, keepRecentCount = 8, options?: { customSummary?: string }): Channel {
+  compactChannel(
+    channelId: string,
+    keepRecentCount = 8,
+    options?: { onArchived?: (rows: ChannelMessage[]) => void; customSummary?: string },
+  ): Channel {
     return this.#messagingStore.compactChannel(channelId, keepRecentCount, options);
   }
 
@@ -2208,12 +2216,15 @@ export class SapBotDatabase {
   createRoutine(input: CreateRoutineInput): RoutineItem {
     return this.#withTransaction(() => {
       const routine = this.#automationStore.createRoutine(input);
-      for (const link of input.handoffs ?? [])
+      for (const link of input.handoffs ?? []) {
+        if (!this.getAgent(link.toAgentId)) throw new Error("Routine handoff target no longer exists.");
+        if (link.toAgentId === routine.agentId) throw new Error("Choose another agent for the handoff.");
         this.#automationStore.createRoutineFlowLink({
           ...link,
           routineId: routine.id,
           fromAgentId: routine.agentId,
         });
+      }
       return routine;
     });
   }
