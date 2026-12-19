@@ -433,6 +433,7 @@ export const MessageBlockSchema = z.discriminatedUnion("type", [
 export type MessageBlock = z.infer<typeof MessageBlockSchema>;
 
 export const MessageSchema = z.object({
+  replyToMessageId: z.string().optional(),
   id: z.string().min(1),
   threadId: z.string().min(1),
   agentId: z.string().min(1),
@@ -469,6 +470,7 @@ export const QueueItemSchema = z.object({
 export type QueueItem = z.infer<typeof QueueItemSchema>;
 
 export const SendMessageInputSchema = z.object({
+  separateTurn: z.boolean().optional(),
   agentId: z.string().min(1),
   threadId: z.string().min(1).optional(),
   prompt: z.string().trim().min(1).max(100_000),
@@ -720,6 +722,10 @@ export const RoutineItemSchema = z.object({
 export type RoutineItem = z.infer<typeof RoutineItemSchema>;
 
 export const CreateRoutineInputSchema = z.object({
+  handoffs: z
+    .array(z.object({ toAgentId: z.string().min(1), instruction: z.string().max(4000) }))
+    .max(50)
+    .optional(),
   agentId: z.string().min(1),
   name: z.string().trim().min(1).max(120),
   prompt: z.string().trim().min(1).max(20_000),
@@ -1591,7 +1597,7 @@ export type UpdateWorkflowInput = z.infer<typeof UpdateWorkflowInputSchema>;
 export const WorkflowStepStatusSchema = z.enum(["pending", "running", "completed", "interrupted", "failed"]);
 export type WorkflowStepStatus = z.infer<typeof WorkflowStepStatusSchema>;
 
-export const WorkflowStepSideEffectStatusSchema = z.enum(["none", "confirmed", "uncertain"]);
+export const WorkflowStepSideEffectStatusSchema = z.enum(["none", "pending", "confirmed", "uncertain"]);
 export type WorkflowStepSideEffectStatus = z.infer<typeof WorkflowStepSideEffectStatusSchema>;
 
 export const WorkflowStepResultSchema = z.object({
@@ -1604,6 +1610,8 @@ export const WorkflowStepResultSchema = z.object({
   completedAt: z.string().nullable(),
   sideEffectStatus: WorkflowStepSideEffectStatusSchema.optional(),
   deliveryKey: z.string().nullable().optional(),
+  forwardedOutput: z.string().optional(),
+  deliveryId: z.string().optional(),
   conditionMatched: z.boolean().optional(),
 });
 export type WorkflowStepResult = z.infer<typeof WorkflowStepResultSchema>;

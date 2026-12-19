@@ -83,6 +83,13 @@ describe("Chat & Channel Scroll Stability (No Scroll-Fighting & No Sudden Jump-U
     assert.equal(shrinkRes.showScrollToBottom, false);
   });
 
+  it("respects a scrollbar drag even just after a programmatic snap", () => {
+    const state = createChatAutoScrollState(true);
+    markProgrammaticSnap(state, { scrollTop: 1200, scrollHeight: 2000, clientHeight: 800 }, 1000);
+    const result = handleScrollUpdate(state, { scrollTop: 850, scrollHeight: 2000, clientHeight: 800 }, 1040);
+    assert.equal(result.pinnedToBottom, false);
+    assert.equal(result.shouldSnapToBottom, false);
+  });
   it("3. unpins on scrollbar-thumb upward drag / keyboard ArrowUp and re-pins cleanly only when scrolling back to bottom", () => {
     const state = createChatAutoScrollState(true);
     markProgrammaticSnap(state, { scrollTop: 1200, scrollHeight: 2000, clientHeight: 800 }, 1000);

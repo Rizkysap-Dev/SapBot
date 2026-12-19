@@ -4,6 +4,19 @@ All notable changes to **SapBot** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+- Pause queued turns and outbound retries during Emergency Stop. Preserve message identity, task origin and partial usage. Global Turbo remains autonomous.
+- Keep original chat and channel history after compaction. Isolate drafts, retries and attachments across conversations, refresh disconnected clients and support older channel pages.
+- Pin workflow graphs and scheduled triggers, reconcile queued output with delivery receipts, and save routine handoffs atomically.
+- Validate backups before applying them and show the current workspace impact before restoring a checkpoint.
+- Match CLI replies to individual requests. Verify the compiled preload and Android release signature in CI.
+
+### Upgrade
+- Back up all data before schema v31. Upgrade the host before its clients. Existing history already removed by prior versions cannot be reconstructed. Legacy queued turns without reliable provenance fail closed and must be resubmitted. Old unscoped desktop drafts are left in local storage and are no longer loaded automatically.
+- Roll back by restoring the matching pre-upgrade database, vault key and workspace together with the previous application version.
+
 ## [0.7.2] - 2026-12-18
 
 ### Added & Improved

@@ -471,6 +471,15 @@ export async function handleAgentsThreadsRoutes(ctx: RouteContext): Promise<bool
     return true;
   }
 
+  const cancelTurn = pathname.match(/^\/api\/agents\/([^/]+)\/turns\/([^/]+)\/abort$/);
+  if (cancelTurn && method === "POST") {
+    const aborted = orchestrator.abortTurn(
+      decodeRouteParam(cancelTurn[1], "agentId"),
+      decodeRouteParam(cancelTurn[2], "userMessageId"),
+    );
+    writeJson(res, 200, { aborted });
+    return true;
+  }
   const abortMatch = pathname.match(/^\/api\/agents\/([^/]+)\/abort$/);
   if (abortMatch && method === "POST") {
     const agentId = decodeRouteParam(abortMatch[1], "agentId");
@@ -690,6 +699,18 @@ export async function handleAgentsThreadsRoutes(ctx: RouteContext): Promise<bool
     return true;
   }
 
+  const previewMatch = pathname.match(/^\/api\/checkpoints\/([^/]+)\/preview$/);
+  if (previewMatch && method === "GET") {
+    const id = decodeRouteParam(previewMatch[1], "checkpointId");
+    try {
+      writeJson(res, 200, await orchestrator.previewCheckpoint(id));
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      const status = /not found/i.test(message) ? 404 : 400;
+      writeJson(res, status, { error: message });
+    }
+    return true;
+  }
   const checkpointRestoreMatch = pathname.match(/^\/api\/checkpoints\/([^/]+)\/restore$/);
   if (checkpointRestoreMatch && method === "POST") {
     const checkpointId = decodeRouteParam(checkpointRestoreMatch[1], "checkpointId");
@@ -697,7 +718,10 @@ export async function handleAgentsThreadsRoutes(ctx: RouteContext): Promise<bool
       return true;
     }
     try {
-      const result = await orchestrator.restoreCheckpoint(checkpointId);
+      const result = await orchestrator.restoreCheckpoint(
+        checkpointId,
+        url.searchParams.get("expectedTree") ?? undefined,
+      );
       writeJson(res, 200, { result });
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);

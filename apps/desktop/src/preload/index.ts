@@ -112,7 +112,8 @@ const localApi: SapBotDesktopApi = {
   compactThread: (threadId) => ipcRenderer.invoke(IPC_CHANNELS.threadsCompact, threadId),
   clearThreadMessages: (threadId) => ipcRenderer.invoke(IPC_CHANNELS.threadsClearMessages, threadId),
   listThreadCheckpoints: (threadId) => ipcRenderer.invoke(IPC_CHANNELS.checkpointsListThread, threadId),
-  restoreCheckpoint: (checkpointId) => ipcRenderer.invoke(IPC_CHANNELS.checkpointsRestore, checkpointId),
+  previewCheckpoint: (id) => ipcRenderer.invoke(IPC_CHANNELS.checkpointsPreview, id),
+  restoreCheckpoint: (id, _pin, tree) => ipcRenderer.invoke(IPC_CHANNELS.checkpointsRestore, id, tree),
   listPromptTemplates: () => ipcRenderer.invoke(IPC_CHANNELS.promptsList),
   createPromptTemplate: (input) => ipcRenderer.invoke(IPC_CHANNELS.promptsCreate, input),
   updatePromptTemplate: (input) => ipcRenderer.invoke(IPC_CHANNELS.promptsUpdate, input),
@@ -234,8 +235,8 @@ const localApi: SapBotDesktopApi = {
   createChannel: (input) => ipcRenderer.invoke(IPC_CHANNELS.channelsCreate, input),
   updateChannel: (input) => ipcRenderer.invoke(IPC_CHANNELS.channelsUpdate, input),
   deleteChannel: (channelId) => ipcRenderer.invoke(IPC_CHANNELS.channelsDelete, channelId),
-  listChannelMessages: (channelId, limit) =>
-    ipcRenderer.invoke(IPC_CHANNELS.channelsListMessages, channelId, limit),
+  listChannelMessages: (channelId, limit, before) =>
+    ipcRenderer.invoke(IPC_CHANNELS.channelsListMessages, channelId, limit, before),
   sendChannelMessage: (input) => ipcRenderer.invoke(IPC_CHANNELS.channelsSendMessage, input),
   clearChannelHistory: (channelId) => ipcRenderer.invoke(IPC_CHANNELS.channelsClearHistory, channelId),
   compactChannel: (channelId) => ipcRenderer.invoke(IPC_CHANNELS.channelsCompact, channelId),

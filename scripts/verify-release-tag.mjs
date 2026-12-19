@@ -64,6 +64,29 @@ export function verifyReleaseTag(options = {}) {
     throw new Error(`CHANGELOG.md does not contain a heading section "## [${tagVersion}]".`);
   }
 
+  const migrations = path.join(rootDir, "packages/core/src/storage/migrations.ts");
+  if (existsSync(migrations)) {
+    const versions = Array.from(
+      readFileSync(migrations, "utf8").matchAll(/^\s*version:\s*(\d+),/gm),
+      (match) => Number(match[1]),
+    );
+    const latest = Math.max(...versions);
+    const architecturePath = path.join(rootDir, "docs/ARCHITECTURE.md");
+    const checklistPath = path.join(rootDir, "docs/release-checklist.md");
+    const architecture = existsSync(architecturePath) ? readFileSync(architecturePath, "utf8") : "";
+    const checklist = existsSync(checklistPath) ? readFileSync(checklistPath, "utf8") : "";
+    const archMigrationRangeRe = new RegExp(`\`v1\`\\s*[–-]\\s*\`v${latest}\``);
+    if (
+      !Number.isInteger(latest) ||
+      (architecture && !archMigrationRangeRe.test(architecture)) ||
+      (checklist && !checklist.includes(`latest migration (\`v${latest}\`)`))
+    ) {
+      throw new Error(
+        `Update docs/ARCHITECTURE.md (\`v1\`–\`v${latest}\`) and docs/release-checklist.md (latest migration (\`v${latest}\`)) for database migration v${latest}.`,
+      );
+    }
+  }
+
   const mobileAppJsonPath = path.join(rootDir, "apps/mobile/app.json");
   if (existsSync(mobileAppJsonPath)) {
     const appJson = JSON.parse(readFileSync(mobileAppJsonPath, "utf8"));

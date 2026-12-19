@@ -828,11 +828,13 @@ export function createRemoteBridgeDesktopApi(transport: RemoteBridgeTransport): 
     listThreadCheckpoints: async (threadId) =>
       (await req<{ checkpoints: TurnCheckpoint[] }>("GET", `/api/threads/${enc(threadId)}/checkpoints`))
         .checkpoints,
-    restoreCheckpoint: async (checkpointId, adminPin) =>
+    previewCheckpoint: (id) =>
+      req<{ tree: string; count: number }>("GET", `/api/checkpoints/${enc(id)}/preview`),
+    restoreCheckpoint: async (checkpointId, adminPin, tree) =>
       (
         await req<{ result: RestoreCheckpointResult }>(
           "POST",
-          `/api/checkpoints/${enc(checkpointId)}/restore`,
+          `/api/checkpoints/${enc(checkpointId)}/restore${tree ? `?expectedTree=${enc(tree)}` : ""}`,
           {},
           adminPin,
         )
@@ -1288,9 +1290,12 @@ export function createRemoteBridgeDesktopApi(transport: RemoteBridgeTransport): 
     },
     deleteChannel: async (channelId) =>
       (await req<{ deleted: boolean }>("DELETE", `/api/channels/${enc(channelId)}`)).deleted,
-    listChannelMessages: async (channelId, limit) => {
+    listChannelMessages: async (channelId, limit, before) => {
       const messages = (
-        await req<{ messages: ChannelMessage[] }>("GET", `/api/channels/${enc(channelId)}/messages`)
+        await req<{ messages: ChannelMessage[] }>(
+          "GET",
+          `/api/channels/${enc(channelId)}/messages?limit=${limit ?? 200}${before ? `&before=${enc(before)}` : ""}`,
+        )
       ).messages;
       return typeof limit === "number" && limit > 0 && messages.length > limit
         ? messages.slice(-limit)

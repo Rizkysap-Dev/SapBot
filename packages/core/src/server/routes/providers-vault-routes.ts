@@ -342,7 +342,7 @@ export async function handleProvidersVaultRoutes(ctx: RouteContext): Promise<boo
           }
         }
       }
-      writeJson(res, 200, { settings: orchestrator.updateServerSettings(patch) });
+      writeJson(res, 200, { settings: orchestrator.updateServerSettings(patch, "Remote owner") });
       return true;
     }
   }

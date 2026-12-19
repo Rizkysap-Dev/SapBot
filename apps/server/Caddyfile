@@ -6,7 +6,7 @@
 
   @restore path /api/backup/full/restore
   request_body @restore {
-    max_size 130MB
+    max_size 134217728
   }
 
   @bundle path /api/bundle/preview /api/bundle/import

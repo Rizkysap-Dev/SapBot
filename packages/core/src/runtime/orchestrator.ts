@@ -554,8 +554,9 @@ export class SapBotOrchestrator {
       deliverOrEnqueueOutbound: (input) => this.deliverOrEnqueueOutbound(input),
       runQuickPrompt: (agentId, prompt, history, overrides) =>
         this.runQuickPrompt(agentId, prompt, history, overrides),
-      runWorkflow: (workflowId, initialInput, triggeredBy) =>
-        this.runWorkflow(workflowId, initialInput, triggeredBy),
+      runWorkflow: (workflowId, initialInput, triggeredBy, trigger) =>
+        this.runWorkflow(workflowId, initialInput, triggeredBy, trigger),
+      cancelQueuedTurn: (agentId, id) => this.turnRunner.cancelTurn(agentId, id),
       sendMessage: (input, sendOptions) => this.sendMessage(input, sendOptions),
       sendChannelMessage: (input, channelOptions) => this.sendChannelMessage(input, channelOptions),
     });
@@ -564,6 +565,7 @@ export class SapBotOrchestrator {
     queueMicrotask(() => {
       if (!this.disposed) {
         this.recoverOpenAgentWaits();
+        this.turnRunner.resumeQueuedTurns();
       }
     });
 
@@ -686,11 +688,14 @@ export class SapBotOrchestrator {
 
   releaseEmergencyStop(options?: { by?: string }): EstopStatus {
     const status = this.estop.release();
+    if (!status.engaged) this.turnRunner.resumeQueuedTurns();
     this.db.appendAuditLog({
       actor: options?.by?.trim() || "Owner",
       category: "security",
-      action: "Emergency Stop Released",
-      detail: "Global ESTOP sentinel cleared; agent/automation execution resumed.",
+      action: status.engaged ? "Emergency Stop Release Failed" : "Emergency Stop Released",
+      detail: status.engaged
+        ? "Still paused. Unable to clear ESTOP."
+        : "Global ESTOP sentinel cleared; agent/automation execution resumed.",
     });
     this.emit({ type: "estop.updated", status });
     return status;
@@ -871,7 +876,7 @@ export class SapBotOrchestrator {
     return this.db.clearAuditLogs(actor);
   }
 
-  updateServerSettings(patch: Partial<ServerSettings>): ServerSettings {
+  updateServerSettings(patch: Partial<ServerSettings>, actor = "Owner"): ServerSettings {
     const prev = this.db.getServerSettings();
     let updated = this.db.updateServerSettings(patch);
     const nextIds = new Set((updated.customProviders ?? []).map((cp) => cp.id));
@@ -926,6 +931,15 @@ export class SapBotOrchestrator {
     ) {
       clearModelSyncCache();
     }
+    if (prev.globalTurboModeEnabled !== updated.globalTurboModeEnabled) {
+      this.db.appendAuditLog({
+        actor,
+        category: "permission",
+        action: updated.globalTurboModeEnabled ? "Global Turbo Mode Enabled" : "Global Turbo Mode Disabled",
+        detail: `Global Turbo ${prev.globalTurboModeEnabled} → ${updated.globalTurboModeEnabled}`,
+      });
+    }
+    this.emit({ type: "settings.changed", globalTurboModeEnabled: updated.globalTurboModeEnabled });
     return updated;
   }
 
@@ -1550,7 +1564,15 @@ export class SapBotOrchestrator {
     if (input.providerId !== undefined) {
       this.registry.getDescriptor(input.providerId, this.db.getServerSettings());
     }
+    const previous = this.db.getAgent(input.id);
     const agent = this.db.updateAgent(input);
+    if (previous && previous.permissionMode !== agent.permissionMode)
+      this.db.appendAuditLog({
+        actor: "Owner",
+        category: "permission",
+        action: "Agent Permission Mode Changed",
+        detail: `${agent.name} (${agent.id}) ${previous.permissionMode} → ${agent.permissionMode}`,
+      });
     if (isAutonomousPermissionMode(agent.permissionMode)) {
       this.interactions.resolvePendingPermissionsForAgent(agent.id, {
         approved: true,
@@ -1801,9 +1823,10 @@ export class SapBotOrchestrator {
   }
 
   clearThreadMessages(threadId: string): Thread {
-    this.toolEngine.clearThreadScope(threadId);
     const updated = this.db.clearThreadMessages(threadId);
-    this.emit({ type: "thread.upserted", thread: updated });
+    this.toolEngine.clearThreadScope(threadId);
+    this.turnRunner.reconcileClearedThread(updated.agentId);
+    this.emit({ type: "thread.upserted", historyChanged: true, thread: updated });
     return updated;
   }
 
@@ -1869,8 +1892,11 @@ export class SapBotOrchestrator {
     return this.db.listThreadCheckpoints(threadId, limit);
   }
 
-  async restoreCheckpoint(checkpointId: string): Promise<RestoreCheckpointResult> {
-    const result = await this.checkpoints.restoreCheckpoint(checkpointId);
+  previewCheckpoint(id: string) {
+    return this.checkpoints.previewCheckpoint(id);
+  }
+  async restoreCheckpoint(checkpointId: string, expectedTree?: string): Promise<RestoreCheckpointResult> {
+    const result = await this.checkpoints.restoreCheckpoint(checkpointId, expectedTree);
     this.emit({ type: "checkpoint.updated", checkpoint: result.checkpoint });
     return result;
   }
@@ -1994,6 +2020,9 @@ export class SapBotOrchestrator {
     return this.turnRunner.sendMessage(input, options);
   }
 
+  abortTurn(agentId: string, userMessageId: string) {
+    return this.turnRunner.cancelTurn(agentId, userMessageId);
+  }
   abortAgent(agentId: string): boolean {
     this.interactions.cancelAllForAgent(agentId);
     const abortedTurn = this.turnRunner.abortAgentRuns(agentId);
@@ -2357,8 +2386,10 @@ export class SapBotOrchestrator {
     return resolveKnowledgeConflict(this.db, this.workspaceManager, input);
   }
 
-  drainOutboundDeliveries(now: Date = new Date()): Promise<number> {
-    return this.bridgeIngress.drainOutboundDeliveries(now);
+  async drainOutboundDeliveries(now: Date = new Date()): Promise<number> {
+    const count = await this.bridgeIngress.drainOutboundDeliveries(now);
+    await this.routineWorkflows.reconcileDeliveries();
+    return count;
   }
 
   deliverOrEnqueueOutbound(input: {
@@ -2366,6 +2397,7 @@ export class SapBotOrchestrator {
     targetId: string;
     payload: Record<string, unknown>;
     maxAttempts?: number;
+    signal?: AbortSignal;
   }): Promise<{ deliveredImmediately: boolean; deliveryId?: string }> {
     return this.bridgeIngress.deliverOrEnqueueOutbound(input);
   }
@@ -2588,8 +2620,8 @@ export class SapBotOrchestrator {
     return this.channelDispatch.stopChannelDispatch(channelId, processId);
   }
 
-  listChannelMessages(channelId: string, limit = 200): ChannelMessage[] {
-    return this.channelDispatch.listChannelMessages(channelId, limit);
+  listChannelMessages(channelId: string, limit = 200, before?: string): ChannelMessage[] {
+    return this.db.listChannelMessages(channelId, limit, { includeArchive: true, before });
   }
 
   toggleChannelMessageReaction(messageId: string, emoji: string, actor = "user"): ChannelMessage | null {
@@ -2698,8 +2730,9 @@ export class SapBotOrchestrator {
     workflowId: string,
     initialInput: string,
     triggeredBy: "manual" | "schedule" | "webhook" = "manual",
+    trigger?: { triggerNodeId: string; scheduleSlot: string },
   ): Promise<WorkflowRun> {
-    return this.routineWorkflows.runWorkflow(workflowId, initialInput, triggeredBy);
+    return this.routineWorkflows.runWorkflow(workflowId, initialInput, triggeredBy, trigger);
   }
 
   resumeWorkflowRun(
@@ -3316,36 +3349,73 @@ export class SapBotOrchestrator {
     zipBuffer: Buffer,
     options?: { passphrase?: string; allowLegacyUnencrypted?: boolean },
   ): PullBackupResult {
-    for (const agent of this.listAgents()) {
-      this.abortAgent(agent.id);
-    }
-    for (const channel of this.channelDispatch.listChannels()) {
-      this.channelDispatch.stopChannelDispatch(channel.id);
-    }
-    this.routineWorkflows.abortAllWorkflowRuns();
-    void this.hostedSites.stopAll().catch(() => {});
-    this.bridgeManager.stop();
     let applied: ReturnType<typeof applyFullPortableBackupZip>;
+    let stopped = false;
+    let reopened = false;
+    let stoppingSites: Promise<void> | undefined;
     try {
-      this.db.close();
-      this.agentDataDb.close();
       applied = applyFullPortableBackupZip({
         zipBuffer,
         targetDbPath: this.db.path,
         targetWorkspaceRoot: this.workspaceManager.baseRoot,
         passphrase: options?.passphrase,
         allowLegacyUnencrypted: options?.allowLegacyUnencrypted,
+        beforeApply: () => {
+          if (this.turnRunner.busy || this.routineWorkflows.busy || this.channelDispatch.busy)
+            throw new Error("Wait for running tasks and deliveries to finish before restoring.");
+          stopped = true;
+          stoppingSites = this.hostedSites.stopAll();
+          this.bridgeManager.stop();
+          this.db.close();
+          this.agentDataDb.close();
+        },
+        verifyApplied: () => {
+          try {
+            this.db.reload();
+            this.agentDataDb.reload();
+            this.db.recoverInterruptedState();
+            this.reconcilePortablePaths();
+            reopened = true;
+          } catch (error) {
+            this.db.close();
+            this.agentDataDb.close();
+            throw error;
+          }
+        },
       });
     } finally {
-      this.db.reload();
-      this.agentDataDb.reload();
+      if (stopped) {
+        if (!reopened) {
+          try {
+            this.db.reload();
+            this.agentDataDb.reload();
+          } catch (reloadErr) {
+            // Never mask the original restore/rollback recovery error with a secondary reload failure.
+            console.error(
+              "[SapBot] Failed to reopen database after failed restore:",
+              reloadErr instanceof Error ? reloadErr.message : String(reloadErr),
+            );
+          }
+        }
+        if (this.routineTimer !== null) {
+          this.bridgeManager.start(6000);
+          void stoppingSites
+            ?.catch(() => {})
+            .then(async () => {
+              if (this.disposed) return;
+              for (const site of this.db.listHostedSites()) {
+                if (site.status === "running")
+                  await this.hostedSites.startSite(site).catch(() => {
+                    if (!this.disposed) this.db.updateHostedSiteStatus(site.id, "stopped");
+                  });
+              }
+            })
+            .catch(() => {});
+        }
+      }
     }
-    this.db.recoverInterruptedState();
-    this.reconcilePortablePaths();
     this.recoverOpenAgentWaits();
-    if (this.routineTimer !== null) {
-      this.bridgeManager.start(6_000);
-    }
+    this.turnRunner.resumeQueuedTurns();
     const agents = this.listAgents();
     const threadsCount = agents.reduce((acc, a) => acc + this.listThreads(a.id).length, 0);
     const vaultItemsCount = this.listVaultItems().length;

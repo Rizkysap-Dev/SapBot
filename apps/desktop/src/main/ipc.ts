@@ -728,22 +728,8 @@ export function registerIpcHandlers(options: RegisterIpcOptions): RegisteredIpcC
   });
   handleTrusted(IPC_CHANNELS.settingsGetServer, () => orchestrator.getServerSettings());
   handleTrusted(IPC_CHANNELS.settingsUpdateServer, async (_ev, rawPatch: unknown) => {
-    const prev = orchestrator.getServerSettings();
     const patch = ServerSettingsPatchSchema.parse(rawPatch ?? {});
     const updated = orchestrator.updateServerSettings(patch);
-    if (
-      patch.globalTurboModeEnabled !== undefined &&
-      patch.globalTurboModeEnabled !== prev.globalTurboModeEnabled
-    ) {
-      orchestrator.db.appendAuditLog({
-        actor: "Owner",
-        category: "permission",
-        action: updated.globalTurboModeEnabled ? "Global Turbo Mode Enabled" : "Global Turbo Mode Disabled",
-        detail: updated.globalTurboModeEnabled
-          ? `Enabled Global Turbo override at ${updated.globalTurboAcknowledgedAt ?? new Date().toISOString()}`
-          : "Disabled Global Turbo override; per-agent permission modes restored",
-      });
-    }
     if (patch.browserProfiles !== undefined && activeBrowserManager) {
       await activeBrowserManager.reapplyProxies();
     }
@@ -844,9 +830,12 @@ export function registerIpcHandlers(options: RegisterIpcOptions): RegisteredIpcC
     const threadId = z.string().min(1).parse(rawThreadId);
     return orchestrator.listThreadCheckpoints(threadId);
   });
-  handleTrusted(IPC_CHANNELS.checkpointsRestore, (_ev, rawCheckpointId: unknown) => {
+  handleTrusted(IPC_CHANNELS.checkpointsPreview, (_ev, id: unknown) =>
+    orchestrator.previewCheckpoint(z.string().min(1).parse(id)),
+  );
+  handleTrusted(IPC_CHANNELS.checkpointsRestore, (_ev, rawCheckpointId: unknown, tree: unknown) => {
     const checkpointId = z.string().min(1).parse(rawCheckpointId);
-    return orchestrator.restoreCheckpoint(checkpointId);
+    return orchestrator.restoreCheckpoint(checkpointId, z.string().optional().parse(tree));
   });
   handleTrusted(IPC_CHANNELS.commandCenterOverview, () => orchestrator.getCommandCenterOverview());
   handleTrusted(IPC_CHANNELS.memoriesGraph, (_ev, rawQuery: unknown) => {
@@ -1286,18 +1275,25 @@ export function registerIpcHandlers(options: RegisterIpcOptions): RegisteredIpcC
     const id = z.string().min(1).parse(rawId);
     return orchestrator.deleteChannel(id);
   });
-  handleTrusted(IPC_CHANNELS.channelsListMessages, (_ev, rawChannelId: unknown, rawLimit: unknown) => {
-    const channelId = z.string().min(1).parse(rawChannelId);
-    const limit = z.number().int().min(1).max(500).optional().parse(rawLimit);
-    const messages = orchestrator.listChannelMessages(channelId, limit);
-    authorizeMediaPaths(
-      filterSafeChannelPreviewPaths(
-        messages.flatMap((m) => m.attachments.map((a) => a.path)),
-        orchestrator.workspaceManager.sharedRoot,
-      ),
-    );
-    return messages;
-  });
+  handleTrusted(
+    IPC_CHANNELS.channelsListMessages,
+    (_ev, rawChannelId: unknown, rawLimit: unknown, rawBefore: unknown) => {
+      const channelId = z.string().min(1).parse(rawChannelId);
+      const limit = z.number().int().min(1).max(500).optional().parse(rawLimit);
+      const messages = orchestrator.listChannelMessages(
+        channelId,
+        limit,
+        z.string().optional().parse(rawBefore),
+      );
+      authorizeMediaPaths(
+        filterSafeChannelPreviewPaths(
+          messages.flatMap((m) => m.attachments.map((a) => a.path)),
+          orchestrator.workspaceManager.sharedRoot,
+        ),
+      );
+      return messages;
+    },
+  );
   handleTrusted(IPC_CHANNELS.channelsSendMessage, async (_ev, rawInput: unknown) => {
     const parsed = SendChannelMessageInputSchema.parse(rawInput);
     const validatedPaths = resolveChannelAttachmentPathsForIpc(

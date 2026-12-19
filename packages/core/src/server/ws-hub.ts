@@ -54,6 +54,7 @@ export class BridgeWsHub {
   private rdWss: WebSocketServer | null = null;
   private macNodeWss: WebSocketServer | null = null;
   private wsHeartbeatTimer: ReturnType<typeof setInterval> | null = null;
+  private eventSequence = 0;
   private readonly authenticatedWsClients = new Set<WebSocket>();
   private readonly wsDeviceIds = new WeakMap<WebSocket, string>();
   private readonly wsAliveMap = new WeakMap<WebSocket, boolean>();
@@ -288,11 +289,15 @@ export class BridgeWsHub {
     });
 
     this.unsubscribeOrchestrator = this.orchestrator.subscribe((event) => {
-      const payload = JSON.stringify(event);
+      const payload = JSON.stringify({ ...event, sequence: ++this.eventSequence });
       for (const client of this.authenticatedWsClients) {
-        if (client.readyState === WebSocket.OPEN && client.bufferedAmount <= 1_048_576) {
-          client.send(payload);
+        if (client.readyState !== WebSocket.OPEN) continue;
+        // Force a snapshot refresh instead of silently skipping terminal or control events.
+        if (client.bufferedAmount > 1_048_576) {
+          client.close(1013, "Resync required");
+          continue;
         }
+        client.send(payload);
       }
     });
 

@@ -2224,6 +2224,7 @@ async function writeZipFromSourcesToFileAsync(
 ): Promise<{ filePath: string; byteLength: number }> {
   const centralParts: Buffer[] = [];
   let offset = 0;
+  let totalBytes = 0;
   const fh = await openFileAsync(outZipPath, "w", 0o600);
   try {
     for (let i = 0; i < sources.length; i += 1) {
@@ -2237,6 +2238,9 @@ async function writeZipFromSourcesToFileAsync(
           : Buffer.isBuffer(src.data)
             ? src.data
             : Buffer.from(src.data, "utf8");
+      assertRestoreEntryFits(rawBuf.length);
+      totalBytes += rawBuf.length;
+      assertRestoreTotalFits(totalBytes);
       const compressed = await deflateRawAsync(rawBuf);
       const useDeflate = compressed.length < rawBuf.length;
       const payload = useDeflate ? compressed : rawBuf;
@@ -3086,15 +3090,23 @@ export function exportFullPortableBackupZip(params: ExportFullBackupParams): Buf
       cleanPassphrase,
     );
 
+    assertRestoreEntryFits(dbBuffer.length);
     const payloadEntries: Array<{ name: string; data: Buffer | string }> = [
       { name: "sapbot.db", data: dbBuffer },
       { name: "sapbot.db.vault-key", data: keyBuffer },
       ...collected.entries,
     ];
 
+    assertRestoreTotalFits(
+      payloadEntries.reduce(
+        (total, entry) => total + Buffer.byteLength(entry.data),
+        cleanPassphrase ? 0 : Buffer.byteLength(JSON.stringify(manifest, null, 2)),
+      ),
+    );
     if (cleanPassphrase) {
       const innerPayloadZip = createZipArchive(payloadEntries);
       const encryptedEnvelope = encryptPortableBackupPayload(innerPayloadZip, cleanPassphrase);
+      assertRestoreEntryFits(encryptedEnvelope.length);
       return createZipArchive([
         { name: "manifest.json", data: JSON.stringify(manifest, null, 2) },
         { name: "backup.enc", data: encryptedEnvelope },
@@ -3150,6 +3162,7 @@ export async function exportFullPortableBackupZipToFile(
       cleanPassphrase,
     );
 
+    assertRestoreEntryFits(statSync(exported.dbPath).size);
     const payloadSources: ZipStreamSource[] = [
       { name: "sapbot.db", filePath: exported.dbPath },
       { name: "sapbot.db.vault-key", filePath: exported.keyFilePath },
@@ -3163,6 +3176,7 @@ export async function exportFullPortableBackupZipToFile(
       const innerZipBuf = await readFileAsync(innerPath);
       await rmAsync(innerPath, { force: true });
       const encryptedEnvelope = await encryptPortableBackupPayloadAsync(innerZipBuf, cleanPassphrase);
+      assertRestoreEntryFits(encryptedEnvelope.length);
       const result = await writeZipFromSourcesToFileAsync(
         [
           { name: "manifest.json", data: JSON.stringify(manifest, null, 2) },
@@ -3186,7 +3200,6 @@ export async function exportFullPortableBackupZipToFile(
 
 const SAPBOT_TEMP_DIR_PREFIXES = [
   "sapbot-full-backup-",
-  "sapbot-full-restore-rollback-",
   "sapbot-probe-",
   "sapbot-bundle-",
   "sapbot-pi-mcp-",
@@ -3220,10 +3233,19 @@ export function cleanupStaleSapBotTempDirs(maxAgeMs = 60 * 60_000): number {
   return removed;
 }
 
+function assertRestoreTotalFits(total: number) {
+  if (total > 384 * 1024 * 1024) throw new Error("Unpacked backup exceeds the 384 MiB restore limit.");
+}
+function assertRestoreEntryFits(bytes: number) {
+  if (bytes > 256 * 1024 * 1024)
+    throw new Error("Backup exceeds the restore entry limit. Reduce workspace size before exporting.");
+}
 export interface ApplyFullBackupParams {
   zipBuffer: Buffer;
   targetDbPath: string;
   targetWorkspaceRoot: string;
+  beforeApply?: () => void;
+  verifyApplied?: () => void;
   passphrase?: string;
   allowLegacyUnencrypted?: boolean;
 }
@@ -3316,10 +3338,20 @@ export function applyFullPortableBackupZip(params: ApplyFullBackupParams): Apply
   mkdirSync(stageTmpDir, { recursive: true });
   mkdirSync(origTmpDir, { recursive: true });
 
+  let keepRollback = false;
   try {
     // Stage database and all workspace payloads into temp files before mutating live disk
     const stagedDbPath = path.join(stageTmpDir, "sapbot.db");
     writeFileSync(stagedDbPath, dbBuf);
+    const staged = new DatabaseSync(stagedDbPath, { readOnly: true });
+    try {
+      const check = staged.prepare("PRAGMA integrity_check").get();
+      if (check?.integrity_check !== "ok") throw new Error("Backup database failed integrity check.");
+      staged.prepare("SELECT id FROM agents LIMIT 1").get();
+      staged.prepare("SELECT key FROM settings LIMIT 1").get();
+    } finally {
+      staged.close();
+    }
     const stagedFiles: Array<{ destPath: string; stagedPath: string }> = [];
     for (let i = 0; i < validatedWorkspaceWrites.length; i += 1) {
       const item = validatedWorkspaceWrites[i];
@@ -3336,6 +3368,7 @@ export function applyFullPortableBackupZip(params: ApplyFullBackupParams): Apply
       assertNoSymlinkPathComponents(resolvedWorkspaceRoot, item.destPath);
     }
 
+    params.beforeApply?.();
     const dotVaultKeyPath = path.join(path.dirname(resolvedDbPath), ".vault-key");
     const destKeyPath = `${resolvedDbPath}.vault-key`;
     const dbExistedBefore = existsSync(resolvedDbPath);
@@ -3400,17 +3433,18 @@ export function applyFullPortableBackupZip(params: ApplyFullBackupParams): Apply
 
     const writtenWorkspaceIndices: number[] = [];
     let dbWritten = false;
-    let keysWritten = false;
+    const attemptedKeys = new Set<string>();
 
     try {
       rmSync(`${resolvedDbPath}-wal`, { force: true });
       rmSync(`${resolvedDbPath}-shm`, { force: true });
       rmSync(`${resolvedDbPath}-journal`, { force: true });
 
-      copyFileSync(stagedDbPath, resolvedDbPath);
       dbWritten = true;
+      copyFileSync(stagedDbPath, resolvedDbPath);
 
       for (const keyOutPath of [destKeyPath, dotVaultKeyPath]) {
+        attemptedKeys.add(keyOutPath);
         writeFileSync(keyOutPath, `${keyHex}\n`, { encoding: "utf8", mode: 0o600 });
         try {
           chmodSync(keyOutPath, 0o600);
@@ -3418,7 +3452,6 @@ export function applyFullPortableBackupZip(params: ApplyFullBackupParams): Apply
           // Ignore on filesystems without POSIX mode bits
         }
       }
-      keysWritten = true;
 
       for (let i = 0; i < stagedFiles.length; i += 1) {
         const entry = stagedFiles[i];
@@ -3429,10 +3462,11 @@ export function applyFullPortableBackupZip(params: ApplyFullBackupParams): Apply
           rmSync(`${entry.destPath}-shm`, { force: true });
           rmSync(`${entry.destPath}-journal`, { force: true });
         }
-        copyFileSync(entry.stagedPath, entry.destPath);
         writtenWorkspaceIndices.push(i);
+        copyFileSync(entry.stagedPath, entry.destPath);
       }
 
+      params.verifyApplied?.();
       return {
         manifest,
         previousBackupPath,
@@ -3459,23 +3493,18 @@ export function applyFullPortableBackupZip(params: ApplyFullBackupParams): Apply
         }
       }
 
-      if (keysWritten) {
+      for (const [key, original] of [
+        [destKeyPath, origDestKeySnapshot],
+        [dotVaultKeyPath, origDotKeySnapshot],
+      ] as const) {
+        if (!attemptedKeys.has(key)) continue;
         try {
-          if (origDestKeySnapshot) {
-            copyFileSync(origDestKeySnapshot, destKeyPath);
-          } else if (!destKeyExistedBefore && existsSync(destKeyPath)) {
-            rmSync(destKeyPath, { force: true });
-          }
-          if (origDotKeySnapshot) {
-            copyFileSync(origDotKeySnapshot, dotVaultKeyPath);
-          } else if (!dotKeyExistedBefore && existsSync(dotVaultKeyPath)) {
-            rmSync(dotVaultKeyPath, { force: true });
-          }
-        } catch (rbErr) {
-          rollbackErrors.push(rbErr instanceof Error ? rbErr.message : String(rbErr));
+          if (original) copyFileSync(original, key);
+          else rmSync(key, { force: true });
+        } catch (error) {
+          rollbackErrors.push(String(error));
         }
       }
-
       if (dbWritten) {
         try {
           rmSync(`${resolvedDbPath}-wal`, { force: true });
@@ -3492,8 +3521,9 @@ export function applyFullPortableBackupZip(params: ApplyFullBackupParams): Apply
       }
 
       if (rollbackErrors.length > 0) {
+        keepRollback = true;
         throw new Error(
-          `Full backup restore failed midway (${origMsg}); automatic rollback encountered error(s): ${rollbackErrors.join("; ")}`,
+          `Recovery files retained at ${rollbackTmpDir}. Full backup restore failed midway (${origMsg}); automatic rollback encountered error(s): ${rollbackErrors.join("; ")}`,
         );
       }
       throw new Error(
@@ -3501,6 +3531,6 @@ export function applyFullPortableBackupZip(params: ApplyFullBackupParams): Apply
       );
     }
   } finally {
-    rmSync(rollbackTmpDir, { recursive: true, force: true });
+    if (!keepRollback) rmSync(rollbackTmpDir, { recursive: true, force: true });
   }
 }

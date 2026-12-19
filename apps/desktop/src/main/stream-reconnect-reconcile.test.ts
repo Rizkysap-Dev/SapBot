@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, it } from "node:test";
 import type { Message } from "@sapbot/contracts";
+import { createStreamCursor, mergeHistoryPage } from "@sapbot/contracts";
 import { hasStaleStreamingMessage, mergeLoadedThreadMessages } from "../shared/composer-perf.js";
 
 function makeMsg(overrides: Partial<Message> & Pick<Message, "id">): Message {
@@ -101,6 +102,12 @@ describe("Desktop Stream Reconnect & Stale Streaming Reconciliation", () => {
     );
   });
 
+  it("keeps terminal updates received while an older request was in flight", () => {
+    const done = makeMsg({ id: "done", content: "finished" });
+    const next = makeMsg({ id: "next", content: "also finished" });
+    const stale = makeMsg({ id: "done", status: "streaming" });
+    assert.deepEqual(mergeLoadedThreadMessages([stale], [done, next], "thread-1", true), [done, next]);
+  });
   it("detects stale streaming messages accurately excluding the newly completed message", () => {
     const msgs = [makeMsg({ id: "m1", status: "streaming" }), makeMsg({ id: "m2", status: "completed" })];
     assert.equal(hasStaleStreamingMessage(msgs, "thread-1", "m2"), true);
@@ -124,4 +131,22 @@ describe("Desktop Stream Reconnect & Stale Streaming Reconciliation", () => {
     );
     assert.ok(channelSrc.includes("transitionedToConnected"));
   });
+});
+
+it("merges channel pages while retaining new posts and reaction changes", () => {
+  const before = makeMsg({ id: "before" });
+  const live = { ...before, reactions: { ok: ["viewer"] } };
+  const newest = makeMsg({ id: "latest" });
+  const older = makeMsg({ id: "older" });
+  assert.deepEqual(mergeHistoryPage([older, before], [live, newest], [before]), [older, live, newest]);
+  assert.deepEqual(mergeHistoryPage([live], [before], [before]), [live]);
+});
+
+it("requests a new snapshot after a lost event and starts a new cursor per connection", () => {
+  const accepts = createStreamCursor();
+  assert.equal(accepts(undefined), true);
+  assert.equal(accepts(32), true);
+  assert.equal(accepts(33), true);
+  assert.equal(accepts(35), false);
+  assert.equal(createStreamCursor()(98), true);
 });

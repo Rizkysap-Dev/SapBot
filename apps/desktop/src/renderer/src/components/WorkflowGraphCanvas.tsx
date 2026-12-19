@@ -1414,38 +1414,45 @@ export function WorkflowGraphCanvas({
               {latestRunForSelected.triggeredBy}
             </span>
             <div className="flex flex-wrap items-center gap-2">
-              {latestRunForSelected.status === "interrupted"
-                ? (() => {
-                    const hasUncertain = latestRunForSelected.stepResults.some(
-                      (sr) =>
-                        sr.status === "interrupted" &&
-                        sr.sideEffectStatus !== "none" &&
-                        sr.sideEffectStatus !== "confirmed",
-                    );
-                    return (
-                      <>
+              {latestRunForSelected.stepResults.some((s) => s.sideEffectStatus === "pending") ? (
+                <span
+                  role="status"
+                  className="inline-flex items-center rounded-[8px] border border-amber-400/35 bg-amber-500/10 px-2.5 py-1 text-[11px] font-medium text-amber-200"
+                >
+                  {t("Awaiting delivery", "Menunggu pengiriman")}
+                </span>
+              ) : latestRunForSelected.status === "interrupted" ? (
+                (() => {
+                  const hasUncertain = latestRunForSelected.stepResults.some(
+                    (sr) =>
+                      sr.status === "interrupted" &&
+                      sr.sideEffectStatus !== "none" &&
+                      sr.sideEffectStatus !== "confirmed",
+                  );
+                  return (
+                    <>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => void handleResumeRun(latestRunForSelected, false)}
+                        className="rounded-[8px] border border-[#2CE58B]/40 bg-[#2CE58B]/15 px-2.5 py-1 text-[11px] font-semibold text-[#2CE58B] hover:bg-[#2CE58B]/25 disabled:opacity-50"
+                      >
+                        {t("Resume from Safe Point", "Lanjutkan dari Titik Aman")}
+                      </button>
+                      {hasUncertain ? (
                         <button
                           type="button"
                           disabled={busy}
-                          onClick={() => void handleResumeRun(latestRunForSelected, false)}
-                          className="rounded-[8px] border border-[#2CE58B]/40 bg-[#2CE58B]/15 px-2.5 py-1 text-[11px] font-semibold text-[#2CE58B] hover:bg-[#2CE58B]/25 disabled:opacity-50"
+                          onClick={() => void handleResumeRun(latestRunForSelected, true)}
+                          className="rounded-[8px] border border-[#FF9829]/40 bg-[#FF9829]/15 px-2.5 py-1 text-[11px] font-semibold text-[#FF9829] hover:bg-[#FF9829]/25 disabled:opacity-50"
                         >
-                          {t("Resume from Safe Point", "Lanjutkan dari Titik Aman")}
+                          {t("Confirm & Re-run Uncertain Step", "Konfirmasi & Ulangi Langkah Belum Pasti")}
                         </button>
-                        {hasUncertain ? (
-                          <button
-                            type="button"
-                            disabled={busy}
-                            onClick={() => void handleResumeRun(latestRunForSelected, true)}
-                            className="rounded-[8px] border border-[#FF9829]/40 bg-[#FF9829]/15 px-2.5 py-1 text-[11px] font-semibold text-[#FF9829] hover:bg-[#FF9829]/25 disabled:opacity-50"
-                          >
-                            {t("Confirm & Re-run Uncertain Step", "Konfirmasi & Ulangi Langkah Belum Pasti")}
-                          </button>
-                        ) : null}
-                      </>
-                    );
-                  })()
-                : null}
+                      ) : null}
+                    </>
+                  );
+                })()
+              ) : null}
               <span
                 className={`rounded px-2 py-0.5 font-mono text-[10px] font-semibold ${
                   latestRunForSelected.status === "completed"
@@ -1477,7 +1484,7 @@ export function WorkflowGraphCanvas({
                             : "text-[var(--k3-text-secondary)]"
                     }`}
                   >
-                    {sr.status}
+                    {sr.sideEffectStatus === "pending" ? t("queued", "menunggu") : sr.status}
                     {sr.status === "interrupted" && sr.sideEffectStatus === "uncertain"
                       ? ` (${t("uncertain", "belum pasti")})`
                       : ""}

@@ -421,7 +421,7 @@ describe("Wave 13A — Security Boundaries, Bridge Workflows, PIN Hardening & HT
 
     // 13A-7: Caddyfile path-scoped body limits & single /api/backup/full/restore handler
     const caddySrc = readFileSync(path.join(REPO_ROOT, "apps/server/Caddyfile"), "utf8");
-    assert.match(caddySrc, /max_size 130MB/);
+    assert.ok(caddySrc.includes(`max_size ${128 * 1024 * 1024}`));
     assert.match(caddySrc, /max_size 66MB/);
     assert.match(caddySrc, /max_size 36MB/);
     assert.match(caddySrc, /\/api\/backup\/full\/restore/);

@@ -93,6 +93,8 @@ interface ChannelsTabViewProps {
   onRefresh: () => void;
   onSelectChannel: (channelId: string | null) => void;
   onOpenCreateChannel: () => void;
+  moreChannels: Record<string, boolean>;
+  onLoadEarlier: (id: string) => void;
   onExpandHistory: (channelId: string) => void;
   onChangeDraft: (channelId: string, text: string) => void;
   onPickAttachment?: (channelId: string) => void;
@@ -121,6 +123,8 @@ export function ChannelsTabView({
   onRefresh,
   onSelectChannel,
   onOpenCreateChannel,
+  moreChannels,
+  onLoadEarlier,
   onExpandHistory,
   onChangeDraft,
   onPickAttachment,
@@ -642,6 +646,24 @@ export function ChannelsTabView({
                     );
                   })()}
                   <View style={[styles.channelFeedScroll, styles.channelFeed]}>
+                    {!hasOlderChannelMsgs && moreChannels[item.id] && (
+                      <MotionPressable
+                        accessibilityRole="button"
+                        disabled={isLoadingMsgs}
+                        onPress={() => onLoadEarlier(item.id)}
+                        style={[styles.channelLoadMoreBtn, isLoadingMsgs && { opacity: 0.6 }]}
+                      >
+                        <Text style={styles.channelLoadMoreText}>
+                          {isLoadingMsgs
+                            ? language === "id"
+                              ? "Memuat pesan sebelumnya..."
+                              : "Loading earlier messages..."
+                            : language === "id"
+                              ? "Muat pesan sebelumnya"
+                              : "Load earlier messages"}
+                        </Text>
+                      </MotionPressable>
+                    )}
                     {hasOlderChannelMsgs ? (
                       <MotionPressable
                         haptic="light"
@@ -654,7 +676,7 @@ export function ChannelsTabView({
                         </Text>
                       </MotionPressable>
                     ) : null}
-                    {isLoadingMsgs ? (
+                    {isLoadingMsgs && visibleMessages.length === 0 ? (
                       <ActivityIndicator size="small" color={palette.accent} />
                     ) : visibleMessages.length > 0 ? (
                       visibleMessages.map((msg) => (

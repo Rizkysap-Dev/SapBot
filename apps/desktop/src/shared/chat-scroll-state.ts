@@ -111,7 +111,9 @@ export function handleScrollUpdate(
   const distanceFromBottom = getDistanceFromBottom(metrics);
   const scrolledUp = metrics.scrollTop < state.lastScrollTop - 2;
   const scrolledDown = metrics.scrollTop > state.lastScrollTop + 1;
-  const inProgrammaticWindow = nowMs < state.programmaticUntilMs;
+  const dragged =
+    state.lastScrollHeight === metrics.scrollHeight && state.lastScrollTop - metrics.scrollTop > 24;
+  const inProgrammaticWindow = !dragged && nowMs < state.programmaticUntilMs;
   const hasOverflow = metrics.scrollHeight > metrics.clientHeight + minOverflowPx;
 
   state.lastScrollTop = metrics.scrollTop;

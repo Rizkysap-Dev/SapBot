@@ -199,11 +199,15 @@ export function WorkflowsTabView({
                           {run.stepResults.map((sr) => {
                             const dotColor = getStepStatusColor(sr.status);
                             const uncertainNote =
-                              sr.status === "interrupted" && sr.sideEffectStatus === "uncertain"
+                              sr.sideEffectStatus === "pending"
                                 ? language === "id"
-                                  ? " · belum pasti"
-                                  : " · uncertain"
-                                : "";
+                                  ? " • Menunggu pengiriman"
+                                  : " • Awaiting delivery"
+                                : sr.status === "interrupted" && sr.sideEffectStatus === "uncertain"
+                                  ? language === "id"
+                                    ? " · belum pasti"
+                                    : " · uncertain"
+                                  : "";
                             return (
                               <View key={`${run.id}-${sr.stepId}`} style={styles.stepBadge}>
                                 <View style={[styles.stepDot, { backgroundColor: dotColor }]} />
@@ -216,7 +220,9 @@ export function WorkflowsTabView({
                           })}
                         </View>
                       ) : null}
-                      {run.status === "interrupted" && onResumeWorkflowRun ? (
+                      {run.status === "interrupted" &&
+                      !run.stepResults.some((s) => s.sideEffectStatus === "pending") &&
+                      onResumeWorkflowRun ? (
                         <View style={styles.crudRow}>
                           <MotionPressable
                             haptic="light"

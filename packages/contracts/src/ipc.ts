@@ -103,6 +103,7 @@ export const IPC_CHANNELS = {
   threadsCompact: "sapbot:threads:compact",
   threadsClearMessages: "sapbot:threads:clear-messages",
   checkpointsListThread: "sapbot:checkpoints:list-thread",
+  checkpointsPreview: "sapbot:checkpoints:preview",
   checkpointsRestore: "sapbot:checkpoints:restore",
   promptsList: "sapbot:prompts:list",
   promptsCreate: "sapbot:prompts:create",

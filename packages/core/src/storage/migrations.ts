@@ -988,4 +988,27 @@ export const MIGRATIONS: readonly Migration[] = [
       }
     },
   },
+  {
+    version: 31,
+    name: "durable_queue_history_and_workflow_runs",
+    sql: "",
+    run(db) {
+      for (const [table, column, definition] of [
+        ["messages", "archived", "INTEGER NOT NULL DEFAULT 0"],
+        ["channel_messages", "archived", "INTEGER NOT NULL DEFAULT 0"],
+        ["message_queue", "context_json", "TEXT"],
+        ["outbound_deliveries", "in_flight", "INTEGER NOT NULL DEFAULT 0"],
+        ["messages", "reply_to_message_id", "TEXT"],
+        ["workflow_runs", "snapshot_json", "TEXT"],
+        ["workflow_runs", "schedule_slot", "TEXT"],
+      ] as const) {
+        if (!db.prepare(`SELECT 1 FROM pragma_table_info('${table}') WHERE name=?`).get(column))
+          db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+      }
+      db.exec(`
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_run_slot ON workflow_runs(workflow_id,schedule_slot) WHERE schedule_slot IS NOT NULL;
+      CREATE INDEX IF NOT EXISTS idx_active_chat ON messages(thread_id,archived,created_at);
+      CREATE INDEX IF NOT EXISTS idx_active_channel ON channel_messages(channel_id,archived,created_at);`);
+    },
+  },
 ];

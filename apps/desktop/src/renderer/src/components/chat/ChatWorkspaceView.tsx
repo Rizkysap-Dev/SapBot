@@ -84,6 +84,10 @@ export interface ChatWorkspaceViewProps {
   channels?: Channel[];
   onSelectChannel?: (channelId: string) => void;
   threads: Thread[];
+  focusedMessageId?: string;
+  onExitSearch: () => void;
+  serverId: string;
+  retryNotice: React.ReactNode;
   selectedThreadId: string | null;
   selectedThread: Thread | null;
   visibleMessages: Message[];
@@ -194,7 +198,7 @@ export interface ChatWorkspaceViewProps {
   onMessageDelete: (messageId: string) => void;
   threadCheckpoints?: Record<string, TurnCheckpoint>;
   restoringCheckpointId?: string | null;
-  onRestoreCheckpoint?: (checkpoint: TurnCheckpoint) => void | Promise<void>;
+  onRestoreCheckpoint?: (checkpoint: TurnCheckpoint, tree: string) => void | Promise<void>;
 }
 
 export const ChatWorkspaceView = memo(function ChatWorkspaceView({
@@ -203,6 +207,10 @@ export const ChatWorkspaceView = memo(function ChatWorkspaceView({
   channels = [],
   onSelectChannel,
   threads,
+  focusedMessageId,
+  onExitSearch,
+  serverId,
+  retryNotice,
   selectedThreadId,
   selectedThread,
   visibleMessages,
@@ -438,6 +446,16 @@ export const ChatWorkspaceView = memo(function ChatWorkspaceView({
   }, [activeAgentId, selectedThreadId]);
 
   useLayoutEffect(() => {
+    if (!focusedMessageId) return;
+    const target = chatScrollRef.current?.querySelector<HTMLElement>(
+      '[aria-current="true"][data-message-id]',
+    );
+    if (!target) return;
+    handleUserScrollIntentUp(scrollStateRef.current);
+    isNearBottomRef.current = false;
+    target.scrollIntoView({ block: "center" });
+  }, [focusedMessageId, chatScrollRef, isNearBottomRef]);
+  useLayoutEffect(() => {
     if (suppressNextAutoScrollRef?.current) {
       suppressNextAutoScrollRef.current = false;
       const scroller = chatScrollRef.current;
@@ -470,6 +488,7 @@ export const ChatWorkspaceView = memo(function ChatWorkspaceView({
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== "ArrowUp" && e.key !== "PageUp" && e.key !== "Home") return;
       const target = e.target as HTMLElement | null;
+      if (!target || !chatScrollRef.current?.contains(target)) return;
       if (
         target &&
         (target.tagName === "INPUT" ||
@@ -1097,8 +1116,26 @@ export const ChatWorkspaceView = memo(function ChatWorkspaceView({
             </button>
           )}
 
-          <div
+          {focusedMessageId && (
+            <div className="flex items-center justify-center border-b border-[color:var(--k3-border-subtle)] bg-sky-500/10 px-4 py-1.5">
+              <button
+                type="button"
+                className="k3-cta-secondary inline-flex items-center gap-1.5 rounded-full px-3 py-0.5 text-[11px] font-semibold text-sky-300 transition hover:text-sky-200"
+                onClick={() => {
+                  onExitSearch();
+                  pinAndSnapToBottom();
+                }}
+              >
+                <ArrowDown className="h-3 w-3" />
+                <span>{t("Search result · Return to latest", "Hasil pencarian · Kembali ke terbaru")}</span>
+              </button>
+            </div>
+          )}
+          <section
             ref={chatScrollRef}
+            // biome-ignore lint/a11y/noNoninteractiveTabindex: keyboard users need to focus the history to page through it.
+            tabIndex={0}
+            aria-label={t("Conversation history", "Riwayat percakapan")}
             onWheel={(e) => {
               const el = e.currentTarget;
               const res = handleUserWheelUp(scrollStateRef.current, e.deltaY, {
@@ -1170,7 +1207,7 @@ export const ChatWorkspaceView = memo(function ChatWorkspaceView({
                       }
                     : { overflowAnchor: "none" }
             }
-            className="flex-1 overflow-y-auto px-4 pt-5 pb-14 sm:px-6"
+            className="flex-1 overflow-y-auto px-4 pt-5 pb-14 focus:outline-none sm:px-6"
           >
             <div ref={scrollInnerRef} className="mx-auto w-full max-w-[1040px] space-y-7">
               {loadingThreadMessages && visibleMessages.length === 0 ? (
@@ -1301,10 +1338,22 @@ export const ChatWorkspaceView = memo(function ChatWorkspaceView({
                             onDelete={onMessageDelete}
                           />
                         );
+                        const isFocusedSearchMsg = msg.id === focusedMessageId;
+                        const itemClass =
+                          [
+                            idx < visibleMessages.length - 12 ? "sapbot-message-item" : "",
+                            isFocusedSearchMsg
+                              ? "rounded-2xl ring-1 ring-sky-400/55 ring-offset-2 ring-offset-transparent"
+                              : "",
+                          ]
+                            .filter(Boolean)
+                            .join(" ") || undefined;
                         if (currentVirtualWindow.virtualized) {
                           return (
                             <div
                               key={msg.id}
+                              data-message-id={msg.id}
+                              aria-current={isFocusedSearchMsg ? true : undefined}
                               ref={(el) => {
                                 if (!el) return;
                                 const h = el.offsetHeight + 28;
@@ -1312,9 +1361,7 @@ export const ChatWorkspaceView = memo(function ChatWorkspaceView({
                                   rowHeightsRef.current.set(msg.id, h);
                                 }
                               }}
-                              className={
-                                idx < visibleMessages.length - 12 ? "sapbot-message-item" : undefined
-                              }
+                              className={itemClass}
                             >
                               {card}
                             </div>
@@ -1323,7 +1370,9 @@ export const ChatWorkspaceView = memo(function ChatWorkspaceView({
                         return (
                           <div
                             key={msg.id}
-                            className={idx < visibleMessages.length - 12 ? "sapbot-message-item" : undefined}
+                            data-message-id={msg.id}
+                            aria-current={isFocusedSearchMsg ? true : undefined}
+                            className={itemClass}
                           >
                             {card}
                           </div>
@@ -1496,7 +1545,7 @@ export const ChatWorkspaceView = memo(function ChatWorkspaceView({
               })()}
               <div ref={bottomRef} className="h-8 shrink-0" />
             </div>
-          </div>
+          </section>
 
           <div className="relative px-4 pt-1.5 pb-3.5">
             <AnimatePresence>
@@ -1661,7 +1710,10 @@ export const ChatWorkspaceView = memo(function ChatWorkspaceView({
                 </div>
               )}
 
+              {retryNotice}
               <ChatComposer
+                key={serverId}
+                serverId={serverId}
                 ref={composerRef}
                 agent={selectedAgent}
                 allAgents={agents}
@@ -1690,6 +1742,7 @@ export const ChatWorkspaceView = memo(function ChatWorkspaceView({
                 onTeachTask={() => void onTeachTask()}
                 onToggleDictation={onToggleDictation}
                 onSend={(rawDraft) => {
+                  onExitSearch();
                   pinAndSnapToBottom();
                   return onSend(rawDraft);
                 }}

@@ -1,6 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 umask 077
+if [ -t 2 ]; then
+  echo "Database and workspace archives are unencrypted. A passphrase protects only the separate vault key. Use encrypted storage." >&2
+else
+  echo "Database and workspace archives are unencrypted. A passphrase protects only the separate vault key. Use encrypted storage."
+fi
 
 # Portable off-host backup script for SapBot VPS (Docker container or local node process).
 # Produces a consistent SQLite VACUUM INTO snapshot and retains the newest backups.

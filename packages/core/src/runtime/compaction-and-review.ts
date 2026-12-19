@@ -397,16 +397,16 @@ export class CompactionAndReviewService {
   compactThread(threadId: string, keepRecentCount = 6, preserveCounter = false): Thread {
     const preThread = this.deps.db.getThread(threadId);
     const priorSummary = preThread?.compactedSummary ?? "";
-    const preMessages = this.deps.db.listAllMessages(threadId);
-    const toCompact =
-      preMessages.length > keepRecentCount
-        ? preMessages.slice(0, preMessages.length - keepRecentCount).filter((m) => !m.pinned)
-        : [];
-    const compacted = this.deps.db.compactThread(threadId, keepRecentCount);
+    let toCompact: Message[] = [];
+    const compacted = this.deps.db.compactThread(threadId, keepRecentCount, {
+      onArchived: (rows) => {
+        toCompact = rows.filter((row) => !(row.role === "user" && row.status === "interrupted"));
+      },
+    });
     if (!preserveCounter) {
       this.consecutiveCompactions.set(threadId, 0);
     }
-    this.deps.emit({ type: "thread.upserted", thread: compacted });
+    this.deps.emit({ type: "thread.upserted", historyChanged: true, thread: compacted });
     if (toCompact.length >= 2) {
       void this.#upgradeThreadCompactionWithLlm(
         compacted.id,
@@ -493,12 +493,20 @@ export class CompactionAndReviewService {
     if (this.deps.isDisposed() || compactedMessages.length === 0) return;
     if (!this.deps.db.getThread(threadId)) return;
 
-    const transcriptLines = compactedMessages.slice(-20).map((m) => {
+    const transcriptLines = compactedMessages.map((m) => {
       const toolTag = m.toolCalls.length > 0 ? ` [tools: ${m.toolCalls.map((t) => t.name).join(", ")}]` : "";
       const body = m.content.replace(/\s+/g, " ").trim().slice(0, 360);
       return `[${m.role.toUpperCase()}]${toolTag}: ${body}`;
     });
-    const cleanSummary = await this.#synthesizeSummaryWithLlm(agentId, transcriptLines, priorSummary);
+    let cleanSummary = priorSummary;
+    for (let i = 0; i < transcriptLines.length; i += 24) {
+      cleanSummary = await this.#synthesizeSummaryWithLlm(
+        agentId,
+        transcriptLines.slice(i, i + 24),
+        cleanSummary,
+      );
+      if (!cleanSummary) return;
+    }
     if (!cleanSummary || this.deps.isDisposed()) return;
 
     const latestThread = this.deps.db.getThread(threadId);
@@ -523,11 +531,13 @@ export class CompactionAndReviewService {
     const preChannel = this.deps.db.getChannel(channelId);
     if (!preChannel) throw new Error(`Channel not found: ${channelId}`);
     const priorSummary = preChannel.compactedSummary ?? "";
-    const allMessages = this.deps.db.listChannelMessages(channelId, 2000);
-    const toCompact =
-      allMessages.length > keepRecentCount ? allMessages.slice(0, allMessages.length - keepRecentCount) : [];
-    const compacted = this.deps.db.compactChannel(channelId, keepRecentCount);
-    this.deps.emit({ type: "channel.upserted", channel: compacted });
+    let toCompact: ChannelMessage[] = [];
+    const compacted = this.deps.db.compactChannel(channelId, keepRecentCount, {
+      onArchived: (rows) => {
+        toCompact = rows;
+      },
+    });
+    this.deps.emit({ type: "channel.upserted", historyChanged: true, channel: compacted });
 
     const summaryAgentId =
       preChannel.ownerAgentId ?? preChannel.memberAgentIds[0] ?? this.deps.db.listAgents()[0]?.id;
@@ -551,11 +561,19 @@ export class CompactionAndReviewService {
     expectedSnapshotSummary = "",
   ): Promise<void> {
     if (this.deps.isDisposed() || compactedMessages.length === 0) return;
-    const transcriptLines = compactedMessages.slice(-24).map((m) => {
+    const transcriptLines = compactedMessages.map((m) => {
       const body = m.content.replace(/\s+/g, " ").trim().slice(0, 360);
       return `[${m.senderName}]: ${body}`;
     });
-    const cleanSummary = await this.#synthesizeSummaryWithLlm(agentId, transcriptLines, priorSummary);
+    let cleanSummary = priorSummary;
+    for (let i = 0; i < transcriptLines.length; i += 24) {
+      cleanSummary = await this.#synthesizeSummaryWithLlm(
+        agentId,
+        transcriptLines.slice(i, i + 24),
+        cleanSummary,
+      );
+      if (!cleanSummary) return;
+    }
     if (!cleanSummary || this.deps.isDisposed()) return;
 
     const latestChannel = this.deps.db.getChannel(channelId);

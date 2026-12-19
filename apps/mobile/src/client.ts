@@ -24,6 +24,7 @@ import {
   type CreateRoutineInput,
   type CreateWebhookInput,
   type CreateWorkflowInput,
+  createStreamCursor,
   decodeRemoteDesktopBinaryFrame,
   decodeRemoteDesktopVideoFrame,
   type EnvironmentDescriptor,
@@ -609,9 +610,18 @@ export class SapBotMobileClient {
     return Array.isArray(res.checkpoints) ? res.checkpoints : [];
   }
 
-  async restoreCheckpoint(checkpointId: string, adminPin?: string | null): Promise<RestoreCheckpointResult> {
+  previewCheckpoint(id: string) {
+    return this.request<{ tree: string; count: number }>(
+      `/api/checkpoints/${encodeURIComponent(id)}/preview`,
+    );
+  }
+  async restoreCheckpoint(
+    checkpointId: string,
+    adminPin?: string | null,
+    tree?: string,
+  ): Promise<RestoreCheckpointResult> {
     const res = await this.request<{ result: RestoreCheckpointResult }>(
-      `/api/checkpoints/${encodeURIComponent(checkpointId)}/restore`,
+      `/api/checkpoints/${encodeURIComponent(checkpointId)}/restore${tree ? `?expectedTree=${encodeURIComponent(tree)}` : ""}`,
       {
         method: "POST",
         headers: this.adminHeaders(adminPin),
@@ -771,9 +781,9 @@ export class SapBotMobileClient {
     return res.cleared;
   }
 
-  async listChannelMessages(channelId: string): Promise<ChannelMessage[]> {
+  async listChannelMessages(channelId: string, before?: string): Promise<ChannelMessage[]> {
     const res = await this.request<{ messages: ChannelMessage[] }>(
-      `/api/channels/${encodeURIComponent(channelId)}/messages`,
+      `/api/channels/${encodeURIComponent(channelId)}/messages${before ? `?before=${encodeURIComponent(before)}` : ""}`,
     );
     return res.messages;
   }
@@ -1063,12 +1073,17 @@ export class SapBotMobileClient {
         }
       };
 
+      const acceptSequence = createStreamCursor();
       currentSocket.onmessage = (msg) => {
         if (closedByCaller || socket !== currentSocket) return;
         clearPongWatchdog();
         if (typeof msg.data !== "string" || msg.data === "pong") return;
         try {
-          const parsed = JSON.parse(msg.data) as { type?: unknown };
+          const parsed = JSON.parse(msg.data) as { type?: unknown; sequence?: unknown };
+          if (!acceptSequence(parsed.sequence)) {
+            currentSocket.close(1013, "Resync required");
+            return;
+          }
           if (!authenticated && parsed?.type === "auth.ok") {
             authenticated = true;
             reconnectAttempt = 0;

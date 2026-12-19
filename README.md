@@ -150,6 +150,8 @@ bun --cwd apps/mobile start --clear
 
 ### Deploy on a Linux VPS (`apps/server`)
 
+Compose binds Caddy to `127.0.0.1` by default. Other computers need a tunnel or a reachable interface. For a private tunnel, keep the default and forward traffic to loopback. For direct HTTPS, point DNS to the server, set `SAPBOT_BIND_HOST` to the intended interface address, configure `SAPBOT_DOMAIN=bot.example.com` and `SAPBOT_PUBLIC_URL=https://bot.example.com`, and allow Caddy to receive traffic on ports 80 and 443. Changing the public URL alone leaves the ports on loopback. Do not expose the default plain HTTP endpoint publicly.
+
 ```bash
 cd apps/server
 cp .env.example .env

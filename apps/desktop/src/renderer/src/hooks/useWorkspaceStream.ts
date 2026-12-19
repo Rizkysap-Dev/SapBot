@@ -1,18 +1,19 @@
-import type {
-  Agent,
-  AgentGovernanceDraft,
-  InteractionRequest,
-  McpServer,
-  Message,
-  MessagingBridge,
-  PersonalSettings,
-  QueueItem,
-  RoutineItem,
-  Thread,
-  TurnCheckpoint,
-  UsageSummary,
-  WorkflowRun,
-  WsServerEvent,
+import {
+  type Agent,
+  type AgentGovernanceDraft,
+  type InteractionRequest,
+  type McpServer,
+  type Message,
+  type MessagingBridge,
+  type PersonalSettings,
+  type QueueItem,
+  type RoutineItem,
+  selectDisplayCheckpointByMessage,
+  type Thread,
+  type TurnCheckpoint,
+  type UsageSummary,
+  type WorkflowRun,
+  type WsServerEvent,
 } from "@sapbot/contracts";
 import type { Dispatch, MutableRefObject, SetStateAction } from "react";
 import { useCallback, useEffect, useRef } from "react";
@@ -110,6 +111,8 @@ export function useWorkspaceStream({
   const pendingDeltasRef = useRef<Map<string, AccumulatedMessageDelta>>(new Map());
   const deltaFlushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const idleReconcileTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const historyEpoch = useRef(0);
+  const liveRevision = useRef(0);
   const reconcileInFlightRef = useRef<string | null>(null);
 
   const reconcileThreadMessages = useCallback(
@@ -125,8 +128,14 @@ export function useWorkspaceStream({
         reconcileInFlightRef.current = targetThreadId;
       }
       try {
+        const epoch = historyEpoch.current;
+        const revision = liveRevision.current;
         const loaded = await window.sapbot.readMessageWindow(targetThreadId, { limit: 61 });
-        if (options?.activeSignal?.cancelled || selectedThreadIdRef.current !== targetThreadId) {
+        if (
+          historyEpoch.current !== epoch ||
+          options?.activeSignal?.cancelled ||
+          selectedThreadIdRef.current !== targetThreadId
+        ) {
           return;
         }
         const loadedSlice = loaded.length > 60 ? loaded.slice(loaded.length - 60) : loaded;
@@ -135,21 +144,21 @@ export function useWorkspaceStream({
         } else if (loaded.length > 60) {
           setHasEarlierMessages((prev) => prev || loaded.length > 60);
         }
-        setMessages((prev) => mergeLoadedThreadMessages(loadedSlice, prev, targetThreadId));
+        setMessages((prev) =>
+          mergeLoadedThreadMessages(loadedSlice, prev, targetThreadId, revision !== liveRevision.current),
+        );
         if (setThreadCheckpoints) {
           void window.sapbot
             .listThreadCheckpoints(targetThreadId)
             .then((checkpoints) => {
-              if (options?.activeSignal?.cancelled || selectedThreadIdRef.current !== targetThreadId) {
+              if (
+                historyEpoch.current !== epoch ||
+                options?.activeSignal?.cancelled ||
+                selectedThreadIdRef.current !== targetThreadId
+              ) {
                 return;
               }
-              const byMsg: Record<string, TurnCheckpoint> = {};
-              for (const cp of checkpoints) {
-                if (!byMsg[cp.messageId]) {
-                  byMsg[cp.messageId] = cp;
-                }
-              }
-              setThreadCheckpoints(byMsg);
+              setThreadCheckpoints(selectDisplayCheckpointByMessage(checkpoints));
             })
             .catch(() => {});
         }
@@ -262,10 +271,11 @@ export function useWorkspaceStream({
     isNearBottomRef.current = true;
     setShowScrollToBottom(false);
     setLoadingEarlier(false);
+    historyEpoch.current++;
+    setMessages([]);
+    setThreadCheckpoints?.({});
+    setHasEarlierMessages(false);
     if (!selectedThreadId) {
-      setMessages([]);
-      setThreadCheckpoints?.({});
-      setHasEarlierMessages(false);
       setLoadingThreadMessages(false);
       return;
     }
@@ -430,6 +440,14 @@ export function useWorkspaceStream({
       }
 
       if (event.type === "thread.upserted") {
+        if (event.historyChanged && event.thread.id === currentThreadId) {
+          historyEpoch.current++;
+          pendingDeltasRef.current.clear();
+          setMessages([]);
+          setThreadCheckpoints?.({});
+          setHasEarlierMessages(false);
+          void reconcileThreadMessages(currentThreadId);
+        }
         if (event.thread.agentId === currentAgentId) {
           setThreads((prev) => {
             const exists = prev.some((th) => th.id === event.thread.id);
@@ -448,6 +466,7 @@ export function useWorkspaceStream({
 
       if (event.type === "message.created") {
         if (event.message.threadId === currentThreadId) {
+          liveRevision.current++;
           flushPendingDeltas();
         }
         if (
@@ -491,6 +510,7 @@ export function useWorkspaceStream({
 
       if (event.type === "message.completed") {
         if (event.message.threadId === currentThreadId) {
+          liveRevision.current++;
           flushPendingDeltas();
         }
         const replyId = event.replyToMessageId;
@@ -686,10 +706,25 @@ export function useWorkspaceStream({
 
       if (event.type === "checkpoint.updated") {
         if (event.checkpoint.threadId === currentThreadId && setThreadCheckpoints) {
-          setThreadCheckpoints((prev) => ({
-            ...prev,
-            [event.checkpoint.messageId]: event.checkpoint,
-          }));
+          setThreadCheckpoints((prev) => {
+            const existing = prev[event.checkpoint.messageId];
+            if (
+              existing?.restoredAt &&
+              existing.restoredSafetyCheckpointId === event.checkpoint.id &&
+              !event.checkpoint.restoredAt
+            ) {
+              // Keep displaying the active restored checkpoint rather than its un-restored safety snapshot.
+              return prev;
+            }
+            const preservedFiles =
+              existing && existing.id === event.checkpoint.id && event.checkpoint.filesChanged.length === 0
+                ? existing.filesChanged
+                : event.checkpoint.filesChanged;
+            return {
+              ...prev,
+              [event.checkpoint.messageId]: { ...event.checkpoint, filesChanged: preservedFiles },
+            };
+          });
         }
         return;
       }

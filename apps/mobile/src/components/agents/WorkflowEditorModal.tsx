@@ -59,7 +59,27 @@ export function WorkflowEditorModal({
   onSaved,
 }: WorkflowEditorModalProps) {
   const palette = useHorizonPalette();
-  const { strings, t } = useI18n();
+  const { strings, t, language } = useI18n();
+  // Only linear, uncustomized graphs can be round-tripped by the step editor.
+  const complex =
+    !!workflow?.nodes.length &&
+    (workflow.nodes.some(
+      (n, i) =>
+        n.kind !== "agent" ||
+        n.model ||
+        n.providerId ||
+        n.scheduleCron ||
+        n.outputTargetId ||
+        n.conditionExpr ||
+        n.id !== workflow.steps[i]?.id,
+    ) ||
+      workflow.edges.length !== workflow.nodes.length - 1 ||
+      workflow.edges.some(
+        (e, i) =>
+          e.branch !== "always" ||
+          e.fromNodeId !== workflow.nodes[i]?.id ||
+          e.toNodeId !== workflow.nodes[i + 1]?.id,
+      ));
   const shared = useMemo(() => createAgentsSharedStyles(palette), [palette]);
   const styles = useMemo(() => createStyles(palette), [palette]);
   const { sessionAdminPin, setSessionAdminPin } = useHost();
@@ -148,7 +168,7 @@ export function WorkflowEditorModal({
     const validSteps =
       cleanedSteps.length > 0 &&
       cleanedSteps.every((s) => s.name.length > 0 && s.agentId.length > 0 && s.promptTemplate.length > 0);
-    if (!validSteps) {
+    if (!complex && !validSteps) {
       setError(strings.hubWorkflowValidationSteps);
       return;
     }
@@ -158,7 +178,8 @@ export function WorkflowEditorModal({
     setError(null);
     try {
       const { nodes, edges } = buildLinearWorkflowGraph(cleanedSteps);
-      const shouldPreserveCustomGraph = Boolean(workflow) && !stepsDirty && (workflow?.nodes.length ?? 0) > 0;
+      const shouldPreserveCustomGraph =
+        Boolean(workflow) && (complex || !stepsDirty) && (workflow?.nodes.length ?? 0) > 0;
 
       const saved = workflow
         ? await client.updateWorkflow(
@@ -254,85 +275,102 @@ export function WorkflowEditorModal({
         style={shared.modalInput}
       />
 
-      <View style={shared.agentTopRow}>
-        <Text style={shared.modalLabel}>{t("hubWorkflowStepsLabel", { count: steps.length })}</Text>
-        <Pressable
-          onPress={() => {
-            setStepsDirty(true);
-            setSteps((prev) => [...prev, makeEmptyStep(agents, prev.length + 1)]);
-          }}
-          style={shared.newBotPill}
-        >
-          <MobileIcon name="plus" size={11} color={palette.text} />
-          <Text style={shared.newBotPillText}>{strings.hubWorkflowAddStepBtn}</Text>
-        </Pressable>
-      </View>
-
-      {steps.map((step, idx) => (
-        <View key={step.id} style={styles.stepCard}>
+      {complex ? (
+        <Text style={shared.cardSub}>
+          {language === "id"
+            ? "Langkah dan cabang alur ini hanya dapat diedit di desktop. Nama serta deskripsi tetap bisa diubah."
+            : "Edit this graph on desktop. You can still change its name and description here."}
+        </Text>
+      ) : (
+        <>
           <View style={shared.agentTopRow}>
-            <Text style={styles.stepHeader}>{t("hubWorkflowStepTitle", { index: idx + 1 })}</Text>
-            <View style={styles.stepControls}>
-              {idx > 0 ? (
-                <Pressable onPress={() => moveStep(idx, -1)} style={shared.secondaryPillBtn}>
-                  <Text style={shared.secondaryPillText}>{strings.hubWorkflowStepMoveUp}</Text>
-                </Pressable>
-              ) : null}
-              {idx < steps.length - 1 ? (
-                <Pressable onPress={() => moveStep(idx, 1)} style={shared.secondaryPillBtn}>
-                  <Text style={shared.secondaryPillText}>{strings.hubWorkflowStepMoveDown}</Text>
-                </Pressable>
-              ) : null}
-              {steps.length > 1 ? (
-                <Pressable onPress={() => removeStep(idx)} style={shared.dangerPillBtn}>
-                  <MobileIcon name="trash" size={11} color={palette.danger} />
-                </Pressable>
-              ) : null}
-            </View>
+            <Text style={shared.modalLabel}>{t("hubWorkflowStepsLabel", { count: steps.length })}</Text>
+            <Pressable
+              onPress={() => {
+                setStepsDirty(true);
+                setSteps((prev) => [...prev, makeEmptyStep(agents, prev.length + 1)]);
+              }}
+              style={shared.newBotPill}
+            >
+              <MobileIcon name="plus" size={11} color={palette.text} />
+              <Text style={shared.newBotPillText}>{strings.hubWorkflowAddStepBtn}</Text>
+            </Pressable>
           </View>
 
-          <TextInput
-            value={step.name}
-            onChangeText={(txt) => updateStep(idx, { name: txt })}
-            maxLength={120}
-            placeholder={strings.hubWorkflowStepNamePlaceholder}
-            placeholderTextColor={palette.textSubtle}
-            style={shared.modalInput}
-          />
+          {steps.map((step, idx) => (
+            <View key={step.id} style={styles.stepCard}>
+              <View style={shared.agentTopRow}>
+                <Text style={styles.stepHeader}>{t("hubWorkflowStepTitle", { index: idx + 1 })}</Text>
+                <View style={styles.stepControls}>
+                  {idx > 0 ? (
+                    <Pressable onPress={() => moveStep(idx, -1)} style={shared.secondaryPillBtn}>
+                      <Text style={shared.secondaryPillText}>{strings.hubWorkflowStepMoveUp}</Text>
+                    </Pressable>
+                  ) : null}
+                  {idx < steps.length - 1 ? (
+                    <Pressable onPress={() => moveStep(idx, 1)} style={shared.secondaryPillBtn}>
+                      <Text style={shared.secondaryPillText}>{strings.hubWorkflowStepMoveDown}</Text>
+                    </Pressable>
+                  ) : null}
+                  {steps.length > 1 ? (
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={`${language === "id" ? "Hapus langkah" : "Delete step"} ${idx + 1} ${step.name}`}
+                      onPress={() => removeStep(idx)}
+                      style={shared.dangerPillBtn}
+                    >
+                      <MobileIcon name="trash" size={11} color={palette.danger} />
+                    </Pressable>
+                  ) : null}
+                </View>
+              </View>
 
-          {agents.length > 0 ? (
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              keyboardShouldPersistTaps="handled"
-              contentContainerStyle={{ gap: 6 }}
-            >
-              {agents.map((a) => {
-                const active = step.agentId === a.id;
-                return (
-                  <Pressable
-                    key={a.id}
-                    onPress={() => updateStep(idx, { agentId: a.id })}
-                    style={[shared.modalChip, active && shared.modalChipActive]}
-                  >
-                    <Text style={[shared.modalChipText, active && shared.modalChipTextActive]}>{a.name}</Text>
-                  </Pressable>
-                );
-              })}
-            </ScrollView>
-          ) : null}
+              <TextInput
+                value={step.name}
+                onChangeText={(txt) => updateStep(idx, { name: txt })}
+                maxLength={120}
+                placeholder={strings.hubWorkflowStepNamePlaceholder}
+                placeholderTextColor={palette.textSubtle}
+                style={shared.modalInput}
+              />
 
-          <ExpandableTextArea
-            label={strings.hubWorkflowStepPromptPlaceholder}
-            modalTitle={step.name || strings.hubWorkflowStepPromptPlaceholder}
-            minHeight={80}
-            monospace
-            value={step.promptTemplate}
-            onChangeText={(txt) => updateStep(idx, { promptTemplate: txt })}
-            placeholder={strings.hubWorkflowStepPromptPlaceholder}
-          />
-        </View>
-      ))}
+              {agents.length > 0 ? (
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  keyboardShouldPersistTaps="handled"
+                  contentContainerStyle={{ gap: 6 }}
+                >
+                  {agents.map((a) => {
+                    const active = step.agentId === a.id;
+                    return (
+                      <Pressable
+                        key={a.id}
+                        onPress={() => updateStep(idx, { agentId: a.id })}
+                        style={[shared.modalChip, active && shared.modalChipActive]}
+                      >
+                        <Text style={[shared.modalChipText, active && shared.modalChipTextActive]}>
+                          {a.name}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </ScrollView>
+              ) : null}
+
+              <ExpandableTextArea
+                label={strings.hubWorkflowStepPromptPlaceholder}
+                modalTitle={step.name || strings.hubWorkflowStepPromptPlaceholder}
+                minHeight={80}
+                monospace
+                value={step.promptTemplate}
+                onChangeText={(txt) => updateStep(idx, { promptTemplate: txt })}
+                placeholder={strings.hubWorkflowStepPromptPlaceholder}
+              />
+            </View>
+          ))}
+        </>
+      )}
 
       {needsPinPrompt ? (
         <View style={shared.pinGateCard}>

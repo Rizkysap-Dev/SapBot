@@ -320,6 +320,13 @@ describe("Wave 4C: CLI Queue, Interaction Flags, Audit List & JSON Streaming", (
           setTimeout(() => {
             ws.send(
               JSON.stringify({
+                type: "message.created",
+                replyToMessageId: "u-1",
+                message: { id: "a-1", role: "assistant", threadId: "t-stream" },
+              }),
+            );
+            ws.send(
+              JSON.stringify({
                 type: "message.delta",
                 threadId: "t-stream",
                 messageId: "a-1",

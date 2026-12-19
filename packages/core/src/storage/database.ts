@@ -1203,7 +1203,11 @@ export class SapBotDatabase {
     return this.#messagingStore.pruneThreadToolOutputs(threadId, options);
   }
 
-  compactThread(threadId: string, keepRecentCount = 6, options?: { customSummary?: string }): Thread {
+  compactThread(
+    threadId: string,
+    keepRecentCount = 6,
+    options?: { onArchived?: (rows: Message[]) => void; customSummary?: string },
+  ): Thread {
     return this.#messagingStore.compactThread(threadId, keepRecentCount, options);
   }
 
@@ -1251,6 +1255,7 @@ export class SapBotDatabase {
   }
 
   createMessage(params: {
+    replyToMessageId?: string;
     id?: string;
     threadId: string;
     agentId: string;
@@ -1306,8 +1311,17 @@ export class SapBotDatabase {
     threadId: string;
     prompt: string;
     attachments: AttachmentRef[];
+    context?: object;
   }): QueueItem {
     return this.#messagingStore.enqueueMessage(params);
+  }
+
+  queuedContexts() {
+    return this.#db
+      .prepare(
+        "SELECT id,agent_id AS agentId,thread_id AS threadId,context_json AS context FROM message_queue WHERE status='queued' ORDER BY position ASC",
+      )
+      .all() as Array<{ id: string; agentId: string; threadId: string; context: string | null }>;
   }
 
   getQueueItem(id: string): QueueItem | null {
@@ -1326,8 +1340,8 @@ export class SapBotDatabase {
     this.#messagingStore.finishQueueItem(id, status);
   }
 
-  cancelQueueItem(id: string): boolean {
-    return this.#messagingStore.cancelQueueItem(id);
+  cancelQueueItem(id: string, steering = false): boolean {
+    return this.#messagingStore.cancelQueueItem(id, steering);
   }
 
   updateQueueItemPrompt(id: string, prompt: string): QueueItem | null {
@@ -1370,7 +1384,11 @@ export class SapBotDatabase {
     return this.#messagingStore.clearChannelMessages(channelId);
   }
 
-  compactChannel(channelId: string, keepRecentCount = 8, options?: { customSummary?: string }): Channel {
+  compactChannel(
+    channelId: string,
+    keepRecentCount = 8,
+    options?: { onArchived?: (rows: ChannelMessage[]) => void; customSummary?: string },
+  ): Channel {
     return this.#messagingStore.compactChannel(channelId, keepRecentCount, options);
   }
 
@@ -1378,8 +1396,12 @@ export class SapBotDatabase {
     return this.#messagingStore.updateChannelCompactedSummary(channelId, nextSummary);
   }
 
-  listChannelMessages(channelId: string, limit = 200): ChannelMessage[] {
-    return this.#messagingStore.listChannelMessages(channelId, limit);
+  listChannelMessages(
+    channelId: string,
+    limit = 200,
+    options?: { before?: string; includeArchive?: boolean },
+  ): ChannelMessage[] {
+    return this.#messagingStore.listChannelMessages(channelId, limit, options);
   }
 
   createChannelMessage(params: {
@@ -2192,7 +2214,19 @@ export class SapBotDatabase {
   }
 
   createRoutine(input: CreateRoutineInput): RoutineItem {
-    return this.#automationStore.createRoutine(input);
+    return this.#withTransaction(() => {
+      const routine = this.#automationStore.createRoutine(input);
+      for (const link of input.handoffs ?? []) {
+        if (!this.getAgent(link.toAgentId)) throw new Error("Routine handoff target no longer exists.");
+        if (link.toAgentId === routine.agentId) throw new Error("Choose another agent for the handoff.");
+        this.#automationStore.createRoutineFlowLink({
+          ...link,
+          routineId: routine.id,
+          fromAgentId: routine.agentId,
+        });
+      }
+      return routine;
+    });
   }
 
   toggleRoutine(routineId: string, enabled: boolean): RoutineItem | null {
@@ -2269,6 +2303,19 @@ export class SapBotDatabase {
     return this.#automationStore.listWorkflowRuns(workflowId);
   }
 
+  getRunSnapshot(id: string): { wf: Workflow; triggerNodeId?: string } | null {
+    const row = this.#db.prepare("SELECT snapshot_json FROM workflow_runs WHERE id=?").get(id) as
+      | { snapshot_json: string | null }
+      | undefined;
+    return row?.snapshot_json ? JSON.parse(row.snapshot_json) : null;
+  }
+
+  hasScheduleSlot(workflowId: string, slot: string) {
+    return !!this.#db
+      .prepare("SELECT 1 FROM workflow_runs WHERE workflow_id=? AND schedule_slot=?")
+      .get(workflowId, slot);
+  }
+
   getWorkflowRun(runId: string): WorkflowRun | null {
     return this.#automationStore.getWorkflowRun(runId);
   }
@@ -2278,8 +2325,9 @@ export class SapBotDatabase {
     input: string,
     stepResults: WorkflowStepResult[],
     triggeredBy: "manual" | "schedule" | "webhook" = "manual",
+    snapshot?: { wf: Workflow; triggerNodeId?: string; scheduleSlot?: string },
   ): WorkflowRun {
-    return this.#automationStore.createWorkflowRun(workflowId, input, stepResults, triggeredBy);
+    return this.#automationStore.createWorkflowRun(workflowId, input, stepResults, triggeredBy, snapshot);
   }
 
   updateWorkflowRun(
@@ -2291,6 +2339,38 @@ export class SapBotDatabase {
     return this.#automationStore.updateWorkflowRun(runId, status, stepResults, completedAt);
   }
 
+  // A lease alone cannot tell whether the recipient already accepted a request.
+  // Persist the dispatch boundary before calling external I/O. If the process
+  // loses the acknowledgement, a later worker must not replay it blindly.
+  beginOutboundAttempt(id: string): boolean {
+    const started = this.#db
+      .prepare("UPDATE outbound_deliveries SET in_flight=1 WHERE id=? AND status='pending' AND in_flight=0")
+      .run(id);
+    if (started.changes) return true;
+    this.markDeliveryUncertain(id);
+    return false;
+  }
+  markDeliveryUncertain(id: string) {
+    this.#db
+      .prepare(
+        "UPDATE outbound_deliveries SET status='failed',in_flight=0,last_error=?,updated_at=? WHERE id=? AND status='pending'",
+      )
+      .run("Delivery outcome unknown. Check the destination before retrying.", new Date().toISOString(), id);
+  }
+  findOutboundByKey(key: string) {
+    return this.#db
+      .prepare(
+        "SELECT id,status FROM outbound_deliveries WHERE json_extract(payload_json,'$.deliveryKey')=? ORDER BY rowid DESC LIMIT 1",
+      )
+      .get(key) as { id: string; status: "delivered" | "failed" | "pending" } | undefined;
+  }
+  pendingWorkflowDeliveries() {
+    return this.#db
+      .prepare(
+        `SELECT id FROM workflow_runs WHERE status='interrupted' AND step_results_json LIKE '%"sideEffectStatus":"pending"%'`,
+      )
+      .all() as Array<{ id: string }>;
+  }
   hasDeliveredOutboundByDeliveryKey(deliveryKey: string): boolean {
     return this.#automationStore.hasDeliveredOutboundByDeliveryKey(deliveryKey);
   }
@@ -2382,6 +2462,7 @@ export class SapBotDatabase {
     targetId: string;
     payload: Record<string, unknown>;
     maxAttempts?: number;
+    initialLease?: boolean;
   }): OutboundDeliveryRecord {
     return this.#automationStore.enqueueOutboundDelivery(input);
   }

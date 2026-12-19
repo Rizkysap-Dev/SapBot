@@ -160,6 +160,14 @@ export class ChannelDispatchService {
     this.deps = deps;
   }
 
+  get busy(): boolean {
+    return (
+      this.activeControllers.size > 0 ||
+      this.activeChannelAgentRuns.size > 0 ||
+      this.pendingChannelAgentReruns.size > 0
+    );
+  }
+
   #clearPendingRerunsForChannel(channelId: string): void {
     for (const [key, entry] of this.pendingChannelAgentReruns.entries()) {
       if (entry.channelId === channelId) {
@@ -228,13 +236,13 @@ export class ChannelDispatchService {
   clearChannelMessages(channelId: string): boolean {
     const ok = this.deps.db.clearChannelMessages(channelId);
     const ch = this.deps.db.getChannel(channelId);
-    if (ch) this.deps.emit({ type: "channel.upserted", channel: ch });
+    if (ch) this.deps.emit({ type: "channel.upserted", historyChanged: true, channel: ch });
     return ok;
   }
 
   compactChannel(channelId: string): Channel {
     const channel = this.deps.db.compactChannel(channelId);
-    this.deps.emit({ type: "channel.upserted", channel });
+    this.deps.emit({ type: "channel.upserted", historyChanged: true, channel });
     return channel;
   }
 

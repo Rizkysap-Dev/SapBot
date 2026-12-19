@@ -20,7 +20,7 @@ import type {
   WorkflowRun,
   WorkflowStepResult,
 } from "@sapbot/contracts";
-import { computeNextRunIso } from "../runtime/cron.js";
+import { computeNextRunIso, isValidCronExpression } from "../runtime/cron.js";
 import { validateWorkflowDag } from "../services/workflow-runner.js";
 import {
   type AgentWaitRow,
@@ -115,6 +115,7 @@ export class AutomationStore {
     const id = randomUUID();
     const now = new Date();
     const cron = input.cronExpression?.trim() || null;
+    if (cron && !isValidCronExpression(cron)) throw new Error("Invalid cron schedule");
     const tz = this.#deps.getTimezone();
     const nextRun = input.enabled ? computeNextRunIso(cron, input.intervalMinutes, now, tz) : null;
     const catchUpMissed = input.catchUpMissed === false ? 0 : 1;
@@ -173,6 +174,7 @@ export class AutomationStore {
       const nextIntervalMinutes = input.intervalMinutes ?? existing.intervalMinutes;
       const nextCron =
         input.cronExpression !== undefined ? input.cronExpression?.trim() || null : existing.cronExpression;
+      if (nextCron && !isValidCronExpression(nextCron)) throw new Error("Invalid cron schedule");
       const nextEnabled = input.enabled ?? existing.enabled;
       const nextCatchUp = input.catchUpMissed ?? existing.catchUpMissed;
 
@@ -404,6 +406,7 @@ export class AutomationStore {
     const nodes = input.nodes ?? [];
     const edges = input.edges ?? [];
     if (nodes.length > 0 || edges.length > 0) {
+      validateTriggerSchedules(nodes);
       const validation = validateWorkflowDag(nodes, edges);
       if (!validation.valid) {
         throw new Error(validation.error);
@@ -447,6 +450,7 @@ export class AutomationStore {
       const nextNodes = input.nodes ?? existing.nodes;
       const nextEdges = input.edges ?? existing.edges;
       if (nextNodes.length > 0 || nextEdges.length > 0) {
+        validateTriggerSchedules(nextNodes);
         const validation = validateWorkflowDag(nextNodes, nextEdges);
         if (!validation.valid) {
           throw new Error(validation.error);
@@ -504,15 +508,25 @@ export class AutomationStore {
     input: string,
     stepResults: WorkflowStepResult[],
     triggeredBy: "manual" | "schedule" | "webhook" = "manual",
+    snapshot?: { wf: Workflow; triggerNodeId?: string; scheduleSlot?: string },
   ): WorkflowRun {
     const id = randomUUID();
     const now = nowIso();
     this.#db
       .prepare(
-        `INSERT INTO workflow_runs (id, workflow_id, status, input, triggered_by, step_results_json, started_at, completed_at)
-         VALUES (?, ?, 'running', ?, ?, ?, ?, NULL)`,
+        `INSERT INTO workflow_runs (id, workflow_id, status, input, triggered_by, step_results_json, started_at, completed_at,snapshot_json,schedule_slot)
+         VALUES (?, ?, 'running', ?, ?, ?, ?, NULL,?,?)`,
       )
-      .run(id, workflowId, input, triggeredBy, JSON.stringify(stepResults), now);
+      .run(
+        id,
+        workflowId,
+        input,
+        triggeredBy,
+        JSON.stringify(stepResults),
+        now,
+        snapshot ? JSON.stringify(snapshot) : null,
+        snapshot?.scheduleSlot ?? null,
+      );
     const row = this.#db.prepare("SELECT * FROM workflow_runs WHERE id = ?").get(id) as
       | WorkflowRunRow
       | undefined;
@@ -541,7 +555,7 @@ export class AutomationStore {
     const row = this.#db
       .prepare(
         `SELECT 1 FROM outbound_deliveries
-         WHERE status IN ('delivered', 'pending')
+         WHERE status = 'delivered'
            AND json_extract(payload_json, '$.deliveryKey') = ?
          LIMIT 1`,
       )
@@ -905,17 +919,19 @@ export class AutomationStore {
     targetId: string;
     payload: Record<string, unknown>;
     maxAttempts?: number;
+    initialLease?: boolean;
   }): OutboundDeliveryRecord {
     const id = randomUUID();
     const now = nowIso();
     const maxAttempts = Math.max(1, Math.min(20, input.maxAttempts ?? 5));
+    const due = input.initialLease ? new Date(Date.now() + 120000).toISOString() : now;
     this.#db
       .prepare(
         `INSERT INTO outbound_deliveries (
           id, target_type, target_id, payload_json, status, attempts, max_attempts, last_error, next_retry_at, created_at, updated_at
         ) VALUES (?, ?, ?, ?, 'pending', 0, ?, NULL, ?, ?, ?)`,
       )
-      .run(id, input.targetType, input.targetId, JSON.stringify(input.payload), maxAttempts, now, now, now);
+      .run(id, input.targetType, input.targetId, JSON.stringify(input.payload), maxAttempts, due, now, now);
 
     return {
       id,
@@ -926,7 +942,7 @@ export class AutomationStore {
       attempts: 0,
       maxAttempts,
       lastError: null,
-      nextRetryAt: now,
+      nextRetryAt: due,
       createdAt: now,
       updatedAt: now,
     };
@@ -1009,7 +1025,7 @@ export class AutomationStore {
     this.#db
       .prepare(
         `UPDATE outbound_deliveries
-         SET status = 'delivered', attempts = attempts + 1, last_error = NULL, updated_at = ?
+         SET status = 'delivered', in_flight=0, attempts = attempts + 1, last_error = NULL, updated_at = ?
          WHERE id = ?`,
       )
       .run(now, id);
@@ -1040,7 +1056,7 @@ export class AutomationStore {
     this.#db
       .prepare(
         `UPDATE outbound_deliveries
-         SET status = ?, attempts = ?, last_error = ?, next_retry_at = ?, updated_at = ?
+         SET status = ?, in_flight=0,attempts = ?, last_error = ?, next_retry_at = ?, updated_at = ?
          WHERE id = ?`,
       )
       .run(status, nextAttempts, errorMessage.slice(0, 500), nextRetryAt, now, id);
@@ -1082,4 +1098,10 @@ export class AutomationStore {
       updatedAt: row.updated_at,
     }));
   }
+}
+
+function validateTriggerSchedules(nodes: Workflow["nodes"]) {
+  for (const node of nodes)
+    if (node.kind === "trigger" && node.scheduleCron?.trim() && !isValidCronExpression(node.scheduleCron))
+      throw new Error(`Invalid cron schedule for ${node.title}`);
 }

@@ -96,6 +96,7 @@ describe("Desktop IPC origin & preload sandbox parity", () => {
     assert.equal(/\bprocess\.versions\b/.test(preloadSource), false);
 
     if (!existsSync(PRELOAD_BUNDLE_PATH)) {
+      assert.notEqual(process.env.SAPBOT_REQUIRE_PRELOAD, "1", "Required desktop preload was not built");
       return;
     }
 

@@ -126,11 +126,24 @@ export class MessagingStore {
   clearThreadMessages(threadId: string): Thread {
     const thread = this.getThread(threadId);
     if (!thread) throw new Error(`Thread not found: ${threadId}`);
-    this.#db.prepare("DELETE FROM messages WHERE thread_id = ?").run(threadId);
-    this.#db
-      .prepare("UPDATE threads SET compacted_summary = '', token_count = 0, updated_at = ? WHERE id = ?")
-      .run(nowIso(), threadId);
-    return this.getThread(threadId) ?? thread;
+    return this.#withTransaction(() => {
+      if (
+        this.#db.prepare("SELECT 1 FROM message_queue WHERE thread_id=? AND status='running'").get(threadId)
+      )
+        throw new Error("Stop the current turn before clearing this chat.");
+      this.#db
+        .prepare(
+          "UPDATE message_queue SET status='cancelled',completed_at=? WHERE thread_id=? AND status='queued'",
+        )
+        .run(nowIso(), threadId);
+      this.#db.prepare("DELETE FROM provider_sessions WHERE thread_id=?").run(threadId);
+      this.#db.prepare("DELETE FROM provider_account_sessions WHERE thread_id=?").run(threadId);
+      this.#db.prepare("DELETE FROM messages WHERE thread_id = ?").run(threadId);
+      this.#db
+        .prepare("UPDATE threads SET compacted_summary = '', token_count = 0, updated_at = ? WHERE id = ?")
+        .run(nowIso(), threadId);
+      return this.getThread(threadId) ?? thread;
+    });
   }
 
   deleteThread(threadId: string): boolean {
@@ -264,38 +277,52 @@ export class MessagingStore {
     threadId: string,
     keepRecentCount = 6,
     options?: {
+      onArchived?: (rows: Message[]) => void;
       customSummary?: string;
     },
   ): Thread {
     const thread = this.getThread(threadId);
     if (!thread) throw new Error(`Thread not found: ${threadId}`);
-    this.pruneThreadToolOutputs(threadId, { keepRecentMessages: keepRecentCount });
+
     const allMessages = this.listAllMessages(threadId);
     if (allMessages.length <= keepRecentCount) {
       return thread;
     }
 
     const toCompact = allMessages.slice(0, allMessages.length - keepRecentCount);
-    const compactableMessages = toCompact.filter((m) => !m.pinned);
+    const pending = new Set(
+      (
+        this.#db
+          .prepare(
+            "SELECT json_extract(context_json,'$.userMessageId') AS id FROM message_queue WHERE thread_id=? AND status IN ('queued','running')",
+          )
+          .all(threadId) as Array<{ id: string }>
+      ).map((r) => r.id),
+    );
+    const compactableMessages = toCompact.filter(
+      (m) => !m.pinned && m.status !== "streaming" && !pending.has(m.id),
+    );
     if (compactableMessages.length === 0) {
       return thread;
     }
 
     const mentionedFiles = new Set<string>();
     const toolNames = new Set<string>();
-    const bulletLines = compactableMessages.map((m) => {
-      const fileMatches = m.content.match(/(?:\/[\w.-]+)+(?:\.[a-zA-Z0-9]{1,8})?/g) ?? [];
-      for (const fileMatch of fileMatches) {
-        if (fileMatch.length >= 4 && fileMatch.length <= 120) {
-          mentionedFiles.add(fileMatch);
+    const bulletLines = compactableMessages
+      .filter((m) => !(m.role === "user" && m.status === "interrupted"))
+      .map((m) => {
+        const fileMatches = m.content.match(/(?:\/[\w.-]+)+(?:\.[a-zA-Z0-9]{1,8})?/g) ?? [];
+        for (const fileMatch of fileMatches) {
+          if (fileMatch.length >= 4 && fileMatch.length <= 120) {
+            mentionedFiles.add(fileMatch);
+          }
         }
-      }
-      for (const tc of m.toolCalls) {
-        if (tc.name) toolNames.add(tc.name);
-      }
-      const preview = m.content.replace(/\s+/g, " ").trim().slice(0, 240);
-      return `- [${m.role.toUpperCase()}]: ${preview}`;
-    });
+        for (const tc of m.toolCalls) {
+          if (tc.name) toolNames.add(tc.name);
+        }
+        const preview = m.content.replace(/\s+/g, " ").trim().slice(0, 240);
+        return `- [${m.role.toUpperCase()}]: ${preview}`;
+      });
 
     const filesLine =
       mentionedFiles.size > 0 ? `Referenced paths: ${Array.from(mentionedFiles).slice(-14).join(", ")}` : "";
@@ -315,7 +342,7 @@ export class MessagingStore {
           `Compacted ${compactableMessages.length} earlier messages (${nowIso().slice(0, 16)}):`,
           filesLine,
           toolsLine,
-          ...bulletLines.slice(-25),
+          ...summaryExcerpts(bulletLines),
         ]
           .filter(Boolean)
           .join("\n");
@@ -327,11 +354,11 @@ export class MessagingStore {
       8_000,
     );
 
-    const idsToDelete = compactableMessages.map((m) => m.id);
+    // Preserve full history, search and checkpoint references outside the active AI window.
     this.#withTransaction(() => {
-      const delStmt = this.#db.prepare("DELETE FROM messages WHERE id = ?");
-      for (const id of idsToDelete) {
-        delStmt.run(id);
+      const archive = this.#db.prepare("UPDATE messages SET archived=1 WHERE id=?");
+      for (const msg of compactableMessages) {
+        archive.run(msg.id);
       }
       const remaining = this.listAllMessages(threadId);
       const tokenCount =
@@ -342,6 +369,7 @@ export class MessagingStore {
         .run(nextSummary, tokenCount, nowIso(), threadId);
     });
 
+    options?.onArchived?.(compactableMessages);
     return this.getThread(threadId) ?? thread;
   }
 
@@ -364,18 +392,18 @@ export class MessagingStore {
   listAllMessages(threadId: string): Message[] {
     const rows = this.#db
       .prepare(
-        "SELECT rowid AS _rowid, * FROM messages WHERE thread_id = ? ORDER BY created_at ASC, _rowid ASC",
+        "SELECT rowid AS _rowid, * FROM messages WHERE thread_id = ? AND archived=0 ORDER BY created_at ASC, _rowid ASC",
       )
       .all(threadId) as unknown as MessageRow[];
     return rows.map(mapMessageRow);
   }
 
-  listMessages(threadId: string, limit = 200): Message[] {
+  listMessages(threadId: string, limit = 200, includeArchive = false): Message[] {
     const safeLimit = Math.max(1, Math.min(2000, Math.floor(limit) || 200));
     const rows = this.#db
       .prepare(
         `SELECT * FROM (
-           SELECT rowid AS _rowid, * FROM messages WHERE thread_id = ? ORDER BY created_at DESC, _rowid DESC LIMIT ?
+           SELECT rowid AS _rowid, * FROM messages WHERE thread_id = ? ${includeArchive ? "" : "AND archived=0"} ORDER BY created_at DESC, _rowid DESC LIMIT ?
          ) ORDER BY created_at ASC, _rowid ASC`,
       )
       .all(threadId, safeLimit) as unknown as MessageRow[];
@@ -433,7 +461,7 @@ export class MessagingStore {
       }
     }
     const limit = Math.max(1, Math.min(200, Math.floor(options?.limit ?? 30)));
-    return this.listMessages(threadId, limit);
+    return this.listMessages(threadId, limit, true);
   }
 
   searchMessagesFts(
@@ -586,6 +614,7 @@ export class MessagingStore {
   }
 
   createMessage(params: {
+    replyToMessageId?: string;
     id?: string;
     threadId: string;
     agentId: string;
@@ -607,8 +636,8 @@ export class MessagingStore {
         .prepare(
           `INSERT INTO messages (
             id, thread_id, agent_id, role, status, content, reasoning,
-            tool_calls_json, attachments_json, blocks_json, reactions_json, error_message, created_at, updated_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            tool_calls_json, attachments_json, blocks_json, reactions_json, error_message, created_at, updated_at,reply_to_message_id
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
           id,
@@ -625,6 +654,7 @@ export class MessagingStore {
           params.errorMessage ?? null,
           now,
           now,
+          params.replyToMessageId ?? null,
         );
 
       this.#db
@@ -818,6 +848,7 @@ export class MessagingStore {
     threadId: string;
     prompt: string;
     attachments: AttachmentRef[];
+    context?: object;
   }): QueueItem {
     return this.#withTransaction(() => {
       const id = randomUUID();
@@ -829,8 +860,8 @@ export class MessagingStore {
 
       this.#db
         .prepare(
-          `INSERT INTO message_queue (id, agent_id, thread_id, prompt, attachments_json, status, position, created_at)
-           VALUES (?, ?, ?, ?, ?, 'queued', ?, ?)`,
+          `INSERT INTO message_queue (id, agent_id, thread_id, prompt, attachments_json, status, position, created_at,context_json)
+           VALUES (?, ?, ?, ?, ?, 'queued', ?, ?, ?)`,
         )
         .run(
           id,
@@ -840,6 +871,7 @@ export class MessagingStore {
           JSON.stringify(params.attachments),
           position,
           now,
+          params.context ? JSON.stringify(params.context) : null,
         );
 
       const item = this.getQueueItem(id);
@@ -892,22 +924,41 @@ export class MessagingStore {
       .run(status, nowIso(), id);
   }
 
-  cancelQueueItem(id: string): boolean {
-    const result = this.#db
-      .prepare(
-        "UPDATE message_queue SET status = 'cancelled', completed_at = ? WHERE id = ? AND status = 'queued'",
-      )
-      .run(nowIso(), id);
-    return result.changes > 0;
+  // A live steer moves the prompt into the active turn without cancelling its visible message.
+  cancelQueueItem(id: string, steering = false): boolean {
+    return this.#changeQueuedPrompt(id, null, steering);
   }
 
   updateQueueItemPrompt(id: string, prompt: string): QueueItem | null {
-    const clean = prompt.trim();
-    if (!clean) return null;
-    const res = this.#db
-      .prepare("UPDATE message_queue SET prompt = ? WHERE id = ? AND status = 'queued'")
-      .run(clean, id);
-    return res.changes > 0 ? this.getQueueItem(id) : null;
+    return prompt.trim() && this.#changeQueuedPrompt(id, prompt.trim(), false) ? this.getQueueItem(id) : null;
+  }
+
+  #changeQueuedPrompt(id: string, prompt: string | null, steering: boolean) {
+    return this.#withTransaction(() => {
+      const item = this.#db
+        .prepare(
+          "SELECT thread_id, json_extract(context_json,'$.userMessageId') AS message FROM message_queue WHERE id=? AND status='queued'",
+        )
+        .get(id) as { thread_id: string; message: string | null } | undefined;
+      if (!item) return false;
+      if (prompt === null)
+        this.#db
+          .prepare("UPDATE message_queue SET status='cancelled',completed_at=? WHERE id=?")
+          .run(nowIso(), id);
+      else this.#db.prepare("UPDATE message_queue SET prompt=? WHERE id=?").run(prompt, id);
+      if (!steering && item.message) {
+        const msg = this.getMessage(item.message);
+        if (msg?.role === "user" && msg.threadId === item.thread_id) {
+          this.updateMessage(
+            msg.id,
+            prompt === null
+              ? { status: "interrupted", errorMessage: "Cancelled before execution" }
+              : { content: prompt },
+          );
+        }
+      }
+      return true;
+    });
   }
 
   reorderQueueItem(id: string, direction: "up" | "down"): boolean {
@@ -1077,6 +1128,7 @@ export class MessagingStore {
     channelId: string,
     keepRecentCount = 8,
     options?: {
+      onArchived?: (rows: ChannelMessage[]) => void;
       customSummary?: string;
     },
   ): Channel {
@@ -1084,7 +1136,7 @@ export class MessagingStore {
     if (!channel) throw new Error(`Channel not found: ${channelId}`);
     const rows = this.#db
       .prepare(
-        "SELECT rowid AS _rowid, * FROM channel_messages WHERE channel_id = ? ORDER BY created_at ASC, _rowid ASC",
+        "SELECT rowid AS _rowid, * FROM channel_messages WHERE channel_id = ? AND archived=0 ORDER BY created_at ASC, _rowid ASC",
       )
       .all(channelId) as unknown as ChannelMessageRow[];
     const allMessages = rows.map(mapChannelMessageRow);
@@ -1104,7 +1156,7 @@ export class MessagingStore {
         ].join("\n")
       : [
           `Compacted ${toCompact.length} earlier channel messages (${nowIso().slice(0, 16)}):`,
-          ...bulletLines.slice(-25),
+          ...summaryExcerpts(bulletLines),
         ].join("\n");
 
     const nextSummary = sliceBoundedUtf16Tail(
@@ -1115,14 +1167,15 @@ export class MessagingStore {
     );
 
     this.#withTransaction(() => {
-      const delStmt = this.#db.prepare("DELETE FROM channel_messages WHERE id = ?");
+      const archive = this.#db.prepare("UPDATE channel_messages SET archived=1 WHERE id=?");
       for (const msg of toCompact) {
-        delStmt.run(msg.id);
+        archive.run(msg.id);
       }
       this.#db
         .prepare("UPDATE channels SET compacted_summary = ?, updated_at = ? WHERE id = ?")
         .run(nextSummary, nowIso(), channelId);
     });
+    options?.onArchived?.(toCompact);
     return this.getChannel(channelId) ?? channel;
   }
 
@@ -1135,16 +1188,28 @@ export class MessagingStore {
     return this.getChannel(channelId);
   }
 
-  listChannelMessages(channelId: string, limit = 200): ChannelMessage[] {
-    const safeLimit = Math.max(1, Math.min(2000, Math.floor(limit) || 200));
+  listChannelMessages(
+    channelId: string,
+    limit = 200,
+    options?: { before?: string; includeArchive?: boolean },
+  ): ChannelMessage[] {
+    const size = Math.max(1, Math.min(2000, Math.floor(limit) || 200));
+    const cursor = options?.before
+      ? (this.#db
+          .prepare("SELECT rowid AS seq,created_at FROM channel_messages WHERE id=? AND channel_id=?")
+          .get(options.before, channelId) as { seq: number; created_at: string } | undefined)
+      : undefined;
+    if (options?.before && !cursor) return [];
     const rows = this.#db
-      .prepare(
-        `SELECT * FROM (
-           SELECT rowid AS _rowid, * FROM channel_messages WHERE channel_id = ? ORDER BY created_at DESC, _rowid DESC LIMIT ?
-         ) ORDER BY created_at ASC, _rowid ASC`,
-      )
-      .all(channelId, safeLimit) as unknown as ChannelMessageRow[];
-    return rows.map(mapChannelMessageRow);
+      .prepare(`SELECT * FROM channel_messages WHERE channel_id=?
+    ${options?.includeArchive ? "" : "AND archived=0"} ${cursor ? "AND (created_at,rowid)<(?,?)" : ""}
+    ORDER BY created_at DESC,rowid DESC LIMIT ?`)
+      .all(
+        channelId,
+        ...(cursor ? [cursor.created_at, cursor.seq] : []),
+        size,
+      ) as unknown as ChannelMessageRow[];
+    return rows.reverse().map(mapChannelMessageRow);
   }
 
   createChannelMessage(params: {
@@ -1277,4 +1342,11 @@ export class MessagingStore {
     if (!row) throw new Error("Failed to create agent mail");
     return mapAgentMailRow(row);
   }
+}
+
+// Sample across the entire archive for the bounded offline preview, including both ends.
+function summaryExcerpts(lines: string[]): string[] {
+  return lines.length <= 25
+    ? lines
+    : Array.from({ length: 25 }, (_, i) => lines[Math.round((i * (lines.length - 1)) / 24)] ?? "");
 }

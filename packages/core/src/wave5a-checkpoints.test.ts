@@ -140,7 +140,14 @@ describe("Wave 5A — Auto Shadow Checkpoints & Undo Turn", () => {
     );
 
     // 3. Restore reverts modified/added/deleted files while leaving .env & node_modules untouched
-    const restoreRes = await mgr.restoreCheckpoint(saved.id);
+    const firstPlan = await mgr.previewCheckpoint(saved.id);
+    assert.equal(firstPlan.count, 3);
+    writeFileSync(path.join(workspace, "later.txt"), "new");
+    await assert.rejects(mgr.restoreCheckpoint(saved.id, firstPlan.tree), /changed since preview/);
+    const current = await mgr.previewCheckpoint(saved.id);
+    assert.equal(current.count, 4);
+    const restoreRes = await mgr.restoreCheckpoint(saved.id, current.tree);
+    assert.equal(restoreRes.restoredFiles.length, 4);
     assert.ok(restoreRes.safetyCheckpointId);
     assert.ok(restoreRes.checkpoint.restoredAt);
     assert.equal(readFileSync(path.join(workspace, "src", "app.ts"), "utf8"), "export const v = 1;\n");
@@ -152,6 +159,8 @@ describe("Wave 5A — Auto Shadow Checkpoints & Undo Turn", () => {
       "module.exports=1;\n",
     );
 
+    await mgr.restoreCheckpoint(restoreRes.safetyCheckpointId);
+    assert.equal(readFileSync(path.join(workspace, "later.txt"), "utf8"), "new");
     db.close();
   });
 

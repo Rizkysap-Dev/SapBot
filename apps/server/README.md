@@ -15,6 +15,8 @@ SAPBOT_DATA_DIR=./tmp-sapbot-data node apps/server/dist/index.mjs
 
 ## Deploy on VPS via Docker Compose + Caddy HTTPS
 
+Compose binds Caddy to `127.0.0.1` by default. Other computers need a tunnel or a reachable interface. For a private tunnel, keep the default and forward traffic to loopback. For direct HTTPS, point DNS to the server, set `SAPBOT_BIND_HOST` to the intended interface address, configure `SAPBOT_DOMAIN=bot.example.com` and `SAPBOT_PUBLIC_URL=https://bot.example.com`, and allow Caddy to receive traffic on ports 80 and 443. Changing the public URL alone leaves the ports on loopback. Do not expose the default plain HTTP endpoint publicly.
+
 ```bash
 cd apps/server
 cp .env.example .env
@@ -45,6 +47,7 @@ docker compose exec sapbot node apps/server/dist/index.mjs --print-pairing
 | `SAPBOT_DB_PATH`                         | `$SAPBOT_DATA_DIR/sapbot.db`                  | Override SQLite database path.                                                                   |
 | `SAPBOT_VAULT_KEY_PATH`                  | `$SAPBOT_DATA_DIR/.vault-key`                 | Override Vault key file path.                                                                    |
 | `SAPBOT_WORKSPACE_DIR`                   | `$SAPBOT_DATA_DIR/SapBot`                     | Override `SapBot/` root workspace folder (Agents & Shared).                                      |
+| `SAPBOT_BIND_HOST`                       | `127.0.0.1`                                   | Interface for published Caddy ports on the Docker host.                                          |
 | `SAPBOT_BRIDGE_HOST`                     | `0.0.0.0`                                     | HTTP/WebSocket bind host.                                                                        |
 | `SAPBOT_BRIDGE_PORT`                     | `4820`                                        | HTTP/WebSocket bind port.                                                                        |
 | `SAPBOT_PUBLIC_URL`                      | _(empty)_                                     | Public HTTPS domain (e.g. `https://bot.yourdomain.com`) for QR pairing & CORS.                   |
@@ -58,6 +61,10 @@ docker compose exec sapbot node apps/server/dist/index.mjs --print-pairing
 | `SAPBOT_INSTALL_DOCKER_CLI`              | `0`                                           | Optional build arg (`1` + `/var/run/docker.sock` gives root-equivalent host Docker access).      |
 
 ## Data Portability (`Mac ↔ VPS`)
+
+The CLI export and `backup-pull.sh` produce separate files. `SAPBOT_BACKUP_PASSPHRASE` protects the vault key only. SQLite and the workspace archive remain readable. Use encrypted storage, keep the matching files together and check the checksum manifest before restoring.
+
+For a full portable ZIP, a passphrase encrypts the database, vault key and included workspace files together. The manifest stays readable. Without a passphrase the ZIP is unencrypted. The HTTP export and restore limit is 128 MiB for the final file. Restore also limits each unpacked entry to 256 MiB and their total to 384 MiB. Review the manifest for skipped workspace files. Test the backup on disposable data before relying on it.
 
 - **Export a portable backup** (safe across macOS `safeStorage` boundaries using `VACUUM INTO`):
 

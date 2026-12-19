@@ -98,6 +98,7 @@ import type { RailPageId } from "./components/WorkspacePageRail.js";
 import { WorkspaceSidebar } from "./components/WorkspaceSidebar.js";
 import { useChannelActivities } from "./hooks/useChannelActivities.js";
 import { useRemoteHostConnection } from "./hooks/useRemoteHostConnection.js";
+import { useScopedState } from "./hooks/useScopedState.js";
 import { type BlockedPermissionNotice, useWorkspaceStream } from "./hooks/useWorkspaceStream.js";
 import { I18nProvider } from "./i18n.js";
 import {
@@ -173,8 +174,6 @@ export function App() {
   const [hasEarlierMessages, setHasEarlierMessages] = useState(false);
   const [loadingEarlier, setLoadingEarlier] = useState(false);
   const suppressNextAutoScrollRef = useRef(false);
-  const [replyTarget, setReplyTarget] = useState<ReplyQuoteTarget | null>(null);
-  const [attachments, setAttachments] = useState<AttachmentRef[]>([]);
   const [dictating, setDictating] = useState(false);
   const [transcribing, setTranscribing] = useState(false);
   const [dictationSeconds, setDictationSeconds] = useState(0);
@@ -220,6 +219,17 @@ export function App() {
   } = useRemoteHostConnection({
     reloadForServerSwitch: () => reloadForServerSwitchRef.current(),
   });
+  const chatScope = JSON.stringify([activeServerId, selectedAgentId, selectedThreadId]);
+  const currentScope = useRef(chatScope);
+  currentScope.current = chatScope;
+  const [replyTarget, setReplyTarget] = useScopedState<ReplyQuoteTarget | null>(chatScope, null);
+  const [attachments, setAttachments] = useScopedState<AttachmentRef[]>(chatScope, []);
+  type FailedSend = { text: string; files: AttachmentRef[]; reply: ReplyQuoteTarget | null };
+  const [failedSends, setFailedSends] = useScopedState<FailedSend[]>(chatScope, []);
+  const channelScope = JSON.stringify([activeServerId, selectedChannelId]);
+  const [channelRetries, setChannelRetries] = useScopedState<
+    import("@sapbot/contracts").SendChannelMessageInput[]
+  >(channelScope, []);
   const [hubModalOpen, setHubModalOpen] = useState(false);
   const [hubInitialTab, setHubInitialTab] = useState<HubTab>("mcp");
   const [bannerError, setBannerError] = useState<string | null>(null);
@@ -294,7 +304,6 @@ export function App() {
   useEffect(() => {
     void selectedAgentId;
     void selectedThreadId;
-    setReplyTarget(null);
     setConfirmClearThread(false);
   }, [selectedAgentId, selectedThreadId]);
 
@@ -397,7 +406,12 @@ export function App() {
   const bottomRef = useRef<HTMLDivElement | null>(null);
   const chatScrollRef = useRef<HTMLDivElement | null>(null);
   const scrollInnerRef = useRef<HTMLDivElement | null>(null);
-  const pendingPrependScrollRef = useRef<{ scrollHeight: number; scrollTop: number } | null>(null);
+  const pendingPrependScrollRef = useRef<{
+    scrollHeight: number;
+    scrollTop: number;
+    anchor?: HTMLElement;
+    top?: number;
+  } | null>(null);
   const isNearBottomRef = useRef(true);
   const dictationCaptureRef = useRef<BandpassPcmCaptureHandle | null>(null);
   const stopDictationFnRef = useRef<(() => void) | null>(null);
@@ -515,10 +529,14 @@ export function App() {
     setChannels(chList);
   }, []);
 
+  const automationRefreshSeqRef = useRef(0);
   const refreshAutomationData = useCallback(async () => {
+    const seq = ++automationRefreshSeqRef.current;
     const currentAgents = await window.sapbot.listAgents();
+    if (seq !== automationRefreshSeqRef.current) return;
     setAgents(currentAgents);
     const routineLists = await Promise.all(currentAgents.map((a) => window.sapbot.listRoutines(a.id)));
+    if (seq !== automationRefreshSeqRef.current) return;
     const [
       mcpList,
       vaultList,
@@ -548,6 +566,7 @@ export function App() {
       window.sapbot.listGovernanceDrafts().catch(() => [] as AgentGovernanceDraft[]),
       window.sapbot.listInteractions().catch(() => [] as InteractionRequest[]),
     ]);
+    if (seq !== automationRefreshSeqRef.current) return;
     setRoutines(routineLists.flat());
     setMcpServers(mcpList);
     setVaultItems(vaultList);
@@ -736,6 +755,8 @@ export function App() {
 
   useEffect(() => {
     return window.sapbot.onStreamEvent((event) => {
+      if (event.type === "settings.changed")
+        setServerSettings((prev) => ({ ...prev, globalTurboModeEnabled: event.globalTurboModeEnabled }));
       if (event.type === "estop.updated") {
         setEstopStatus(event.status);
       }
@@ -744,13 +765,25 @@ export function App() {
 
   useEffect(() => {
     if (remoteState?.status !== "connected") return;
+    let live = true;
     void window.sapbot
-      .listInteractions()
-      .then((list) => {
-        setPendingInteractions(list.filter((item) => item.status === "pending"));
+      .getServerSettings()
+      .then((s) => {
+        if (live) setServerSettings(s);
       })
       .catch(() => {});
-  }, [remoteState?.status]);
+    void window.sapbot
+      .getEstopStatus()
+      .then((s) => {
+        if (live) setEstopStatus(s);
+      })
+      .catch(() => {});
+    void refreshAutomationData().catch(() => {});
+    return () => {
+      live = false;
+      automationRefreshSeqRef.current += 1;
+    };
+  }, [remoteState?.status, refreshAutomationData, activeServerId]);
 
   const handleToggleEstop = useCallback(async () => {
     try {
@@ -818,7 +851,9 @@ export function App() {
     const scroller = chatScrollRef.current;
     if (pending && scroller) {
       pendingPrependScrollRef.current = null;
-      scroller.scrollTop = pending.scrollTop + (scroller.scrollHeight - pending.scrollHeight);
+      if (pending.anchor && pending.top !== undefined && scroller.contains(pending.anchor)) {
+        scroller.scrollTop += pending.anchor.getBoundingClientRect().top - pending.top;
+      } else scroller.scrollTop = pending.scrollTop + (scroller.scrollHeight - pending.scrollHeight);
     }
   }, [messages]);
 
@@ -1048,13 +1083,15 @@ export function App() {
   };
 
   const handleSend = useCallback(
-    async (rawDraft: string, options?: { fromLiveVoice?: boolean }): Promise<boolean> => {
+    async (rawDraft: string, options?: { fromLiveVoice?: boolean; retry?: FailedSend }): Promise<boolean> => {
       if (!selectedAgent) return false;
       const prompt = rawDraft.trim();
-      if (!prompt && attachments.length === 0) return false;
+      const retry = options?.retry;
+      const currentAttachments = retry?.files ?? attachments;
+      if (!prompt && currentAttachments.length === 0) return false;
 
       const isLiveVoiceSend = Boolean(options?.fromLiveVoice && personalSettingsRef.current.liveVoiceMode);
-      const currentReplyTarget = replyTarget;
+      const currentReplyTarget = retry ? retry.reply : replyTarget;
       const fullPrompt = currentReplyTarget
         ? `> [${currentReplyTarget.role}]: ${currentReplyTarget.content}\n\n${prompt}`
         : prompt;
@@ -1062,9 +1099,10 @@ export function App() {
       setBannerError(null);
       setIsSendingMessage(true);
       playUiInteractionSound(personalSettings.soundFeedback, personalSettings.soundTheme);
-      setReplyTarget(null);
-      const currentAttachments = attachments;
-      setAttachments([]);
+      if (!retry) {
+        setReplyTarget(null);
+        setAttachments([]);
+      }
 
       try {
         const res = await window.sapbot.sendMessage({
@@ -1080,20 +1118,21 @@ export function App() {
           }
           liveVoiceUserMessageIdsRef.current.add(res.userMessage.id);
         }
-        if (selectedThreadId !== res.thread.id) {
+        if (retry) setFailedSends((prev) => prev.filter((item) => item !== retry));
+        if (currentScope.current === chatScope && selectedThreadId !== res.thread.id) {
           setSelectedThreadId(res.thread.id);
         }
         return true;
       } catch (err) {
-        if (currentReplyTarget) {
-          setReplyTarget(currentReplyTarget);
-        }
-        if (currentAttachments.length > 0) {
-          setAttachments(currentAttachments);
-        }
-        setBannerError(
-          err instanceof Error ? err.message : t("Failed to dispatch turn", "Gagal mengirim giliran"),
-        );
+        if (!retry)
+          setFailedSends((prev) => [
+            ...prev,
+            { text: rawDraft, files: currentAttachments, reply: currentReplyTarget },
+          ]);
+        if (currentScope.current === chatScope)
+          setBannerError(
+            err instanceof Error ? err.message : t("Failed to dispatch turn", "Gagal mengirim giliran"),
+          );
         return false;
       } finally {
         setIsSendingMessage(false);
@@ -1102,6 +1141,10 @@ export function App() {
     [
       selectedAgent,
       attachments,
+      chatScope,
+      setAttachments,
+      setReplyTarget,
+      setFailedSends,
       replyTarget,
       personalSettings.soundFeedback,
       personalSettings.soundTheme,
@@ -1115,22 +1158,36 @@ export function App() {
     const oldest = messages[0];
     if (!targetThreadId || !oldest || loadingEarlier) return;
     setLoadingEarlier(true);
-    const scroller = chatScrollRef.current;
-    const prevScrollHeight = scroller?.scrollHeight ?? 0;
-    const prevScrollTop = scroller?.scrollTop ?? 0;
     try {
       const windowMsgs = await window.sapbot.readMessageWindow(targetThreadId, {
         aroundMessageId: oldest.id,
         before: 50,
         after: 0,
       });
-      if (selectedThreadIdRef.current !== targetThreadId) return;
+      if (
+        selectedThreadIdRef.current !== targetThreadId ||
+        currentScope.current !== chatScope ||
+        !messagesRef.current.some((msg) => msg.id === oldest.id)
+      )
+        return;
       const oldestIdx = windowMsgs.findIndex((m) => m.id === oldest.id);
       const strictlyEarlier = oldestIdx >= 0 ? windowMsgs.slice(0, oldestIdx) : windowMsgs;
       setHasEarlierMessages(strictlyEarlier.length >= 50);
       if (strictlyEarlier.length > 0) {
         suppressNextAutoScrollRef.current = true;
-        pendingPrependScrollRef.current = { scrollHeight: prevScrollHeight, scrollTop: prevScrollTop };
+        const scroller = chatScrollRef.current;
+        if (scroller) {
+          const viewportTop = scroller.getBoundingClientRect().top;
+          const anchor = Array.from(scroller.querySelectorAll<HTMLElement>("[data-message-id]")).find(
+            (node) => node.getBoundingClientRect().bottom > viewportTop,
+          );
+          pendingPrependScrollRef.current = {
+            scrollHeight: scroller.scrollHeight,
+            scrollTop: scroller.scrollTop,
+            anchor,
+            top: anchor?.getBoundingClientRect().top,
+          };
+        }
         setMessages((prev) => {
           const existingIds = new Set(prev.map((m) => m.id));
           const uniqueEarlier = strictlyEarlier.filter((m) => !existingIds.has(m.id));
@@ -1147,7 +1204,7 @@ export function App() {
     } finally {
       setLoadingEarlier(false);
     }
-  }, [messages, loadingEarlier, t]);
+  }, [messages, loadingEarlier, t, chatScope]);
 
   const handlePickFiles = async () => {
     try {
@@ -1467,15 +1524,21 @@ export function App() {
   }, []);
 
   const handleRestoreCheckpoint = useCallback(
-    async (checkpoint: TurnCheckpoint) => {
+    async (checkpoint: TurnCheckpoint, tree: string) => {
       setRestoringCheckpointId(checkpoint.id);
       try {
-        const result = await window.sapbot.restoreCheckpoint(checkpoint.id);
+        const result = await window.sapbot.restoreCheckpoint(
+          checkpoint.restoredSafetyCheckpointId ?? checkpoint.id,
+          undefined,
+          tree,
+        );
+        if (currentScope.current !== chatScope) return;
         setThreadCheckpoints((prev) => ({
           ...prev,
-          [result.checkpoint.messageId]: result.checkpoint,
+          [result.checkpoint.messageId]: { ...result.checkpoint, filesChanged: result.restoredFiles },
         }));
       } catch (err) {
+        if (currentScope.current !== chatScope) return;
         setBannerError(
           err instanceof Error
             ? err.message
@@ -1485,7 +1548,7 @@ export function App() {
         setRestoringCheckpointId(null);
       }
     },
-    [t],
+    [t, chatScope],
   );
 
   const onMessageTogglePin = useCallback((id: string) => void handleTogglePin(id), [handleTogglePin]);
@@ -1543,7 +1606,10 @@ export function App() {
       setBannerError(err instanceof Error ? err.message : String(err));
     });
   }, []);
-  const onMessageQuoteReply = useCallback((target: ReplyQuoteTarget) => setReplyTarget(target), []);
+  const onMessageQuoteReply = useCallback(
+    (target: ReplyQuoteTarget) => setReplyTarget(target),
+    [setReplyTarget],
+  );
   const onMessageOpenWorkspaceFile = useCallback((relativePath: string, fallbackPaths?: string[]) => {
     const activeAgentId = selectedAgentIdRef.current;
     if (!activeAgentId) return;
@@ -2096,14 +2162,47 @@ export function App() {
     return () => window.removeEventListener("sapbot:live-voice-rearm", onRearm);
   }, [dictating, transcribing, personalSettings.liveVoiceMode]);
 
+  const [searchTarget, setSearchTarget] = useState<{ scope: string; hit: MessageSearchHit } | null>(null);
+  const [searchWindow, setSearchWindow] = useState<{ scope: string; id: string; rows: Message[] } | null>(
+    null,
+  );
+  const searchContext = searchWindow?.scope === chatScope ? searchWindow : null;
+  useEffect(() => {
+    if (!searchTarget || searchTarget.scope !== chatScope) {
+      setSearchWindow(null);
+      setSearchTarget(null);
+      return;
+    }
+    let live = true;
+    const { threadId, messageId } = searchTarget.hit;
+    void window.sapbot
+      .readMessageWindow(threadId, { aroundMessageId: messageId, before: 15, after: 15 })
+      .then((rows) => {
+        if (!live) return;
+        if (rows.some((m) => m.id === messageId)) setSearchWindow({ scope: chatScope, id: messageId, rows });
+        else setBannerError(t("The message no longer exists.", "Pesan ini sudah tidak tersedia."));
+      })
+      .catch((e) => {
+        if (live) setBannerError(String(e));
+      });
+    const unsubscribe = window.sapbot.onStreamEvent((event) => {
+      if (event.type === "thread.upserted" && event.historyChanged && event.thread.id === threadId)
+        setSearchTarget(null);
+    });
+    return () => {
+      live = false;
+      unsubscribe();
+    };
+  }, [chatScope, searchTarget, t]);
   const visibleMessages = useMemo(() => {
     const q = chatSearchQuery.trim().toLowerCase();
     return messages.filter((msg) => {
+      if (msg.threadId !== selectedThreadId || msg.agentId !== selectedAgentId) return false;
       if (pinnedOnlyFilter && !msg.pinned) return false;
       if (q && !msg.content.toLowerCase().includes(q)) return false;
       return true;
     });
-  }, [messages, chatSearchQuery, pinnedOnlyFilter]);
+  }, [messages, chatSearchQuery, pinnedOnlyFilter, selectedThreadId, selectedAgentId]);
 
   const activeReviewGovernanceDraft = useMemo(
     () =>
@@ -2869,7 +2968,10 @@ export function App() {
                 ) : selectedChannel ? (
                   <div className="k3-pane flex min-w-0 flex-1 overflow-hidden rounded-[18px]">
                     <ChannelWorkspaceView
-                      key={selectedChannel.id}
+                      key={channelScope}
+                      serverId={activeServerId}
+                      retries={channelRetries}
+                      setRetries={setChannelRetries}
                       channel={selectedChannel}
                       channels={channels}
                       agents={agents}
@@ -2899,6 +3001,47 @@ export function App() {
                   </div>
                 ) : (
                   <ChatWorkspaceView
+                    serverId={activeServerId}
+                    retryNotice={
+                      failedSends.length > 0 ? (
+                        <div className="space-y-1.5">
+                          {failedSends.map((item, index) => (
+                            <div
+                              key={`${item.text.slice(0, 24)}-${index}`}
+                              role="alert"
+                              className="flex items-center justify-between gap-2 rounded-xl border border-rose-500/35 bg-rose-950/25 px-3 py-1.5 text-xs text-rose-200"
+                            >
+                              <span className="min-w-0 flex-1 truncate">
+                                <strong className="font-semibold">
+                                  {t("Send failed", "Gagal terkirim")}
+                                </strong>{" "}
+                                · {item.text || item.files[0]?.name}
+                              </span>
+                              <div className="flex shrink-0 items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  disabled={isSendingMessage}
+                                  onClick={() => {
+                                    setSearchTarget(null);
+                                    void handleSend(item.text, { retry: item });
+                                  }}
+                                  className="rounded-lg border border-rose-400/40 bg-rose-500/20 px-2.5 py-0.5 text-[11px] font-semibold text-rose-100 transition hover:bg-rose-500/35 disabled:opacity-50"
+                                >
+                                  {t("Retry", "Coba lagi")}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setFailedSends((prev) => prev.filter((x) => x !== item))}
+                                  className="k3-cta-secondary rounded-lg px-2 py-0.5 text-[11px] transition"
+                                >
+                                  {t("Dismiss", "Tutup")}
+                                </button>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      ) : null
+                    }
                     selectedAgent={selectedAgent}
                     agents={agents}
                     channels={channels}
@@ -2906,8 +3049,10 @@ export function App() {
                     threads={threads}
                     selectedThreadId={selectedThreadId}
                     selectedThread={selectedThread}
-                    visibleMessages={visibleMessages}
-                    hasEarlierMessages={hasEarlierMessages}
+                    visibleMessages={searchContext?.rows ?? visibleMessages}
+                    focusedMessageId={searchContext?.id}
+                    onExitSearch={() => setSearchTarget(null)}
+                    hasEarlierMessages={!searchContext && hasEarlierMessages}
                     loadingEarlier={loadingEarlier}
                     loadingThreadMessages={loadingThreadMessages}
                     isSendingMessage={isSendingMessage}
@@ -3580,6 +3725,10 @@ export function App() {
                               setSelectedChannelId(null);
                               setSelectedAgentId(selectedAgentId);
                               setSelectedThreadId(hit.threadId);
+                              setSearchTarget({
+                                scope: JSON.stringify([activeServerId, selectedAgentId, hit.threadId]),
+                                hit,
+                              });
                               setGlobalSearchOpen(false);
                             }}
                             className="k3-row-hover flex w-full flex-col gap-0.5 rounded-xl px-3 py-2 text-left text-[color:var(--k3-text-primary)]"

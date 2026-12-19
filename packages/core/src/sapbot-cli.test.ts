@@ -259,6 +259,33 @@ describe("sapbot-cli.mjs Phase 2B streaming, --admin-pin, and control commands",
     assert.match(missingRes.stderr, /SAPBOT_ADMIN_PIN/);
   });
 
+  it("polls for the exact reply even when the user message is outside the history window", async () => {
+    const mock = await startLocalMockBridge();
+    mock.setHandler((req, res) => {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(
+        JSON.stringify(
+          req.method === "POST"
+            ? { thread: { id: "t" }, userMessage: { id: "u" } }
+            : {
+                messages: ["other", "u"].map((replyToMessageId) => ({
+                  replyToMessageId,
+                  role: "assistant",
+                  status: "completed",
+                  content: replyToMessageId,
+                })),
+              },
+        ),
+      );
+      return true;
+    });
+    const result = await runCli(["agents", "send", "agent", "--wait", "--timeout", "5", "hello"], {
+      SAPBOT_BRIDGE_URL: mock.baseUrl,
+      SAPBOT_BRIDGE_TOKEN: mock.token,
+    });
+    assert.equal(result.exitCode, 0, result.stderr);
+    assert.equal(JSON.parse(result.stdout).assistantMessage.content, "u");
+  });
   it("streams message.delta and message.block tokens live for matching threadId and resolves on message.completed", async () => {
     const mock = await startLocalMockBridge();
     mock.setHandler((req, res, _body, clients) => {
@@ -276,6 +303,24 @@ describe("sapbot-cli.mjs Phase 2B streaming, --admin-pin, and control commands",
 
         setTimeout(() => {
           for (const ws of clients) {
+            ws.send(
+              JSON.stringify({
+                type: "message.delta",
+                threadId,
+                messageId: "previous",
+                textDelta: "WRONG_THREAD",
+              }),
+            );
+            ws.send(
+              JSON.stringify({ type: "turn.error", threadId, messageId: "previous", error: "unrelated" }),
+            );
+            ws.send(
+              JSON.stringify({
+                type: "message.created",
+                replyToMessageId: userMessageId,
+                message: { id: "msg-1", role: "assistant", threadId },
+              }),
+            );
             // Event on another thread must be ignored
             ws.send(
               JSON.stringify({
@@ -371,6 +416,13 @@ describe("sapbot-cli.mjs Phase 2B streaming, --admin-pin, and control commands",
         res.end(JSON.stringify({ thread: { id: "thread-err" }, userMessage: { id: "u-err" } }));
         setTimeout(() => {
           for (const ws of clients) {
+            ws.send(
+              JSON.stringify({
+                type: "message.created",
+                replyToMessageId: "u-err",
+                message: { id: "m-err", role: "assistant", threadId: "thread-err" },
+              }),
+            );
             ws.send(
               JSON.stringify({
                 type: "turn.error",

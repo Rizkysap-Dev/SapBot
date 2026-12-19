@@ -220,7 +220,8 @@ export function computeNextRunIso(
 ): string {
   const baseDate = Number.isNaN(fromDate.getTime()) ? new Date() : fromDate;
   const expr = cronExpression?.trim();
-  if (expr && isValidCronExpression(expr)) {
+  if (expr && !isValidCronExpression(expr)) throw new Error("Invalid cron schedule");
+  if (expr) {
     const [minField, hourField, domField, monField, dowField] = expr.split(/\s+/) as [
       string,
       string,
@@ -230,9 +231,9 @@ export function computeNextRunIso(
     ];
     let candidateMs = baseDate.getTime();
     candidateMs = candidateMs - (candidateMs % 60_000) + 60_000;
-    // Search up to 4 years ahead when needed (e.g. Feb 29), bounded by step count.
-    const maxHorizonMs = baseDate.getTime() + 4 * 366 * 24 * 60 * 60_000;
-    const maxSteps = 20_000;
+    // A leap day constrained to one weekday may be decades away. Never switch to interval mode.
+    const maxHorizonMs = baseDate.getTime() + 40 * 366 * 24 * 60 * 60_000;
+    const maxSteps = 60_000;
     for (let step = 0; step < maxSteps && candidateMs <= maxHorizonMs; step += 1) {
       const parts = getZonedDateParts(new Date(candidateMs), timeZone);
       const dowMatched =
@@ -264,6 +265,7 @@ export function computeNextRunIso(
       }
       candidateMs += 60_000;
     }
+    throw new Error("Cron schedule has no reachable next occurrence");
   }
   const safeMinutes = Math.max(1, intervalMinutes || 60);
   return new Date(baseDate.getTime() + safeMinutes * 60_000).toISOString();

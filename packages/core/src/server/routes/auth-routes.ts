@@ -734,6 +734,17 @@ export async function handleAuthRoutes(ctx: RouteContext): Promise<boolean> {
     });
     try {
       const stamp = new Date().toISOString().slice(0, 10);
+      if (exported.byteLength > 128 * 1024 * 1024) {
+        exported.cleanup();
+        const msg =
+          "Backup exceeds the 128 MiB HTTP restore limit. Use a local export or reduce the workspace.";
+        writeJson(res, 413, {
+          ok: false,
+          error: msg,
+          message: msg,
+        });
+        return true;
+      }
       res.writeHead(200, {
         "Content-Type": "application/zip",
         "Content-Length": String(exported.byteLength),
