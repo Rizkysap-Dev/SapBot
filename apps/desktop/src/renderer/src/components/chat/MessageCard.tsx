@@ -1144,7 +1144,11 @@ export function MessageCard({
 
                 {onRestoreCheckpoint && (!checkpoint.restoredAt || checkpoint.restoredSafetyCheckpointId) && (
                   <div className="flex items-center gap-1.5">
-                    {previewError && <span role="alert">{previewError}</span>}
+                    {previewError && (
+                      <span role="alert" className="text-[10.5px] font-medium text-rose-300">
+                        {previewError}
+                      </span>
+                    )}
                     {confirmUndoCheckpoint ? (
                       <>
                         <button
@@ -1184,7 +1188,7 @@ export function MessageCard({
                           try {
                             setPlan({ id: restoreId, ...(await window.sapbot.previewCheckpoint(restoreId)) });
                           } catch (e) {
-                            setPreviewError(String(e));
+                            setPreviewError(e instanceof Error ? e.message : String(e));
                           }
                         }}
                         title={t(

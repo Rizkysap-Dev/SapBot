@@ -529,10 +529,14 @@ export function App() {
     setChannels(chList);
   }, []);
 
+  const automationRefreshSeqRef = useRef(0);
   const refreshAutomationData = useCallback(async () => {
+    const seq = ++automationRefreshSeqRef.current;
     const currentAgents = await window.sapbot.listAgents();
+    if (seq !== automationRefreshSeqRef.current) return;
     setAgents(currentAgents);
     const routineLists = await Promise.all(currentAgents.map((a) => window.sapbot.listRoutines(a.id)));
+    if (seq !== automationRefreshSeqRef.current) return;
     const [
       mcpList,
       vaultList,
@@ -562,6 +566,7 @@ export function App() {
       window.sapbot.listGovernanceDrafts().catch(() => [] as AgentGovernanceDraft[]),
       window.sapbot.listInteractions().catch(() => [] as InteractionRequest[]),
     ]);
+    if (seq !== automationRefreshSeqRef.current) return;
     setRoutines(routineLists.flat());
     setMcpServers(mcpList);
     setVaultItems(vaultList);
@@ -774,14 +779,9 @@ export function App() {
       })
       .catch(() => {});
     void refreshAutomationData().catch(() => {});
-    void window.sapbot
-      .listInteractions()
-      .then((list) => {
-        if (live) setPendingInteractions(list.filter((item) => item.status === "pending"));
-      })
-      .catch(() => {});
     return () => {
       live = false;
+      automationRefreshSeqRef.current += 1;
     };
   }, [remoteState?.status, refreshAutomationData, activeServerId]);
 
@@ -1538,6 +1538,7 @@ export function App() {
           [result.checkpoint.messageId]: { ...result.checkpoint, filesChanged: result.restoredFiles },
         }));
       } catch (err) {
+        if (currentScope.current !== chatScope) return;
         setBannerError(
           err instanceof Error
             ? err.message
@@ -3001,26 +3002,46 @@ export function App() {
                 ) : (
                   <ChatWorkspaceView
                     serverId={activeServerId}
-                    retryNotice={failedSends.map((item, index) => (
-                      <div key={index} className="flex gap-3 items-center py-1 text-xs">
-                        <span className="truncate">
-                          {t("Send failed", "Gagal terkirim")} · {item.text || item.files[0]?.name}
-                        </span>
-                        <button
-                          type="button"
-                          disabled={isSendingMessage}
-                          onClick={() => void handleSend(item.text, { retry: item })}
-                        >
-                          {t("Retry", "Coba lagi")}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setFailedSends((prev) => prev.filter((x) => x !== item))}
-                        >
-                          {t("Dismiss", "Tutup")}
-                        </button>
-                      </div>
-                    ))}
+                    retryNotice={
+                      failedSends.length > 0 ? (
+                        <div className="space-y-1.5">
+                          {failedSends.map((item, index) => (
+                            <div
+                              key={`${item.text.slice(0, 24)}-${index}`}
+                              role="alert"
+                              className="flex items-center justify-between gap-2 rounded-xl border border-rose-500/35 bg-rose-950/25 px-3 py-1.5 text-xs text-rose-200"
+                            >
+                              <span className="min-w-0 flex-1 truncate">
+                                <strong className="font-semibold">
+                                  {t("Send failed", "Gagal terkirim")}
+                                </strong>{" "}
+                                · {item.text || item.files[0]?.name}
+                              </span>
+                              <div className="flex shrink-0 items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  disabled={isSendingMessage}
+                                  onClick={() => {
+                                    setSearchTarget(null);
+                                    void handleSend(item.text, { retry: item });
+                                  }}
+                                  className="rounded-lg border border-rose-400/40 bg-rose-500/20 px-2.5 py-0.5 text-[11px] font-semibold text-rose-100 transition hover:bg-rose-500/35 disabled:opacity-50"
+                                >
+                                  {t("Retry", "Coba lagi")}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setFailedSends((prev) => prev.filter((x) => x !== item))}
+                                  className="k3-cta-secondary rounded-lg px-2 py-0.5 text-[11px] transition"
+                                >
+                                  {t("Dismiss", "Tutup")}
+                                </button>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      ) : null
+                    }
                     selectedAgent={selectedAgent}
                     agents={agents}
                     channels={channels}

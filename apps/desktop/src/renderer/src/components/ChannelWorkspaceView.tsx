@@ -1051,10 +1051,13 @@ export function ChannelWorkspaceView({
   const [hasMore, setHasMore] = useState(false);
   const [paging, setPaging] = useState(false);
   const prependHeight = useRef<number | null>(null);
+  const suppressNextChannelAutoScrollRef = useRef(false);
   useLayoutEffect(() => {
     const node = scrollContainerRef.current;
     if (node && prependHeight.current !== null) {
       node.scrollTop += node.scrollHeight - prependHeight.current;
+      scrollStateRef.current.lastScrollTop = node.scrollTop;
+      scrollStateRef.current.lastScrollHeight = node.scrollHeight;
       prependHeight.current = null;
     }
   }, [messages]);
@@ -1068,6 +1071,10 @@ export function ChannelWorkspaceView({
       if (version !== channelRequest.current) return;
       setHasMore(page.length === 200);
       if (page.length) {
+        suppressNextChannelAutoScrollRef.current = true;
+        scrollStateRef.current.pinnedToBottom = false;
+        isNearBottomRef.current = false;
+        channelScrollSchedulerRef.current?.cancel();
         prependHeight.current = scrollContainerRef.current?.scrollHeight ?? null;
         setMessages((prev) => {
           const next = mergeHistoryPage(page, prev, messages);
@@ -1076,7 +1083,8 @@ export function ChannelWorkspaceView({
         });
       }
     } catch (e) {
-      setSendError(String(e));
+      if (version !== channelRequest.current) return;
+      setSendError(e instanceof Error ? e.message : String(e));
     } finally {
       setPaging(false);
     }
@@ -1373,6 +1381,10 @@ export function ChannelWorkspaceView({
   useEffect(() => {
     void lastChannelMsgContent;
     void streamingDraftLength;
+    if (suppressNextChannelAutoScrollRef.current) {
+      suppressNextChannelAutoScrollRef.current = false;
+      return;
+    }
     if (!scrollStateRef.current.pinnedToBottom) return;
     scheduleChannelSnapToBottom();
   }, [messages.length, lastChannelMsgContent, streamingDraftLength, scheduleChannelSnapToBottom]);
@@ -1382,6 +1394,10 @@ export function ChannelWorkspaceView({
     const scroller = scrollContainerRef.current;
     if ((!inner && !scroller) || typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(() => {
+      if (suppressNextChannelAutoScrollRef.current) {
+        suppressNextChannelAutoScrollRef.current = false;
+        return;
+      }
       if (!scrollStateRef.current.pinnedToBottom) return;
       scheduleChannelSnapToBottom();
     });
@@ -1869,7 +1885,11 @@ export function ChannelWorkspaceView({
       try {
         const updated = await window.sapbot.reactChannelMessage(messageId, emoji);
         if (updated) {
-          setMessages((prev) => prev.map((m) => (m.id === updated.id ? updated : m)));
+          setMessages((prev) => {
+            const next = prev.map((m) => (m.id === updated.id ? updated : m));
+            messagesCacheRef.current.set(channelIdRef.current, next);
+            return next;
+          });
         }
       } catch (err) {
         setSendError(
@@ -2371,35 +2391,51 @@ export function ChannelWorkspaceView({
           </form>
         )}
 
-        {retries.map((item, index) => (
-          <div key={index} className="flex gap-3 items-center px-3 py-1 text-xs">
-            <span className="truncate">
-              {t("Send failed", "Gagal terkirim")} · {item.content || item.attachmentPaths?.[0]}
-            </span>
-            <button
-              type="button"
-              disabled={sending}
-              onClick={async () => {
-                setSending(true);
-                try {
-                  await window.sapbot.sendChannelMessage(item);
-                  setRetries((prev) => prev.filter((x) => x !== item));
-                  setSendError(null);
-                  await loadMessages();
-                } catch (e) {
-                  setSendError(String(e));
-                } finally {
-                  setSending(false);
-                }
-              }}
-            >
-              {t("Retry", "Coba lagi")}
-            </button>
-            <button type="button" onClick={() => setRetries((prev) => prev.filter((x) => x !== item))}>
-              {t("Dismiss", "Tutup")}
-            </button>
+        {retries.length > 0 && (
+          <div className="mx-5 mt-2 space-y-1.5">
+            {retries.map((item, index) => (
+              <div
+                key={`${(item.content ?? "").slice(0, 24)}-${index}`}
+                role="alert"
+                className="flex items-center justify-between gap-2 rounded-xl border border-rose-500/35 bg-rose-950/25 px-3 py-1.5 text-xs text-rose-200"
+              >
+                <span className="min-w-0 flex-1 truncate">
+                  <strong className="font-semibold">{t("Send failed", "Gagal terkirim")}</strong> ·{" "}
+                  {item.content || item.attachmentPaths?.[0]}
+                </span>
+                <div className="flex shrink-0 items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={sending}
+                    onClick={async () => {
+                      setSending(true);
+                      try {
+                        await window.sapbot.sendChannelMessage(item);
+                        setRetries((prev) => prev.filter((x) => x !== item));
+                        setSendError(null);
+                        await loadMessages();
+                      } catch (e) {
+                        setSendError(e instanceof Error ? e.message : String(e));
+                      } finally {
+                        setSending(false);
+                      }
+                    }}
+                    className="rounded-lg border border-rose-400/40 bg-rose-500/20 px-2.5 py-0.5 text-[11px] font-semibold text-rose-100 transition hover:bg-rose-500/35 disabled:opacity-50"
+                  >
+                    {t("Retry", "Coba lagi")}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setRetries((prev) => prev.filter((x) => x !== item))}
+                    className="k3-cta-secondary rounded-lg px-2 py-0.5 text-[11px] transition"
+                  >
+                    {t("Dismiss", "Tutup")}
+                  </button>
+                </div>
+              </div>
+            ))}
           </div>
-        ))}
+        )}
         {sendError && (
           <div
             role="alert"
@@ -2480,18 +2516,22 @@ export function ChannelWorkspaceView({
               setShowScrollBottom(update.showScrollToBottom && messages.length > 0);
             }}
             style={{ overflowAnchor: "none" }}
-            className="flex-1 overflow-y-auto px-5 pt-6 pb-8"
+            className="flex-1 overflow-y-auto px-5 pt-6 pb-8 focus:outline-none"
           >
             <div ref={scrollInnerRef} className="space-y-5">
               {hasMore && (
-                <button
-                  className="w-full py-2 text-xs"
-                  type="button"
-                  disabled={paging}
-                  onClick={() => void loadEarlier()}
-                >
-                  {t("Load earlier messages", "Muat pesan sebelumnya")}
-                </button>
+                <div className="flex justify-center pb-1">
+                  <button
+                    className="k3-cta-secondary rounded-full px-3.5 py-1 text-[11px] font-medium transition disabled:opacity-50"
+                    type="button"
+                    disabled={paging}
+                    onClick={() => void loadEarlier()}
+                  >
+                    {paging
+                      ? t("Loading earlier messages...", "Memuat pesan sebelumnya...")
+                      : t("Load earlier messages", "Muat pesan sebelumnya")}
+                  </button>
+                </div>
               )}
               {loadFailed && messages.length === 0 ? (
                 <div className="mx-auto mt-10 flex max-w-md flex-col items-center gap-3 rounded-2xl border border-rose-500/35 bg-rose-950/25 p-6 text-center text-xs">

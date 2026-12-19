@@ -1615,7 +1615,7 @@ export class DesktopRemoteManager {
         try {
           const parsed = JSON.parse(text) as { type?: string; sequence?: unknown };
           if (!acceptSequence(parsed?.sequence)) {
-            ws.close(4001, "Resync required");
+            ws.close(1013, "Resync required");
             return;
           }
           if (!parsed || typeof parsed !== "object" || parsed.type === "auth.ok") return;

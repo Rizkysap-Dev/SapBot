@@ -646,14 +646,21 @@ export function ChannelsTabView({
                     );
                   })()}
                   <View style={[styles.channelFeedScroll, styles.channelFeed]}>
-                    {!hasOlderChannelMsgs && moreChannels[item.id] && !isLoadingMsgs && (
+                    {!hasOlderChannelMsgs && moreChannels[item.id] && (
                       <MotionPressable
                         accessibilityRole="button"
+                        disabled={isLoadingMsgs}
                         onPress={() => onLoadEarlier(item.id)}
-                        style={styles.channelLoadMoreBtn}
+                        style={[styles.channelLoadMoreBtn, isLoadingMsgs && { opacity: 0.6 }]}
                       >
                         <Text style={styles.channelLoadMoreText}>
-                          {language === "id" ? "Muat pesan sebelumnya" : "Load earlier messages"}
+                          {isLoadingMsgs
+                            ? language === "id"
+                              ? "Memuat pesan sebelumnya..."
+                              : "Loading earlier messages..."
+                            : language === "id"
+                              ? "Muat pesan sebelumnya"
+                              : "Load earlier messages"}
                         </Text>
                       </MotionPressable>
                     )}
@@ -669,7 +676,7 @@ export function ChannelsTabView({
                         </Text>
                       </MotionPressable>
                     ) : null}
-                    {isLoadingMsgs ? (
+                    {isLoadingMsgs && visibleMessages.length === 0 ? (
                       <ActivityIndicator size="small" color={palette.accent} />
                     ) : visibleMessages.length > 0 ? (
                       visibleMessages.map((msg) => (

@@ -315,8 +315,15 @@ export function ModelPickerSheet({
 
       <Text style={styles.sectionLabel}>
         {strings.chatPermissionModeSection}
-        {globalTurbo ? " (Turbo Global)" : ""}
+        {globalTurbo ? ` (${strings.chatPermTurbo} Global)` : ""}
       </Text>
+      {globalTurbo ? (
+        <Text style={[styles.providerMeta, { marginTop: -4 }]}>
+          {strings.chatPermTurbo === "Turbo"
+            ? "Global Turbo override is active across all agents."
+            : "Override Turbo Global aktif untuk semua agen."}
+        </Text>
+      ) : null}
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
         {(
           [

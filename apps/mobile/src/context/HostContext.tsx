@@ -466,6 +466,8 @@ export function HostProvider({ children }: PropsWithChildren) {
     [client, sessionAdminPin],
   );
 
+  const languageRef = useRef(language);
+  languageRef.current = language;
   const hostEpoch = useRef(0);
   const manualChange = useRef(false);
   // Serialize secure-store read/modify/write pairs. An explicit selection
@@ -583,9 +585,6 @@ export function HostProvider({ children }: PropsWithChildren) {
       }
     };
   }, [client, refreshAgents, refreshInteractions, runRouteFailover]);
-
-  const languageRef = useRef(language);
-  languageRef.current = language;
 
   useEffect(() => {
     if (!client) {

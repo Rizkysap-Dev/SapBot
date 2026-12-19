@@ -3361,7 +3361,7 @@ export class SapBotOrchestrator {
         passphrase: options?.passphrase,
         allowLegacyUnencrypted: options?.allowLegacyUnencrypted,
         beforeApply: () => {
-          if (this.turnRunner.busy || this.routineWorkflows.busy)
+          if (this.turnRunner.busy || this.routineWorkflows.busy || this.channelDispatch.busy)
             throw new Error("Wait for running tasks and deliveries to finish before restoring.");
           stopped = true;
           stoppingSites = this.hostedSites.stopAll();
@@ -3386,8 +3386,16 @@ export class SapBotOrchestrator {
     } finally {
       if (stopped) {
         if (!reopened) {
-          this.db.reload();
-          this.agentDataDb.reload();
+          try {
+            this.db.reload();
+            this.agentDataDb.reload();
+          } catch (reloadErr) {
+            // Never mask the original restore/rollback recovery error with a secondary reload failure.
+            console.error(
+              "[SapBot] Failed to reopen database after failed restore:",
+              reloadErr instanceof Error ? reloadErr.message : String(reloadErr),
+            );
+          }
         }
         if (this.routineTimer !== null) {
           this.bridgeManager.start(6000);

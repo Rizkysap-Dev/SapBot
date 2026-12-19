@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { it } from "node:test";
-import { WorkflowNodeSchema } from "@sapbot/contracts";
+import { selectDisplayCheckpointByMessage, WorkflowNodeSchema, WsServerEventSchema } from "@sapbot/contracts";
 import { BridgeIngressService } from "./runtime/bridge-ingress-service.js";
 import { computeNextRunIso, matchesCron } from "./runtime/cron.js";
 import { RoutineWorkflowService } from "./runtime/routine-workflow-service.js";
@@ -383,6 +383,118 @@ it("pages backwards through a compacted channel without duplicating the boundary
       [...older, ...latest].map((m) => m.content),
       Array.from({ length: 210 }, (_, i) => String(i)),
     );
+  } finally {
+    db.close();
+  }
+});
+
+it("preserves sequence on WsServerEventSchema, uses reconnectable 1013 close on resync, and selects active restored checkpoints across chains", () => {
+  const parsed = WsServerEventSchema.parse({
+    type: "settings.changed",
+    globalTurboModeEnabled: true,
+    sequence: 42,
+  });
+  assert.equal(parsed.sequence, 42);
+
+  // Both Desktop & Mobile MUST use 1013 (not terminal auth 4001) on stream-gap resync
+  const repoRoot = path.resolve(import.meta.dirname, "../../..");
+  const desktopRemote = readFileSync(path.join(repoRoot, "apps/desktop/src/main/remote-manager.ts"), "utf8");
+  const mobileClient = readFileSync(path.join(repoRoot, "apps/mobile/src/client.ts"), "utf8");
+  assert.ok(desktopRemote.includes('ws.close(1013, "Resync required")'));
+  assert.ok(!desktopRemote.includes('ws.close(4001, "Resync required")'));
+  assert.ok(mobileClient.includes('currentSocket.close(1013, "Resync required")'));
+  assert.ok(!mobileClient.includes('currentSocket.close(4001, "Resync required")'));
+
+  // Checkpoint selection stays consistent across DESC reload and undo-restore chains
+  const c1 = {
+    id: "c1",
+    messageId: "m1",
+    createdAt: "2026-12-19T01:00:00.000Z",
+    restoredAt: "2026-12-19T01:05:00.000Z",
+    restoredSafetyCheckpointId: "s1",
+  };
+  const s1 = {
+    id: "s1",
+    messageId: "m1",
+    createdAt: "2026-12-19T01:05:00.000Z",
+    restoredAt: null as string | null,
+    restoredSafetyCheckpointId: null as string | null,
+  };
+  assert.equal(selectDisplayCheckpointByMessage([s1, c1]).m1?.id, "c1");
+
+  const s1Undone = {
+    ...s1,
+    restoredAt: "2026-12-19T01:10:00.000Z",
+    restoredSafetyCheckpointId: "s2",
+  };
+  const s2 = {
+    id: "s2",
+    messageId: "m1",
+    createdAt: "2026-12-19T01:10:00.000Z",
+    restoredAt: null,
+    restoredSafetyCheckpointId: null,
+  };
+  assert.equal(selectDisplayCheckpointByMessage([s2, s1Undone, c1]).m1?.id, "s1");
+});
+
+it("isolates invalid/unreachable cron routines during ICS export and recovers missing delivery rows in reconcileDeliveries", async () => {
+  const { db, agentId } = fixture();
+  try {
+    const good = db.createRoutine({
+      agentId,
+      name: "Good Routine",
+      prompt: "ok",
+      intervalMinutes: 60,
+      cronExpression: "0 9 * * *",
+      enabled: true,
+    });
+    const bad = {
+      ...good,
+      id: "legacy-bad-cron",
+      name: "Unreachable Feb 31",
+      cronExpression: "0 9 31 2 *",
+    };
+    const ics = generateRoutinesIcsCalendar([good, bad], db.listAgents(), "Invalid/Timezone");
+    assert.ok(ics.includes("Good Routine"));
+    assert.ok(ics.includes("END:VCALENDAR"));
+
+    // Pending workflow whose outbound delivery row was pruned must resolve to failed/uncertain instead of stalling
+    const wf = db.createWorkflow({
+      name: "Stale Delivery",
+      description: "",
+      steps: [{ id: "s1", name: "Step 1", agentId, promptTemplate: "x" }],
+    });
+    const run = db.createWorkflowRun(wf.id, "manual", [], undefined, {
+      wf,
+    });
+    db.updateWorkflowRun(
+      run.id,
+      "interrupted",
+      [
+        {
+          stepId: "s1",
+          stepName: "Step 1",
+          agentId,
+          status: "interrupted",
+          output: "",
+          sideEffectStatus: "pending",
+          deliveryId: "del-pruned",
+          deliveryKey: "key-pruned",
+          startedAt: new Date().toISOString(),
+          completedAt: null,
+        },
+      ],
+      null,
+    );
+    const svc = new RoutineWorkflowService({
+      db,
+      emit: () => {},
+      isDisposed: () => false,
+    } as unknown as ConstructorParameters<typeof RoutineWorkflowService>[0]);
+    await svc.reconcileDeliveries();
+    const after = db.getWorkflowRun(run.id);
+    assert.equal(after?.status, "failed");
+    assert.equal(after?.stepResults[0]?.sideEffectStatus, "uncertain");
   } finally {
     db.close();
   }

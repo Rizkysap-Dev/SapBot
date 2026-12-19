@@ -524,6 +524,20 @@ export class TurnRunner {
       if (item.status === "queued" && this.queueItemOverrides.get(item.id)?.userMessageId === messageId)
         return this.cancelQueueItem(item.id);
     }
+    const steers = this.pendingSteers.get(agentId);
+    if (steers && steers.length > 0) {
+      const idx = steers.findIndex((s) => s.userMessageId === messageId);
+      if (idx >= 0) {
+        const [removed] = steers.splice(idx, 1);
+        if (steers.length === 0) this.pendingSteers.delete(agentId);
+        else this.pendingSteers.set(agentId, steers);
+        if (removed?.userMessageId) {
+          const updated = this.deps.db.updateMessage(removed.userMessageId, { status: "interrupted" });
+          if (updated) this.deps.emit({ type: "message.completed", message: updated });
+        }
+        return true;
+      }
+    }
     const run = this.activeRuns.get(agentId);
     if (this.currentMessageIds.get(agentId) !== messageId || !run) return false;
     run.abort();
@@ -1309,8 +1323,15 @@ export class TurnRunner {
         }
       }
     }
+    const overContextThreshold = Boolean(thread && thread.tokenCount > effectiveContextLimit * 0.85);
     if (history.length > 6) {
       const pruned = pruneTurnHistoryForContext(history, { keepFullRecentCount: 6 });
+      history.splice(0, history.length, ...pruned);
+    } else if (overContextThreshold && history.length > 0) {
+      // Preserve stored DB messages while trimming bulky payloads in-memory for short over-limit threads.
+      const pruned = pruneTurnHistoryForContext(history, {
+        keepFullRecentCount: Math.min(2, history.length),
+      });
       history.splice(0, history.length, ...pruned);
     }
 

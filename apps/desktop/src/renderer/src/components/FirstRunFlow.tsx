@@ -238,6 +238,7 @@ export function FirstRunFlow({
     const connection = await window.sapbot.remote.activateServer(connectedProfileId);
     if (connection.status !== "connected" || connection.activeServerId !== connectedProfileId)
       throw new Error(connection.lastError || t("Server is not connected yet.", "Server belum terhubung."));
+    await window.sapbot.remote.updateLocalPersonalSettings({ onboardingCompleted: true }).catch(() => {});
     setVpsConnectedProfileId(connectedProfileId);
     setVpsConnectionSig(currentVpsSig);
     await onServerConnected?.();

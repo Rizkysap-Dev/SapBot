@@ -1081,7 +1081,7 @@ export class SapBotMobileClient {
         try {
           const parsed = JSON.parse(msg.data) as { type?: unknown; sequence?: unknown };
           if (!acceptSequence(parsed.sequence)) {
-            currentSocket.close(4001, "Resync required");
+            currentSocket.close(1013, "Resync required");
             return;
           }
           if (!authenticated && parsed?.type === "auth.ok") {

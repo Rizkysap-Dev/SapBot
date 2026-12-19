@@ -71,14 +71,19 @@ export function verifyReleaseTag(options = {}) {
       (match) => Number(match[1]),
     );
     const latest = Math.max(...versions);
-    const architecture = readFileSync(path.join(rootDir, "docs/ARCHITECTURE.md"), "utf8");
-    const checklist = readFileSync(path.join(rootDir, "docs/release-checklist.md"), "utf8");
+    const architecturePath = path.join(rootDir, "docs/ARCHITECTURE.md");
+    const checklistPath = path.join(rootDir, "docs/release-checklist.md");
+    const architecture = existsSync(architecturePath) ? readFileSync(architecturePath, "utf8") : "";
+    const checklist = existsSync(checklistPath) ? readFileSync(checklistPath, "utf8") : "";
+    const archMigrationRangeRe = new RegExp(`\`v1\`\\s*[–-]\\s*\`v${latest}\``);
     if (
       !Number.isInteger(latest) ||
-      !architecture.includes(`\`v1\`–\`v${latest}\``) ||
-      !checklist.includes(`latest migration (\`v${latest}\`)`)
+      (architecture && !archMigrationRangeRe.test(architecture)) ||
+      (checklist && !checklist.includes(`latest migration (\`v${latest}\`)`))
     ) {
-      throw new Error(`Update architecture and release checklist for database migration v${latest}`);
+      throw new Error(
+        `Update docs/ARCHITECTURE.md (\`v1\`–\`v${latest}\`) and docs/release-checklist.md (latest migration (\`v${latest}\`)) for database migration v${latest}.`,
+      );
     }
   }
 

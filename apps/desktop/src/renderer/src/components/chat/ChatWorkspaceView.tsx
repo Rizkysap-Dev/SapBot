@@ -1117,16 +1117,19 @@ export const ChatWorkspaceView = memo(function ChatWorkspaceView({
           )}
 
           {focusedMessageId && (
-            <button
-              type="button"
-              className="p-2 text-xs font-semibold"
-              onClick={() => {
-                onExitSearch();
-                pinAndSnapToBottom();
-              }}
-            >
-              {t("Search result · Return to latest", "Hasil pencarian · Kembali ke terbaru")}
-            </button>
+            <div className="flex items-center justify-center border-b border-[color:var(--k3-border-subtle)] bg-sky-500/10 px-4 py-1.5">
+              <button
+                type="button"
+                className="k3-cta-secondary inline-flex items-center gap-1.5 rounded-full px-3 py-0.5 text-[11px] font-semibold text-sky-300 transition hover:text-sky-200"
+                onClick={() => {
+                  onExitSearch();
+                  pinAndSnapToBottom();
+                }}
+              >
+                <ArrowDown className="h-3 w-3" />
+                <span>{t("Search result · Return to latest", "Hasil pencarian · Kembali ke terbaru")}</span>
+              </button>
+            </div>
           )}
           <section
             ref={chatScrollRef}
@@ -1204,7 +1207,7 @@ export const ChatWorkspaceView = memo(function ChatWorkspaceView({
                       }
                     : { overflowAnchor: "none" }
             }
-            className="flex-1 overflow-y-auto px-4 pt-5 pb-14 sm:px-6"
+            className="flex-1 overflow-y-auto px-4 pt-5 pb-14 focus:outline-none sm:px-6"
           >
             <div ref={scrollInnerRef} className="mx-auto w-full max-w-[1040px] space-y-7">
               {loadingThreadMessages && visibleMessages.length === 0 ? (
@@ -1335,11 +1338,22 @@ export const ChatWorkspaceView = memo(function ChatWorkspaceView({
                             onDelete={onMessageDelete}
                           />
                         );
+                        const isFocusedSearchMsg = msg.id === focusedMessageId;
+                        const itemClass =
+                          [
+                            idx < visibleMessages.length - 12 ? "sapbot-message-item" : "",
+                            isFocusedSearchMsg
+                              ? "rounded-2xl ring-1 ring-sky-400/55 ring-offset-2 ring-offset-transparent"
+                              : "",
+                          ]
+                            .filter(Boolean)
+                            .join(" ") || undefined;
                         if (currentVirtualWindow.virtualized) {
                           return (
                             <div
                               key={msg.id}
                               data-message-id={msg.id}
+                              aria-current={isFocusedSearchMsg ? true : undefined}
                               ref={(el) => {
                                 if (!el) return;
                                 const h = el.offsetHeight + 28;
@@ -1347,9 +1361,7 @@ export const ChatWorkspaceView = memo(function ChatWorkspaceView({
                                   rowHeightsRef.current.set(msg.id, h);
                                 }
                               }}
-                              className={
-                                idx < visibleMessages.length - 12 ? "sapbot-message-item" : undefined
-                              }
+                              className={itemClass}
                             >
                               {card}
                             </div>
@@ -1359,8 +1371,8 @@ export const ChatWorkspaceView = memo(function ChatWorkspaceView({
                           <div
                             key={msg.id}
                             data-message-id={msg.id}
-                            aria-current={msg.id === focusedMessageId ? true : undefined}
-                            className={idx < visibleMessages.length - 12 ? "sapbot-message-item" : undefined}
+                            aria-current={isFocusedSearchMsg ? true : undefined}
+                            className={itemClass}
                           >
                             {card}
                           </div>
@@ -1700,7 +1712,7 @@ export const ChatWorkspaceView = memo(function ChatWorkspaceView({
 
               {retryNotice}
               <ChatComposer
-                key={JSON.stringify([serverId, selectedAgent.id, selectedThreadId])}
+                key={serverId}
                 serverId={serverId}
                 ref={composerRef}
                 agent={selectedAgent}

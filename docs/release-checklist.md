@@ -32,7 +32,6 @@ This verifies:
 - `bun run typecheck` across all 5 packages (`contracts`, `core`, `desktop`, `server`, `mobile`) and `scripts/`
 - `bun run build` and `bun run server:build`
 - `SAPBOT_REQUIRE_PRELOAD=1 bun run test` against the fresh desktop preload
-- [ ] Confirm tagged Android builds verify the APK certificate against the release key and verify the uploaded APK digest before publication. Debug signing is limited to untagged manual builds.
 - `bun run audit:secrets` (`0` non-test leaks across full Git history; requires `fetch-depth: 0` in CI)
 - `bun audit --audit-level=high` (`0` high/critical dependency advisories; enforced in both CI and release workflows)
 
@@ -62,4 +61,5 @@ Before cutting a release tag or deploying to live hosts:
 
 - [ ] Confirm `CHANGELOG.md` `[Unreleased]` and target `## [<version>]` section match `git log <last-tag>..HEAD`.
 - [ ] Bump root and workspace package versions per Semantic Versioning with Owner approval (`node scripts/verify-release-tag.mjs --tag v<version>`).
+- [ ] Confirm tagged Android builds verify the APK certificate against the release key and verify the uploaded APK digest before publication. Debug signing is limited to untagged manual builds.
 - [ ] Generate build artifacts (`apps/desktop` macOS `.dmg`/`.zip` + Windows `.exe`/`.zip`, `apps/mobile` Android `.apk`/iOS build, and self-contained `sapbot-server-linux.tar.gz` bundle with standalone `Dockerfile` + `docker-compose.yml`), attach `SHA256SUMS.txt` on the GitHub Release, verify checksums cleanly, and note signing status clearly (binaries are unsigned/ad-hoc unless signing & Apple notarization secrets are configured).

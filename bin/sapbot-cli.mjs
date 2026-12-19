@@ -478,12 +478,27 @@ async function waitForAssistantReply(threadId, userMessageId, timeoutMs, apiOpti
       apiOptions,
     );
     const messages = Array.isArray(data?.messages) ? data.messages : [];
-    const reply = messages.find(
+    const hasReplyCorrelation = messages.some(
+      (m) => typeof m?.replyToMessageId === "string" && m.replyToMessageId.length > 0,
+    );
+    let reply = messages.find(
       (m) =>
         m.replyToMessageId === userMessageId &&
         m.role === "assistant" &&
         (m.status === "completed" || m.status === "error" || m.status === "interrupted"),
     );
+    if (!reply && !hasReplyCorrelation) {
+      const userIdx = messages.findIndex((m) => m.id === userMessageId);
+      if (userIdx >= 0) {
+        reply = messages
+          .slice(userIdx + 1)
+          .find(
+            (m) =>
+              m.role === "assistant" &&
+              (m.status === "completed" || m.status === "error" || m.status === "interrupted"),
+          );
+      }
+    }
     if (reply) {
       return reply;
     }
@@ -714,9 +729,22 @@ async function streamAgentSend({
       return;
     }
 
+    if (
+      event.type === "queue.updated" &&
+      event.cancelledUserMessageId &&
+      event.cancelledUserMessageId === targetUserMessageId
+    ) {
+      fail(new Error("Queued turn was cancelled."));
+      return;
+    }
+
     if (event.type === "message.completed") {
       const msg = event.message;
       if (!msg || msg.threadId !== targetThreadId) return;
+      if (msg.id === targetUserMessageId && msg.role === "user" && msg.status === "interrupted") {
+        fail(new Error("Queued turn was cancelled."));
+        return;
+      }
       if (msg.role && msg.role !== "assistant") return;
       if ((event.replyToMessageId ?? msg.replyToMessageId) !== targetUserMessageId) {
         return;

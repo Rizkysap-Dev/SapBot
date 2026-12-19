@@ -160,6 +160,14 @@ export class ChannelDispatchService {
     this.deps = deps;
   }
 
+  get busy(): boolean {
+    return (
+      this.activeControllers.size > 0 ||
+      this.activeChannelAgentRuns.size > 0 ||
+      this.pendingChannelAgentReruns.size > 0
+    );
+  }
+
   #clearPendingRerunsForChannel(channelId: string): void {
     for (const [key, entry] of this.pendingChannelAgentReruns.entries()) {
       if (entry.channelId === channelId) {

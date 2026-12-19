@@ -23,3 +23,48 @@ export function createStreamCursor() {
     return true;
   };
 }
+
+/**
+ * Selects the authoritative checkpoint to display per message across ASC/DESC lists
+ * and restore/undo-restore safety-checkpoint chains.
+ */
+export function selectDisplayCheckpointByMessage<
+  T extends {
+    id: string;
+    messageId: string;
+    createdAt: string;
+    restoredAt?: string | null;
+    restoredSafetyCheckpointId?: string | null;
+  },
+>(checkpoints: readonly T[]): Record<string, T> {
+  const byMessage = new Map<string, T[]>();
+  for (const cp of checkpoints) {
+    const group = byMessage.get(cp.messageId);
+    if (group) group.push(cp);
+    else byMessage.set(cp.messageId, [cp]);
+  }
+  const result: Record<string, T> = {};
+  for (const [messageId, list] of byMessage.entries()) {
+    const newestFirst = [...list].sort((a, b) =>
+      b.createdAt === a.createdAt ? 0 : b.createdAt > a.createdAt ? 1 : -1,
+    );
+    const byId = new Map(newestFirst.map((cp) => [cp.id, cp]));
+    const activeRestored = newestFirst.find((cp) => {
+      if (!cp.restoredAt || !cp.restoredSafetyCheckpointId) return false;
+      const safety = byId.get(cp.restoredSafetyCheckpointId);
+      return !safety?.restoredAt;
+    });
+    if (activeRestored) {
+      result[messageId] = activeRestored;
+      continue;
+    }
+    const safetyIds = new Set(
+      newestFirst.map((cp) => cp.restoredSafetyCheckpointId).filter((id): id is string => Boolean(id)),
+    );
+    const primary = newestFirst.find((cp) => !safetyIds.has(cp.id)) ?? newestFirst[0];
+    if (primary) {
+      result[messageId] = primary;
+    }
+  }
+  return result;
+}

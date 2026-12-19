@@ -870,19 +870,23 @@ export function generateRoutinesIcsCalendar(
     lines.push("BEGIN:VEVENT");
     lines.push(`UID:${routine.id}@sapbot.local`);
     lines.push(`DTSTAMP:${formatIcsDateUtc(routine.createdAt)}`);
-    const zone =
-      routine.cronExpression && timeZone
-        ? new Intl.DateTimeFormat("sv-SE", {
-            timeZone,
-            year: "numeric",
-            month: "2-digit",
-            day: "2-digit",
-            hour: "2-digit",
-            minute: "2-digit",
-            second: "2-digit",
-            hourCycle: "h23",
-          })
-        : null;
+    let zone: Intl.DateTimeFormat | null = null;
+    if (routine.cronExpression && timeZone) {
+      try {
+        zone = new Intl.DateTimeFormat("sv-SE", {
+          timeZone,
+          year: "numeric",
+          month: "2-digit",
+          day: "2-digit",
+          hour: "2-digit",
+          minute: "2-digit",
+          second: "2-digit",
+          hourCycle: "h23",
+        });
+      } catch {
+        zone = null;
+      }
+    }
     const formatLocal = (ms: number) => zone?.format(ms).replace(/[-:]/g, "").replace(" ", "T");
     const tz = zone ? `;TZID=${zone.resolvedOptions().timeZone}` : "";
     lines.push(`DTSTART${tz}:${formatLocal(safeStartMs) ?? startDate}`);
@@ -896,10 +900,14 @@ export function generateRoutinesIcsCalendar(
       // Preserve non-uniform schedules as the next 12 real occurrences.
       let cursor = new Date(safeStartMs);
       for (let i = 0; i < 11; i++) {
-        cursor = new Date(
-          computeNextRunIso(routine.cronExpression, routine.intervalMinutes, cursor, timeZone),
-        );
-        lines.push(`RDATE:${formatIcsDateUtc(cursor.toISOString())}`);
+        try {
+          cursor = new Date(
+            computeNextRunIso(routine.cronExpression, routine.intervalMinutes, cursor, timeZone),
+          );
+          lines.push(`RDATE:${formatIcsDateUtc(cursor.toISOString())}`);
+        } catch {
+          break;
+        }
       }
     } else {
       const rawInterval = Number(routine.intervalMinutes);

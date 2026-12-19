@@ -1415,7 +1415,12 @@ export function WorkflowGraphCanvas({
             </span>
             <div className="flex flex-wrap items-center gap-2">
               {latestRunForSelected.stepResults.some((s) => s.sideEffectStatus === "pending") ? (
-                <span role="status">{t("Awaiting delivery", "Menunggu pengiriman")}</span>
+                <span
+                  role="status"
+                  className="inline-flex items-center rounded-[8px] border border-amber-400/35 bg-amber-500/10 px-2.5 py-1 text-[11px] font-medium text-amber-200"
+                >
+                  {t("Awaiting delivery", "Menunggu pengiriman")}
+                </span>
               ) : latestRunForSelected.status === "interrupted" ? (
                 (() => {
                   const hasUncertain = latestRunForSelected.stepResults.some(

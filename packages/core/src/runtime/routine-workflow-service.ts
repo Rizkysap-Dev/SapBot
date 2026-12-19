@@ -452,22 +452,31 @@ export class RoutineWorkflowService {
         if (this.deps.isDisposed() || this.deps.isEstopEngaged?.()) break;
         if (this.activeRoutineIds.has(routine.id)) continue;
 
-        const overdueMs = routine.nextRunAt ? now.getTime() - Date.parse(routine.nextRunAt) : 0;
-        const missedSlots =
-          overdueMs > 120_000
-            ? countMissedCronOccurrences(
-                routine.cronExpression,
-                routine.intervalMinutes,
-                routine.nextRunAt,
-                now,
-                tz,
-              )
-            : 0;
-        if (missedSlots > 0 && !routine.catchUpMissed) {
-          const updated = this.deps.db.fastForwardMissedRoutine(routine.id, missedSlots, now);
-          if (updated) {
-            this.deps.emit({ type: "routine.updated", agentId: updated.agentId, routine: updated });
+        let missedSlots = 0;
+        try {
+          const overdueMs = routine.nextRunAt ? now.getTime() - Date.parse(routine.nextRunAt) : 0;
+          missedSlots =
+            overdueMs > 120_000
+              ? countMissedCronOccurrences(
+                  routine.cronExpression,
+                  routine.intervalMinutes,
+                  routine.nextRunAt,
+                  now,
+                  tz,
+                )
+              : 0;
+          if (missedSlots > 0 && !routine.catchUpMissed) {
+            const updated = this.deps.db.fastForwardMissedRoutine(routine.id, missedSlots, now);
+            if (updated) {
+              this.deps.emit({ type: "routine.updated", agentId: updated.agentId, routine: updated });
+            }
+            continue;
           }
+        } catch (err) {
+          console.warn(
+            `[SapBot] Skipping due routine "${routine.id}" with invalid/unreachable schedule:`,
+            err instanceof Error ? err.message : String(err),
+          );
           continue;
         }
 
@@ -1134,11 +1143,25 @@ export class RoutineWorkflowService {
   async reconcileDeliveries() {
     if (this.deps.isDisposed() || this.deps.isEstopEngaged?.()) return;
     for (const { id } of this.deps.db.pendingWorkflowDeliveries()) {
+      if (this.deps.isDisposed() || this.deps.isEstopEngaged?.()) break;
       const run = this.deps.db.getWorkflowRun(id);
       const pending = run?.stepResults.find((s) => s.sideEffectStatus === "pending");
       if (!run || !pending?.deliveryKey || this.activeWorkflowRuns.has(id)) continue;
       const delivery = this.deps.db.findOutboundByKey(pending.deliveryKey);
-      if (!delivery || delivery.id !== pending.deliveryId || delivery.status === "pending") continue;
+      if (!delivery) {
+        // Guard against permanent stall if the outbound delivery record was pruned.
+        const stamp = new Date().toISOString();
+        pending.sideEffectStatus = "uncertain";
+        pending.status = "failed";
+        pending.output =
+          pending.output ||
+          "Outbound delivery record is missing or expired; verify the destination before retrying.";
+        pending.completedAt = stamp;
+        const updated = this.deps.db.updateWorkflowRun(id, "failed", run.stepResults, stamp);
+        if (updated) this.deps.emit({ type: "workflow.run.updated", run: updated });
+        continue;
+      }
+      if (delivery.id !== pending.deliveryId || delivery.status === "pending") continue;
       const failed = delivery.status === "failed";
       const stamp = new Date().toISOString();
       pending.sideEffectStatus = failed ? "uncertain" : "confirmed";
@@ -1152,7 +1175,16 @@ export class RoutineWorkflowService {
         failed || finished ? stamp : null,
       );
       if (updated) this.deps.emit({ type: "workflow.run.updated", run: updated });
-      if (!failed && !finished) await this.resumeWorkflowRun(id);
+      if (!failed && !finished) {
+        try {
+          await this.resumeWorkflowRun(id);
+        } catch (err) {
+          console.warn(
+            `[SapBot] Failed to auto-resume workflow run "${id}" after delivery confirmation:`,
+            err instanceof Error ? err.message : String(err),
+          );
+        }
+      }
     }
   }
 

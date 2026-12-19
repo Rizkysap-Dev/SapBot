@@ -161,218 +161,224 @@ export const ChannelAgentActivityStageSchema = z.enum([
 ]);
 export type ChannelAgentActivityStage = z.infer<typeof ChannelAgentActivityStageSchema>;
 
-export const WsServerEventSchema = z.discriminatedUnion("type", [
-  z.object({
-    type: z.literal("agent.upserted"),
-    agent: AgentSchema,
-  }),
-  z.object({
-    type: z.literal("agent.deleted"),
-    agentId: z.string(),
-  }),
-  z.object({
-    type: z.literal("thread.upserted"),
-    historyChanged: z.boolean().optional(),
-    thread: ThreadSchema,
-  }),
-  z.object({
-    type: z.literal("message.created"),
-    message: MessageSchema,
-    voiceTurn: z.boolean().optional(),
-    replyToMessageId: z.string().optional(),
-  }),
-  z.object({
-    type: z.literal("message.delta"),
-    agentId: z.string(),
-    threadId: z.string(),
-    messageId: z.string(),
-    textDelta: z.string().optional(),
-    reasoningDelta: z.string().optional(),
-    toolCall: ToolCallRecordSchema.optional(),
-  }),
-  z.object({
-    type: z.literal("message.completed"),
-    message: MessageSchema,
-    voiceTurn: z.boolean().optional(),
-    replyToMessageId: z.string().optional(),
-  }),
-  z.object({
-    type: z.literal("queue.updated"),
-    agentId: z.string(),
-    items: z.array(QueueItemSchema),
-    cancelledUserMessageId: z.string().optional(),
-  }),
-  z.object({
-    type: z.literal("turn.error"),
-    agentId: z.string(),
-    threadId: z.string(),
-    messageId: z.string(),
-    error: z.string(),
-  }),
-  z.object({
-    type: z.literal("channel.upserted"),
-    historyChanged: z.boolean().optional(),
-    channel: ChannelSchema,
-  }),
-  z.object({
-    type: z.literal("channel.deleted"),
-    channelId: z.string(),
-  }),
-  z.object({
-    type: z.literal("channel.message"),
-    message: ChannelMessageSchema,
-  }),
-  z.object({
-    type: z.literal("channel.agent.status"),
-    channelId: z.string(),
-    agentId: z.string(),
-    agentName: z.string().optional(),
-    processId: z.string(),
-    stage: ChannelAgentActivityStageSchema,
-    toolName: z.string().optional(),
-    lastStage: ChannelAgentActivityStageSchema.optional(),
-    error: z.string().optional(),
-    guest: z.boolean().optional(),
-    updatedAt: z.string(),
-  }),
-  z.object({
-    type: z.literal("channel.agent.delta"),
-    channelId: z.string(),
-    agentId: z.string(),
-    agentName: z.string().optional(),
-    processId: z.string(),
-    textDelta: z.string(),
-    guest: z.boolean().optional(),
-    updatedAt: z.string(),
-  }),
-  z.object({
-    type: z.literal("mailbox.updated"),
-    mail: AgentMailItemSchema,
-  }),
-  z.object({
-    type: z.literal("workflow.run.updated"),
-    run: WorkflowRunSchema,
-  }),
-  z.object({
-    type: z.literal("mcp.updated"),
-    server: McpServerSchema,
-  }),
-  z.object({
-    type: z.literal("message.block"),
-    agentId: z.string(),
-    threadId: z.string(),
-    messageId: z.string(),
-    block: MessageBlockSchema,
-  }),
-  z.object({
-    type: z.literal("interaction.requested"),
-    interaction: InteractionRequestSchema,
-  }),
-  z.object({
-    type: z.literal("interaction.resolved"),
-    interactionId: z.string(),
-    status: InteractionStatusSchema,
-  }),
-  z.object({
-    type: z.literal("permission.blocked"),
-    agentId: z.string(),
-    agentName: z.string(),
-    threadId: z.string(),
-    channelId: z.string().optional(),
-    toolName: z.string(),
-    summary: z.string(),
-    reason: z.string(),
-    allowAlways: z.boolean().default(false),
-    scopeKey: z.string().optional(),
-    timestamp: z.string(),
-  }),
-  z.object({
-    type: z.literal("usage.recorded"),
-    record: UsageRecordSchema,
-  }),
-  z.object({
-    type: z.literal("bridge.upserted"),
-    bridge: MessagingBridgeSchema,
-  }),
-  z.object({
-    type: z.literal("wait.upserted"),
-    wait: AgentWaitSchema,
-  }),
-  z.object({
-    type: z.literal("cua.highlight"),
-    x: z.number().int(),
-    y: z.number().int(),
-    action: z.string(),
-    label: z.string().optional(),
-    timestamp: z.string(),
-  }),
-  z.object({
-    type: z.literal("hostedSite.updated"),
-    siteId: z.string(),
-    status: z.enum(["running", "stopped"]),
-  }),
-  z.object({
-    type: z.literal("remoteDesktop.session.updated"),
-    sessionId: z.string(),
-    status: z.enum(["active", "closed"]),
-    clientName: z.string(),
-  }),
-  z.object({
-    type: z.literal("provider.auth.updated"),
-    flow: ProviderAuthFlowStateSchema,
-  }),
-  z.object({
-    type: z.literal("memory.updated"),
-    agentId: z.string(),
-  }),
-  z.object({
-    type: z.literal("routine.updated"),
-    agentId: z.string(),
-    routine: RoutineItemSchema.optional(),
-  }),
-  z.object({
-    type: z.literal("macNode.status.updated"),
-    status: MacNodeStatusSchema,
-  }),
-  z.object({
-    type: z.literal("browser.state.updated"),
-    state: BrowserControlStateSchema,
-  }),
-  z.object({ type: z.literal("settings.changed"), globalTurboModeEnabled: z.boolean() }),
-  z.object({
-    type: z.literal("estop.updated"),
-    status: z.object({
-      engaged: z.boolean(),
-      engagedAt: z.string().nullable(),
-      engagedBy: z.string().nullable(),
-      reason: z.string().nullable(),
-      filePath: z.string().nullable(),
+export const WsServerEventSchema = z
+  .discriminatedUnion("type", [
+    z.object({
+      type: z.literal("agent.upserted"),
+      agent: AgentSchema,
     }),
-  }),
-  z.object({
-    type: z.literal("governance.draft.updated"),
-    draft: AgentGovernanceDraftSchema,
-  }),
-  z.object({
-    type: z.literal("budget.alert"),
-    scope: z.enum(["server", "agent"]),
-    agentId: z.string().optional(),
-    agentName: z.string().optional(),
-    level: z.enum(["warning", "exceeded"]),
-    spentUsd: z.number(),
-    limitUsd: z.number(),
-    percentUsed: z.number(),
-    periodMonth: z.string(),
-  }),
-  z.object({
-    type: z.literal("taskLease.updated"),
-    lease: TaskLeaseSchema,
-  }),
-  z.object({
-    type: z.literal("checkpoint.updated"),
-    checkpoint: TurnCheckpointSchema,
-  }),
-]);
+    z.object({
+      type: z.literal("agent.deleted"),
+      agentId: z.string(),
+    }),
+    z.object({
+      type: z.literal("thread.upserted"),
+      historyChanged: z.boolean().optional(),
+      thread: ThreadSchema,
+    }),
+    z.object({
+      type: z.literal("message.created"),
+      message: MessageSchema,
+      voiceTurn: z.boolean().optional(),
+      replyToMessageId: z.string().optional(),
+    }),
+    z.object({
+      type: z.literal("message.delta"),
+      agentId: z.string(),
+      threadId: z.string(),
+      messageId: z.string(),
+      textDelta: z.string().optional(),
+      reasoningDelta: z.string().optional(),
+      toolCall: ToolCallRecordSchema.optional(),
+    }),
+    z.object({
+      type: z.literal("message.completed"),
+      message: MessageSchema,
+      voiceTurn: z.boolean().optional(),
+      replyToMessageId: z.string().optional(),
+    }),
+    z.object({
+      type: z.literal("queue.updated"),
+      agentId: z.string(),
+      items: z.array(QueueItemSchema),
+      cancelledUserMessageId: z.string().optional(),
+    }),
+    z.object({
+      type: z.literal("turn.error"),
+      agentId: z.string(),
+      threadId: z.string(),
+      messageId: z.string(),
+      error: z.string(),
+    }),
+    z.object({
+      type: z.literal("channel.upserted"),
+      historyChanged: z.boolean().optional(),
+      channel: ChannelSchema,
+    }),
+    z.object({
+      type: z.literal("channel.deleted"),
+      channelId: z.string(),
+    }),
+    z.object({
+      type: z.literal("channel.message"),
+      message: ChannelMessageSchema,
+    }),
+    z.object({
+      type: z.literal("channel.agent.status"),
+      channelId: z.string(),
+      agentId: z.string(),
+      agentName: z.string().optional(),
+      processId: z.string(),
+      stage: ChannelAgentActivityStageSchema,
+      toolName: z.string().optional(),
+      lastStage: ChannelAgentActivityStageSchema.optional(),
+      error: z.string().optional(),
+      guest: z.boolean().optional(),
+      updatedAt: z.string(),
+    }),
+    z.object({
+      type: z.literal("channel.agent.delta"),
+      channelId: z.string(),
+      agentId: z.string(),
+      agentName: z.string().optional(),
+      processId: z.string(),
+      textDelta: z.string(),
+      guest: z.boolean().optional(),
+      updatedAt: z.string(),
+    }),
+    z.object({
+      type: z.literal("mailbox.updated"),
+      mail: AgentMailItemSchema,
+    }),
+    z.object({
+      type: z.literal("workflow.run.updated"),
+      run: WorkflowRunSchema,
+    }),
+    z.object({
+      type: z.literal("mcp.updated"),
+      server: McpServerSchema,
+    }),
+    z.object({
+      type: z.literal("message.block"),
+      agentId: z.string(),
+      threadId: z.string(),
+      messageId: z.string(),
+      block: MessageBlockSchema,
+    }),
+    z.object({
+      type: z.literal("interaction.requested"),
+      interaction: InteractionRequestSchema,
+    }),
+    z.object({
+      type: z.literal("interaction.resolved"),
+      interactionId: z.string(),
+      status: InteractionStatusSchema,
+    }),
+    z.object({
+      type: z.literal("permission.blocked"),
+      agentId: z.string(),
+      agentName: z.string(),
+      threadId: z.string(),
+      channelId: z.string().optional(),
+      toolName: z.string(),
+      summary: z.string(),
+      reason: z.string(),
+      allowAlways: z.boolean().default(false),
+      scopeKey: z.string().optional(),
+      timestamp: z.string(),
+    }),
+    z.object({
+      type: z.literal("usage.recorded"),
+      record: UsageRecordSchema,
+    }),
+    z.object({
+      type: z.literal("bridge.upserted"),
+      bridge: MessagingBridgeSchema,
+    }),
+    z.object({
+      type: z.literal("wait.upserted"),
+      wait: AgentWaitSchema,
+    }),
+    z.object({
+      type: z.literal("cua.highlight"),
+      x: z.number().int(),
+      y: z.number().int(),
+      action: z.string(),
+      label: z.string().optional(),
+      timestamp: z.string(),
+    }),
+    z.object({
+      type: z.literal("hostedSite.updated"),
+      siteId: z.string(),
+      status: z.enum(["running", "stopped"]),
+    }),
+    z.object({
+      type: z.literal("remoteDesktop.session.updated"),
+      sessionId: z.string(),
+      status: z.enum(["active", "closed"]),
+      clientName: z.string(),
+    }),
+    z.object({
+      type: z.literal("provider.auth.updated"),
+      flow: ProviderAuthFlowStateSchema,
+    }),
+    z.object({
+      type: z.literal("memory.updated"),
+      agentId: z.string(),
+    }),
+    z.object({
+      type: z.literal("routine.updated"),
+      agentId: z.string(),
+      routine: RoutineItemSchema.optional(),
+    }),
+    z.object({
+      type: z.literal("macNode.status.updated"),
+      status: MacNodeStatusSchema,
+    }),
+    z.object({
+      type: z.literal("browser.state.updated"),
+      state: BrowserControlStateSchema,
+    }),
+    z.object({ type: z.literal("settings.changed"), globalTurboModeEnabled: z.boolean() }),
+    z.object({
+      type: z.literal("estop.updated"),
+      status: z.object({
+        engaged: z.boolean(),
+        engagedAt: z.string().nullable(),
+        engagedBy: z.string().nullable(),
+        reason: z.string().nullable(),
+        filePath: z.string().nullable(),
+      }),
+    }),
+    z.object({
+      type: z.literal("governance.draft.updated"),
+      draft: AgentGovernanceDraftSchema,
+    }),
+    z.object({
+      type: z.literal("budget.alert"),
+      scope: z.enum(["server", "agent"]),
+      agentId: z.string().optional(),
+      agentName: z.string().optional(),
+      level: z.enum(["warning", "exceeded"]),
+      spentUsd: z.number(),
+      limitUsd: z.number(),
+      percentUsed: z.number(),
+      periodMonth: z.string(),
+    }),
+    z.object({
+      type: z.literal("taskLease.updated"),
+      lease: TaskLeaseSchema,
+    }),
+    z.object({
+      type: z.literal("checkpoint.updated"),
+      checkpoint: TurnCheckpointSchema,
+    }),
+  ])
+  .and(
+    z.object({
+      sequence: z.number().int().positive().optional(),
+    }),
+  );
 export type WsServerEvent = z.infer<typeof WsServerEventSchema>;
 
 export const RD_BINARY_FRAME_MAGIC = "SBRD";

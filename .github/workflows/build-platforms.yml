@@ -55,7 +55,7 @@ jobs:
         run: node scripts/verify-release-tag.mjs
 
       - name: Lint, Typecheck, Test, Secret Audit & Dependency Audit
-        run: bun run lint && bun run typecheck && bun run build && SAPBOT_REQUIRE_PRELOAD=1 bun run test && bun run audit:secrets && bun run audit:deps
+        run: bun run lint && bun run typecheck && bun run build && bun run server:build && SAPBOT_REQUIRE_PRELOAD=1 bun run test && bun run audit:secrets && bun run audit:deps
 
   prepare-release:
     name: Prepare Draft GitHub Release
@@ -249,11 +249,13 @@ jobs:
           apk="${RELEASE_DIR}/SapBot-${APP_VERSION}-android.apk"
           mv "${RELEASE_DIR}/app-release.apk" "$apk"
           if [[ -f app/release.keystore ]]; then
-            signer="$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)"
+            sdk_root="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+            signer="$(find -L "${sdk_root}/build-tools" -name apksigner \( -type f -o -type l \) 2>/dev/null | sort -V | tail -1)"
+            [[ -n "$signer" && -x "$signer" ]] || { echo "::error::apksigner binary not found under ${sdk_root}/build-tools"; exit 1; }
             expected="$(keytool -exportcert -keystore app/release.keystore -storepass:env ANDROID_KEYSTORE_PASSWORD -alias "$ANDROID_KEY_ALIAS" | sha256sum | cut -d' ' -f1)"
             info="$("$signer" verify --print-certs "$apk")"
-            actual="$(awk '/^Signer #[0-9]+ certificate SHA-256 digest:/ {print tolower($NF)}' <<< "$info")"
-            [[ "$expected" == "$actual" ]] || { echo "::error::Unexpected Android signing certificate"; exit 1; }
+            actual="$(awk '/^Signer #[0-9]+ certificate SHA-256 digest:/ {print tolower($NF); exit}' <<< "$info")"
+            [[ "$expected" == "$actual" ]] || { echo "::error::Unexpected Android signing certificate (expected=$expected actual=$actual)"; exit 1; }
             echo "apk_sha256=$(sha256sum "$apk" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
           fi
 
@@ -436,8 +438,15 @@ jobs:
           set -euo pipefail
           shopt -s nullglob
           apks=(*.apk)
-          [[ ${#apks[@]} == 1 && -n "$EXPECTED_SHA" ]]
-          [[ "$(sha256sum "${apks[0]}" | cut -d' ' -f1)" == "$EXPECTED_SHA" ]]
+          if [[ ${#apks[@]} != 1 || -z "$EXPECTED_SHA" ]]; then
+            echo "::error::Expected exactly 1 Android APK and non-empty EXPECTED_SHA in draft release (found ${#apks[@]} APK(s): ${apks[*]:-none}, EXPECTED_SHA=${EXPECTED_SHA:-empty})."
+            exit 1
+          fi
+          ACTUAL_SHA="$(sha256sum "${apks[0]}" | cut -d' ' -f1)"
+          if [[ "$ACTUAL_SHA" != "$EXPECTED_SHA" ]]; then
+            echo "::error::Android APK SHA-256 mismatch for ${apks[0]} (expected=$EXPECTED_SHA actual=$ACTUAL_SHA)."
+            exit 1
+          fi
 
       - name: Generate SHA256SUMS.txt
         working-directory: release-assets

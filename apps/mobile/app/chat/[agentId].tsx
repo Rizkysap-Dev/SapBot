@@ -15,7 +15,11 @@ import type {
   TurnCheckpoint,
   WorkspaceFileEntry,
 } from "@sapbot/contracts";
-import { formatModelDisplayName, isAutonomousPermissionMode } from "@sapbot/contracts";
+import {
+  formatModelDisplayName,
+  isAutonomousPermissionMode,
+  selectDisplayCheckpointByMessage,
+} from "@sapbot/contracts";
 import { Redirect, Stack, useLocalSearchParams, useRouter } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -357,7 +361,9 @@ function AgentChatWorkspace() {
       return msg;
     });
     for (const existing of prev) {
-      if (!incomingIds.has(existing.id)) {
+      // Preserve in-flight streaming placeholders not yet committed to DB, without resurrecting
+      // deleted or compacted historical messages on reconnect.
+      if (!incomingIds.has(existing.id) && existing.status === "streaming") {
         merged.push(existing);
       }
     }
@@ -366,67 +372,72 @@ function AgentChatWorkspace() {
 
   const loadErrorLabel = useRef(strings.chatLoadError);
   loadErrorLabel.current = strings.chatLoadError;
-  const loadInitial = useCallback(async () => {
-    if (!client || !agentId) {
-      setLoadingMessages(false);
-      return;
-    }
-    const seq = ++loadSeqRef.current;
-    setLoadingMessages(true);
-    try {
-      const [threadList, pending, promptList, providerList, accountList, fileList] = await Promise.all([
-        client.listThreads(agentId),
-        client.listQueue(agentId),
-        client.listPromptTemplates().catch(() => []),
-        client.listProviders().catch(() => []),
-        client.listProviderAccounts().catch(() => []),
-        client.listAgentFiles(agentId).catch(() => []),
-      ]);
-      if (!mountedRef.current || loadSeqRef.current !== seq) return;
-      setThreads(threadList);
-      setQueueItems(pending);
-      setPrompts(promptList);
-      setProviders(providerList);
-      setAccounts(accountList);
-      setWorkspaceFiles(fileList.filter((f) => !f.isDirectory));
-      const currentId = threadIdRef.current;
-      const active =
-        (currentId && threadList.some((t) => t.id === currentId) ? currentId : null) ??
-        activeThreadFallbackRef.current ??
-        threadList[0]?.id ??
-        null;
-      threadIdRef.current = active;
-      setThreadId(active);
-      if (active) {
-        const [windowed, checkpoints] = await Promise.all([
-          client.readMessageWindow(active, { limit: INITIAL_MESSAGE_WINDOW_LIMIT }),
-          client.listThreadCheckpoints(active).catch(() => []),
-        ]);
-        if (!mountedRef.current || loadSeqRef.current !== seq || threadIdRef.current !== active) return;
-        detachedWindowRef.current = false;
-        setMessages((prev) => mergeIncomingMessages(prev, windowed));
-        setThreadCheckpoints(checkpoints);
-        setHasEarlierMessages(windowed.length >= INITIAL_MESSAGE_WINDOW_LIMIT);
-        isNearBottomRef.current = true;
-        setShowJumpToBottom(false);
-        requestAnimationFrame(() => listRef.current?.scrollToOffset({ offset: 0, animated: false }));
-      } else {
-        detachedWindowRef.current = false;
-        setMessages([]);
-        setThreadCheckpoints([]);
-        setHasEarlierMessages(false);
-        isNearBottomRef.current = true;
-        setShowJumpToBottom(false);
-      }
-    } catch (err) {
-      if (!mountedRef.current || loadSeqRef.current !== seq) return;
-      setSendError(err instanceof Error ? err.message : loadErrorLabel.current);
-    } finally {
-      if (mountedRef.current && loadSeqRef.current === seq) {
+  const loadInitial = useCallback(
+    async (opts?: { preserveScroll?: boolean }) => {
+      if (!client || !agentId) {
         setLoadingMessages(false);
+        return;
       }
-    }
-  }, [client, agentId, mergeIncomingMessages]);
+      const seq = ++loadSeqRef.current;
+      setLoadingMessages(true);
+      try {
+        const [threadList, pending, promptList, providerList, accountList, fileList] = await Promise.all([
+          client.listThreads(agentId),
+          client.listQueue(agentId),
+          client.listPromptTemplates().catch(() => []),
+          client.listProviders().catch(() => []),
+          client.listProviderAccounts().catch(() => []),
+          client.listAgentFiles(agentId).catch(() => []),
+        ]);
+        if (!mountedRef.current || loadSeqRef.current !== seq) return;
+        setThreads(threadList);
+        setQueueItems(pending);
+        setPrompts(promptList);
+        setProviders(providerList);
+        setAccounts(accountList);
+        setWorkspaceFiles(fileList.filter((f) => !f.isDirectory));
+        const currentId = threadIdRef.current;
+        const active =
+          (currentId && threadList.some((t) => t.id === currentId) ? currentId : null) ??
+          activeThreadFallbackRef.current ??
+          threadList[0]?.id ??
+          null;
+        threadIdRef.current = active;
+        setThreadId(active);
+        if (active) {
+          const [windowed, checkpoints] = await Promise.all([
+            client.readMessageWindow(active, { limit: INITIAL_MESSAGE_WINDOW_LIMIT }),
+            client.listThreadCheckpoints(active).catch(() => []),
+          ]);
+          if (!mountedRef.current || loadSeqRef.current !== seq || threadIdRef.current !== active) return;
+          detachedWindowRef.current = false;
+          setMessages((prev) => mergeIncomingMessages(prev, windowed));
+          setThreadCheckpoints(checkpoints);
+          setHasEarlierMessages(windowed.length >= INITIAL_MESSAGE_WINDOW_LIMIT);
+          if (!opts?.preserveScroll || isNearBottomRef.current) {
+            isNearBottomRef.current = true;
+            setShowJumpToBottom(false);
+            requestAnimationFrame(() => listRef.current?.scrollToOffset({ offset: 0, animated: false }));
+          }
+        } else {
+          detachedWindowRef.current = false;
+          setMessages([]);
+          setThreadCheckpoints([]);
+          setHasEarlierMessages(false);
+          isNearBottomRef.current = true;
+          setShowJumpToBottom(false);
+        }
+      } catch (err) {
+        if (!mountedRef.current || loadSeqRef.current !== seq) return;
+        setSendError(err instanceof Error ? err.message : loadErrorLabel.current);
+      } finally {
+        if (mountedRef.current && loadSeqRef.current === seq) {
+          setLoadingMessages(false);
+        }
+      }
+    },
+    [client, agentId, mergeIncomingMessages],
+  );
 
   const handleSelectThread = async (nextThreadId: string) => {
     if (!client) return;
@@ -685,7 +696,7 @@ function AgentChatWorkspace() {
     lastSyncedEpochRef.current = wsConnectedEpoch;
     // Use the same sequence and finally block as initial load. A reconnect
     // that supersedes initial loading must finish the spinner on errors too.
-    if (!detachedWindowRef.current) void loadInitial();
+    if (!detachedWindowRef.current) void loadInitial({ preserveScroll: true });
     else
       void client
         .listQueue(agentId)
@@ -891,25 +902,23 @@ function AgentChatWorkspace() {
     return items.filter((item) => item.id.toLowerCase().includes(q) || item.label.toLowerCase().includes(q));
   }, [activeProvider, agent?.providerId, modelQuery]);
 
-  const handleSelectQuoteReply = useCallback((msg: Message) => {
-    const snippet = formatReplyQuoteSnippet(msg.content);
-    if (!snippet) return;
-    setReplyTarget({
-      id: msg.id,
-      role: msg.role,
-      content: snippet,
-    });
-  }, []);
+  const handleSelectQuoteReply = useCallback(
+    (msg: Message) => {
+      const snippet = formatReplyQuoteSnippet(msg.content);
+      if (!snippet) return;
+      setReplyTarget({
+        id: msg.id,
+        role: msg.role,
+        content: snippet,
+      });
+    },
+    [setReplyTarget],
+  );
 
-  const checkpointsByMessageId = useMemo(() => {
-    const map: Record<string, TurnCheckpoint> = {};
-    for (const cp of threadCheckpoints) {
-      if (cp.messageId) {
-        map[cp.messageId] = cp;
-      }
-    }
-    return map;
-  }, [threadCheckpoints]);
+  const checkpointsByMessageId = useMemo(
+    () => selectDisplayCheckpointByMessage(threadCheckpoints),
+    [threadCheckpoints],
+  );
 
   const nonEmptyCheckpointsCount = useMemo(
     () => threadCheckpoints.filter((cp) => cp.filesChanged.length > 0).length,
@@ -1170,7 +1179,10 @@ function AgentChatWorkspace() {
     }
   };
 
+  const previewingCheckpointRef = useRef(false);
   const handleRequestRestoreCheckpoint = async (checkpoint: TurnCheckpoint) => {
+    if (previewingCheckpointRef.current || restoringCheckpointId) return;
+    previewingCheckpointRef.current = true;
     try {
       const { tree, count } = await client.previewCheckpoint(
         checkpoint.restoredSafetyCheckpointId ?? checkpoint.id,
@@ -1188,7 +1200,9 @@ function AgentChatWorkspace() {
           : strings.chatCheckpointUndoBtn,
       );
     } catch (e) {
-      setSendError(String(e));
+      setSendError(e instanceof Error ? e.message : strings.chatCheckpointUndoFailed);
+    } finally {
+      previewingCheckpointRef.current = false;
     }
   };
   const handleConfirmAdminPinAction = async (overridePin?: string) => {

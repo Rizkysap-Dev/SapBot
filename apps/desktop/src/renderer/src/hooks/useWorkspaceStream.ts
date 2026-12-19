@@ -1,18 +1,19 @@
-import type {
-  Agent,
-  AgentGovernanceDraft,
-  InteractionRequest,
-  McpServer,
-  Message,
-  MessagingBridge,
-  PersonalSettings,
-  QueueItem,
-  RoutineItem,
-  Thread,
-  TurnCheckpoint,
-  UsageSummary,
-  WorkflowRun,
-  WsServerEvent,
+import {
+  type Agent,
+  type AgentGovernanceDraft,
+  type InteractionRequest,
+  type McpServer,
+  type Message,
+  type MessagingBridge,
+  type PersonalSettings,
+  type QueueItem,
+  type RoutineItem,
+  selectDisplayCheckpointByMessage,
+  type Thread,
+  type TurnCheckpoint,
+  type UsageSummary,
+  type WorkflowRun,
+  type WsServerEvent,
 } from "@sapbot/contracts";
 import type { Dispatch, MutableRefObject, SetStateAction } from "react";
 import { useCallback, useEffect, useRef } from "react";
@@ -157,13 +158,7 @@ export function useWorkspaceStream({
               ) {
                 return;
               }
-              const byMsg: Record<string, TurnCheckpoint> = {};
-              for (const cp of checkpoints) {
-                if (!byMsg[cp.messageId]) {
-                  byMsg[cp.messageId] = cp;
-                }
-              }
-              setThreadCheckpoints(byMsg);
+              setThreadCheckpoints(selectDisplayCheckpointByMessage(checkpoints));
             })
             .catch(() => {});
         }
@@ -711,10 +706,25 @@ export function useWorkspaceStream({
 
       if (event.type === "checkpoint.updated") {
         if (event.checkpoint.threadId === currentThreadId && setThreadCheckpoints) {
-          setThreadCheckpoints((prev) => ({
-            ...prev,
-            [event.checkpoint.messageId]: event.checkpoint,
-          }));
+          setThreadCheckpoints((prev) => {
+            const existing = prev[event.checkpoint.messageId];
+            if (
+              existing?.restoredAt &&
+              existing.restoredSafetyCheckpointId === event.checkpoint.id &&
+              !event.checkpoint.restoredAt
+            ) {
+              // Keep displaying the active restored checkpoint rather than its un-restored safety snapshot.
+              return prev;
+            }
+            const preservedFiles =
+              existing && existing.id === event.checkpoint.id && event.checkpoint.filesChanged.length === 0
+                ? existing.filesChanged
+                : event.checkpoint.filesChanged;
+            return {
+              ...prev,
+              [event.checkpoint.messageId]: { ...event.checkpoint, filesChanged: preservedFiles },
+            };
+          });
         }
         return;
       }

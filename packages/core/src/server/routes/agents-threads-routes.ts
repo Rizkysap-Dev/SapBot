@@ -702,7 +702,13 @@ export async function handleAgentsThreadsRoutes(ctx: RouteContext): Promise<bool
   const previewMatch = pathname.match(/^\/api\/checkpoints\/([^/]+)\/preview$/);
   if (previewMatch && method === "GET") {
     const id = decodeRouteParam(previewMatch[1], "checkpointId");
-    writeJson(res, 200, await orchestrator.previewCheckpoint(id));
+    try {
+      writeJson(res, 200, await orchestrator.previewCheckpoint(id));
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      const status = /not found/i.test(message) ? 404 : 400;
+      writeJson(res, status, { error: message });
+    }
     return true;
   }
   const checkpointRestoreMatch = pathname.match(/^\/api\/checkpoints\/([^/]+)\/restore$/);
