@@ -61,5 +61,5 @@ Before cutting a release tag or deploying to live hosts:
 
 - [ ] Confirm `CHANGELOG.md` `[Unreleased]` and target `## [<version>]` section match `git log <last-tag>..HEAD`.
 - [ ] Bump root and workspace package versions per Semantic Versioning with Owner approval (`node scripts/verify-release-tag.mjs --tag v<version>`).
-- [ ] Confirm tagged Android builds verify the APK certificate against the release key and verify the uploaded APK digest before publication. Debug signing is limited to untagged manual builds.
+- [ ] Confirm tagged Android builds verify the uploaded APK SHA-256 digest before publication, and verify the APK certificate against the release keystore whenever `ANDROID_KEYSTORE_*` secrets are configured (falling back to Expo debug signing with a CI warning otherwise).
 - [ ] Generate build artifacts (`apps/desktop` macOS `.dmg`/`.zip` + Windows `.exe`/`.zip`, `apps/mobile` Android `.apk`/iOS build, and self-contained `sapbot-server-linux.tar.gz` bundle with standalone `Dockerfile` + `docker-compose.yml`), attach `SHA256SUMS.txt` on the GitHub Release, verify checksums cleanly, and note signing status clearly (binaries are unsigned/ad-hoc unless signing & Apple notarization secrets are configured).
