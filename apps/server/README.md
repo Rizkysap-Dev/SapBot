@@ -47,7 +47,7 @@ docker compose exec sapbot node apps/server/dist/index.mjs --print-pairing
 | `SAPBOT_DB_PATH`                         | `$SAPBOT_DATA_DIR/sapbot.db`                  | Override SQLite database path.                                                                   |
 | `SAPBOT_VAULT_KEY_PATH`                  | `$SAPBOT_DATA_DIR/.vault-key`                 | Override Vault key file path.                                                                    |
 | `SAPBOT_WORKSPACE_DIR`                   | `$SAPBOT_DATA_DIR/SapBot`                     | Override `SapBot/` root workspace folder (Agents & Shared).                                      |
-| `SAPBOT_BIND_HOST` | `127.0.0.1` | Interface for published Caddy ports on the Docker host. |
+| `SAPBOT_BIND_HOST`                       | `127.0.0.1`                                   | Interface for published Caddy ports on the Docker host.                                          |
 | `SAPBOT_BRIDGE_HOST`                     | `0.0.0.0`                                     | HTTP/WebSocket bind host.                                                                        |
 | `SAPBOT_BRIDGE_PORT`                     | `4820`                                        | HTTP/WebSocket bind port.                                                                        |
 | `SAPBOT_PUBLIC_URL`                      | _(empty)_                                     | Public HTTPS domain (e.g. `https://bot.yourdomain.com`) for QR pairing & CORS.                   |
