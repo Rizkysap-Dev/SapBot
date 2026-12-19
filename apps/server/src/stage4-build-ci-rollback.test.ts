@@ -13,6 +13,7 @@ import {
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, it } from "node:test";
+import { MIGRATIONS } from "../../../packages/core/src/storage/migrations.js";
 
 const REPO_ROOT = path.resolve(import.meta.dirname, "../../..");
 const tempDirs: string[] = [];
@@ -177,7 +178,14 @@ describe("Stage 4 — Build, CI/CD, Docker, Release & Rollback Hardening", () =>
 
     assert.ok(compose.includes("SAPBOT_IMAGE_TAG"));
     assert.ok(biome.includes("apps/mobile/**"));
-    assert.ok(checklist.includes("v23"));
+    const version = Math.max(...MIGRATIONS.map((m) => m.version));
+    assert.ok(checklist.includes(`latest migration (\`v${version}\`)`));
+    for (const pipeline of [ciYml, buildYml]) {
+      const build = pipeline.indexOf("bun run build");
+      assert.ok(build >= 0 && pipeline.indexOf("SAPBOT_REQUIRE_PRELOAD=1") > build);
+    }
+    assert.ok(buildYml.includes("verify --print-certs"));
+    assert.ok(buildYml.includes("needs.build-android.outputs.apk_sha256"));
     assert.ok(checklist.includes("forward-only"));
   });
 
