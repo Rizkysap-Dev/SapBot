@@ -683,6 +683,52 @@ export const KnowledgeArchitectureSummarySchema = z.object({
 });
 export type KnowledgeArchitectureSummary = z.infer<typeof KnowledgeArchitectureSummarySchema>;
 
+// ---- Wave 18B: Document & Knowledge Base RAG Indexing ----
+
+export const KnowledgeSourceKindSchema = z.enum(["obsidian", "shared", "workspace"]);
+export type KnowledgeSourceKind = z.infer<typeof KnowledgeSourceKindSchema>;
+
+export const KnowledgeRagStatusSchema = z.object({
+  totalDocuments: z.number().int().nonnegative(),
+  totalChunks: z.number().int().nonnegative(),
+  bySource: z.record(z.string(), z.number().int().nonnegative()).default({}),
+  lastIndexedAt: z.string().nullable().default(null),
+  obsidianConfigured: z.boolean().default(false),
+  sharedRoot: z.string(),
+});
+export type KnowledgeRagStatus = z.infer<typeof KnowledgeRagStatusSchema>;
+
+export const KnowledgeRagIndexResultSchema = z.object({
+  scannedFiles: z.number().int().nonnegative(),
+  indexedFiles: z.number().int().nonnegative(),
+  unchangedFiles: z.number().int().nonnegative(),
+  removedFiles: z.number().int().nonnegative(),
+  totalChunksIndexed: z.number().int().nonnegative(),
+  durationMs: z.number().int().nonnegative(),
+  warnings: z.array(z.string()).default([]),
+  status: KnowledgeRagStatusSchema,
+});
+export type KnowledgeRagIndexResult = z.infer<typeof KnowledgeRagIndexResultSchema>;
+
+export const KnowledgeSearchHitSchema = z.object({
+  chunkId: z.string(),
+  documentId: z.string(),
+  sourceKind: KnowledgeSourceKindSchema,
+  filePath: z.string(),
+  relativePath: z.string(),
+  title: z.string(),
+  heading: z.string(),
+  lineStart: z.number().int().positive(),
+  lineEnd: z.number().int().positive(),
+  excerpt: z.string(),
+  citation: z.string(),
+  score: z.number(),
+  searchMode: z.enum(["hybrid", "bm25", "vector"]),
+  bm25Score: z.number().optional(),
+  vectorScore: z.number().optional(),
+});
+export type KnowledgeSearchHit = z.infer<typeof KnowledgeSearchHitSchema>;
+
 export const KnowledgeSyncScanResultSchema = z.object({
   scannedFiles: z.number().int().nonnegative(),
   unchanged: z.number().int().nonnegative(),

@@ -1089,6 +1089,23 @@ export function registerIpcHandlers(options: RegisterIpcOptions): RegisteredIpcC
     const parsed = ResolveKnowledgeConflictInputSchema.parse(rawInput);
     return orchestrator.resolveKnowledgeConflict(parsed);
   });
+  handleTrusted(IPC_CHANNELS.knowledgeRagStatus, () => orchestrator.getKnowledgeRagStatus());
+  handleTrusted(IPC_CHANNELS.knowledgeRagReindex, (_ev, rawOptions?: unknown) => {
+    const opts = z.object({ force: z.boolean().optional() }).optional().parse(rawOptions);
+    return orchestrator.reindexKnowledgeBase(opts);
+  });
+  handleTrusted(IPC_CHANNELS.knowledgeRagSearch, (_ev, rawQuery: unknown, rawOptions?: unknown) => {
+    const query = z.string().parse(rawQuery);
+    const opts = z
+      .object({
+        limit: z.number().int().min(1).max(30).optional(),
+        sourceKind: z.enum(["obsidian", "shared", "workspace"]).optional(),
+        autoIndex: z.boolean().optional(),
+      })
+      .optional()
+      .parse(rawOptions);
+    return orchestrator.searchKnowledgeBase(query, opts);
+  });
 
   handleTrusted(IPC_CHANNELS.routinesList, (_ev, rawAgentId: unknown) => {
     const agentId = z.string().min(1).parse(rawAgentId);

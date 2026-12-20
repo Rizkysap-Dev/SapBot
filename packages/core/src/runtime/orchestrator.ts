@@ -84,6 +84,10 @@ import type {
   InstanceBundle,
   InteractionRequest,
   KnowledgeArchitectureSummary,
+  KnowledgeRagIndexResult,
+  KnowledgeRagStatus,
+  KnowledgeSearchHit,
+  KnowledgeSourceKind,
   KnowledgeSyncConfig,
   KnowledgeSyncConflict,
   KnowledgeSyncScanResult,
@@ -259,6 +263,11 @@ import {
   restoreInstanceBundle,
   rollbackBundleImportBatch,
 } from "../services/instance-transfer.js";
+import {
+  getKnowledgeRagStatus,
+  reindexKnowledgeBase,
+  searchKnowledgeBase,
+} from "../services/knowledge-rag-service.js";
 import {
   getKnowledgeArchitectureSummary,
   resolveKnowledgeConflict,
@@ -2518,6 +2527,37 @@ export class SapBotOrchestrator {
 
   resolveKnowledgeConflict(input: ResolveKnowledgeConflictInput): KnowledgeSyncConflict | null {
     return resolveKnowledgeConflict(this.db, this.workspaceManager, input);
+  }
+
+  getKnowledgeRagStatus(): KnowledgeRagStatus {
+    return getKnowledgeRagStatus({
+      db: this.db,
+      workspaceManager: this.workspaceManager,
+    });
+  }
+
+  reindexKnowledgeBase(options?: { force?: boolean }): Promise<KnowledgeRagIndexResult> {
+    return reindexKnowledgeBase({
+      db: this.db,
+      workspaceManager: this.workspaceManager,
+      force: options?.force,
+      embeddingConfig: this.db.resolveEmbeddingProviderConfig(),
+    });
+  }
+
+  searchKnowledgeBase(
+    query: string,
+    options?: { limit?: number; sourceKind?: KnowledgeSourceKind; autoIndex?: boolean },
+  ): Promise<KnowledgeSearchHit[]> {
+    return searchKnowledgeBase({
+      db: this.db,
+      workspaceManager: this.workspaceManager,
+      query,
+      limit: options?.limit,
+      sourceKind: options?.sourceKind,
+      autoIndex: options?.autoIndex,
+      embeddingConfig: this.db.resolveEmbeddingProviderConfig(),
+    });
   }
 
   async drainOutboundDeliveries(now: Date = new Date()): Promise<number> {

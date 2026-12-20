@@ -676,6 +676,35 @@ export async function handleAgentsThreadsRoutes(ctx: RouteContext): Promise<bool
     return true;
   }
 
+  if (pathname === "/api/knowledge/index/status" && method === "GET") {
+    writeJson(res, 200, { status: orchestrator.getKnowledgeRagStatus() });
+    return true;
+  }
+
+  if (pathname === "/api/knowledge/index/reindex" && method === "POST") {
+    if (!auth.requireAdminPinHttp(req, res, "Re-index Knowledge Base RAG")) {
+      return true;
+    }
+    const rawBody = await readJsonBody(req).catch(() => ({}));
+    const body = z.object({ force: z.boolean().optional() }).parse(rawBody ?? {});
+    const result = await orchestrator.reindexKnowledgeBase({ force: body.force });
+    writeJson(res, 200, { result });
+    return true;
+  }
+
+  if (pathname === "/api/knowledge/index/search" && method === "GET") {
+    const q = (url.searchParams.get("q") ?? "").trim();
+    const limitRaw = Number(url.searchParams.get("limit") ?? 8);
+    const limit = Number.isFinite(limitRaw) && limitRaw > 0 ? Math.min(30, Math.floor(limitRaw)) : 8;
+    const rawSource = url.searchParams.get("sourceKind")?.trim() || "";
+    const sourceKind =
+      rawSource === "obsidian" || rawSource === "shared" || rawSource === "workspace" ? rawSource : undefined;
+    const autoIndex = url.searchParams.get("autoIndex") !== "false";
+    const hits = await orchestrator.searchKnowledgeBase(q, { limit, sourceKind, autoIndex });
+    writeJson(res, 200, { hits });
+    return true;
+  }
+
   const routinesMatch = pathname.match(/^\/api\/agents\/([^/]+)\/routines$/);
   if (routinesMatch && method === "GET") {
     const agentId = decodeRouteParam(routinesMatch[1], "agentId");

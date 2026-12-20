@@ -46,6 +46,9 @@ import type {
   InitOwnerAccountInput,
   InteractionRequest,
   KnowledgeArchitectureSummary,
+  KnowledgeRagIndexResult,
+  KnowledgeRagStatus,
+  KnowledgeSearchHit,
   KnowledgeSyncConfig,
   KnowledgeSyncConflict,
   KnowledgeSyncScanResult,
@@ -1088,6 +1091,21 @@ export function createRemoteBridgeDesktopApi(transport: RemoteBridgeTransport): 
           input,
         )
       ).conflict,
+    getKnowledgeRagStatus: async () =>
+      (await req<{ status: KnowledgeRagStatus }>("GET", "/api/knowledge/index/status")).status,
+    reindexKnowledgeBase: async (options) =>
+      (await req<{ result: KnowledgeRagIndexResult }>("POST", "/api/knowledge/index/reindex", options ?? {}))
+        .result,
+    searchKnowledgeBase: async (query, options) => {
+      const qs = new URLSearchParams();
+      qs.set("q", query);
+      if (options?.limit !== undefined) qs.set("limit", String(options.limit));
+      if (options?.sourceKind) qs.set("sourceKind", options.sourceKind);
+      if (options?.autoIndex === false) qs.set("autoIndex", "false");
+      return (
+        await req<{ hits: KnowledgeSearchHit[] }>("GET", `/api/knowledge/index/search?${qs.toString()}`)
+      ).hits;
+    },
 
     listRoutines: async (agentId) =>
       (await req<{ routines: RoutineItem[] }>("GET", `/api/agents/${enc(agentId)}/routines`)).routines,

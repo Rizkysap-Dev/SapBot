@@ -171,6 +171,10 @@ const localApi: SapBotDesktopApi = {
   updateKnowledgeSyncConfig: (input) => ipcRenderer.invoke(IPC_CHANNELS.knowledgeUpdateConfig, input),
   scanAndSyncKnowledgeVault: () => ipcRenderer.invoke(IPC_CHANNELS.knowledgeRunSync),
   resolveKnowledgeConflict: (input) => ipcRenderer.invoke(IPC_CHANNELS.knowledgeResolveConflict, input),
+  getKnowledgeRagStatus: () => ipcRenderer.invoke(IPC_CHANNELS.knowledgeRagStatus),
+  reindexKnowledgeBase: (options) => ipcRenderer.invoke(IPC_CHANNELS.knowledgeRagReindex, options),
+  searchKnowledgeBase: (query, options) =>
+    ipcRenderer.invoke(IPC_CHANNELS.knowledgeRagSearch, query, options),
 
   listRoutines: (agentId) => ipcRenderer.invoke(IPC_CHANNELS.routinesList, agentId),
   createRoutine: (input) => ipcRenderer.invoke(IPC_CHANNELS.routinesCreate, input),
