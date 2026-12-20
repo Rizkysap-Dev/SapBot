@@ -35,6 +35,7 @@ import type {
   CapabilityKind,
   Channel,
   ChannelMessage,
+  CheckpointDiffResult,
   CliImportResult,
   CommandCenterOverview,
   CompleteConnectorOAuthInput,
@@ -159,6 +160,9 @@ import type {
   SkillStudioDetail,
   SkillSummary,
   StartMcpOAuthInput,
+  SubagentWorktreeDiffResult,
+  SubagentWorktreeMergeResult,
+  SubagentWorktreeSummary,
   SummarizeMeetingInput,
   SystemMetrics,
   TaskLease,
@@ -378,11 +382,20 @@ export interface SapBotDesktopApi {
   clearThreadMessages(threadId: string): Promise<Thread>;
   listThreadCheckpoints(threadId: string): Promise<TurnCheckpoint[]>;
   previewCheckpoint(id: string): Promise<{ tree: string; count: number }>;
+  getCheckpointDiff(checkpointId: string, filePath?: string): Promise<CheckpointDiffResult>;
   restoreCheckpoint(
     checkpointId: string,
     adminPin?: string,
     expectedTree?: string,
   ): Promise<RestoreCheckpointResult>;
+  listAgentWorktrees(agentId: string): Promise<SubagentWorktreeSummary[]>;
+  getAgentWorktreeDiff(agentId: string, branchName: string): Promise<SubagentWorktreeDiffResult>;
+  mergeAgentWorktree(
+    agentId: string,
+    branchName: string,
+    adminPin?: string,
+  ): Promise<SubagentWorktreeMergeResult>;
+  discardAgentWorktree(agentId: string, branchName: string, adminPin?: string): Promise<boolean>;
   listPromptTemplates(): Promise<PromptTemplate[]>;
   createPromptTemplate(input: CreatePromptTemplateInput): Promise<PromptTemplate>;
   updatePromptTemplate(input: UpdatePromptTemplateInput): Promise<PromptTemplate | null>;

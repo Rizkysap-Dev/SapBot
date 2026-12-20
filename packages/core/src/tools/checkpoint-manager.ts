@@ -6,6 +6,7 @@ import path from "node:path";
 import { promisify } from "node:util";
 import type {
   CheckpointChangedFile,
+  CheckpointDiffResult,
   CheckpointFileStatus,
   RestoreCheckpointResult,
   TurnCheckpoint,
@@ -603,6 +604,32 @@ export class ShadowCheckpointManager {
         safetyCheckpointId,
       };
     });
+  }
+
+  /**
+   * Computes a unified Git diff between a checkpoint's preTreeHash and postTreeHash
+   * directly from the shadow Git store without touching the live workspace.
+   */
+  async getCheckpointDiff(checkpointId: string, filePath?: string): Promise<CheckpointDiffResult> {
+    const target = this.#db.getTurnCheckpoint(checkpointId);
+    if (!target) {
+      throw new Error(`Checkpoint not found: "${checkpointId}"`);
+    }
+    const MAX_DIFF_CHARS = 250_000;
+    await this.#ensureStoreInitialized();
+    const args = ["--git-dir", this.#storeDir, "diff", "-U3", target.preTreeHash, target.postTreeHash];
+    if (filePath?.trim()) {
+      args.push("--", filePath.trim());
+    }
+    const rawDiff = await this.#runGit(args, { allowNonZero: true });
+    const truncated = rawDiff.length > MAX_DIFF_CHARS;
+    return {
+      checkpointId: target.id,
+      workspacePath: target.workspacePath,
+      diff: truncated ? `${rawDiff.slice(0, MAX_DIFF_CHARS)}\n\n... (diff truncated at 250KB)` : rawDiff,
+      truncated,
+      filesChanged: target.filesChanged,
+    };
   }
 
   async #pruneWorkspaceCheckpointsLocked(workspacePath: string, workspaceHash: string): Promise<number> {

@@ -17,6 +17,7 @@ import {
   type BitwardenConnectorStatus,
   type Channel,
   type ChannelMessage,
+  type CheckpointDiffResult,
   type CompleteConnectorOAuthInput,
   type CompleteMcpOAuthInput,
   type ComposioConnectorStatus,
@@ -85,6 +86,9 @@ import {
   type ServerSettings,
   type StartConnectorOAuthInput,
   type StartMcpOAuthInput,
+  type SubagentWorktreeDiffResult,
+  type SubagentWorktreeMergeResult,
+  type SubagentWorktreeSummary,
   type SummarizeMeetingInput,
   type SystemMetrics,
   type Thread,
@@ -634,6 +638,60 @@ export class SapBotMobileClient {
     return this.request<{ tree: string; count: number }>(
       `/api/checkpoints/${encodeURIComponent(id)}/preview`,
     );
+  }
+
+  async getCheckpointDiff(checkpointId: string, filePath?: string): Promise<CheckpointDiffResult> {
+    const qs = filePath ? `?filePath=${encodeURIComponent(filePath)}` : "";
+    const res = await this.request<{ diff: CheckpointDiffResult }>(
+      `/api/checkpoints/${encodeURIComponent(checkpointId)}/diff${qs}`,
+    );
+    return res.diff;
+  }
+
+  async listAgentWorktrees(agentId: string): Promise<SubagentWorktreeSummary[]> {
+    const res = await this.request<{ worktrees: SubagentWorktreeSummary[] }>(
+      `/api/agents/${encodeURIComponent(agentId)}/worktrees`,
+    );
+    return res.worktrees ?? [];
+  }
+
+  async getAgentWorktreeDiff(agentId: string, branchName: string): Promise<SubagentWorktreeDiffResult> {
+    const res = await this.request<{ diff: SubagentWorktreeDiffResult }>(
+      `/api/agents/${encodeURIComponent(agentId)}/worktrees/diff?branchName=${encodeURIComponent(branchName)}`,
+    );
+    return res.diff;
+  }
+
+  async mergeAgentWorktree(
+    agentId: string,
+    branchName: string,
+    adminPin?: string | null,
+  ): Promise<SubagentWorktreeMergeResult> {
+    const res = await this.request<{ result: SubagentWorktreeMergeResult }>(
+      `/api/agents/${encodeURIComponent(agentId)}/worktrees/merge`,
+      {
+        method: "POST",
+        headers: this.adminHeaders(adminPin),
+        body: JSON.stringify({ branchName }),
+      },
+    );
+    return res.result;
+  }
+
+  async discardAgentWorktree(
+    agentId: string,
+    branchName: string,
+    adminPin?: string | null,
+  ): Promise<boolean> {
+    const res = await this.request<{ discarded: boolean }>(
+      `/api/agents/${encodeURIComponent(agentId)}/worktrees/discard`,
+      {
+        method: "POST",
+        headers: this.adminHeaders(adminPin),
+        body: JSON.stringify({ branchName }),
+      },
+    );
+    return res.discarded;
   }
   async restoreCheckpoint(
     checkpointId: string,

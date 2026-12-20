@@ -23,6 +23,7 @@ import type {
   BundleRollbackResult,
   Channel,
   ChannelMessage,
+  CheckpointDiffResult,
   CliImportResult,
   CommandCenterOverview,
   ComposioConnectorStatus,
@@ -93,6 +94,9 @@ import type {
   SignInProviderResult,
   SkillStudioDetail,
   SkillSummary,
+  SubagentWorktreeDiffResult,
+  SubagentWorktreeMergeResult,
+  SubagentWorktreeSummary,
   SystemMetrics,
   TaskLease,
   TestSkillStudioResult,
@@ -848,6 +852,12 @@ export function createRemoteBridgeDesktopApi(transport: RemoteBridgeTransport): 
         .checkpoints,
     previewCheckpoint: (id) =>
       req<{ tree: string; count: number }>("GET", `/api/checkpoints/${enc(id)}/preview`),
+    getCheckpointDiff: async (checkpointId, filePath) => {
+      const qs = filePath ? `?filePath=${enc(filePath)}` : "";
+      return (
+        await req<{ diff: CheckpointDiffResult }>("GET", `/api/checkpoints/${enc(checkpointId)}/diff${qs}`)
+      ).diff;
+    },
     restoreCheckpoint: async (checkpointId, adminPin, tree) =>
       (
         await req<{ result: RestoreCheckpointResult }>(
@@ -857,6 +867,34 @@ export function createRemoteBridgeDesktopApi(transport: RemoteBridgeTransport): 
           adminPin,
         )
       ).result,
+    listAgentWorktrees: async (agentId) =>
+      (await req<{ worktrees: SubagentWorktreeSummary[] }>("GET", `/api/agents/${enc(agentId)}/worktrees`))
+        .worktrees,
+    getAgentWorktreeDiff: async (agentId, branchName) =>
+      (
+        await req<{ diff: SubagentWorktreeDiffResult }>(
+          "GET",
+          `/api/agents/${enc(agentId)}/worktrees/diff?branchName=${enc(branchName)}`,
+        )
+      ).diff,
+    mergeAgentWorktree: async (agentId, branchName, adminPin) =>
+      (
+        await req<{ result: SubagentWorktreeMergeResult }>(
+          "POST",
+          `/api/agents/${enc(agentId)}/worktrees/merge`,
+          { branchName },
+          adminPin,
+        )
+      ).result,
+    discardAgentWorktree: async (agentId, branchName, adminPin) =>
+      (
+        await req<{ discarded: boolean }>(
+          "POST",
+          `/api/agents/${enc(agentId)}/worktrees/discard`,
+          { branchName },
+          adminPin,
+        )
+      ).discarded,
     getCommandCenterOverview: async () =>
       (await req<{ overview: CommandCenterOverview }>("GET", "/api/command-center/overview")).overview,
     getMemoryGraph: async (query?: MemoryGraphQuery) => {

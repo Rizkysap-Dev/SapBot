@@ -115,6 +115,14 @@ const localApi: SapBotDesktopApi = {
   listThreadCheckpoints: (threadId) => ipcRenderer.invoke(IPC_CHANNELS.checkpointsListThread, threadId),
   previewCheckpoint: (id) => ipcRenderer.invoke(IPC_CHANNELS.checkpointsPreview, id),
   restoreCheckpoint: (id, _pin, tree) => ipcRenderer.invoke(IPC_CHANNELS.checkpointsRestore, id, tree),
+  getCheckpointDiff: (id, filePath) => ipcRenderer.invoke(IPC_CHANNELS.checkpointsDiff, id, filePath),
+  listAgentWorktrees: (agentId) => ipcRenderer.invoke(IPC_CHANNELS.worktreesList, agentId),
+  getAgentWorktreeDiff: (agentId, branchName) =>
+    ipcRenderer.invoke(IPC_CHANNELS.worktreesDiff, agentId, branchName),
+  mergeAgentWorktree: (agentId, branchName) =>
+    ipcRenderer.invoke(IPC_CHANNELS.worktreesMerge, agentId, branchName),
+  discardAgentWorktree: (agentId, branchName) =>
+    ipcRenderer.invoke(IPC_CHANNELS.worktreesDiscard, agentId, branchName),
   listPromptTemplates: () => ipcRenderer.invoke(IPC_CHANNELS.promptsList),
   createPromptTemplate: (input) => ipcRenderer.invoke(IPC_CHANNELS.promptsCreate, input),
   updatePromptTemplate: (input) => ipcRenderer.invoke(IPC_CHANNELS.promptsUpdate, input),

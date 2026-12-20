@@ -39,6 +39,7 @@ import type {
   CapabilityKind,
   Channel,
   ChannelMessage,
+  CheckpointDiffResult,
   CliImportResult,
   CommandCenterOverview,
   CompleteMcpOAuthInput,
@@ -151,6 +152,9 @@ import type {
   SkillSummary,
   StartConnectorOAuthInput,
   StartMcpOAuthInput,
+  SubagentWorktreeDiffResult,
+  SubagentWorktreeMergeResult,
+  SubagentWorktreeSummary,
   SystemMetrics,
   TaskLease,
   TaskLeaseStatus,
@@ -285,6 +289,12 @@ import type { DelegateToAgentInput, DelegateToAgentResult } from "../tools/built
 import { ShadowCheckpointManager } from "../tools/checkpoint-manager.js";
 import { InteractionManager } from "../tools/interaction-manager.js";
 import { McpBridgeServer } from "../tools/mcp-bridge-server.js";
+import {
+  discardSubagentWorktree,
+  getSubagentWorktreeDiff,
+  listSubagentWorktrees,
+  mergeSubagentWorktree,
+} from "../tools/subagent-worktree.js";
 import {
   isProtectedInternalPath,
   isProtectedSapBotSystemFile,
@@ -1944,10 +1954,55 @@ export class SapBotOrchestrator {
   previewCheckpoint(id: string) {
     return this.checkpoints.previewCheckpoint(id);
   }
+  getCheckpointDiff(checkpointId: string, filePath?: string): Promise<CheckpointDiffResult> {
+    return this.checkpoints.getCheckpointDiff(checkpointId, filePath);
+  }
   async restoreCheckpoint(checkpointId: string, expectedTree?: string): Promise<RestoreCheckpointResult> {
     const result = await this.checkpoints.restoreCheckpoint(checkpointId, expectedTree);
     this.emit({ type: "checkpoint.updated", checkpoint: result.checkpoint });
     return result;
+  }
+
+  // ---- Subagent Git Worktrees UI & Operations (Wave 17B) ----
+
+  listAgentWorktrees(agentId: string): SubagentWorktreeSummary[] {
+    const agent = this.db.getAgent(agentId);
+    if (!agent) return [];
+    return listSubagentWorktrees(agent.workspacePath);
+  }
+
+  getAgentWorktreeDiff(agentId: string, branchName: string): SubagentWorktreeDiffResult {
+    const agent = this.db.getAgent(agentId);
+    if (!agent) throw new Error(`Agent not found: "${agentId}"`);
+    return getSubagentWorktreeDiff(agent.workspacePath, branchName);
+  }
+
+  mergeAgentWorktree(agentId: string, branchName: string): SubagentWorktreeMergeResult {
+    const agent = this.db.getAgent(agentId);
+    if (!agent) throw new Error(`Agent not found: "${agentId}"`);
+    const result = mergeSubagentWorktree(agent.workspacePath, branchName);
+    this.db.appendAuditLog({
+      actor: "Owner",
+      category: "tool",
+      action: result.merged ? "Merge Subagent Worktree" : "Subagent Worktree Merge Conflict",
+      detail: `${agent.name}: ${result.message}`,
+    });
+    return result;
+  }
+
+  discardAgentWorktree(agentId: string, branchName: string): boolean {
+    const agent = this.db.getAgent(agentId);
+    if (!agent) return false;
+    const ok = discardSubagentWorktree(agent.workspacePath, branchName);
+    if (ok) {
+      this.db.appendAuditLog({
+        actor: "Owner",
+        category: "tool",
+        action: "Discard Subagent Worktree",
+        detail: `${agent.name}: Discarded worktree branch "${branchName}"`,
+      });
+    }
+    return ok;
   }
 
   compactThread(threadId: string, keepRecentCount = 6, preserveCounter = false): Thread {

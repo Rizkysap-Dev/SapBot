@@ -716,6 +716,76 @@ export async function handleAgentsThreadsRoutes(ctx: RouteContext): Promise<bool
     }
     return true;
   }
+
+  const checkpointDiffMatch = pathname.match(/^\/api\/checkpoints\/([^/]+)\/diff$/);
+  if (checkpointDiffMatch && method === "GET") {
+    const id = decodeRouteParam(checkpointDiffMatch[1], "checkpointId");
+    const filePath = url.searchParams.get("filePath") ?? undefined;
+    try {
+      writeJson(res, 200, { diff: await orchestrator.getCheckpointDiff(id, filePath) });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      const status = /not found/i.test(message) ? 404 : 400;
+      writeJson(res, status, { error: message });
+    }
+    return true;
+  }
+
+  const worktreesListMatch = pathname.match(/^\/api\/agents\/([^/]+)\/worktrees$/);
+  if (worktreesListMatch && method === "GET") {
+    const agentId = decodeRouteParam(worktreesListMatch[1], "agentId");
+    writeJson(res, 200, { worktrees: orchestrator.listAgentWorktrees(agentId) });
+    return true;
+  }
+
+  const worktreeDiffMatch = pathname.match(/^\/api\/agents\/([^/]+)\/worktrees\/diff$/);
+  if (worktreeDiffMatch && method === "GET") {
+    const agentId = decodeRouteParam(worktreeDiffMatch[1], "agentId");
+    const branchName = url.searchParams.get("branchName") ?? "";
+    try {
+      writeJson(res, 200, { diff: orchestrator.getAgentWorktreeDiff(agentId, branchName) });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      writeJson(res, /not found/i.test(message) ? 404 : 400, { error: message });
+    }
+    return true;
+  }
+
+  const worktreeMergeMatch = pathname.match(/^\/api\/agents\/([^/]+)\/worktrees\/merge$/);
+  if (worktreeMergeMatch && method === "POST") {
+    const agentId = decodeRouteParam(worktreeMergeMatch[1], "agentId");
+    if (!auth.requireAdminPinHttp(req, res, `Merge subagent worktree for agent "${agentId}"`)) {
+      return true;
+    }
+    const body = JsonRecordSchema.parse(await readJsonBody(req));
+    const branchName = typeof body.branchName === "string" ? body.branchName : "";
+    try {
+      const result = orchestrator.mergeAgentWorktree(agentId, branchName);
+      writeJson(res, result.merged ? 200 : 409, { result });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      writeJson(res, /not found/i.test(message) ? 404 : 400, { error: message });
+    }
+    return true;
+  }
+
+  const worktreeDiscardMatch = pathname.match(/^\/api\/agents\/([^/]+)\/worktrees\/discard$/);
+  if (worktreeDiscardMatch && method === "POST") {
+    const agentId = decodeRouteParam(worktreeDiscardMatch[1], "agentId");
+    if (!auth.requireAdminPinHttp(req, res, `Discard subagent worktree for agent "${agentId}"`)) {
+      return true;
+    }
+    const body = JsonRecordSchema.parse(await readJsonBody(req));
+    const branchName = typeof body.branchName === "string" ? body.branchName : "";
+    try {
+      const discarded = orchestrator.discardAgentWorktree(agentId, branchName);
+      writeJson(res, discarded ? 200 : 404, { discarded });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      writeJson(res, 400, { error: message });
+    }
+    return true;
+  }
   const checkpointRestoreMatch = pathname.match(/^\/api\/checkpoints\/([^/]+)\/restore$/);
   if (checkpointRestoreMatch && method === "POST") {
     const checkpointId = decodeRouteParam(checkpointRestoreMatch[1], "checkpointId");
