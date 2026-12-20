@@ -443,6 +443,11 @@ export const IPC_CHANNELS = {
   worktreesMerge: "sapbot:worktrees:merge",
   worktreesDiscard: "sapbot:worktrees:discard",
 
+  // Wave 19B: Multi-Host Unified Cockpit & Eval Suite
+  remoteProbeAllHosts: "sapbot:remote:probe-all-hosts",
+  evalsRunOffline: "sapbot:evals:run-offline",
+  evalsComparePrompts: "sapbot:evals:compare-prompts",
+
   // Events main -> renderer
   streamEvent: "sapbot:stream:event",
 } as const;

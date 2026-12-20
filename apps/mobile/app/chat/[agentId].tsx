@@ -37,6 +37,7 @@ import {
 import { useAppPinLock } from "../../src/components/AppPinLockGate";
 import { isAdminPinRequiredError, isAdminPinUnconfiguredError } from "../../src/components/agents/shared";
 import { BiometricRemotePinButton } from "../../src/components/BiometricRemotePinButton";
+import { AgentInspectorModal } from "../../src/components/chat/AgentInspectorModal";
 import { ChatComposer } from "../../src/components/chat/ChatComposer";
 import { ChatMessageBubble } from "../../src/components/chat/ChatMessageBubble";
 import {
@@ -155,6 +156,7 @@ function AgentChatWorkspace() {
   const [sendError, setSendError] = useState<string | null>(null);
   const [actionNotice, setActionNotice] = useState<string | null>(null);
   const [modelPickerOpen, setModelPickerOpen] = useState(false);
+  const [agentInspectorOpen, setAgentInspectorOpen] = useState(false);
   const [modelQuery, setModelQuery] = useState("");
   const [customModelDraft, setCustomModelDraft] = useState("");
   const [refreshingProviders, setRefreshingProviders] = useState(false);
@@ -2004,6 +2006,13 @@ function AgentChatWorkspace() {
         onDeleteThread={() => void handleDeleteThread()}
       />
 
+      <AgentInspectorModal
+        visible={agentInspectorOpen}
+        agent={agent}
+        client={client}
+        onClose={() => setAgentInspectorOpen(false)}
+      />
+
       <CheckpointsModal
         visible={checkpointsModalOpen}
         checkpoints={threadCheckpoints}
@@ -2137,6 +2146,18 @@ function AgentChatWorkspace() {
           </MotionPressable>
           {threadId ? (
             <>
+              <MotionPressable
+                haptic="light"
+                onPress={() => {
+                  setAgentQuickSheetOpen(false);
+                  setAgentInspectorOpen(true);
+                }}
+                style={styles.mchPill}
+              >
+                <Text style={styles.mchPillText}>
+                  {language === "id" ? "Inspeksi Agen" : "Inspect Agent"}
+                </Text>
+              </MotionPressable>
               <MotionPressable
                 haptic="light"
                 onPress={() => {

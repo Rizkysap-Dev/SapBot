@@ -71,6 +71,7 @@ import type {
   CreateWorkflowInput,
   EnvironmentDescriptor,
   EstopStatus,
+  EvalSuiteReport,
   EventTrigger,
   ExternalAgent,
   GitHubConnectorStatus,
@@ -124,6 +125,8 @@ import type {
   ProjectIssue,
   ProjectIssueComment,
   ProjectStatus,
+  PromptModelComparisonInput,
+  PromptModelComparisonResult,
   PromptTemplate,
   ProtonPassConnectorStatus,
   ProviderAccount,
@@ -266,6 +269,7 @@ import {
 } from "../services/cli-importer.js";
 import { ComputerUseController } from "../services/computer-use.js";
 import { ConnectorsManager } from "../services/connectors-manager.js";
+import { runOfflineEvalSuite as executeOfflineEvalSuite } from "../services/eval-suite.js";
 import { HeartbeatWatchdogService } from "../services/heartbeat-watchdog-service.js";
 import { HostedSitesManager } from "../services/hosted-sites.js";
 import { ensureMemoryEmbedding, type HybridMemorySearchOptions } from "../services/hybrid-memory-service.js";
@@ -3248,6 +3252,76 @@ export class SapBotOrchestrator {
     });
     this.db.swarms.updateExternalAgentStatus(id, result.ok ? "idle" : "error", result.error);
     return result;
+  }
+
+  runOfflineEvalSuite(): EvalSuiteReport {
+    return executeOfflineEvalSuite();
+  }
+
+  async runPromptModelComparison(input: PromptModelComparisonInput): Promise<PromptModelComparisonResult> {
+    const startedAt = Date.now();
+    const results = await Promise.all(
+      input.candidates.map(async (cand) => {
+        const candStart = Date.now();
+        const agent = this.db.getAgent(cand.agentId);
+        if (!agent) {
+          return {
+            label: cand.label,
+            agentId: cand.agentId,
+            agentName: "Unknown",
+            providerId: cand.overrideProviderId ?? "",
+            model: cand.overrideModel ?? "",
+            ok: false,
+            output: "",
+            error: `Agent "${cand.agentId}" not found.`,
+            durationMs: Math.max(0, Date.now() - candStart),
+            charCount: 0,
+          };
+        }
+        const providerId = cand.overrideProviderId?.trim() || agent.providerId;
+        const model = cand.overrideModel?.trim() || agent.model;
+        try {
+          const output = await this.runQuickPrompt(agent.id, input.prompt, [], {
+            overrideProviderId: cand.overrideProviderId ?? null,
+            overrideModel: cand.overrideModel ?? null,
+            nonInteractive: true,
+            disableTools: true,
+            minimalContext: true,
+          });
+          return {
+            label: cand.label,
+            agentId: agent.id,
+            agentName: agent.name,
+            providerId,
+            model,
+            ok: true,
+            output,
+            error: null,
+            durationMs: Math.max(0, Date.now() - candStart),
+            charCount: output.length,
+          };
+        } catch (err) {
+          return {
+            label: cand.label,
+            agentId: agent.id,
+            agentName: agent.name,
+            providerId,
+            model,
+            ok: false,
+            output: "",
+            error: err instanceof Error ? err.message : String(err),
+            durationMs: Math.max(0, Date.now() - candStart),
+            charCount: 0,
+          };
+        }
+      }),
+    );
+    return {
+      prompt: input.prompt,
+      generatedAt: new Date().toISOString(),
+      totalDurationMs: Math.max(0, Date.now() - startedAt),
+      results,
+    };
   }
 
   listMessagingBridges(): MessagingBridge[] {

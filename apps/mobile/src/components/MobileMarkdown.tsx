@@ -13,8 +13,10 @@ import {
   resolveInlineFileChipTarget,
 } from "../utils/markdownParser";
 import { tokenizeMentionSegments } from "../utils/mentionHelpers";
+import { formatLatexToUnicode, tokenizeCodeLine } from "../utils/richRenderHelpers";
 import { AuthenticatedImage } from "./chat/AuthenticatedImage";
 import { MermaidBlockView } from "./chat/MermaidBlockView";
+import { MobileChartBlockView } from "./chat/MobileChartBlockView";
 import { MobileIcon } from "./MobileIcons";
 
 export interface MobileMarkdownProps {
@@ -86,6 +88,12 @@ function renderInlineTokenList(
           </Text>
         );
       }
+      case "math":
+        return (
+          <Text key={key} style={ctx.styles.inlineMath}>
+            {formatLatexToUnicode(token.expression)}
+          </Text>
+        );
       case "bold":
         return (
           <Text key={key} style={ctx.styles.bold}>
@@ -258,7 +266,35 @@ function CodeBlockView({
       </View>
       <ScrollView horizontal showsHorizontalScrollIndicator nestedScrollEnabled>
         <Text selectable style={styles.codeText}>
-          {block.code}
+          {block.code.split("\n").map((line, lineIdx, arr) => {
+            const tokens = tokenizeCodeLine(line, block.language);
+            return (
+              <Text key={lineIdx}>
+                {tokens.map((tok, tokIdx) => {
+                  const tokStyle =
+                    tok.kind === "keyword"
+                      ? styles.codeTokKeyword
+                      : tok.kind === "string"
+                        ? styles.codeTokString
+                        : tok.kind === "comment"
+                          ? styles.codeTokComment
+                          : tok.kind === "number"
+                            ? styles.codeTokNumber
+                            : tok.kind === "property"
+                              ? styles.codeTokProperty
+                              : undefined;
+                  return tokStyle ? (
+                    <Text key={tokIdx} style={tokStyle}>
+                      {tok.text}
+                    </Text>
+                  ) : (
+                    tok.text
+                  );
+                })}
+                {lineIdx < arr.length - 1 ? "\n" : ""}
+              </Text>
+            );
+          })}
         </Text>
       </ScrollView>
     </View>
@@ -295,8 +331,9 @@ export function MobileMarkdown({
           case "hr":
             return <View key={key} style={styles.hr} />;
 
-          case "code":
-            if (block.language.trim().toLowerCase() === "mermaid") {
+          case "code": {
+            const langLower = block.language.trim().toLowerCase();
+            if (langLower === "mermaid") {
               return (
                 <MermaidBlockView
                   key={key}
@@ -306,6 +343,9 @@ export function MobileMarkdown({
                 />
               );
             }
+            if (langLower === "chart" || langLower === "sapbot-chart") {
+              return <MobileChartBlockView key={key} code={block.code} isStreaming={block.isStreaming} />;
+            }
             return (
               <CodeBlockView
                 key={key}
@@ -314,6 +354,18 @@ export function MobileMarkdown({
                 copiedColor={palette.emerald}
                 onCopyCode={onCopyCode}
               />
+            );
+          }
+
+          case "math":
+            return (
+              <View key={key} style={styles.mathBlock}>
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} nestedScrollEnabled>
+                  <Text selectable style={styles.mathBlockText}>
+                    {formatLatexToUnicode(block.expression)}
+                  </Text>
+                </ScrollView>
+              </View>
             );
 
           case "heading": {
@@ -614,6 +666,45 @@ function createStyles(palette: HorizonPalette, tone: "default" | "onAccent" | "o
       color: palette.text,
       fontSize: 12.5,
       lineHeight: 18,
+    },
+    codeTokKeyword: {
+      color: palette.violet,
+      fontWeight: "600",
+    },
+    codeTokString: {
+      color: palette.emerald,
+    },
+    codeTokComment: {
+      color: palette.textMuted,
+      fontStyle: "italic",
+    },
+    codeTokNumber: {
+      color: palette.amber,
+    },
+    codeTokProperty: {
+      color: palette.sky,
+    },
+    inlineMath: {
+      fontFamily: monoFont,
+      color: palette.sky,
+      fontSize: 13.5,
+      fontWeight: "600",
+    },
+    mathBlock: {
+      borderRadius: 10,
+      borderWidth: 1,
+      borderColor: palette.borderStrong,
+      backgroundColor: palette.surface,
+      paddingHorizontal: 12,
+      paddingVertical: 10,
+      marginVertical: 5,
+    },
+    mathBlockText: {
+      fontFamily: monoFont,
+      color: palette.text,
+      fontSize: 14,
+      lineHeight: 20,
+      fontWeight: "600",
     },
     tableScroll: { marginVertical: 4 },
     tableBox: {

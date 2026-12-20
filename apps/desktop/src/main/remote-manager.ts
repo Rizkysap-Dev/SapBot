@@ -7,6 +7,7 @@ import {
   type Agent,
   type AttachmentRef,
   type BundleImportResult,
+  type CommandCenterOverview,
   createStreamCursor,
   DEFAULT_MAC_NODE_CONFIG,
   type DesktopServerProfile,
@@ -22,6 +23,7 @@ import {
   MacNodeConfigPatchSchema,
   MacNodeConfigSchema,
   type MacNodeStatus,
+  type MultiHostOverviewSnapshot,
   type PersonalSettings,
   parsePairingUrl,
   type RemoteDesktopFrame,
@@ -1028,6 +1030,114 @@ export class DesktopRemoteManager {
       descriptor: null,
       error: lastErr ?? "Server unreachable",
     };
+  }
+
+  /**
+   * Probes Local Host and all saved remote server profiles in parallel (read-only)
+   * so the Multi-Host Cockpit can display live status for Mac + VPS simultaneously
+   * without switching the active server connection.
+   */
+  async probeAllHostsOverview(
+    getLocalOverview: () => CommandCenterOverview,
+    localHostName = "This Computer (Local)",
+  ): Promise<MultiHostOverviewSnapshot[]> {
+    const localStart = Date.now();
+    let localSnap: MultiHostOverviewSnapshot;
+    try {
+      const overview = getLocalOverview();
+      localSnap = {
+        id: "local",
+        name: localHostName,
+        kind: "local",
+        url: "local://ipc",
+        isActive: this.#state.activeServerId === "local",
+        reachable: true,
+        latencyMs: Math.max(0, Date.now() - localStart),
+        error: null,
+        overview,
+      };
+    } catch (err) {
+      localSnap = {
+        id: "local",
+        name: localHostName,
+        kind: "local",
+        url: "local://ipc",
+        isActive: this.#state.activeServerId === "local",
+        reachable: false,
+        latencyMs: null,
+        error: err instanceof Error ? err.message : String(err),
+        overview: null,
+      };
+    }
+
+    const remoteSnaps = await Promise.all(
+      this.#state.profiles.map(async (profile): Promise<MultiHostOverviewSnapshot> => {
+        const started = Date.now();
+        const isActive = this.#state.activeServerId === profile.id;
+        const token = decryptSecret(profile.tokenEnc, profile.tokenPlain);
+        if (!token) {
+          return {
+            id: profile.id,
+            name: profile.name,
+            kind: "remote",
+            url: profile.url,
+            isActive,
+            reachable: false,
+            latencyMs: null,
+            error: "No saved auth token for this host profile.",
+            overview: null,
+          };
+        }
+        const candidates =
+          profile.routeMode === "pinned" ? [profile.url] : [profile.url, ...(profile.fallbackUrls ?? [])];
+        let lastError: string | null = null;
+        for (const candidate of candidates) {
+          try {
+            const cleanUrl = assertAllowedRemoteEndpoint(candidate);
+            const res = await fetchJsonWithTimeout(
+              `${cleanUrl}/api/command-center/overview`,
+              {
+                method: "GET",
+                headers: {
+                  Accept: "application/json",
+                  Authorization: `Bearer ${token}`,
+                },
+              },
+              5000,
+            );
+            if (res.ok && res.data && typeof res.data === "object" && "overview" in res.data) {
+              return {
+                id: profile.id,
+                name: profile.name,
+                kind: "remote",
+                url: cleanUrl,
+                isActive,
+                reachable: true,
+                latencyMs: Math.max(0, Date.now() - started),
+                error: null,
+                overview: (res.data as { overview: CommandCenterOverview }).overview,
+              };
+            }
+            lastError = extractHttpError(res.status, res.data, res.text);
+          } catch (err) {
+            lastError = err instanceof Error ? err.message : "Host unreachable";
+          }
+        }
+        return {
+          id: profile.id,
+          name: profile.name,
+          kind: "remote",
+          url: profile.url,
+          isActive,
+          reachable: false,
+          latencyMs: null,
+          error: lastError ?? "Host unreachable",
+          overview: null,
+        };
+      }),
+    );
+
+    return [localSnap, ...remoteSnaps];
   }
 
   async connectWithCredentials(input: {

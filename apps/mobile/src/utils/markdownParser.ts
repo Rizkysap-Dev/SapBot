@@ -13,11 +13,13 @@ export type MarkdownBlock =
       text: string;
     }
   | { type: "table"; headers: string[]; rows: string[][] }
+  | { type: "math"; expression: string }
   | { type: "paragraph"; text: string };
 
 export type InlineToken =
   | { type: "text"; text: string }
   | { type: "code"; text: string }
+  | { type: "math"; expression: string }
   | { type: "bold"; children: InlineToken[] }
   | { type: "italic"; children: InlineToken[] }
   | { type: "strikethrough"; children: InlineToken[] }
@@ -207,6 +209,37 @@ export function parseMarkdownBlocks(content: string): MarkdownBlock[] {
         isStreaming: !closed,
       });
       continue;
+    }
+
+    // Display math block: $$ ... $$
+    if (trimmed.startsWith("$$")) {
+      const rest = trimmed.slice(2).trim();
+      if (rest.endsWith("$$") && rest.length > 2) {
+        blocks.push({ type: "math", expression: rest.slice(0, -2).trim() });
+        i += 1;
+        continue;
+      }
+      const mathLines: string[] = [];
+      if (rest) mathLines.push(rest);
+      let j = i + 1;
+      let closedMath = false;
+      while (j < lines.length) {
+        const nextLine = (lines[j] ?? "").trim();
+        if (nextLine === "$$" || nextLine.endsWith("$$")) {
+          const beforeEnd = nextLine.slice(0, -2).trim();
+          if (beforeEnd) mathLines.push(beforeEnd);
+          closedMath = true;
+          j += 1;
+          break;
+        }
+        mathLines.push(lines[j] ?? "");
+        j += 1;
+      }
+      if (closedMath) {
+        blocks.push({ type: "math", expression: mathLines.join(" ").trim() });
+        i = j;
+        continue;
+      }
     }
 
     if (isTableRow(trimmed) && i + 1 < lines.length && isTableSeparator((lines[i + 1] ?? "").trim())) {
@@ -445,6 +478,24 @@ export function parseInlineTokens(text: string, depth = 0): InlineToken[] {
       }
       i += 1;
       continue;
+    }
+
+    // Inline math: $expr$ (guarded so standalone prices like "$100" remain plain text)
+    if (ch === "$" && text[i + 1] !== "$" && !/\s/.test(text[i + 1] ?? "")) {
+      const closeIdx = findClosingDelimiter(text, i + 1, "$");
+      if (closeIdx > i + 1) {
+        const inner = text.slice(i + 1, closeIdx);
+        const looksLikeMath =
+          /[\\^_=+\-*/<>]|alpha|beta|gamma|theta|sigma|sum|frac|sqrt/i.test(inner) &&
+          !/^\d[\d,.\s]*$/.test(inner.trim());
+        if (looksLikeMath && !/\s/.test(inner.at(-1) ?? "")) {
+          flushPlain(i);
+          tokens.push({ type: "math", expression: inner });
+          i = closeIdx + 1;
+          plainStart = i;
+          continue;
+        }
+      }
     }
 
     // Strikethrough: ~~text~~

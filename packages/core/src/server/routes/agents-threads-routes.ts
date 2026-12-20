@@ -13,6 +13,7 @@ import {
   MemoryGraphQuerySchema,
   MemoryScopeSchema,
   NotificationCategorySchema,
+  PromptModelComparisonInputSchema,
   RegisterPushTokenInputSchema,
   ResolveGovernanceDraftInputSchema,
   ResolveInteractionInputSchema,
@@ -902,6 +903,21 @@ export async function handleAgentsThreadsRoutes(ctx: RouteContext): Promise<bool
       state: body.state,
     });
     writeJson(res, 200, { result });
+    return true;
+  }
+
+  // ---- Eval Suite & Prompt/Model Comparison ----
+
+  if (pathname === "/api/evals/offline" && method === "POST") {
+    const report = orchestrator.runOfflineEvalSuite();
+    writeJson(res, 200, { report });
+    return true;
+  }
+
+  if (pathname === "/api/evals/compare" && method === "POST") {
+    const parsed = PromptModelComparisonInputSchema.parse(await readJsonBody(req));
+    const comparison = await orchestrator.runPromptModelComparison(parsed);
+    writeJson(res, 200, { comparison });
     return true;
   }
 

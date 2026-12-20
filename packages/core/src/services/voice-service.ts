@@ -13,6 +13,7 @@ import type {
   VoiceTranscribeInput,
   VoiceTranscribeResult,
 } from "@sapbot/contracts";
+import { validateHttpMcpUrl } from "../mcp/mcp-manager.js";
 import type { SapBotDatabase } from "../storage/database.js";
 import { assertSafePublicUrl } from "../tools/network-security.js";
 
@@ -99,6 +100,19 @@ function resolveWhisperServer(): string | null {
     "/usr/local/bin/whisper-server",
     "/usr/bin/whisper-server",
   ]) {
+    if (existsSync(bin)) return bin;
+  }
+  return null;
+}
+
+function resolvePiperCli(): string | null {
+  for (const bin of [
+    process.env.SAPBOT_PIPER_BIN?.trim() || "",
+    "/opt/homebrew/bin/piper",
+    "/usr/local/bin/piper",
+    "/usr/bin/piper",
+    path.join(os.homedir(), ".local", "bin", "piper"),
+  ].filter(Boolean)) {
     if (existsSync(bin)) return bin;
   }
   return null;
@@ -1151,6 +1165,104 @@ export class VoiceService {
         } catch {
           // Fall through to macOS say or OpenAI TTS
         }
+      }
+    }
+
+    // 1B. Try Kokoro Local OpenAI-compatible TTS endpoint (Linux VPS / Mac local GPU/CPU)
+    if (settings.speechModel === "kokoro-local") {
+      const endpointRaw = settings.localTtsEndpoint?.trim() || "http://127.0.0.1:8880/v1/audio/speech";
+      try {
+        const safeEndpoint = validateHttpMcpUrl(endpointRaw);
+        const clampedSpeed = Math.max(0.5, Math.min(2.0, rawSpeed));
+        const response = await fetch(safeEndpoint, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            model: "kokoro",
+            input: clean.slice(0, 4000),
+            voice: primaryVoice,
+            speed: clampedSpeed,
+            response_format: "mp3",
+          }),
+          signal: AbortSignal.timeout(30_000),
+        });
+        if (response.ok) {
+          const buffer = Buffer.from(await response.arrayBuffer());
+          if (buffer.byteLength > 0) {
+            return {
+              ok: true,
+              engine: "kokoro-local",
+              audioBase64: buffer.toString("base64"),
+              mimeType: response.headers.get("content-type")?.split(";")[0]?.trim() || "audio/mpeg",
+              spokenText: clean,
+              detectedLanguage,
+              voice: primaryVoice,
+              error: null,
+            };
+          }
+        } else {
+          await response.body?.cancel().catch(() => {});
+        }
+      } catch {
+        // Fall through to Piper / macOS say / OpenAI TTS
+      }
+    }
+
+    // 1C. Try Piper Local CLI TTS (Linux VPS / offline neural TTS)
+    const piperBin = resolvePiperCli();
+    const piperModelPath =
+      settings.piperVoiceModelPath?.trim() || process.env.SAPBOT_PIPER_MODEL?.trim() || "";
+    if (
+      piperBin &&
+      piperModelPath &&
+      existsSync(piperModelPath) &&
+      (settings.speechModel === "piper-local" || process.platform === "linux")
+    ) {
+      const tmpDir = await mkdtemp(path.join(os.tmpdir(), "sapbot-piper-"));
+      const outWav = path.join(tmpDir, "speech.wav");
+      try {
+        const ok = await new Promise<boolean>((resolve) => {
+          const child = spawn(piperBin, ["--model", piperModelPath, "--output_file", outWav], {
+            stdio: ["pipe", "ignore", "ignore"],
+          });
+          const timeout = setTimeout(() => {
+            try {
+              child.kill("SIGKILL");
+            } catch {
+              // ignore
+            }
+            resolve(false);
+          }, 45_000);
+          child.on("error", () => {
+            clearTimeout(timeout);
+            resolve(false);
+          });
+          child.on("close", (code) => {
+            clearTimeout(timeout);
+            resolve(code === 0);
+          });
+          child.stdin.write(clean.slice(0, 4000));
+          child.stdin.end();
+        });
+        if (ok && existsSync(outWav)) {
+          const buf = await readFile(outWav);
+          if (buf.byteLength > 0) {
+            return {
+              ok: true,
+              engine: "piper-local",
+              audioBase64: buf.toString("base64"),
+              mimeType: "audio/wav",
+              spokenText: clean,
+              detectedLanguage,
+              voice: path.basename(piperModelPath),
+              error: null,
+            };
+          }
+        }
+      } catch {
+        // Fall through
+      } finally {
+        await rm(tmpDir, { recursive: true, force: true }).catch(() => {});
       }
     }
 

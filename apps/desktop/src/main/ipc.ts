@@ -56,6 +56,7 @@ import {
   PersonalSettingsPatchSchema,
   PreviewRoutineImpactDraftInputSchema,
   ProjectStatusSchema,
+  PromptModelComparisonInputSchema,
   ProviderCredentialInputSchema,
   RegisterPushTokenInputSchema,
   RemoteDesktopInputSchema,
@@ -1201,6 +1202,11 @@ export function registerIpcHandlers(options: RegisterIpcOptions): RegisteredIpcC
     const prompt = z.string().min(1).max(32_000).parse(rawPrompt);
     return orchestrator.invokeExternalAgent(id, prompt);
   });
+  handleTrusted(IPC_CHANNELS.evalsRunOffline, () => orchestrator.runOfflineEvalSuite());
+  handleTrusted(IPC_CHANNELS.evalsComparePrompts, (_ev, rawInput: unknown) => {
+    const parsed = PromptModelComparisonInputSchema.parse(rawInput);
+    return orchestrator.runPromptModelComparison(parsed);
+  });
 
   handleTrusted(IPC_CHANNELS.routinesList, (_ev, rawAgentId: unknown) => {
     const agentId = z.string().min(1).parse(rawAgentId);
@@ -2249,6 +2255,27 @@ export function registerIpcHandlers(options: RegisterIpcOptions): RegisteredIpcC
       return { activeServerId: "local", profiles: [] };
     }
     return remoteManager.listProfiles();
+  });
+
+  handleTrusted(IPC_CHANNELS.remoteProbeAllHosts, async () => {
+    const localSettings = orchestrator.getServerSettings();
+    const localName = localSettings.computerName?.trim() || "This Computer (Local)";
+    if (!remoteManager) {
+      return [
+        {
+          id: "local",
+          name: localName,
+          kind: "local" as const,
+          url: "local://ipc",
+          isActive: true,
+          reachable: true,
+          latencyMs: 0,
+          error: null,
+          overview: orchestrator.getCommandCenterOverview(),
+        },
+      ];
+    }
+    return remoteManager.probeAllHostsOverview(() => orchestrator.getCommandCenterOverview(), localName);
   });
 
   handleTrusted(IPC_CHANNELS.remoteConnectionGetState, () => {

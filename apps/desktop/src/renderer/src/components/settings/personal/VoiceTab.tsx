@@ -794,6 +794,20 @@ export function VoiceTab({
               ),
             },
             {
+              value: "kokoro-local",
+              label: t(
+                "Kokoro Local TTS (OpenAI-Compatible HTTP · Linux/Mac)",
+                "Kokoro TTS Lokal (HTTP Kompatibel OpenAI · Linux/Mac)",
+              ),
+            },
+            {
+              value: "piper-local",
+              label: t(
+                "Piper Neural TTS CLI (Linux VPS / Offline .onnx)",
+                "Piper Neural TTS CLI (Linux VPS / Offline .onnx)",
+              ),
+            },
+            {
               value: "elevenlabs-flash-v2.5",
               label: "ElevenLabs Flash v2.5 Multilingual (Cloud)",
             },
@@ -804,6 +818,37 @@ export function VoiceTab({
             })
           }
         />
+        {personalSettings.speechModel === "kokoro-local" ? (
+          <div className="k3-surface space-y-2 border-t border-[var(--k3-border-subtle)] p-4">
+            <label className="block space-y-1 text-xs">
+              <span className="font-medium text-[var(--k3-text-primary)]">
+                {t("Kokoro Local TTS Endpoint", "Endpoint Kokoro TTS Lokal")}
+              </span>
+              <input
+                type="url"
+                value={personalSettings.localTtsEndpoint}
+                onChange={(e) => void onUpdatePersonal({ localTtsEndpoint: e.target.value })}
+                placeholder="http://127.0.0.1:8880/v1/audio/speech"
+                className="k3-input w-full px-3 py-1.5 font-mono text-xs"
+              />
+            </label>
+          </div>
+        ) : personalSettings.speechModel === "piper-local" ? (
+          <div className="k3-surface space-y-2 border-t border-[var(--k3-border-subtle)] p-4">
+            <label className="block space-y-1 text-xs">
+              <span className="font-medium text-[var(--k3-text-primary)]">
+                {t("Piper Voice Model Path (.onnx)", "Path Model Suara Piper (.onnx)")}
+              </span>
+              <input
+                type="text"
+                value={personalSettings.piperVoiceModelPath}
+                onChange={(e) => void onUpdatePersonal({ piperVoiceModelPath: e.target.value })}
+                placeholder="/opt/piper/models/id_ID-news_tts-medium.onnx"
+                className="k3-input w-full px-3 py-1.5 font-mono text-xs"
+              />
+            </label>
+          </div>
+        ) : null}
         {personalSettings.speechModel === "elevenlabs-flash-v2.5" ? (
           (() => {
             const meta = cloudVendorMeta.elevenlabs;
