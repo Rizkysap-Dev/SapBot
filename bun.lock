@@ -11,7 +11,7 @@
     },
     "apps/desktop": {
       "name": "@sapbot/desktop",
-      "version": "0.7.3",
+      "version": "0.8.0",
       "dependencies": {
         "@sapbot/contracts": "workspace:*",
         "@sapbot/core": "workspace:*",
@@ -49,7 +49,7 @@
     },
     "apps/mobile": {
       "name": "@sapbot/mobile",
-      "version": "0.7.3",
+      "version": "0.8.0",
       "dependencies": {
         "@sapbot/contracts": "workspace:*",
         "expo": "~58.0.26",
@@ -91,7 +91,7 @@
     },
     "apps/server": {
       "name": "@sapbot/server",
-      "version": "0.7.3",
+      "version": "0.8.0",
       "dependencies": {
         "@sapbot/contracts": "workspace:*",
         "@sapbot/core": "workspace:*",
@@ -109,7 +109,7 @@
     },
     "packages/contracts": {
       "name": "@sapbot/contracts",
-      "version": "0.7.3",
+      "version": "0.8.0",
       "dependencies": {
         "zod": "catalog:",
       },
@@ -119,7 +119,7 @@
     },
     "packages/core": {
       "name": "@sapbot/core",
-      "version": "0.7.3",
+      "version": "0.8.0",
       "dependencies": {
         "@jitl/quickjs-singlefile-cjs-release-sync": "^0.32.0",
         "@sapbot/contracts": "workspace:*",
