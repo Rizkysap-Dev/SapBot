@@ -2,6 +2,14 @@ import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync } from "node:fs";
 import path from "node:path";
+import type {
+  SubagentWorktreeDiffResult,
+  SubagentWorktreeMergeResult,
+  SubagentWorktreeSummary,
+} from "@sapbot/contracts";
+
+const SUBAGENT_BRANCH_PREFIX = "sapbot/subagent-";
+const MAX_WORKTREE_DIFF_CHARS = 250_000;
 
 export interface SubagentWorktreeHandle {
   repoRoot: string;
@@ -149,4 +157,272 @@ export function finalizeSubagentWorktree(handle: SubagentWorktreeHandle): Subage
     hasUncommittedChanges,
     commitCount,
   };
+}
+
+function assertSubagentBranchName(branchName: string): string {
+  const clean = branchName.trim();
+  if (!clean.startsWith(SUBAGENT_BRANCH_PREFIX) || !/^[a-z0-9/_-]+$/i.test(clean)) {
+    throw new Error(`Invalid subagent worktree branch: "${branchName}"`);
+  }
+  return clean;
+}
+
+/**
+ * Lists all retained SapBot subagent git worktrees (`sapbot/subagent-*`) for the git repo
+ * containing `workspacePath`.
+ */
+export function listSubagentWorktrees(workspacePath: string): SubagentWorktreeSummary[] {
+  const repoRoot = resolveGitRepoRoot(workspacePath);
+  if (!repoRoot) return [];
+
+  let porcelain = "";
+  try {
+    porcelain = runGit(repoRoot, ["worktree", "list", "--porcelain"]);
+  } catch {
+    return [];
+  }
+
+  const entries: Array<{ worktreePath: string; headCommit: string; branchName: string }> = [];
+  let curPath = "";
+  let curHead = "";
+  let curBranch = "";
+
+  const flush = () => {
+    if (curPath && curBranch.startsWith(SUBAGENT_BRANCH_PREFIX)) {
+      entries.push({ worktreePath: curPath, headCommit: curHead, branchName: curBranch });
+    }
+    curPath = "";
+    curHead = "";
+    curBranch = "";
+  };
+
+  for (const rawLine of porcelain.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line) {
+      flush();
+      continue;
+    }
+    if (line.startsWith("worktree ")) {
+      curPath = line.slice("worktree ".length).trim();
+    } else if (line.startsWith("HEAD ")) {
+      curHead = line.slice("HEAD ".length).trim();
+    } else if (line.startsWith("branch refs/heads/")) {
+      curBranch = line.slice("branch refs/heads/".length).trim();
+    }
+  }
+  flush();
+
+  const summaries: SubagentWorktreeSummary[] = [];
+  for (const entry of entries) {
+    if (!existsSync(entry.worktreePath)) continue;
+    let hasUncommittedChanges = false;
+    let commitCount = 0;
+    const changedSet = new Set<string>();
+
+    try {
+      const statusOut = runGit(entry.worktreePath, ["status", "--porcelain"]);
+      hasUncommittedChanges = statusOut.length > 0;
+      for (const sLine of statusOut.split(/\r?\n/)) {
+        const file = sLine.slice(3).trim();
+        if (file) changedSet.add(file);
+      }
+    } catch {
+      // ignore status error
+    }
+    try {
+      const revOut = runGit(repoRoot, ["rev-list", "--count", `HEAD..${entry.branchName}`]);
+      commitCount = Number.parseInt(revOut, 10) || 0;
+    } catch {
+      commitCount = 0;
+    }
+    try {
+      const diffNames = runGit(repoRoot, ["diff", "--name-only", `HEAD...${entry.branchName}`]);
+      for (const f of diffNames.split(/\r?\n/)) {
+        if (f.trim()) changedSet.add(f.trim());
+      }
+    } catch {
+      // ignore diff name error
+    }
+
+    summaries.push({
+      repoRoot,
+      worktreePath: entry.worktreePath,
+      branchName: entry.branchName,
+      headCommit: entry.headCommit,
+      commitCount,
+      hasUncommittedChanges,
+      changedFiles: [...changedSet].slice(0, 200),
+    });
+  }
+
+  return summaries;
+}
+
+/**
+ * Returns the full unified diff (committed + uncommitted changes) for a retained subagent worktree.
+ */
+export function getSubagentWorktreeDiff(
+  workspacePath: string,
+  branchName: string,
+): SubagentWorktreeDiffResult {
+  const safeBranch = assertSubagentBranchName(branchName);
+  const worktrees = listSubagentWorktrees(workspacePath);
+  const target = worktrees.find((w) => w.branchName === safeBranch);
+  if (!target) {
+    throw new Error(`Subagent worktree "${safeBranch}" not found.`);
+  }
+
+  const sections: string[] = [];
+  try {
+    const committedDiff = runGit(target.repoRoot, ["diff", "-U3", `HEAD...${safeBranch}`]);
+    if (committedDiff) sections.push(committedDiff);
+  } catch {
+    // ignore if no committed diff
+  }
+
+  if (target.hasUncommittedChanges) {
+    try {
+      const trackedDirty = runGit(target.worktreePath, ["diff", "-U3", "HEAD"]);
+      if (trackedDirty) sections.push(trackedDirty);
+      const untrackedRaw = runGit(target.worktreePath, ["ls-files", "--others", "--exclude-standard"]);
+      for (const rel of untrackedRaw.split(/\r?\n/).filter(Boolean).slice(0, 30)) {
+        try {
+          execFileSync("git", ["diff", "--no-index", "-U3", "/dev/null", rel], {
+            cwd: target.worktreePath,
+            env: buildNonInteractiveGitEnv(),
+            encoding: "utf8",
+            timeout: 10_000,
+          });
+        } catch (err: unknown) {
+          const out =
+            err && typeof err === "object" && "stdout" in err && typeof err.stdout === "string"
+              ? err.stdout.trim()
+              : "";
+          if (out) sections.push(out);
+        }
+      }
+    } catch {
+      // ignore uncommitted diff failure
+    }
+  }
+
+  const combined = sections.join("\n\n");
+  const truncated = combined.length > MAX_WORKTREE_DIFF_CHARS;
+  return {
+    branchName: safeBranch,
+    worktreePath: target.worktreePath,
+    diff: truncated
+      ? `${combined.slice(0, MAX_WORKTREE_DIFF_CHARS)}\n\n... (diff truncated at 250KB)`
+      : combined,
+    truncated,
+    changedFiles: target.changedFiles,
+  };
+}
+
+/**
+ * Merges a retained subagent worktree branch into the current workspace branch, committing
+ * any uncommitted worktree edits onto the subagent branch first. Automatically aborts cleanly
+ * if merge conflicts occur, and cleans up the worktree & branch after a clean merge.
+ */
+export function mergeSubagentWorktree(
+  workspacePath: string,
+  branchName: string,
+): SubagentWorktreeMergeResult {
+  const safeBranch = assertSubagentBranchName(branchName);
+  const worktrees = listSubagentWorktrees(workspacePath);
+  const target = worktrees.find((w) => w.branchName === safeBranch);
+  if (!target) {
+    throw new Error(`Subagent worktree "${safeBranch}" not found.`);
+  }
+
+  if (target.hasUncommittedChanges) {
+    runGit(target.worktreePath, ["add", "-A"]);
+    runGit(target.worktreePath, [
+      "-c",
+      "user.name=SapBot Subagent",
+      "-c",
+      "user.email=365882615+sapbot-ai@users.noreply.github.com",
+      "commit",
+      "-m",
+      `chore(subagent): snapshot worktree changes on ${safeBranch}`,
+    ]);
+  }
+
+  try {
+    runGit(
+      target.repoRoot,
+      [
+        "-c",
+        "user.name=SapBot Owner",
+        "-c",
+        "user.email=365882615+sapbot-ai@users.noreply.github.com",
+        "merge",
+        "--no-ff",
+        "-m",
+        `Merge subagent branch ${safeBranch}`,
+        safeBranch,
+      ],
+      30_000,
+    );
+  } catch (err) {
+    let conflictedFiles: string[] = [];
+    try {
+      const unmerged = runGit(target.repoRoot, ["diff", "--name-only", "--diff-filter=U"]);
+      conflictedFiles = unmerged.split(/\r?\n/).filter(Boolean);
+    } catch {
+      // ignore
+    }
+    try {
+      runGit(target.repoRoot, ["merge", "--abort"]);
+    } catch {
+      // ignore
+    }
+    return {
+      merged: false,
+      branchName: safeBranch,
+      message:
+        conflictedFiles.length > 0
+          ? `Merge aborted due to conflicts in: ${conflictedFiles.join(", ")}`
+          : err instanceof Error
+            ? err.message
+            : "Merge failed",
+      conflictedFiles,
+    };
+  }
+
+  try {
+    runGit(target.repoRoot, ["worktree", "remove", "--force", target.worktreePath], 20_000);
+  } catch {
+    // non-fatal cleanup warning
+  }
+  try {
+    runGit(target.repoRoot, ["branch", "-D", safeBranch]);
+  } catch {
+    // non-fatal cleanup warning
+  }
+
+  return {
+    merged: true,
+    branchName: safeBranch,
+    message: `Merged "${safeBranch}" into workspace and cleaned up worktree.`,
+    conflictedFiles: [],
+  };
+}
+
+/**
+ * Discards a retained subagent worktree and deletes its temporary `sapbot/subagent-*` branch.
+ */
+export function discardSubagentWorktree(workspacePath: string, branchName: string): boolean {
+  const safeBranch = assertSubagentBranchName(branchName);
+  const worktrees = listSubagentWorktrees(workspacePath);
+  const target = worktrees.find((w) => w.branchName === safeBranch);
+  if (!target) return false;
+
+  runGit(target.repoRoot, ["worktree", "remove", "--force", target.worktreePath], 20_000);
+  try {
+    runGit(target.repoRoot, ["branch", "-D", safeBranch]);
+  } catch {
+    // ignore if branch already deleted
+  }
+  return true;
 }

@@ -12,6 +12,7 @@ import {
   ChevronDown,
   ChevronRight,
   Copy,
+  FileCode2,
   GitBranch,
   History,
   Maximize2,
@@ -52,6 +53,7 @@ import type { ReplyQuoteTarget } from "../ChatComposer.js";
 import { HtmlBlockCard } from "../HtmlBlockCard.js";
 import { MarkdownBody } from "../MarkdownBody.js";
 import { MotionDialog, SAPBOT_EXIT_TRANSITION, SAPBOT_FAST_SPRING } from "../MotionPrimitives.js";
+import { buildToolCallUnifiedDiff, VisualDiffViewerModal } from "../VisualDiffViewerModal.js";
 import { VideoAttachmentCard } from "./VideoAttachmentCard.js";
 
 const QUICK_REACTIONS = ["👍", "🚀", "🔥", "❤️"];
@@ -107,6 +109,7 @@ export function StepsDrawerCard({
   const [fullLogModalOpen, setFullLogModalOpen] = useState(false);
   const [collapsedToolIds, setCollapsedToolIds] = useState<Set<string>>(() => new Set());
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [toolDiffState, setToolDiffState] = useState<{ title: string; diff: string } | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const scrollStateRef = useRef(createChatAutoScrollState(true));
   const scrollSchedulerRef = useRef<ReturnType<typeof createRafScrollScheduler> | null>(null);
@@ -299,6 +302,29 @@ export function StepsDrawerCard({
                   <span className="min-w-0 truncate">{formatCompactToolLabel(tool.name, 48)}</span>
                 </button>
                 <div className="flex shrink-0 items-center gap-1.5">
+                  {(() => {
+                    const synthesizedDiff = buildToolCallUnifiedDiff(tool.name, tool.input);
+                    if (!synthesizedDiff) return null;
+                    return (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setToolDiffState({
+                            title: `${tool.name} · ${formatCompactToolLabel(tool.name, 48)}`,
+                            diff: synthesizedDiff,
+                          })
+                        }
+                        title={t(
+                          "Inspect visual diff (Unified / Split)",
+                          "Lihat diff visual (Terpadu / Berdampingan)",
+                        )}
+                        className="inline-flex items-center gap-1 rounded border border-[var(--k3-border-subtle)] bg-[var(--k3-bg-elevated)] px-1.5 py-0.5 font-mono text-[10px] text-sky-300 hover:border-sky-400/50"
+                      >
+                        <FileCode2 className="h-3 w-3" />
+                        {t("Diff", "Diff")}
+                      </button>
+                    );
+                  })()}
                   {(tool.input || tool.output) && (
                     <button
                       type="button"
@@ -466,6 +492,12 @@ export function StepsDrawerCard({
           ) : null}
         </div>
       </MotionDialog>
+      <VisualDiffViewerModal
+        open={toolDiffState !== null}
+        title={toolDiffState?.title ?? ""}
+        diffText={toolDiffState?.diff ?? ""}
+        onClose={() => setToolDiffState(null)}
+      />
     </>
   );
 }
@@ -538,6 +570,13 @@ export function MessageCard({
   const restoreId = checkpoint?.restoredSafetyCheckpointId ?? checkpoint?.id;
   const confirmUndoCheckpoint = plan?.id === restoreId ? plan : null;
   const [showCheckpointFiles, setShowCheckpointFiles] = useState(false);
+  const [checkpointDiffModal, setCheckpointDiffModal] = useState<{
+    open: boolean;
+    loading: boolean;
+    diff: string;
+    truncated: boolean;
+    error: string | null;
+  }>({ open: false, loading: false, diff: "", truncated: false, error: null });
   const [reactionsOpen, setReactionsOpen] = useState(false);
   const [moreActionsOpen, setMoreActionsOpen] = useState(false);
   const userStepsOverrideRef = useRef(false);
@@ -1142,71 +1181,114 @@ export function MessageCard({
                   )}
                 </button>
 
-                {onRestoreCheckpoint && (!checkpoint.restoredAt || checkpoint.restoredSafetyCheckpointId) && (
-                  <div className="flex items-center gap-1.5">
-                    {previewError && (
-                      <span role="alert" className="text-[10.5px] font-medium text-rose-300">
-                        {previewError}
-                      </span>
-                    )}
-                    {confirmUndoCheckpoint ? (
-                      <>
-                        <button
-                          type="button"
-                          disabled={isRestoringCheckpoint}
-                          onClick={() => {
-                            setPlan(null);
-                            void onRestoreCheckpoint(checkpoint, confirmUndoCheckpoint.tree);
-                          }}
-                          className="k3-badge-warn inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[10.5px] font-semibold transition hover:opacity-85 disabled:opacity-50"
-                        >
-                          <RotateCcw className="h-3 w-3" />
-                          <span>
-                            {isRestoringCheckpoint
-                              ? t("Restoring...", "Memulihkan...")
-                              : t(
-                                  `Restore ${confirmUndoCheckpoint.count} files including later edits`,
-                                  `Pulihkan ${confirmUndoCheckpoint.count} file termasuk perubahan sesudahnya`,
-                                )}
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      setCheckpointDiffModal({
+                        open: true,
+                        loading: true,
+                        diff: "",
+                        truncated: false,
+                        error: null,
+                      });
+                      try {
+                        const res = await window.sapbot.getCheckpointDiff(checkpoint.id);
+                        setCheckpointDiffModal({
+                          open: true,
+                          loading: false,
+                          diff: res.diff,
+                          truncated: res.truncated,
+                          error: null,
+                        });
+                      } catch (err) {
+                        setCheckpointDiffModal({
+                          open: true,
+                          loading: false,
+                          diff: "",
+                          truncated: false,
+                          error:
+                            err instanceof Error
+                              ? err.message
+                              : t("Failed to load checkpoint diff", "Gagal memuat diff checkpoint"),
+                        });
+                      }
+                    }}
+                    className="k3-cta-secondary inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[10.5px] font-medium text-sky-300 transition hover:border-sky-400/50"
+                  >
+                    <FileCode2 className="h-3 w-3" />
+                    <span>{t("View Diff", "Lihat Diff")}</span>
+                  </button>
+                  {onRestoreCheckpoint &&
+                    (!checkpoint.restoredAt || checkpoint.restoredSafetyCheckpointId) && (
+                      <div className="flex items-center gap-1.5">
+                        {previewError && (
+                          <span role="alert" className="text-[10.5px] font-medium text-rose-300">
+                            {previewError}
                           </span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setPlan(null)}
-                          className="rounded-md px-1.5 py-0.5 text-[10.5px] text-[color:var(--k3-text-secondary)] hover:text-[color:var(--k3-text-primary)]"
-                        >
-                          {t("Cancel", "Batal")}
-                        </button>
-                      </>
-                    ) : (
-                      <button
-                        type="button"
-                        disabled={isRestoringCheckpoint}
-                        onClick={async () => {
-                          if (!restoreId) return;
-                          setPreviewError("");
-                          try {
-                            setPlan({ id: restoreId, ...(await window.sapbot.previewCheckpoint(restoreId)) });
-                          } catch (e) {
-                            setPreviewError(e instanceof Error ? e.message : String(e));
-                          }
-                        }}
-                        title={t(
-                          "Revert workspace files back to before this agent turn",
-                          "Kembalikan file workspace ke kondisi sebelum giliran agen ini",
                         )}
-                        className="k3-cta-secondary inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[10.5px] font-medium transition hover:border-amber-400/50 hover:text-amber-300 disabled:opacity-50"
-                      >
-                        <RotateCcw className="h-3 w-3" />
-                        <span>
-                          {checkpoint.restoredSafetyCheckpointId
-                            ? t("Undo restore", "Batalkan pemulihan")
-                            : t("Undo Turn", "Undo Turn")}
-                        </span>
-                      </button>
+                        {confirmUndoCheckpoint ? (
+                          <>
+                            <button
+                              type="button"
+                              disabled={isRestoringCheckpoint}
+                              onClick={() => {
+                                setPlan(null);
+                                void onRestoreCheckpoint(checkpoint, confirmUndoCheckpoint.tree);
+                              }}
+                              className="k3-badge-warn inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[10.5px] font-semibold transition hover:opacity-85 disabled:opacity-50"
+                            >
+                              <RotateCcw className="h-3 w-3" />
+                              <span>
+                                {isRestoringCheckpoint
+                                  ? t("Restoring...", "Memulihkan...")
+                                  : t(
+                                      `Restore ${confirmUndoCheckpoint.count} files including later edits`,
+                                      `Pulihkan ${confirmUndoCheckpoint.count} file termasuk perubahan sesudahnya`,
+                                    )}
+                              </span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setPlan(null)}
+                              className="rounded-md px-1.5 py-0.5 text-[10.5px] text-[color:var(--k3-text-secondary)] hover:text-[color:var(--k3-text-primary)]"
+                            >
+                              {t("Cancel", "Batal")}
+                            </button>
+                          </>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled={isRestoringCheckpoint}
+                            onClick={async () => {
+                              if (!restoreId) return;
+                              setPreviewError("");
+                              try {
+                                setPlan({
+                                  id: restoreId,
+                                  ...(await window.sapbot.previewCheckpoint(restoreId)),
+                                });
+                              } catch (e) {
+                                setPreviewError(e instanceof Error ? e.message : String(e));
+                              }
+                            }}
+                            title={t(
+                              "Revert workspace files back to before this agent turn",
+                              "Kembalikan file workspace ke kondisi sebelum giliran agen ini",
+                            )}
+                            className="k3-cta-secondary inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[10.5px] font-medium transition hover:border-amber-400/50 hover:text-amber-300 disabled:opacity-50"
+                          >
+                            <RotateCcw className="h-3 w-3" />
+                            <span>
+                              {checkpoint.restoredSafetyCheckpointId
+                                ? t("Undo restore", "Batalkan pemulihan")
+                                : t("Undo Turn", "Undo Turn")}
+                            </span>
+                          </button>
+                        )}
+                      </div>
                     )}
-                  </div>
-                )}
+                </div>
               </div>
 
               {showCheckpointFiles && (
@@ -1234,6 +1316,19 @@ export function MessageCard({
                   )}
                 </ul>
               )}
+              <VisualDiffViewerModal
+                open={checkpointDiffModal.open}
+                title={t(
+                  `Checkpoint Diff · ${checkpoint.filesChanged.length} file(s)`,
+                  `Diff Checkpoint · ${checkpoint.filesChanged.length} file`,
+                )}
+                subtitle={checkpoint.workspacePath}
+                diffText={checkpointDiffModal.diff}
+                truncated={checkpointDiffModal.truncated}
+                loading={checkpointDiffModal.loading}
+                error={checkpointDiffModal.error}
+                onClose={() => setCheckpointDiffModal((prev) => ({ ...prev, open: false }))}
+              />
             </div>
           )}
 

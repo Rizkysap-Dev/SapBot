@@ -857,9 +857,33 @@ export function registerIpcHandlers(options: RegisterIpcOptions): RegisteredIpcC
   handleTrusted(IPC_CHANNELS.checkpointsPreview, (_ev, id: unknown) =>
     orchestrator.previewCheckpoint(z.string().min(1).parse(id)),
   );
+  handleTrusted(IPC_CHANNELS.checkpointsDiff, (_ev, rawId: unknown, rawFilePath?: unknown) => {
+    const id = z.string().min(1).parse(rawId);
+    const filePath = z.string().optional().parse(rawFilePath);
+    return orchestrator.getCheckpointDiff(id, filePath);
+  });
   handleTrusted(IPC_CHANNELS.checkpointsRestore, (_ev, rawCheckpointId: unknown, tree: unknown) => {
     const checkpointId = z.string().min(1).parse(rawCheckpointId);
     return orchestrator.restoreCheckpoint(checkpointId, z.string().optional().parse(tree));
+  });
+  handleTrusted(IPC_CHANNELS.worktreesList, (_ev, rawAgentId: unknown) => {
+    const agentId = z.string().min(1).parse(rawAgentId);
+    return orchestrator.listAgentWorktrees(agentId);
+  });
+  handleTrusted(IPC_CHANNELS.worktreesDiff, (_ev, rawAgentId: unknown, rawBranchName: unknown) => {
+    const agentId = z.string().min(1).parse(rawAgentId);
+    const branchName = z.string().min(1).parse(rawBranchName);
+    return orchestrator.getAgentWorktreeDiff(agentId, branchName);
+  });
+  handleTrusted(IPC_CHANNELS.worktreesMerge, (_ev, rawAgentId: unknown, rawBranchName: unknown) => {
+    const agentId = z.string().min(1).parse(rawAgentId);
+    const branchName = z.string().min(1).parse(rawBranchName);
+    return orchestrator.mergeAgentWorktree(agentId, branchName);
+  });
+  handleTrusted(IPC_CHANNELS.worktreesDiscard, (_ev, rawAgentId: unknown, rawBranchName: unknown) => {
+    const agentId = z.string().min(1).parse(rawAgentId);
+    const branchName = z.string().min(1).parse(rawBranchName);
+    return orchestrator.discardAgentWorktree(agentId, branchName);
   });
   handleTrusted(IPC_CHANNELS.commandCenterOverview, () => orchestrator.getCommandCenterOverview());
   handleTrusted(IPC_CHANNELS.memoriesGraph, (_ev, rawQuery: unknown) => {

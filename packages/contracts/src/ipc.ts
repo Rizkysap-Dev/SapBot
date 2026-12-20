@@ -411,6 +411,13 @@ export const IPC_CHANNELS = {
   artifactsAddComment: "sapbot:artifacts:add-comment",
   artifactsResolveComment: "sapbot:artifacts:resolve-comment",
 
+  // Wave 17B: Visual Diff Viewer (Checkpoints) & Subagent Git Worktrees
+  checkpointsDiff: "sapbot:checkpoints:diff",
+  worktreesList: "sapbot:worktrees:list",
+  worktreesDiff: "sapbot:worktrees:diff",
+  worktreesMerge: "sapbot:worktrees:merge",
+  worktreesDiscard: "sapbot:worktrees:discard",
+
   // Events main -> renderer
   streamEvent: "sapbot:stream:event",
 } as const;

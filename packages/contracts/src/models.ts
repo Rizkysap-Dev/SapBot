@@ -4559,3 +4559,44 @@ export const ResolveArtifactCommentInputSchema = z.object({
   resolvedBy: z.string().max(120).optional(),
 });
 export type ResolveArtifactCommentInput = z.infer<typeof ResolveArtifactCommentInputSchema>;
+
+// ============================================================================
+// Wave 17B — Visual Diff Viewer (Checkpoints & Tools) + Subagent Git Worktrees
+// ============================================================================
+
+export const CheckpointDiffResultSchema = z.object({
+  checkpointId: z.string().min(1),
+  workspacePath: z.string(),
+  diff: z.string(),
+  truncated: z.boolean().default(false),
+  filesChanged: z.array(CheckpointChangedFileSchema),
+});
+export type CheckpointDiffResult = z.infer<typeof CheckpointDiffResultSchema>;
+
+export const SubagentWorktreeSummarySchema = z.object({
+  repoRoot: z.string(),
+  worktreePath: z.string(),
+  branchName: z.string(),
+  headCommit: z.string(),
+  commitCount: z.number().int().nonnegative(),
+  hasUncommittedChanges: z.boolean(),
+  changedFiles: z.array(z.string()),
+});
+export type SubagentWorktreeSummary = z.infer<typeof SubagentWorktreeSummarySchema>;
+
+export const SubagentWorktreeDiffResultSchema = z.object({
+  branchName: z.string(),
+  worktreePath: z.string(),
+  diff: z.string(),
+  truncated: z.boolean().default(false),
+  changedFiles: z.array(z.string()),
+});
+export type SubagentWorktreeDiffResult = z.infer<typeof SubagentWorktreeDiffResultSchema>;
+
+export const SubagentWorktreeMergeResultSchema = z.object({
+  merged: z.boolean(),
+  branchName: z.string(),
+  message: z.string(),
+  conflictedFiles: z.array(z.string()).default([]),
+});
+export type SubagentWorktreeMergeResult = z.infer<typeof SubagentWorktreeMergeResultSchema>;

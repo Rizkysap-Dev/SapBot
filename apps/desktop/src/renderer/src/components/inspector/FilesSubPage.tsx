@@ -1,9 +1,24 @@
-import type { Agent, WorkspaceFileEntry } from "@sapbot/contracts";
-import { ArrowLeft, Copy, ExternalLink, FileText, FolderOpen, Maximize2, X } from "lucide-react";
+import type { Agent, SubagentWorktreeSummary, WorkspaceFileEntry } from "@sapbot/contracts";
+import {
+  ArrowLeft,
+  Copy,
+  ExternalLink,
+  FileCode2,
+  FileText,
+  FolderOpen,
+  GitBranch,
+  GitMerge,
+  Maximize2,
+  RefreshCw,
+  Trash2,
+  X,
+} from "lucide-react";
+import { useCallback, useEffect, useState } from "react";
 import type { FilePreviewResult } from "../../../../shared/desktop-api.js";
 import { useI18n } from "../../i18n";
 import { formatFileSize } from "../../utils/account-format";
 import { RichTextFilePreview } from "../RichTextFilePreview.js";
+import { VisualDiffViewerModal } from "../VisualDiffViewerModal.js";
 
 export interface PreviewState extends FilePreviewResult {
   relativePath: string;
@@ -51,9 +66,172 @@ export function FilesSubPage({
   onFlashSave,
 }: FilesSubPageProps) {
   const { t } = useI18n();
+  const [worktrees, setWorktrees] = useState<SubagentWorktreeSummary[]>([]);
+  const [worktreeBusyBranch, setWorktreeBusyBranch] = useState<string | null>(null);
+  const [worktreeDiffModal, setWorktreeDiffModal] = useState<{
+    open: boolean;
+    branchName: string;
+    diff: string;
+    truncated: boolean;
+    loading: boolean;
+    error: string | null;
+  }>({ open: false, branchName: "", diff: "", truncated: false, loading: false, error: null });
+
+  const refreshWorktrees = useCallback(async () => {
+    try {
+      const list = await window.sapbot.listAgentWorktrees(agent.id);
+      setWorktrees(list);
+    } catch {
+      setWorktrees([]);
+    }
+  }, [agent.id]);
+
+  useEffect(() => {
+    void refreshWorktrees();
+  }, [refreshWorktrees]);
 
   return (
     <div className="flex flex-1 flex-col gap-3">
+      {worktrees.length > 0 ? (
+        <div className="k3-surface rounded-xl p-3 space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--k3-text-primary)]">
+              <GitBranch className="h-3.5 w-3.5 text-violet-400" />
+              <span>
+                {t(`Subagent Worktrees (${worktrees.length})`, `Worktree Subagen (${worktrees.length})`)}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => void refreshWorktrees()}
+              title={t("Refresh worktrees", "Muat ulang worktree")}
+              className="k3-cta-secondary rounded-lg p-1"
+            >
+              <RefreshCw className="h-3 w-3" />
+            </button>
+          </div>
+          <div className="space-y-1.5">
+            {worktrees.map((wt) => {
+              const isBusy = worktreeBusyBranch === wt.branchName;
+              return (
+                <div
+                  key={wt.branchName}
+                  className="rounded-lg border border-[var(--k3-border-subtle)] bg-[var(--k3-bg-elevated)] p-2 text-[11px] space-y-1.5"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="min-w-0 truncate font-mono font-medium text-[var(--k3-text-primary)]">
+                      {wt.branchName.replace(/^sapbot\/subagent-/, "")}
+                    </span>
+                    <span className="shrink-0 font-mono text-[10px] text-[var(--k3-text-tertiary)]">
+                      {wt.commitCount}c · {wt.changedFiles.length}f
+                      {wt.hasUncommittedChanges ? " · dirty" : ""}
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      onClick={async () => {
+                        setWorktreeDiffModal({
+                          open: true,
+                          branchName: wt.branchName,
+                          diff: "",
+                          truncated: false,
+                          loading: true,
+                          error: null,
+                        });
+                        try {
+                          const res = await window.sapbot.getAgentWorktreeDiff(agent.id, wt.branchName);
+                          setWorktreeDiffModal({
+                            open: true,
+                            branchName: wt.branchName,
+                            diff: res.diff,
+                            truncated: res.truncated,
+                            loading: false,
+                            error: null,
+                          });
+                        } catch (err) {
+                          setWorktreeDiffModal({
+                            open: true,
+                            branchName: wt.branchName,
+                            diff: "",
+                            truncated: false,
+                            loading: false,
+                            error: err instanceof Error ? err.message : "Failed to load diff",
+                          });
+                        }
+                      }}
+                      className="k3-cta-secondary inline-flex items-center gap-1 rounded px-2 py-0.5 text-[10.5px] text-sky-300"
+                    >
+                      <FileCode2 className="h-3 w-3" />
+                      {t("Diff", "Diff")}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      onClick={async () => {
+                        setWorktreeBusyBranch(wt.branchName);
+                        onSetFilesError(null);
+                        try {
+                          const res = await window.sapbot.mergeAgentWorktree(agent.id, wt.branchName);
+                          if (res.merged) {
+                            onFlashSave(res.message);
+                            await refreshWorktrees();
+                          } else {
+                            onSetFilesError(res.message);
+                          }
+                        } catch (err) {
+                          onSetFilesError(err instanceof Error ? err.message : "Merge failed");
+                        } finally {
+                          setWorktreeBusyBranch(null);
+                        }
+                      }}
+                      className="inline-flex items-center gap-1 rounded border border-emerald-500/40 bg-emerald-500/15 px-2 py-0.5 text-[10.5px] font-medium text-emerald-300 hover:bg-emerald-500/25 disabled:opacity-50"
+                    >
+                      <GitMerge className="h-3 w-3" />
+                      {t("Merge", "Gabungkan")}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      onClick={async () => {
+                        setWorktreeBusyBranch(wt.branchName);
+                        onSetFilesError(null);
+                        try {
+                          await window.sapbot.discardAgentWorktree(agent.id, wt.branchName);
+                          onFlashSave(t("Discarded subagent worktree", "Worktree subagen dibuang"));
+                          await refreshWorktrees();
+                        } catch (err) {
+                          onSetFilesError(err instanceof Error ? err.message : "Discard failed");
+                        } finally {
+                          setWorktreeBusyBranch(null);
+                        }
+                      }}
+                      className="inline-flex items-center gap-1 rounded border border-rose-500/35 bg-rose-500/10 px-2 py-0.5 text-[10.5px] text-rose-300 hover:bg-rose-500/20 disabled:opacity-50"
+                    >
+                      <Trash2 className="h-3 w-3" />
+                      {t("Discard", "Buang")}
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+          <VisualDiffViewerModal
+            open={worktreeDiffModal.open}
+            title={t(
+              `Worktree Diff · ${worktreeDiffModal.branchName}`,
+              `Diff Worktree · ${worktreeDiffModal.branchName}`,
+            )}
+            subtitle={agent.workspacePath}
+            diffText={worktreeDiffModal.diff}
+            truncated={worktreeDiffModal.truncated}
+            loading={worktreeDiffModal.loading}
+            error={worktreeDiffModal.error}
+            onClose={() => setWorktreeDiffModal((prev) => ({ ...prev, open: false }))}
+          />
+        </div>
+      ) : null}
       <div className="k3-surface flex items-center justify-between rounded-xl px-3 py-2">
         <div className="min-w-0 flex-1">
           <p className="truncate font-mono text-[11px] text-[var(--k3-text-secondary)]">
