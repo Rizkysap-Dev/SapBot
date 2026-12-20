@@ -995,9 +995,26 @@ export async function handleAgentsThreadsRoutes(ctx: RouteContext): Promise<bool
     const q = (url.searchParams.get("q") ?? "").trim();
     const channelId = url.searchParams.get("channelId")?.trim() || undefined;
     const threadId = url.searchParams.get("threadId")?.trim() || undefined;
+    const rawType = url.searchParams.get("memoryType")?.trim() || "";
+    const memoryType =
+      rawType === "user_profile" ||
+      rawType === "episodic" ||
+      rawType === "semantic" ||
+      rawType === "procedural"
+        ? rawType
+        : undefined;
+    const includeExpired = url.searchParams.get("includeExpired") === "true";
+    const includeSuperseded = url.searchParams.get("includeSuperseded") === "true";
     const limitRaw = Number(url.searchParams.get("limit") ?? 20);
     const limit = Number.isFinite(limitRaw) && limitRaw > 0 ? Math.min(100, Math.floor(limitRaw)) : 20;
-    const memories = orchestrator.db.searchMemoriesFts(agentId, q, { limit, channelId, threadId });
+    const memories = await orchestrator.searchMemoriesHybrid(agentId, q, {
+      limit,
+      channelId,
+      threadId,
+      memoryType,
+      includeExpired,
+      includeSuperseded,
+    });
     writeJson(res, 200, { memories });
     return true;
   }

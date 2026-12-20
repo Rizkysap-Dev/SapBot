@@ -25,6 +25,8 @@ import type {
   SkillSummary,
   WorkspaceFileEntry,
 } from "@sapbot/contracts";
+import { computeLocalSemanticVector, cosineSimilarity } from "../services/embedding-service.js";
+import { isMemoryActive } from "../services/hybrid-memory-service.js";
 import {
   resolveSkillsDirectoryFromSkillFile,
   scanSkillSecurityRisks,
@@ -736,17 +738,21 @@ export function selectRelevantMemoriesWithinBudget(
   maxItems = 35,
 ): MemoryItem[] {
   const safeBudget = Math.max(400, budgetChars);
+  const nowMs = Date.now();
+  const activeMemories = memories.filter((m) => isMemoryActive(m, nowMs));
+  const promptTrimmed = activePrompt.trim();
   const promptTokens = new Set(
-    (activePrompt.toLowerCase().match(/[\p{L}\p{N}_-]+/gu) ?? []).filter((t) => t.length >= 2),
+    (promptTrimmed.toLowerCase().match(/[\p{L}\p{N}_-]+/gu) ?? []).filter((t) => t.length >= 2),
   );
+  const promptVec = promptTrimmed ? computeLocalSemanticVector(promptTrimmed) : null;
 
-  const scored = memories.map((memory, index) => {
+  const scored = activeMemories.map((memory, index) => {
     const contentLower = memory.content.toLowerCase();
     const tagsLower = memory.tags.map((t) => t.toLowerCase());
     let score = 0;
 
-    // 1. Priority tags always float to top (user-profile highest)
-    if (tagsLower.includes("user-profile")) {
+    // 1. Priority types & tags always float to top (user_profile highest, then procedural/pinned)
+    if (memory.memoryType === "user_profile" || tagsLower.includes("user-profile")) {
       score += 65;
     } else if (
       tagsLower.includes("pinned") ||
@@ -755,9 +761,11 @@ export function selectRelevantMemoriesWithinBudget(
       tagsLower.includes("user-preference")
     ) {
       score += 50;
+    } else if (memory.memoryType === "procedural") {
+      score += 20;
     }
 
-    // 2. Lexical overlap with active prompt
+    // 2. Lexical overlap + semantic cosine similarity with active prompt
     if (promptTokens.size > 0) {
       const memTokens = new Set((contentLower.match(/[\p{L}\p{N}_-]+/gu) ?? []).filter((t) => t.length >= 2));
       let overlap = 0;
@@ -772,9 +780,18 @@ export function selectRelevantMemoriesWithinBudget(
         }
       }
       score += overlap * 10;
+
+      if (promptVec) {
+        const memVec = computeLocalSemanticVector(`${memory.content} ${memory.tags.join(" ")}`);
+        const sim = cosineSimilarity(promptVec, memVec);
+        if (sim >= 0.16) {
+          score += sim * 22;
+        }
+      }
     }
 
-    // 3. Recency tie-breaker (listMemories is ordered by updated_at DESC)
+    // 3. Confidence & recency tie-breaker (listMemories is ordered by updated_at DESC)
+    score += (memory.confidence ?? 0.85) * 6;
     score += Math.max(0, 15 - index * 0.25);
 
     return { memory, score, index };
@@ -965,6 +982,7 @@ export function selectRelevantSkillsAndPreload(
   const promptLower = promptTrimmed.toLowerCase();
   const normalizedPrompt = promptLower.replace(/[-_]+/g, " ");
   const promptTokens = Array.from(new Set(tokenizeSkillTerms(promptLower)));
+  const promptSemanticVec = promptTrimmed ? computeLocalSemanticVector(promptTrimmed) : null;
 
   const scored = skills.map((skill, index) => {
     const nameLower = skill.name.toLowerCase();
@@ -1002,13 +1020,26 @@ export function selectRelevantSkillsAndPreload(
       }
     }
 
+    // Semantic vector similarity boost for bilingual & synonymous skill discovery
+    let semanticSim = 0;
+    if (promptSemanticVec) {
+      const skillVec = computeLocalSemanticVector(`${normalizedName} ${normalizedSlug} ${descLower}`);
+      semanticSim = cosineSimilarity(promptSemanticVec, skillVec);
+      if (semanticSim >= 0.22) {
+        score += Math.round(semanticSim * 28);
+      }
+    }
+
     if (skill.scope === "agent" && score > 0) {
       score += 2;
     }
 
     const highConfidence =
       promptTrimmed.length > 0 &&
-      (exactNameHit || (matchedTokenCount >= 2 && score >= 16) || (strongDualTermHit && score >= 20));
+      (exactNameHit ||
+        (matchedTokenCount >= 2 && score >= 16) ||
+        (strongDualTermHit && score >= 20) ||
+        semanticSim >= 0.42);
 
     return { skill, index, score, highConfidence };
   });

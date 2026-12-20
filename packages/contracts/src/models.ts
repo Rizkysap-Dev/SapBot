@@ -540,6 +540,9 @@ export type ProviderCredentialSummary = z.infer<typeof ProviderCredentialSummary
 export const MemoryScopeSchema = z.enum(["private", "channel", "shared-agent", "shared-global"]);
 export type MemoryScope = z.infer<typeof MemoryScopeSchema>;
 
+export const MemoryTypeSchema = z.enum(["user_profile", "episodic", "semantic", "procedural"]);
+export type MemoryType = z.infer<typeof MemoryTypeSchema>;
+
 export const MemoryItemSchema = z.object({
   id: z.string().min(1),
   agentId: z.string().min(1),
@@ -551,6 +554,12 @@ export const MemoryItemSchema = z.object({
   sharedWithChannels: z.array(z.string()).optional(),
   sharedWithAgents: z.array(z.string()).optional(),
   needsReview: z.boolean().optional(),
+  memoryType: MemoryTypeSchema.optional(),
+  confidence: z.number().min(0).max(1).optional(),
+  validUntil: z.string().nullable().optional(),
+  supersedesId: z.string().nullable().optional(),
+  supersededById: z.string().nullable().optional(),
+  sourceRef: z.string().nullable().optional(),
   createdAt: z.string(),
   updatedAt: z.string(),
 });
@@ -566,6 +575,11 @@ export const CreateMemoryInputSchema = z.object({
   sharedWithChannels: z.array(z.string().trim().min(1)).max(50).optional(),
   sharedWithAgents: z.array(z.string().trim().min(1)).max(50).optional(),
   needsReview: z.boolean().optional(),
+  memoryType: MemoryTypeSchema.optional(),
+  confidence: z.number().min(0).max(1).optional(),
+  validUntil: z.string().nullable().optional(),
+  supersedesId: z.string().nullable().optional(),
+  sourceRef: z.string().trim().max(500).nullable().optional(),
 });
 export type CreateMemoryInput = z.infer<typeof CreateMemoryInputSchema>;
 
@@ -3711,6 +3725,9 @@ export type MessageSearchHit = z.infer<typeof MessageSearchHitSchema>;
 
 export const MemorySearchHitSchema = MemoryItemSchema.extend({
   score: z.number(),
+  searchMode: z.enum(["hybrid", "bm25", "vector"]).optional(),
+  bm25Score: z.number().optional(),
+  vectorScore: z.number().optional(),
 });
 export type MemorySearchHit = z.infer<typeof MemorySearchHitSchema>;
 

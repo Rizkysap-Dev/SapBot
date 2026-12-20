@@ -71,6 +71,8 @@ import {
   type MemoryAccessPreview,
   type MemoryItem,
   type MemoryScope,
+  type MemorySearchHit,
+  type MemoryType,
   type Message,
   type MessageBlock,
   type MessageRole,
@@ -132,6 +134,22 @@ import {
 } from "@sapbot/contracts";
 import type { DiscoveredCliAccount } from "../providers/account-discovery.js";
 import { computeBudgetUtilization } from "../runtime/budget-guard.js";
+import {
+  computeLocalSemanticVector,
+  type EmbeddingProviderConfig,
+  LOCAL_EMBEDDING_DIMS,
+  LOCAL_EMBEDDING_MODEL,
+  LOCAL_EMBEDDING_PROVIDER,
+  sha256Text,
+} from "../services/embedding-service.js";
+import {
+  findSupersededMemoryCandidate,
+  type HybridMemorySearchOptions,
+  inferMemoryType,
+  isMemoryActive,
+  searchMemoriesHybrid as runHybridMemorySearch,
+  type StoredMemoryEmbedding,
+} from "../services/hybrid-memory-service.js";
 import type { WorkspaceManager } from "../workspace/workspace-manager.js";
 import { AccountPoolStore } from "./account-pool-store.js";
 import { ArtifactStore, type ListArtifactsFilter } from "./artifact-store.js";
@@ -1979,6 +1997,131 @@ export class SapBotDatabase {
     return rows.map(mapMemoryRow);
   }
 
+  listVisibleMemories(
+    agentId: string,
+    options?: {
+      channelId?: string;
+      threadId?: string;
+      memoryType?: MemoryType;
+      includeExpired?: boolean;
+      includeSuperseded?: boolean;
+      nowMs?: number;
+    },
+  ): MemoryItem[] {
+    const nowMs = options?.nowMs ?? Date.now();
+    return this.listAccessibleMemories(agentId).filter((item) => {
+      if (
+        !isMemoryVisibleInScope(item, {
+          agentId,
+          channelId: options?.channelId,
+          threadId: options?.threadId,
+        })
+      ) {
+        return false;
+      }
+      if (options?.memoryType && item.memoryType !== options.memoryType) {
+        return false;
+      }
+      if (!options?.includeSuperseded && item.supersededById) {
+        return false;
+      }
+      if (
+        !options?.includeExpired &&
+        !isMemoryActive({ validUntil: item.validUntil, supersededById: null }, nowMs)
+      ) {
+        return false;
+      }
+      return true;
+    });
+  }
+
+  getMemoryEmbeddings(memoryIds: readonly string[]): Map<string, StoredMemoryEmbedding> {
+    const out = new Map<string, StoredMemoryEmbedding>();
+    if (memoryIds.length === 0) return out;
+    const placeholders = memoryIds.map(() => "?").join(", ");
+    const rows = this.#db
+      .prepare(`SELECT * FROM memory_embeddings WHERE memory_id IN (${placeholders})`)
+      .all(...memoryIds) as Array<{
+      memory_id: string;
+      provider: string;
+      model: string;
+      dimensions: number;
+      vector_json: string;
+      content_sha256: string;
+      updated_at: string;
+    }>;
+    for (const row of rows) {
+      const vec = parseJsonArray<number>(row.vector_json).filter(
+        (v) => typeof v === "number" && Number.isFinite(v),
+      );
+      out.set(row.memory_id, {
+        memoryId: row.memory_id,
+        provider: row.provider,
+        model: row.model,
+        dimensions: row.dimensions,
+        vector: vec,
+        contentSha256: row.content_sha256,
+        updatedAt: row.updated_at,
+      });
+    }
+    return out;
+  }
+
+  upsertMemoryEmbedding(record: {
+    memoryId: string;
+    provider: string;
+    model: string;
+    dimensions: number;
+    vector: number[];
+    contentSha256: string;
+  }): void {
+    const now = nowIso();
+    this.#db
+      .prepare(
+        `INSERT INTO memory_embeddings (
+           memory_id, provider, model, dimensions, vector_json, content_sha256, updated_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(memory_id) DO UPDATE SET
+           provider = excluded.provider,
+           model = excluded.model,
+           dimensions = excluded.dimensions,
+           vector_json = excluded.vector_json,
+           content_sha256 = excluded.content_sha256,
+           updated_at = excluded.updated_at`,
+      )
+      .run(
+        record.memoryId,
+        record.provider,
+        record.model,
+        record.dimensions,
+        JSON.stringify(record.vector),
+        record.contentSha256,
+        now,
+      );
+  }
+
+  searchMemoriesHybrid(
+    agentId: string,
+    query: string,
+    options?: HybridMemorySearchOptions,
+  ): Promise<MemorySearchHit[]> {
+    return runHybridMemorySearch(this, agentId, query, options);
+  }
+
+  /** Resolves available OpenAI / Gemini / Ollama embedding credentials from saved provider credentials or env. */
+  resolveEmbeddingProviderConfig(): EmbeddingProviderConfig {
+    const openaiCred = this.getProviderCredential("openai");
+    const geminiCred = this.getProviderCredential("google");
+    const ollamaCred = this.getProviderCredential("ollama");
+    return {
+      openaiApiKey: openaiCred?.apiKey || process.env.OPENAI_API_KEY || null,
+      openaiBaseUrl: openaiCred?.baseUrl || null,
+      geminiApiKey: geminiCred?.apiKey || process.env.GEMINI_API_KEY || null,
+      ollamaBaseUrl: ollamaCred?.baseUrl || process.env.OLLAMA_BASE_URL || null,
+      preferredProvider: "auto",
+    };
+  }
+
   searchMemoriesFts(
     agentId: string,
     query: string,
@@ -1986,16 +2129,35 @@ export class SapBotDatabase {
       limit?: number;
       channelId?: string;
       threadId?: string;
+      memoryType?: MemoryType;
+      includeExpired?: boolean;
+      includeSuperseded?: boolean;
+      nowMs?: number;
     },
   ): Array<MemoryItem & { score: number }> {
     const rawQuery = query.trim();
     const limit = Math.max(1, Math.min(100, Math.floor(options?.limit ?? 20)));
-    const isVisible = (item: MemoryItem): boolean =>
-      isMemoryVisibleInScope(item, {
-        agentId,
-        channelId: options?.channelId,
-        threadId: options?.threadId,
-      });
+    const nowMs = options?.nowMs ?? Date.now();
+    const isVisible = (item: MemoryItem): boolean => {
+      if (
+        !isMemoryVisibleInScope(item, {
+          agentId,
+          channelId: options?.channelId,
+          threadId: options?.threadId,
+        })
+      ) {
+        return false;
+      }
+      if (options?.memoryType && item.memoryType !== options.memoryType) return false;
+      if (!options?.includeSuperseded && item.supersededById) return false;
+      if (
+        !options?.includeExpired &&
+        !isMemoryActive({ validUntil: item.validUntil, supersededById: null }, nowMs)
+      ) {
+        return false;
+      }
+      return true;
+    };
 
     if (!rawQuery) {
       return this.listAccessibleMemories(agentId)
@@ -2104,6 +2266,13 @@ export class SapBotDatabase {
       new Set((input.sharedWithAgents ?? []).map((id) => id.trim()).filter(Boolean)),
     );
     const needsReview = input.needsReview ? 1 : 0;
+    const memoryType = inferMemoryType(cleanContent, normalizedTags, input.memoryType);
+    const confidence =
+      typeof input.confidence === "number" && Number.isFinite(input.confidence)
+        ? Math.min(1, Math.max(0, input.confidence))
+        : 0.85;
+    const validUntil = input.validUntil?.trim() || null;
+    const sourceRef = input.sourceRef?.trim() || null;
 
     this.#withTransaction(() => {
       const existing = this.#db
@@ -2142,6 +2311,11 @@ export class SapBotDatabase {
                  shared_channels_json = ?,
                  shared_agents_json = ?,
                  needs_review = ?,
+                 memory_type = ?,
+                 confidence = ?,
+                 valid_until = ?,
+                 superseded_by_id = NULL,
+                 source_ref = COALESCE(?, source_ref),
                  updated_at = ?
              WHERE id = ?`,
           )
@@ -2154,16 +2328,44 @@ export class SapBotDatabase {
             JSON.stringify(mergedChannels),
             JSON.stringify(mergedAgents),
             needsReview,
+            memoryType,
+            confidence,
+            validUntil,
+            sourceRef,
             now,
             existing.id,
           );
       } else {
+        // Contradiction resolution: link explicit supersedesId or detect a contradicting active fact in the same scope
+        let resolvedSupersedesId = input.supersedesId?.trim() || null;
+        if (!resolvedSupersedesId) {
+          const sameAgentRows = this.#db
+            .prepare(
+              `SELECT * FROM memories
+               WHERE agent_id = ?
+                 AND superseded_by_id IS NULL
+               ORDER BY updated_at DESC
+               LIMIT 100`,
+            )
+            .all(input.agentId) as unknown as MemoryRow[];
+          const contradicted = findSupersededMemoryCandidate(cleanContent, sameAgentRows.map(mapMemoryRow), {
+            scope: resolved.scope,
+            channelId: resolved.channelId,
+            threadId: resolved.threadId,
+          });
+          if (contradicted) {
+            resolvedSupersedesId = contradicted.id;
+          }
+        }
+
         this.#db
           .prepare(
             `INSERT INTO memories (
                id, agent_id, content, tags_json, scope, channel_id, thread_id,
-               shared_channels_json, shared_agents_json, needs_review, created_at, updated_at
-             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+               shared_channels_json, shared_agents_json, needs_review,
+               memory_type, confidence, valid_until, supersedes_id, superseded_by_id, source_ref,
+               created_at, updated_at
+             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?)`,
           )
           .run(
             targetId,
@@ -2176,9 +2378,20 @@ export class SapBotDatabase {
             JSON.stringify(sharedWithChannels),
             JSON.stringify(sharedWithAgents),
             needsReview,
+            memoryType,
+            confidence,
+            validUntil,
+            resolvedSupersedesId,
+            sourceRef,
             now,
             now,
           );
+
+        if (resolvedSupersedesId) {
+          this.#db
+            .prepare("UPDATE memories SET superseded_by_id = ?, updated_at = ? WHERE id = ? AND agent_id = ?")
+            .run(targetId, now, resolvedSupersedesId, input.agentId);
+        }
       }
 
       const overflow = this.#db
@@ -2198,7 +2411,19 @@ export class SapBotDatabase {
       | MemoryRow
       | undefined;
     if (!row) throw new Error("Failed to create memory.");
-    return mapMemoryRow(row);
+    const mapped = mapMemoryRow(row);
+    // Index deterministic local semantic vector immediately so hybrid search works with 0 cold-start latency
+    const compositeText = `${mapped.content}${mapped.tags.length > 0 ? ` [${mapped.tags.join(", ")}]` : ""}`;
+    const localVec = computeLocalSemanticVector(compositeText, LOCAL_EMBEDDING_DIMS);
+    this.upsertMemoryEmbedding({
+      memoryId: mapped.id,
+      provider: LOCAL_EMBEDDING_PROVIDER,
+      model: LOCAL_EMBEDDING_MODEL,
+      dimensions: localVec.length,
+      vector: localVec,
+      contentSha256: sha256Text(compositeText),
+    });
+    return mapped;
   }
 
   getMemory(memoryId: string): MemoryItem | null {

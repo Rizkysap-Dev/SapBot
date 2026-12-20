@@ -73,13 +73,35 @@ export function createCollabTools(deps: BuiltinToolDeps): BuiltinTool[] {
     },
     {
       name: "remember",
-      description: "Save a durable memory note for this agent across future conversations.",
+      description:
+        "Save a durable typed memory note (user_profile, semantic, procedural, or episodic) for this agent across future conversations. Automatically supersedes contradicting older facts in the same scope.",
       risk: "write",
       parameters: {
         type: "object",
         properties: {
           content: { type: "string", description: "Fact, preference, or convention to remember" },
           tags: { type: "array", items: { type: "string" }, description: "Optional category tags" },
+          memoryType: {
+            type: "string",
+            enum: ["user_profile", "episodic", "semantic", "procedural"],
+            description: "Optional lifecycle category (inferred automatically if omitted)",
+          },
+          confidence: {
+            type: "number",
+            description: "Confidence score between 0 and 1 (default 0.85)",
+          },
+          validUntil: {
+            type: "string",
+            description: "Optional ISO-8601 expiry timestamp for time-bound facts",
+          },
+          supersedesId: {
+            type: "string",
+            description: "Optional ID of an older memory explicitly replaced by this one",
+          },
+          sourceRef: {
+            type: "string",
+            description: "Optional source reference (file path, URL, or meeting ID)",
+          },
         },
         required: ["content"],
       },
@@ -103,6 +125,18 @@ export function createCollabTools(deps: BuiltinToolDeps): BuiltinTool[] {
         const isolateToChannel = Boolean(rawChannelId && activeChannel?.keepMemoriesInChannel !== false);
         const activeChannelId = isolateToChannel ? rawChannelId : null;
         const activeThreadId = rawChannelId ? null : ctx.threadId?.trim() || null;
+        const rawType = typeof args.memoryType === "string" ? args.memoryType.trim() : "";
+        const memoryType =
+          rawType === "user_profile" ||
+          rawType === "episodic" ||
+          rawType === "semantic" ||
+          rawType === "procedural"
+            ? rawType
+            : undefined;
+        const confidence =
+          typeof args.confidence === "number" && Number.isFinite(args.confidence)
+            ? Math.min(1, Math.max(0, args.confidence))
+            : undefined;
         const item = deps.db.createMemory({
           agentId: ctx.agent.id,
           content: String(args.content ?? ""),
@@ -110,9 +144,26 @@ export function createCollabTools(deps: BuiltinToolDeps): BuiltinTool[] {
           scope: activeChannelId ? "channel" : "private",
           channelId: activeChannelId,
           threadId: activeThreadId,
+          ...(memoryType ? { memoryType } : {}),
+          ...(confidence !== undefined ? { confidence } : {}),
+          ...(typeof args.validUntil === "string" && args.validUntil.trim()
+            ? { validUntil: args.validUntil.trim() }
+            : {}),
+          ...(typeof args.supersedesId === "string" && args.supersedesId.trim()
+            ? { supersedesId: args.supersedesId.trim() }
+            : {}),
+          sourceRef:
+            typeof args.sourceRef === "string" && args.sourceRef.trim()
+              ? args.sourceRef.trim()
+              : activeChannelId
+                ? `channel:${activeChannelId}`
+                : activeThreadId
+                  ? `thread:${activeThreadId}`
+                  : null,
         });
         deps.emitEvent?.({ type: "memory.updated", agentId: ctx.agent.id });
-        return `Saved memory ${item.id}: ${item.content}`;
+        const supersededNote = item.supersedesId ? ` (superseded older memory ${item.supersedesId})` : "";
+        return `Saved ${item.memoryType ?? "semantic"} memory ${item.id}${supersededNote}: ${item.content}`;
       },
     },
     {
@@ -141,22 +192,42 @@ export function createCollabTools(deps: BuiltinToolDeps): BuiltinTool[] {
     },
     {
       name: "memory_search",
-      description: "Search this agent's persistent memories using full-text BM25 ranking.",
+      description:
+        "Search this agent's persistent memories using Hybrid Semantic Search (Vector Cosine + SQLite FTS5 BM25 via Reciprocal Rank Fusion). Automatically excludes superseded and expired memories by default.",
       risk: "read",
       parameters: {
         type: "object",
         properties: {
           query: { type: "string", description: "Search query or keywords (leave empty to list recent)" },
           limit: { type: "number", description: "Max memory items to return (default 20)" },
+          memoryType: {
+            type: "string",
+            enum: ["user_profile", "episodic", "semantic", "procedural"],
+            description: "Optional filter by typed memory category",
+          },
+          includeExpired: { type: "boolean", description: "Include expired memories (default false)" },
+          includeSuperseded: { type: "boolean", description: "Include superseded history (default false)" },
         },
       },
       execute: async (args, ctx) => {
         const query = String(args.query ?? "");
         const limit = Math.min(50, Math.max(1, Number(args.limit ?? 20)));
-        const hits = deps.db.searchMemoriesFts(ctx.agent.id, query, {
+        const rawType = typeof args.memoryType === "string" ? args.memoryType.trim() : "";
+        const memoryType =
+          rawType === "user_profile" ||
+          rawType === "episodic" ||
+          rawType === "semantic" ||
+          rawType === "procedural"
+            ? rawType
+            : undefined;
+        const hits = await deps.db.searchMemoriesHybrid(ctx.agent.id, query, {
           limit,
           channelId: ctx.channelId,
           threadId: ctx.channelId ? undefined : ctx.threadId,
+          memoryType,
+          includeExpired: Boolean(args.includeExpired),
+          includeSuperseded: Boolean(args.includeSuperseded),
+          embeddingConfig: deps.db.resolveEmbeddingProviderConfig(),
         });
         return JSON.stringify(hits, null, 2);
       },
