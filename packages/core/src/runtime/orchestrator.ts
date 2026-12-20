@@ -15,6 +15,7 @@ import type {
   AgentMailItem,
   AgentWait,
   AppleAppQueryResult,
+  ApplyRecordedSkillRepairInput,
   Artifact,
   ArtifactComment,
   ArtifactCommentStatus,
@@ -138,6 +139,10 @@ import type {
   RoutineFlowLink,
   RoutineImpactPreview,
   RoutineItem,
+  RunRecordedBrowserSkillInput,
+  RunRecordedBrowserSkillResult,
+  SaveRecordedBrowserSkillInput,
+  SaveRecordedBrowserSkillResult,
   SaveSkillStudioInput,
   SendAgentMailInput,
   SendChannelMessageInput,
@@ -264,6 +269,11 @@ import { MacNodeHub, type MacNodeTriggerOrigin } from "../services/mac-node-hub.
 import { MeetingNotesService } from "../services/meeting-notes.js";
 import { buildCommandCenterOverview, buildMemoryGraph } from "../services/memory-graph.js";
 import { buildCapabilityCatalogSummary, buildReadinessDiagnostics } from "../services/readiness-service.js";
+import {
+  applyRecordedSkillRepairPatch,
+  runRecordedBrowserSkill,
+  saveRecordedBrowserSkill,
+} from "../services/recorded-skill-service.js";
 import { RemoteDesktopService } from "../services/remote-desktop.js";
 import type { LinuxCapturePacket } from "../services/remote-desktop-linux-stream.js";
 import { type CurateDirectoryResult, SkillCurator } from "../services/skill-curator.js";
@@ -3375,6 +3385,70 @@ export class SapBotOrchestrator {
       allAgentWorkspaces: this.db.listAgents().map((a) => a.workspacePath),
       runQuickPrompt: (agentId, prompt, history, overrides) =>
         this.turnRunner.runQuickPrompt(agentId, prompt, history, overrides),
+    });
+  }
+
+  saveRecordedBrowserSkill(input: SaveRecordedBrowserSkillInput): SaveRecordedBrowserSkillResult {
+    return saveRecordedBrowserSkill({
+      input,
+      workspaceManager: this.workspaceManager,
+      agentWorkspaceById: (agentId) => this.db.getAgent(agentId)?.workspacePath ?? null,
+      allAgentWorkspaces: this.db.listAgents().map((a) => a.workspacePath),
+    });
+  }
+
+  runRecordedBrowserSkill(input: RunRecordedBrowserSkillInput): Promise<RunRecordedBrowserSkillResult> {
+    return runRecordedBrowserSkill({
+      input,
+      workspaceManager: this.workspaceManager,
+      agentWorkspaceById: (agentId) => this.db.getAgent(agentId)?.workspacePath ?? null,
+      allAgentWorkspaces: this.db.listAgents().map((a) => a.workspacePath),
+      executeBrowserAction: async (actionInput, agentId) => {
+        if (!this.browserActionHandler) {
+          return {
+            ok: false,
+            error: "Embedded browser is not active on this host.",
+          };
+        }
+        return this.browserActionHandler(actionInput, agentId);
+      },
+      resolveLlmRepair: async ({ agentId, step, elements }) => {
+        const prompt = [
+          "A recorded browser step failed because its CSS selector drifted.",
+          `Step kind: ${step.kind}`,
+          `Original selector: ${step.selector ?? "(none)"}`,
+          `Original label: ${step.label ?? "(none)"}`,
+          "Live interactive DOM elements (JSON):",
+          JSON.stringify(elements.slice(0, 35)),
+          'Reply ONLY with JSON: {"selector":"<exact selector from the list above>","matchedLabel":"<label>"} or {"selector":""} if none match.',
+        ].join("\n");
+        try {
+          const raw = await this.turnRunner.runQuickPrompt(agentId, prompt, [], {
+            minimalContext: true,
+            disableTools: true,
+          });
+          const jsonMatch = raw.match(/\{[\s\S]*\}/);
+          if (!jsonMatch) return null;
+          const parsed = JSON.parse(jsonMatch[0]) as { selector?: unknown; matchedLabel?: unknown };
+          const selector = typeof parsed.selector === "string" ? parsed.selector.trim() : "";
+          if (!selector || !elements.some((el) => el.selector === selector)) return null;
+          return {
+            selector,
+            matchedLabel: typeof parsed.matchedLabel === "string" ? parsed.matchedLabel : null,
+          };
+        } catch {
+          return null;
+        }
+      },
+    });
+  }
+
+  applyRecordedSkillRepair(input: ApplyRecordedSkillRepairInput): SkillStudioDetail {
+    return applyRecordedSkillRepairPatch({
+      input,
+      workspaceManager: this.workspaceManager,
+      agentWorkspaceById: (agentId) => this.db.getAgent(agentId)?.workspacePath ?? null,
+      allAgentWorkspaces: this.db.listAgents().map((a) => a.workspacePath),
     });
   }
 

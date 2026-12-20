@@ -1,6 +1,7 @@
 import { createReadStream, statSync } from "node:fs";
 import path from "node:path";
 import {
+  ApplyRecordedSkillRepairInputSchema,
   CreateAgentInputSchema,
   CreateAgentWaitInputSchema,
   CreateMemoryInputSchema,
@@ -14,6 +15,8 @@ import {
   ResolveKnowledgeConflictInputSchema,
   RevokeMemoryShareInputSchema,
   RollbackSkillRevisionInputSchema,
+  RunRecordedBrowserSkillInputSchema,
+  SaveRecordedBrowserSkillInputSchema,
   SaveSkillStudioInputSchema,
   SendAgentMailInputSchema,
   SendMessageInputSchema,
@@ -1196,6 +1199,36 @@ export async function handleAgentsThreadsRoutes(ctx: RouteContext): Promise<bool
     const parsed = TestSkillStudioInputSchema.parse(await readJsonBody(req));
     const result = await orchestrator.testSkillInStudio(parsed);
     writeJson(res, 200, { result });
+    return true;
+  }
+
+  if (pathname === "/api/skills/studio/record-to-skill" && method === "POST") {
+    if (!auth.requireAdminPinHttp(req, res, "Save recorded browser skill")) {
+      return true;
+    }
+    const parsed = SaveRecordedBrowserSkillInputSchema.parse(await readJsonBody(req));
+    const result = orchestrator.saveRecordedBrowserSkill(parsed);
+    writeJson(res, 201, { result });
+    return true;
+  }
+
+  if (pathname === "/api/skills/studio/run-recorded" && method === "POST") {
+    if (!auth.requireAdminPinHttp(req, res, "Run recorded browser skill")) {
+      return true;
+    }
+    const parsed = RunRecordedBrowserSkillInputSchema.parse(await readJsonBody(req));
+    const result = await orchestrator.runRecordedBrowserSkill(parsed);
+    writeJson(res, 200, { result });
+    return true;
+  }
+
+  if (pathname === "/api/skills/studio/apply-repair" && method === "POST") {
+    if (!auth.requireAdminPinHttp(req, res, "Apply recorded skill auto-repair patch")) {
+      return true;
+    }
+    const parsed = ApplyRecordedSkillRepairInputSchema.parse(await readJsonBody(req));
+    const detail = orchestrator.applyRecordedSkillRepair(parsed);
+    writeJson(res, 200, { detail });
     return true;
   }
 

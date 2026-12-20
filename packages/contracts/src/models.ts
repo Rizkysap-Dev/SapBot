@@ -3062,6 +3062,8 @@ export const BrowserRecordedActionSchema = z.object({
   selector: z.string().nullable(),
   url: z.string().nullable(),
   value: z.string().nullable(),
+  label: z.string().nullable().optional(),
+  fallbackSelectors: z.array(z.string()).max(6).optional(),
 });
 export type BrowserRecordedAction = z.infer<typeof BrowserRecordedActionSchema>;
 
@@ -4043,6 +4045,116 @@ export const TestSkillStudioResultSchema = z.object({
   securityFindings: z.array(SkillSecurityFindingSummarySchema).default([]),
 });
 export type TestSkillStudioResult = z.infer<typeof TestSkillStudioResultSchema>;
+
+// ---- Wave 17C: Record-to-Skill (Deterministic Browser Skills + Auto-Repair) ----
+
+export const RecordedSkillParameterSchema = z.object({
+  key: z.string().trim().min(1).max(64),
+  label: z.string().trim().min(1).max(120),
+  defaultValue: z.string().max(4096).default(""),
+  sensitive: z.boolean().default(false),
+});
+export type RecordedSkillParameter = z.infer<typeof RecordedSkillParameterSchema>;
+
+export const RecordedBrowserPlaybookStepSchema = z.object({
+  stepIndex: z.number().int().nonnegative(),
+  kind: z.enum(["navigate", "click", "type", "keypress", "submit", "wait"]),
+  selector: z.string().nullable().default(null),
+  fallbackSelectors: z.array(z.string()).max(6).default([]),
+  label: z.string().nullable().default(null),
+  url: z.string().nullable().default(null),
+  value: z.string().nullable().default(null),
+  paramKey: z.string().nullable().default(null),
+  waitMs: z.number().int().min(0).max(30_000).optional(),
+});
+export type RecordedBrowserPlaybookStep = z.infer<typeof RecordedBrowserPlaybookStepSchema>;
+
+export const RecordedBrowserPlaybookSchema = z.object({
+  version: z.literal(1).default(1),
+  startUrl: z.string().max(2048).nullable().default(null),
+  profileId: z.string().trim().max(80).optional(),
+  parameters: z.array(RecordedSkillParameterSchema).default([]),
+  steps: z.array(RecordedBrowserPlaybookStepSchema).max(200),
+});
+export type RecordedBrowserPlaybook = z.infer<typeof RecordedBrowserPlaybookSchema>;
+
+export const SaveRecordedBrowserSkillInputSchema = z.object({
+  slug: z.string().trim().min(1).max(80),
+  name: z.string().trim().min(1).max(120).optional(),
+  description: z.string().trim().max(500).optional(),
+  agentId: z.string().trim().min(1).optional(),
+  startUrl: z.string().trim().max(2048).optional(),
+  profileId: z.string().trim().max(80).optional(),
+  actions: z.array(BrowserRecordedActionSchema).min(1).max(200),
+  parameters: z.array(RecordedSkillParameterSchema).max(50).optional(),
+  note: z.string().trim().max(240).optional(),
+});
+export type SaveRecordedBrowserSkillInput = z.infer<typeof SaveRecordedBrowserSkillInputSchema>;
+
+export const SaveRecordedBrowserSkillResultSchema = z.object({
+  detail: SkillStudioDetailSchema,
+  playbook: RecordedBrowserPlaybookSchema,
+  playwrightScriptPath: z.string(),
+  playbookJsonPath: z.string(),
+});
+export type SaveRecordedBrowserSkillResult = z.infer<typeof SaveRecordedBrowserSkillResultSchema>;
+
+export const RecordedSkillStepLogSchema = z.object({
+  stepIndex: z.number().int().nonnegative(),
+  kind: z.enum(["navigate", "click", "type", "keypress", "submit", "wait"]),
+  status: z.enum(["ok", "repaired", "failed", "skipped"]),
+  selectorUsed: z.string().nullable().default(null),
+  durationMs: z.number().int().nonnegative(),
+  error: z.string().nullable().default(null),
+});
+export type RecordedSkillStepLog = z.infer<typeof RecordedSkillStepLogSchema>;
+
+export const RecordedSkillRepairPatchSchema = z.object({
+  stepIndex: z.number().int().nonnegative(),
+  oldSelector: z.string(),
+  newSelector: z.string(),
+  matchedLabel: z.string().nullable().default(null),
+  strategy: z.enum(["fallback_selector", "dom_heuristic", "llm_repair"]),
+  confidence: z.number().min(0).max(1),
+});
+export type RecordedSkillRepairPatch = z.infer<typeof RecordedSkillRepairPatchSchema>;
+
+export const RunRecordedBrowserSkillInputSchema = z.object({
+  skillPath: z.string().trim().min(1),
+  agentId: z.string().trim().min(1).optional(),
+  tabId: z.string().trim().min(1).optional(),
+  profileId: z.string().trim().max(80).optional(),
+  variables: z.record(z.string(), z.string()).default({}),
+  resumeFromStep: z.number().int().nonnegative().default(0),
+  autoRepair: z.boolean().default(true),
+  autoApplyRepair: z.boolean().default(false),
+});
+export type RunRecordedBrowserSkillInput = z.infer<typeof RunRecordedBrowserSkillInputSchema>;
+
+export const RunRecordedBrowserSkillResultSchema = z.object({
+  ok: z.boolean(),
+  skillPath: z.string(),
+  slug: z.string(),
+  completedSteps: z.number().int().nonnegative(),
+  totalSteps: z.number().int().nonnegative(),
+  failedAtStep: z.number().int().nonnegative().nullable().default(null),
+  resumeFromStep: z.number().int().nonnegative().default(0),
+  durationMs: z.number().int().nonnegative(),
+  llmTokensUsed: z.number().int().nonnegative().default(0),
+  stepLogs: z.array(RecordedSkillStepLogSchema).default([]),
+  repairedPatches: z.array(RecordedSkillRepairPatchSchema).default([]),
+  suggestedPatchedSkillContent: z.string().nullable().default(null),
+  patchApplied: z.boolean().default(false),
+  error: z.string().nullable().default(null),
+});
+export type RunRecordedBrowserSkillResult = z.infer<typeof RunRecordedBrowserSkillResultSchema>;
+
+export const ApplyRecordedSkillRepairInputSchema = z.object({
+  skillPath: z.string().trim().min(1),
+  patches: z.array(RecordedSkillRepairPatchSchema).min(1).max(100),
+  note: z.string().trim().max(240).optional(),
+});
+export type ApplyRecordedSkillRepairInput = z.infer<typeof ApplyRecordedSkillRepairInputSchema>;
 
 // ---- Wave 3C: Atomic Task Leases & Multi-Agent Coordination ----
 

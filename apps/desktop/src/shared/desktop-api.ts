@@ -8,6 +8,7 @@ import type {
   AgentMailItem,
   AgentWait,
   AppleAppQueryResult,
+  ApplyRecordedSkillRepairInput,
   Artifact,
   ArtifactComment,
   ArtifactCommentStatus,
@@ -145,6 +146,10 @@ import type {
   RoutineFlowLink,
   RoutineImpactPreview,
   RoutineItem,
+  RunRecordedBrowserSkillInput,
+  RunRecordedBrowserSkillResult,
+  SaveRecordedBrowserSkillInput,
+  SaveRecordedBrowserSkillResult,
   SaveSkillStudioInput,
   ScreenContextCaptureResult,
   ScreenWindowInfo,
@@ -701,6 +706,9 @@ export interface SapBotDesktopApi {
   setSkillPinned(skillPath: string, pinned: boolean): Promise<SkillStudioDetail>;
   restoreArchivedSkill(skillPath: string): Promise<SkillStudioDetail>;
   testSkillStudio(input: TestSkillStudioInput): Promise<TestSkillStudioResult>;
+  saveRecordedBrowserSkill(input: SaveRecordedBrowserSkillInput): Promise<SaveRecordedBrowserSkillResult>;
+  runRecordedBrowserSkill(input: RunRecordedBrowserSkillInput): Promise<RunRecordedBrowserSkillResult>;
+  applyRecordedSkillRepair(input: ApplyRecordedSkillRepairInput): Promise<SkillStudioDetail>;
   listTaskLeases(options?: { namespace?: string; includeTerminal?: boolean }): Promise<TaskLease[]>;
   releaseTaskLease(leaseId: string): Promise<TaskLease | null>;
   listProjects(status?: ProjectStatus): Promise<Project[]>;

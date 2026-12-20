@@ -1,29 +1,37 @@
 import type {
+  Agent,
   BrowserProfileItem,
   BrowserRecordedAction,
   BrowserSnapshot,
   ConnectorVaultEntry,
+  RunRecordedBrowserSkillResult,
+  SaveRecordedBrowserSkillResult,
   VaultItem,
 } from "@sapbot/contracts";
 import {
   ArrowLeft,
   ArrowRight,
   Camera,
+  Check,
   Circle,
   Copy,
   KeyRound,
   MousePointerClick,
   PictureInPicture2,
+  Play,
   Plus,
   RotateCw,
   ShieldCheck,
+  Sparkles,
   Square,
+  Wrench,
   X,
 } from "lucide-react";
 import { type FormEvent, type MutableRefObject, useState } from "react";
 import type { EmbeddedBrowserState } from "../../../../shared/desktop-api.js";
 import { useI18n } from "../../i18n";
 import { scaleBoundsForZoom } from "../../utils/platform-labels.js";
+import { SkillStudioModal } from "../SkillStudioModal.js";
 import { RemoteBrowserViewport } from "./RemoteBrowserViewport.js";
 
 export interface EmbeddedBrowserSubPageProps {
@@ -48,6 +56,22 @@ export interface EmbeddedBrowserSubPageProps {
   externalBrowserSlotRef?: MutableRefObject<HTMLDivElement | null>;
   onNewBrowserTab: () => Promise<void>;
   onFlashSave: (text: string) => void;
+  activeAgentId?: string | null;
+  activeAgentName?: string | null;
+  agents?: Agent[];
+}
+
+function suggestRecordedSkillSlug(url: string): string {
+  try {
+    const host = new URL(url).hostname.replace(/^www\./, "").replace(/[^a-z0-9]+/gi, "-");
+    const clean = host
+      .toLowerCase()
+      .replace(/^-+|-+$/g, "")
+      .slice(0, 32);
+    return clean ? `browser-${clean}-flow` : "browser-recorded-flow";
+  } catch {
+    return "browser-recorded-flow";
+  }
 }
 
 export function EmbeddedBrowserSubPage({
@@ -72,6 +96,9 @@ export function EmbeddedBrowserSubPage({
   externalBrowserSlotRef,
   onNewBrowserTab,
   onFlashSave,
+  activeAgentId,
+  activeAgentName,
+  agents = [],
 }: EmbeddedBrowserSubPageProps) {
   const { t } = useI18n();
   const [browserSnapshot, setBrowserSnapshot] = useState<BrowserSnapshot | null>(null);
@@ -81,6 +108,14 @@ export function EmbeddedBrowserSubPage({
     actions: BrowserRecordedAction[];
     playwrightScript: string;
   } | null>(null);
+  const [skillSlugDraft, setSkillSlugDraft] = useState("browser-recorded-flow");
+  const [skillScope, setSkillScope] = useState<"shared" | "agent">("shared");
+  const [savingSkill, setSavingSkill] = useState(false);
+  const [savedSkillResult, setSavedSkillResult] = useState<SaveRecordedBrowserSkillResult | null>(null);
+  const [runningSkill, setRunningSkill] = useState(false);
+  const [lastReplayResult, setLastReplayResult] = useState<RunRecordedBrowserSkillResult | null>(null);
+  const [applyingRepair, setApplyingRepair] = useState(false);
+  const [studioSkillPath, setStudioSkillPath] = useState<string | null>(null);
 
   const activeBrowserTab =
     browserState?.tabs.find((tab) => tab.tabId === browserState.activeTabId) ?? browserState?.tabs[0] ?? null;
@@ -143,6 +178,9 @@ export function EmbeddedBrowserSubPage({
       if (activeBrowserTab.recording) {
         const rec = await window.sapbot.browserRecorderStop(activeBrowserTab.tabId);
         setLastRecordedScript({ actions: rec.actions, playwrightScript: rec.playwrightScript });
+        setSavedSkillResult(null);
+        setLastReplayResult(null);
+        setSkillSlugDraft(suggestRecordedSkillSlug(activeBrowserTab.url || browserUrl));
         onFlashSave(
           t(
             `Recorded ${rec.actions.length} browser steps!`,
@@ -151,12 +189,107 @@ export function EmbeddedBrowserSubPage({
         );
       } else {
         setLastRecordedScript(null);
+        setSavedSkillResult(null);
+        setLastReplayResult(null);
         const nextState = await window.sapbot.browserRecorderStart(activeBrowserTab.tabId);
         onChangeBrowserState(nextState);
         onChangeBrowserActive(nextState.open);
       }
     } catch (err) {
       onChangeBrowserError(err instanceof Error ? err.message : t("Recorder error", "Galat perekam"));
+    }
+  };
+
+  const handleSaveRecordedSkill = async () => {
+    if (!lastRecordedScript || lastRecordedScript.actions.length === 0) return;
+    const slug = skillSlugDraft.trim() || "browser-recorded-flow";
+    setSavingSkill(true);
+    onChangeBrowserError(null);
+    try {
+      const saved = await window.sapbot.saveRecordedBrowserSkill({
+        slug,
+        ...(skillScope === "agent" && activeAgentId ? { agentId: activeAgentId } : {}),
+        startUrl: activeBrowserTab?.url || browserUrl,
+        profileId: browserProfileId || undefined,
+        actions: lastRecordedScript.actions,
+      });
+      setSavedSkillResult(saved);
+      setLastReplayResult(null);
+      onFlashSave(
+        t(
+          `Saved deterministic skill "${saved.detail.slug}" (${saved.playbook.steps.length} steps)`,
+          `Skill deterministik "${saved.detail.slug}" disimpan (${saved.playbook.steps.length} langkah)`,
+        ),
+      );
+    } catch (err) {
+      onChangeBrowserError(
+        err instanceof Error
+          ? err.message
+          : t("Failed to save deterministic skill", "Gagal menyimpan skill deterministik"),
+      );
+    } finally {
+      setSavingSkill(false);
+    }
+  };
+
+  const handleRunRecordedSkill = async (resumeFromStep = 0) => {
+    if (!savedSkillResult) return;
+    setRunningSkill(true);
+    onChangeBrowserError(null);
+    try {
+      const res = await window.sapbot.runRecordedBrowserSkill({
+        skillPath: savedSkillResult.detail.path,
+        ...(activeAgentId ? { agentId: activeAgentId } : {}),
+        ...(activeBrowserTab?.tabId ? { tabId: activeBrowserTab.tabId } : {}),
+        profileId: browserProfileId || undefined,
+        variables: {},
+        resumeFromStep,
+        autoRepair: true,
+        autoApplyRepair: false,
+      });
+      setLastReplayResult(res);
+      if (res.ok) {
+        onFlashSave(
+          t(
+            `Deterministic replay passed (${res.completedSteps}/${res.totalSteps} steps, 0 LLM tokens)!`,
+            `Replay deterministik selesai (${res.completedSteps}/${res.totalSteps} langkah, 0 token LLM)!`,
+          ),
+        );
+      }
+    } catch (err) {
+      onChangeBrowserError(
+        err instanceof Error ? err.message : t("Deterministic replay failed", "Replay deterministik gagal"),
+      );
+    } finally {
+      setRunningSkill(false);
+    }
+  };
+
+  const handleApplyAutoRepair = async () => {
+    if (!savedSkillResult || !lastReplayResult || lastReplayResult.repairedPatches.length === 0) return;
+    setApplyingRepair(true);
+    onChangeBrowserError(null);
+    try {
+      const updated = await window.sapbot.applyRecordedSkillRepair({
+        skillPath: savedSkillResult.detail.path,
+        patches: lastReplayResult.repairedPatches,
+      });
+      setSavedSkillResult((prev) => (prev ? { ...prev, detail: updated } : prev));
+      setLastReplayResult((prev) => (prev ? { ...prev, patchApplied: true } : prev));
+      onFlashSave(
+        t(
+          `Applied ${lastReplayResult.repairedPatches.length} auto-repair patch(es) to SKILL.md!`,
+          `${lastReplayResult.repairedPatches.length} patch perbaikan otomatis diterapkan ke SKILL.md!`,
+        ),
+      );
+    } catch (err) {
+      onChangeBrowserError(
+        err instanceof Error
+          ? err.message
+          : t("Failed to apply repair patch", "Gagal menerapkan patch perbaikan"),
+      );
+    } finally {
+      setApplyingRepair(false);
     }
   };
 
@@ -555,10 +688,10 @@ export function EmbeddedBrowserSubPage({
         </div>
 
         {lastRecordedScript ? (
-          <div className="k3-elevated space-y-1 rounded border border-rose-500/30 p-2 text-[10px]">
+          <div className="k3-elevated space-y-2 rounded border border-rose-500/30 p-2 text-[10px]">
             <div className="flex items-center justify-between text-rose-300">
               <span className="font-semibold">
-                {t("Playwright Script", "Skrip Playwright")} ({lastRecordedScript.actions.length}{" "}
+                {t("Recorded Workflow", "Alur Terekam")} ({lastRecordedScript.actions.length}{" "}
                 {t("steps", "langkah")})
               </span>
               <button
@@ -585,6 +718,152 @@ export function EmbeddedBrowserSubPage({
             <pre className="max-h-20 overflow-auto font-mono text-[9px] text-[var(--k3-text-secondary)]">
               {lastRecordedScript.playwrightScript}
             </pre>
+
+            <div className="space-y-1.5 border-t border-[var(--k3-border-subtle)] pt-1.5">
+              <div className="flex items-center gap-1.5">
+                <input
+                  value={skillSlugDraft}
+                  onChange={(e) => setSkillSlugDraft(e.target.value)}
+                  placeholder="browser-workflow-slug"
+                  aria-label={t("Skill slug", "Slug skill")}
+                  className="k3-input min-w-0 flex-1 rounded px-2 py-1 font-mono text-[10px]"
+                />
+                {activeAgentId ? (
+                  <select
+                    value={skillScope}
+                    onChange={(e) => setSkillScope(e.target.value === "agent" ? "agent" : "shared")}
+                    aria-label={t("Skill scope", "Cakupan skill")}
+                    className="k3-input rounded px-1.5 py-1 text-[10px]"
+                  >
+                    <option value="shared">{t("Shared", "Bersama")}</option>
+                    <option value="agent">{activeAgentName || t("Agent", "Agen")}</option>
+                  </select>
+                ) : null}
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  disabled={savingSkill || lastRecordedScript.actions.length === 0}
+                  onClick={() => void handleSaveRecordedSkill()}
+                  className="sapbot-linear-cta inline-flex flex-1 items-center justify-center gap-1 rounded px-2 py-1 text-[10px] font-semibold disabled:opacity-50"
+                >
+                  <Sparkles className="h-3 w-3" />
+                  {savingSkill
+                    ? t("Saving...", "Menyimpan...")
+                    : t("Save as Deterministic Skill", "Simpan Jadi Skill Deterministik")}
+                </button>
+                {savedSkillResult ? (
+                  <>
+                    <button
+                      type="button"
+                      disabled={runningSkill}
+                      onClick={() => void handleRunRecordedSkill(0)}
+                      className="k3-cta-secondary inline-flex items-center gap-1 rounded px-2 py-1 text-[10px] font-semibold disabled:opacity-50"
+                    >
+                      <Play className="h-3 w-3" />
+                      {runningSkill
+                        ? t("Running...", "Berjalan...")
+                        : t("Run (0 Tokens)", "Jalankan (0 Token)")}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setStudioSkillPath(savedSkillResult.detail.path)}
+                      className="k3-cta-secondary inline-flex items-center gap-1 rounded px-2 py-1 text-[10px] font-semibold"
+                    >
+                      {t("Skill Studio", "Skill Studio")}
+                    </button>
+                  </>
+                ) : null}
+              </div>
+
+              {savedSkillResult ? (
+                <div className="text-[9.5px] text-emerald-300">
+                  {t("Saved:", "Tersimpan:")}{" "}
+                  <span className="font-mono">{savedSkillResult.detail.slug}</span> (
+                  {savedSkillResult.playbook.parameters.length} {t("params", "parameter")},{" "}
+                  {savedSkillResult.playbook.steps.length} {t("steps", "langkah")})
+                </div>
+              ) : null}
+
+              {lastReplayResult ? (
+                <div
+                  className={`space-y-1 rounded border p-1.5 text-[9.5px] ${
+                    lastReplayResult.ok
+                      ? "border-emerald-500/35 bg-emerald-500/10 text-emerald-200"
+                      : "border-amber-500/35 bg-amber-500/10 text-amber-200"
+                  }`}
+                >
+                  <div className="flex items-center justify-between font-semibold">
+                    <span>
+                      {lastReplayResult.ok
+                        ? t(
+                            `Replay OK (${lastReplayResult.completedSteps}/${lastReplayResult.totalSteps})`,
+                            `Replay Berhasil (${lastReplayResult.completedSteps}/${lastReplayResult.totalSteps})`,
+                          )
+                        : t(
+                            `Stopped at step ${(lastReplayResult.failedAtStep ?? 0) + 1}`,
+                            `Berhenti di langkah ${(lastReplayResult.failedAtStep ?? 0) + 1}`,
+                          )}
+                    </span>
+                    <span className="font-mono">{lastReplayResult.durationMs}ms · 0 LLM tokens</span>
+                  </div>
+                  {lastReplayResult.error ? (
+                    <div className="text-rose-300">{lastReplayResult.error}</div>
+                  ) : null}
+                  {lastReplayResult.failedAtStep !== null ? (
+                    <button
+                      type="button"
+                      disabled={runningSkill}
+                      onClick={() => void handleRunRecordedSkill(lastReplayResult.failedAtStep ?? 0)}
+                      className="k3-cta-secondary inline-flex items-center gap-1 rounded px-2 py-0.5 text-[9.5px] font-semibold"
+                    >
+                      <Play className="h-2.5 w-2.5" />
+                      {t(
+                        `Resume from step ${lastReplayResult.failedAtStep + 1}`,
+                        `Lanjutkan dari langkah ${lastReplayResult.failedAtStep + 1}`,
+                      )}
+                    </button>
+                  ) : null}
+                  {lastReplayResult.repairedPatches.length > 0 ? (
+                    <div className="space-y-1 border-t border-white/10 pt-1">
+                      <div className="flex items-center gap-1 font-semibold text-sky-300">
+                        <Wrench className="h-3 w-3" />
+                        {t(
+                          `Auto-Repair recovered ${lastReplayResult.repairedPatches.length} drifted selector(s)`,
+                          `Auto-Repair memulihkan ${lastReplayResult.repairedPatches.length} selektor berubah`,
+                        )}
+                      </div>
+                      {lastReplayResult.repairedPatches.map((p) => (
+                        <div
+                          key={`${p.stepIndex}-${p.newSelector}`}
+                          className="truncate font-mono text-[9px]"
+                        >
+                          #{p.stepIndex + 1}: {p.oldSelector} → {p.newSelector}
+                        </div>
+                      ))}
+                      {lastReplayResult.patchApplied ? (
+                        <div className="inline-flex items-center gap-1 text-emerald-300">
+                          <Check className="h-3 w-3" />
+                          {t("Patch applied to SKILL.md", "Patch diterapkan ke SKILL.md")}
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={applyingRepair}
+                          onClick={() => void handleApplyAutoRepair()}
+                          className="sapbot-linear-cta inline-flex items-center gap-1 rounded px-2 py-0.5 text-[9.5px] font-semibold disabled:opacity-50"
+                        >
+                          <Wrench className="h-2.5 w-2.5" />
+                          {applyingRepair
+                            ? t("Applying...", "Menerapkan...")
+                            : t("Apply Patch to SKILL.md", "Terapkan Patch ke SKILL.md")}
+                        </button>
+                      )}
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
+            </div>
           </div>
         ) : null}
 
@@ -659,6 +938,17 @@ export function EmbeddedBrowserSubPage({
           t("Browser attached", "Peramban terpasang")
         )}
       </div>
+
+      <SkillStudioModal
+        open={Boolean(studioSkillPath)}
+        skillPath={studioSkillPath}
+        agents={agents}
+        defaultAgentId={activeAgentId}
+        onClose={() => setStudioSkillPath(null)}
+        onSaved={(updated) => {
+          setSavedSkillResult((prev) => (prev ? { ...prev, detail: updated } : prev));
+        }}
+      />
     </div>
   );
 }

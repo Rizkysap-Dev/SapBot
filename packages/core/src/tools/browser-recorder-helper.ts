@@ -47,9 +47,27 @@ export function sanitizeBrowserRecordedActions(raw: unknown): BrowserRecordedAct
         : `rec-${randomUUID().slice(0, 8)}`;
     const selector = typeof item.selector === "string" ? item.selector.slice(0, 512) : null;
     const value = typeof item.value === "string" ? item.value.slice(0, 4096) : null;
+    const label =
+      typeof item.label === "string" && item.label.trim().length > 0 ? item.label.trim().slice(0, 200) : null;
+    const fallbackSelectors = Array.isArray(item.fallbackSelectors)
+      ? item.fallbackSelectors
+          .filter((s): s is string => typeof s === "string" && s.trim().length > 0)
+          .map((s) => s.trim().slice(0, 512))
+          .filter((s, idx, arr) => s !== selector && arr.indexOf(s) === idx)
+          .slice(0, 6)
+      : undefined;
     const rawTs = typeof item.timestamp === "string" ? item.timestamp : "";
     const timestamp = rawTs && !Number.isNaN(Date.parse(rawTs)) ? rawTs : new Date().toISOString();
-    out.push({ id, kind, selector, url, value, timestamp });
+    out.push({
+      id,
+      kind,
+      selector,
+      url,
+      value,
+      timestamp,
+      ...(label ? { label } : {}),
+      ...(fallbackSelectors && fallbackSelectors.length > 0 ? { fallbackSelectors } : {}),
+    });
   }
   return out;
 }
@@ -103,15 +121,24 @@ export function buildBrowserRecorderInjectionScript(): string {
 
     const makeId = () => "rec-" + Math.random().toString(36).slice(2, 10);
 
-    const buildSelector = (el) => {
-      if (!el || el.nodeType !== 1) return null;
+    const buildSelectorCandidates = (el) => {
+      if (!el || el.nodeType !== 1) return [];
+      const out = [];
+      const add = (sel) => {
+        if (sel && !out.includes(sel)) out.push(sel);
+      };
+      const tag = el.tagName.toLowerCase();
       const testId = el.getAttribute("data-testid") || el.getAttribute("data-test");
-      if (testId) return '[data-testid="' + String(testId).replace(/"/g, '\\\\"') + '"]';
-      if (el.id) return "#" + cssEscape(el.id);
+      if (testId) add('[data-testid="' + String(testId).replace(/"/g, '\\\\"') + '"]');
+      if (el.id) add("#" + cssEscape(el.id));
       const name = el.getAttribute("name");
-      if (name) return el.tagName.toLowerCase() + '[name="' + String(name).replace(/"/g, '\\\\"') + '"]';
+      if (name) add(tag + '[name="' + String(name).replace(/"/g, '\\\\"') + '"]');
       const aria = el.getAttribute("aria-label");
-      if (aria) return el.tagName.toLowerCase() + '[aria-label="' + String(aria).replace(/"/g, '\\\\"') + '"]';
+      if (aria) add(tag + '[aria-label="' + String(aria).replace(/"/g, '\\\\"') + '"]');
+      const placeholder = el.getAttribute("placeholder");
+      if (placeholder) add(tag + '[placeholder="' + String(placeholder).replace(/"/g, '\\\\"') + '"]');
+      const role = el.getAttribute("role");
+      if (role && aria) add('[role="' + String(role).replace(/"/g, '\\\\"') + '"][aria-label="' + String(aria).replace(/"/g, '\\\\"') + '"]');
       const parts = [];
       let cur = el;
       while (cur && cur.nodeType === 1 && parts.length < 4) {
@@ -127,17 +154,30 @@ export function buildBrowserRecorderInjectionScript(): string {
         if (cur.id) break;
         cur = parent;
       }
-      return parts.join(" > ");
+      if (parts.length > 0) add(parts.join(" > "));
+      return out.slice(0, 6);
+    };
+
+    const extractLabel = (el) => {
+      if (!el || el.nodeType !== 1) return null;
+      const aria = el.getAttribute("aria-label") || el.getAttribute("title") || el.getAttribute("placeholder") || el.getAttribute("name");
+      if (aria && String(aria).trim()) return String(aria).trim().slice(0, 160);
+      const txt = (el.innerText || el.textContent || "").replace(/\\s+/g, " ").trim();
+      if (txt) return txt.slice(0, 160);
+      return null;
     };
 
     const onClick = (ev) => {
       if (!window.__sapbotRecorderActive) return;
       const target = ev.target instanceof Element ? ev.target.closest("a,button,input,select,textarea,[role='button']") || ev.target : null;
       if (!(target instanceof Element)) return;
+      const candidates = buildSelectorCandidates(target);
       window.__sapbotRecordedEvents.push({
         id: makeId(),
         kind: "click",
-        selector: buildSelector(target),
+        selector: candidates[0] || null,
+        fallbackSelectors: candidates.slice(1),
+        label: extractLabel(target),
         url: location.href,
         value: null,
         timestamp: new Date().toISOString()
@@ -149,10 +189,13 @@ export function buildBrowserRecorderInjectionScript(): string {
       const target = ev.target;
       if (!(target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement)) return;
       const isSecret = target instanceof HTMLInputElement && target.type === "password";
+      const candidates = buildSelectorCandidates(target);
       window.__sapbotRecordedEvents.push({
         id: makeId(),
         kind: "type",
-        selector: buildSelector(target),
+        selector: candidates[0] || null,
+        fallbackSelectors: candidates.slice(1),
+        label: extractLabel(target),
         value: isSecret ? "•••" : String(target.value ?? ""),
         url: location.href,
         timestamp: new Date().toISOString()
@@ -163,10 +206,13 @@ export function buildBrowserRecorderInjectionScript(): string {
       if (!window.__sapbotRecorderActive) return;
       const target = ev.target;
       if (!(target instanceof Element)) return;
+      const candidates = buildSelectorCandidates(target);
       window.__sapbotRecordedEvents.push({
         id: makeId(),
         kind: "submit",
-        selector: buildSelector(target),
+        selector: candidates[0] || null,
+        fallbackSelectors: candidates.slice(1),
+        label: extractLabel(target),
         url: location.href,
         value: null,
         timestamp: new Date().toISOString()
