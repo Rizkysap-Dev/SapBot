@@ -14,6 +14,8 @@ import {
   MessageBlockSchema,
   MessageSchema,
   MessagingBridgeSchema,
+  ProjectIssueSchema,
+  ProjectSchema,
   ProviderAuthFlowStateSchema,
   QueueItemSchema,
   type RemoteDesktopFrame,
@@ -372,6 +374,14 @@ export const WsServerEventSchema = z
     z.object({
       type: z.literal("checkpoint.updated"),
       checkpoint: TurnCheckpointSchema,
+    }),
+    z.object({
+      type: z.literal("project.updated"),
+      project: ProjectSchema,
+    }),
+    z.object({
+      type: z.literal("issue.updated"),
+      issue: ProjectIssueSchema,
     }),
   ])
   .and(

@@ -61,6 +61,9 @@ import type {
   OutboundDeliverySummary,
   PersonalSettings,
   PreviewRoutineImpactDraftInput,
+  Project,
+  ProjectIssue,
+  ProjectIssueComment,
   PromptTemplate,
   ProtonPassConnectorStatus,
   ProviderAccount,
@@ -1843,6 +1846,42 @@ export function createRemoteBridgeDesktopApi(transport: RemoteBridgeTransport): 
     },
     releaseTaskLease: async (leaseId) =>
       (await req<{ lease: TaskLease | null }>("POST", `/api/task-leases/${enc(leaseId)}/release`, {})).lease,
+    listProjects: async (status) =>
+      (await req<{ projects: Project[] }>("GET", `/api/projects${status ? `?status=${enc(status)}` : ""}`))
+        .projects,
+    createProject: async (input) => (await req<{ project: Project }>("POST", "/api/projects", input)).project,
+    updateProject: async (input) => {
+      const { id, ...patch } = input;
+      return (await req<{ project: Project | null }>("PATCH", `/api/projects/${enc(id)}`, patch)).project;
+    },
+    deleteProject: async (id) =>
+      (await req<{ deleted: boolean }>("DELETE", `/api/projects/${enc(id)}`)).deleted,
+    listIssues: async (filter) => {
+      const qs = new URLSearchParams();
+      if (filter?.projectId) qs.set("projectId", filter.projectId);
+      if (filter?.status) qs.set("status", filter.status);
+      if (filter?.assigneeAgentId) qs.set("assigneeAgentId", filter.assigneeAgentId);
+      if (filter?.parentIssueId) qs.set("parentIssueId", filter.parentIssueId);
+      if (filter?.channelId) qs.set("channelId", filter.channelId);
+      if (filter?.limit) qs.set("limit", String(filter.limit));
+      const query = qs.toString();
+      return (await req<{ issues: ProjectIssue[] }>("GET", `/api/issues${query ? `?${query}` : ""}`)).issues;
+    },
+    createIssue: async (input) => (await req<{ issue: ProjectIssue }>("POST", "/api/issues", input)).issue,
+    updateIssue: async (input) => {
+      const { id, ...patch } = input;
+      return (await req<{ issue: ProjectIssue | null }>("PATCH", `/api/issues/${enc(id)}`, patch)).issue;
+    },
+    deleteIssue: async (id) => (await req<{ deleted: boolean }>("DELETE", `/api/issues/${enc(id)}`)).deleted,
+    listIssueComments: async (issueId) =>
+      (await req<{ comments: ProjectIssueComment[] }>("GET", `/api/issues/${enc(issueId)}/comments`))
+        .comments,
+    addIssueComment: async (input) => {
+      const { issueId, ...body } = input;
+      return (
+        await req<{ comment: ProjectIssueComment }>("POST", `/api/issues/${enc(issueId)}/comments`, body)
+      ).comment;
+    },
     focusMainWindow: (agentId) =>
       transport.focusMainWindow ? transport.focusMainWindow(agentId) : Promise.resolve(),
 

@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
+  AddIssueCommentInputSchema,
   AnyProviderIdSchema,
   type AttachmentRef,
   AuditLogListQuerySchema,
@@ -23,6 +24,8 @@ import {
   CreateMcpServerInputSchema,
   CreateMemoryInputSchema,
   CreateMessagingBridgeInputSchema,
+  CreateProjectInputSchema,
+  CreateProjectIssueInputSchema,
   CreatePromptTemplateInputSchema,
   CreateProviderAccountInputSchema,
   CreateRoutineFlowLinkInputSchema,
@@ -34,6 +37,7 @@ import {
   InitOwnerAccountInputSchema,
   InstallMarketplaceSkillInputSchema,
   IPC_CHANNELS,
+  IssueStatusSchema,
   LinkedInConfigInputSchema,
   MacAutomationTargetSchema,
   MacNodeConfigPatchSchema,
@@ -41,6 +45,7 @@ import {
   type PersonalSettings,
   PersonalSettingsPatchSchema,
   PreviewRoutineImpactDraftInputSchema,
+  ProjectStatusSchema,
   ProviderCredentialInputSchema,
   RemoteDesktopInputSchema,
   RemoteDesktopTargetSchema,
@@ -67,6 +72,8 @@ import {
   UpdateChannelInputSchema,
   UpdateKnowledgeSyncConfigInputSchema,
   UpdateMcpServerInputSchema,
+  UpdateProjectInputSchema,
+  UpdateProjectIssueInputSchema,
   UpdatePromptTemplateInputSchema,
   UpdateRoutineInputSchema,
   UpdateVaultItemInputSchema,
@@ -1815,6 +1822,57 @@ export function registerIpcHandlers(options: RegisterIpcOptions): RegisteredIpcC
   handleTrusted(IPC_CHANNELS.taskLeasesRelease, (_ev, rawLeaseId: unknown) => {
     const leaseId = z.string().min(1).parse(rawLeaseId);
     return orchestrator.forceReleaseTaskLease(leaseId);
+  });
+
+  handleTrusted(IPC_CHANNELS.projectsList, (_ev, rawStatus?: unknown) => {
+    const status = rawStatus !== undefined ? ProjectStatusSchema.parse(rawStatus) : undefined;
+    return orchestrator.listProjects(status);
+  });
+  handleTrusted(IPC_CHANNELS.projectsCreate, (_ev, rawInput: unknown) => {
+    const parsed = CreateProjectInputSchema.parse(rawInput);
+    return orchestrator.createProject(parsed);
+  });
+  handleTrusted(IPC_CHANNELS.projectsUpdate, (_ev, rawInput: unknown) => {
+    const parsed = UpdateProjectInputSchema.parse(rawInput);
+    return orchestrator.updateProject(parsed);
+  });
+  handleTrusted(IPC_CHANNELS.projectsDelete, (_ev, rawId: unknown) => {
+    const id = z.string().min(1).parse(rawId);
+    return orchestrator.deleteProject(id);
+  });
+  handleTrusted(IPC_CHANNELS.issuesList, (_ev, rawFilter?: unknown) => {
+    const filter = z
+      .object({
+        projectId: z.string().min(1).optional(),
+        status: IssueStatusSchema.optional(),
+        assigneeAgentId: z.string().min(1).optional(),
+        parentIssueId: z.string().min(1).optional(),
+        channelId: z.string().min(1).optional(),
+        limit: z.number().int().min(1).max(500).optional(),
+      })
+      .optional()
+      .parse(rawFilter);
+    return orchestrator.listIssues(filter);
+  });
+  handleTrusted(IPC_CHANNELS.issuesCreate, (_ev, rawInput: unknown) => {
+    const parsed = CreateProjectIssueInputSchema.parse(rawInput);
+    return orchestrator.createIssue(parsed);
+  });
+  handleTrusted(IPC_CHANNELS.issuesUpdate, (_ev, rawInput: unknown) => {
+    const parsed = UpdateProjectIssueInputSchema.parse(rawInput);
+    return orchestrator.updateIssue(parsed);
+  });
+  handleTrusted(IPC_CHANNELS.issuesDelete, (_ev, rawId: unknown) => {
+    const id = z.string().min(1).parse(rawId);
+    return orchestrator.deleteIssue(id);
+  });
+  handleTrusted(IPC_CHANNELS.issuesListComments, (_ev, rawIssueId: unknown) => {
+    const issueId = z.string().min(1).parse(rawIssueId);
+    return orchestrator.listIssueComments(issueId);
+  });
+  handleTrusted(IPC_CHANNELS.issuesAddComment, (_ev, rawInput: unknown) => {
+    const parsed = AddIssueCommentInputSchema.parse(rawInput);
+    return orchestrator.addIssueComment(parsed);
   });
 
   handleTrusted(IPC_CHANNELS.appFocusMain, (_ev, rawAgentId: unknown) => {

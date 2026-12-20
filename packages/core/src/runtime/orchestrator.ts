@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type {
+  AddIssueCommentInput,
   Agent,
   AgentDataQueryResult,
   AgentDataTableSummary,
@@ -48,6 +49,8 @@ import type {
   CreateMcpServerInput,
   CreateMemoryInput,
   CreateMessagingBridgeInput,
+  CreateProjectInput,
+  CreateProjectIssueInput,
   CreatePromptTemplateInput,
   CreateProviderAccountInput,
   CreateRoutineFlowLinkInput,
@@ -88,6 +91,10 @@ import type {
   OnePasswordConnectorStatus,
   PersonalSettings,
   PreviewRoutineImpactDraftInput,
+  Project,
+  ProjectIssue,
+  ProjectIssueComment,
+  ProjectStatus,
   PromptTemplate,
   ProtonPassConnectorStatus,
   ProviderAccount,
@@ -144,6 +151,8 @@ import type {
   UpdateCheckResult,
   UpdateKnowledgeSyncConfigInput,
   UpdateMcpServerInput,
+  UpdateProjectInput,
+  UpdateProjectIssueInput,
   UpdatePromptTemplateInput,
   UpdateRoutineInput,
   UpdateVaultItemInput,
@@ -3245,6 +3254,72 @@ export class SapBotOrchestrator {
       this.emit({ type: "taskLease.updated", lease: released });
     }
     return released;
+  }
+
+  // ---- Projects & Issue Kanban Board (Wave 16A) ----
+
+  listProjects(status?: ProjectStatus): Project[] {
+    return this.db.listProjects(status);
+  }
+
+  createProject(input: CreateProjectInput): Project {
+    const project = this.db.createProject(input);
+    this.emit({ type: "project.updated", project });
+    return project;
+  }
+
+  updateProject(input: UpdateProjectInput): Project | null {
+    const project = this.db.updateProject(input);
+    if (project) {
+      this.emit({ type: "project.updated", project });
+    }
+    return project;
+  }
+
+  deleteProject(id: string): boolean {
+    return this.db.deleteProject(id);
+  }
+
+  listIssues(filter?: {
+    projectId?: string;
+    status?: ProjectIssue["status"];
+    assigneeAgentId?: string;
+    parentIssueId?: string;
+    channelId?: string;
+    limit?: number;
+  }): ProjectIssue[] {
+    return this.db.listIssues(filter);
+  }
+
+  createIssue(input: CreateProjectIssueInput): ProjectIssue {
+    const issue = this.db.createIssue(input);
+    this.emit({ type: "issue.updated", issue });
+    return issue;
+  }
+
+  updateIssue(input: UpdateProjectIssueInput): ProjectIssue | null {
+    const issue = this.db.updateIssue(input);
+    if (issue) {
+      this.emit({ type: "issue.updated", issue });
+    }
+    return issue;
+  }
+
+  deleteIssue(id: string): boolean {
+    return this.db.deleteIssue(id);
+  }
+
+  listIssueComments(issueId: string): ProjectIssueComment[] {
+    return this.db.listIssueComments(issueId);
+  }
+
+  addIssueComment(input: AddIssueCommentInput): ProjectIssueComment {
+    const comment = this.db.addIssueComment(input);
+    const refreshed = this.db.getIssue(input.issueId);
+    if (refreshed) {
+      this.emit({ type: "issue.updated", issue: refreshed });
+    }
+    return comment;
   }
 
   getCommandCenterOverview(): CommandCenterOverview {

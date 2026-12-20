@@ -1,4 +1,5 @@
 import type {
+  AddIssueCommentInput,
   Agent,
   AgentDataQueryResult,
   AgentDataTableSummary,
@@ -46,6 +47,8 @@ import type {
   CreateMcpServerInput,
   CreateMemoryInput,
   CreateMessagingBridgeInput,
+  CreateProjectInput,
+  CreateProjectIssueInput,
   CreatePromptTemplateInput,
   CreateProviderAccountInput,
   CreateRoutineFlowLinkInput,
@@ -67,6 +70,7 @@ import type {
   InitOwnerAccountInput,
   InstallMarketplaceSkillInput,
   InteractionRequest,
+  IssueStatus,
   KnowledgeArchitectureSummary,
   KnowledgeSyncConfig,
   KnowledgeSyncConflict,
@@ -94,6 +98,10 @@ import type {
   OutboundDeliverySummary,
   PersonalSettings,
   PreviewRoutineImpactDraftInput,
+  Project,
+  ProjectIssue,
+  ProjectIssueComment,
+  ProjectStatus,
   PromptTemplate,
   ProtonPassConnectorStatus,
   ProviderAccount,
@@ -151,6 +159,8 @@ import type {
   UpdateCheckResult,
   UpdateKnowledgeSyncConfigInput,
   UpdateMcpServerInput,
+  UpdateProjectInput,
+  UpdateProjectIssueInput,
   UpdatePromptTemplateInput,
   UpdateRoutineInput,
   UpdateVaultItemInput,
@@ -651,6 +661,23 @@ export interface SapBotDesktopApi {
   testSkillStudio(input: TestSkillStudioInput): Promise<TestSkillStudioResult>;
   listTaskLeases(options?: { namespace?: string; includeTerminal?: boolean }): Promise<TaskLease[]>;
   releaseTaskLease(leaseId: string): Promise<TaskLease | null>;
+  listProjects(status?: ProjectStatus): Promise<Project[]>;
+  createProject(input: CreateProjectInput): Promise<Project>;
+  updateProject(input: UpdateProjectInput): Promise<Project | null>;
+  deleteProject(id: string): Promise<boolean>;
+  listIssues(filter?: {
+    projectId?: string;
+    status?: IssueStatus;
+    assigneeAgentId?: string;
+    parentIssueId?: string;
+    channelId?: string;
+    limit?: number;
+  }): Promise<ProjectIssue[]>;
+  createIssue(input: CreateProjectIssueInput): Promise<ProjectIssue>;
+  updateIssue(input: UpdateProjectIssueInput): Promise<ProjectIssue | null>;
+  deleteIssue(id: string): Promise<boolean>;
+  listIssueComments(issueId: string): Promise<ProjectIssueComment[]>;
+  addIssueComment(input: AddIssueCommentInput): Promise<ProjectIssueComment>;
   focusMainWindow(agentId?: string): Promise<void>;
 
   listThemes(): Promise<ThemePalette[]>;

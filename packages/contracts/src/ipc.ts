@@ -376,6 +376,18 @@ export const IPC_CHANNELS = {
   adminPinBiometricClear: "sapbot:admin-pin:biometric-clear",
   adminPinBiometricUnlock: "sapbot:admin-pin:biometric-unlock",
 
+  // Wave 16A: Projects & Issue Kanban Board
+  projectsList: "sapbot:projects:list",
+  projectsCreate: "sapbot:projects:create",
+  projectsUpdate: "sapbot:projects:update",
+  projectsDelete: "sapbot:projects:delete",
+  issuesList: "sapbot:issues:list",
+  issuesCreate: "sapbot:issues:create",
+  issuesUpdate: "sapbot:issues:update",
+  issuesDelete: "sapbot:issues:delete",
+  issuesListComments: "sapbot:issues:list-comments",
+  issuesAddComment: "sapbot:issues:add-comment",
+
   // Events main -> renderer
   streamEvent: "sapbot:stream:event",
 } as const;

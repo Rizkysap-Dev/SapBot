@@ -52,6 +52,7 @@ import { CommandCenterView } from "./CommandCenterView";
 import { K3Skeleton } from "./K3Primitives.js";
 import { MarketplaceCatalogView } from "./MarketplaceCatalogView";
 import { MeetingsPageView } from "./MeetingsPageView";
+import { ProjectKanbanBoard } from "./ProjectKanbanBoard";
 import { RemoteDesktopViewer } from "./RemoteDesktopViewer";
 import { RichTextFilePreview } from "./RichTextFilePreview";
 import { RoutineCalendarBoard } from "./RoutineCalendarBoard";
@@ -133,6 +134,7 @@ export function WindowPagesView({
   // Quick task dispatch state
   const [taskAgentId, setTaskAgentId] = useState(agents[0]?.id ?? "");
   const [taskPrompt, setTaskPrompt] = useState("");
+  const [tasksSubTab, setTasksSubTab] = useState<"board" | "queues">("board");
 
   // Library files state
   const [libraryAgentId, setLibraryAgentId] = useState(agents[0]?.id ?? "");
@@ -441,7 +443,8 @@ export function WindowPagesView({
           page === "routines" ||
           page === "schedule" ||
           page === "marketplace" ||
-          page === "workflows"
+          page === "workflows" ||
+          page === "tasks"
             ? "mx-auto w-full max-w-[1440px] space-y-5"
             : "mx-auto w-full max-w-5xl space-y-6"
         }
@@ -576,191 +579,227 @@ export function WindowPagesView({
 
         {/* ==================== TASKS PAGE ==================== */}
         {page === "tasks" ? (
-          <div className="space-y-6">
-            <div className="k3-pane rounded-2xl p-5">
-              <div className="mb-3 flex items-center gap-2 text-sm font-semibold text-[var(--k3-text-primary)]">
-                <ListChecks className="h-4 w-4 text-emerald-400" />
-                <span>{t("Quick Task Dispatcher", "Pengirim Tugas Cepat")}</span>
-              </div>
-              <form
-                onSubmit={async (e) => {
-                  e.preventDefault();
-                  if (!taskAgentId || !taskPrompt.trim()) return;
-                  try {
-                    await window.sapbot.sendMessage({
-                      agentId: taskAgentId,
-                      prompt: taskPrompt.trim(),
-                      attachmentPaths: [],
-                    });
-                    setTaskPrompt("");
-                    flash(t("Task dispatched to agent!", "Tugas dikirim ke agen!"));
-                  } catch (err) {
-                    flash(
-                      err instanceof Error
-                        ? err.message
-                        : t("Failed to dispatch task.", "Gagal mengirim tugas."),
-                    );
-                  }
-                }}
-                className="flex flex-wrap gap-2 sm:flex-nowrap"
+          <div className="space-y-5">
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setTasksSubTab("board")}
+                className={`rounded-xl px-3.5 py-1.5 text-xs font-semibold transition ${
+                  tasksSubTab === "board"
+                    ? "bg-emerald-500 text-[#090A0C]"
+                    : "k3-cta-secondary text-[var(--k3-text-secondary)]"
+                }`}
               >
-                <select
-                  aria-label={t("Target agent", "Agen tujuan")}
-                  value={taskAgentId}
-                  onChange={(e) => setTaskAgentId(e.target.value)}
-                  className="k3-input rounded-xl px-3 py-2 text-xs focus:outline-none"
-                >
-                  {agents.map((a) => (
-                    <option key={a.id} value={a.id}>
-                      {t("Assign to:", "Tugaskan ke:")} {a.name}
-                    </option>
-                  ))}
-                </select>
-                <input
-                  type="text"
-                  aria-label={t("Task prompt", "Perintah tugas")}
-                  value={taskPrompt}
-                  onChange={(e) => setTaskPrompt(e.target.value)}
-                  placeholder={t(
-                    "Describe a background task for the agent to run...",
-                    "Jelaskan tugas latar belakang untuk dijalankan agen...",
-                  )}
-                  className="k3-input min-w-0 flex-1 rounded-xl px-3 py-2 text-xs"
-                />
-                <button
-                  type="submit"
-                  disabled={!taskAgentId || !taskPrompt.trim()}
-                  className="k3-cta-primary sapbot-press inline-flex shrink-0 items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold transition"
-                >
-                  <Send className="h-3.5 w-3.5" />
-                  <span>{t("Dispatch Task", "Kirim Tugas")}</span>
-                </button>
-              </form>
+                {t("Project Kanban & Issues", "Papan Kanban & Tiket Proyek")}
+              </button>
+              <button
+                type="button"
+                onClick={() => setTasksSubTab("queues")}
+                className={`rounded-xl px-3.5 py-1.5 text-xs font-semibold transition ${
+                  tasksSubTab === "queues"
+                    ? "bg-emerald-500 text-[#090A0C]"
+                    : "k3-cta-secondary text-[var(--k3-text-secondary)]"
+                }`}
+              >
+                {t("Live Queues & Leases", "Antrean Langsung & Leases")}
+              </button>
             </div>
 
-            <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
-              {agents.map((agent) => {
-                const q = queueByAgent[agent.id] ?? [];
-                return (
-                  <div key={agent.id} className="k3-surface flex flex-col justify-between rounded-2xl p-4">
-                    <div>
-                      <div className="flex items-center justify-between">
-                        <span className="text-sm font-bold text-[var(--k3-text-primary)]">{agent.name}</span>
-                        <span
-                          className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
-                            agent.status === "running"
-                              ? "bg-emerald-500/20 text-emerald-300"
-                              : "k3-elevated text-[color:var(--k3-text-secondary)]"
-                          }`}
-                        >
-                          {agent.status === "running"
-                            ? t("running", "berjalan")
-                            : agent.status === "error"
-                              ? t("error", "galat")
-                              : t("idle", "siaga")}
-                        </span>
-                      </div>
-                      <div className="mt-1 text-xs text-[color:var(--k3-text-secondary)]">
-                        {agent.providerId} · {agent.model}
-                      </div>
-                      <div className="mt-3 space-y-1.5">
-                        {q.map((item) => (
-                          <div
-                            key={item.id}
-                            className="rounded-lg border border-[var(--k3-border-subtle)] bg-[var(--k3-bg-sidebar)] p-2 text-xs text-[color:var(--k3-text-secondary)]"
-                          >
-                            {item.prompt}
-                          </div>
-                        ))}
-                        {q.length === 0 ? (
-                          <div className="text-[11px] text-[color:var(--k3-text-tertiary)]">
-                            {t("No queued tasks waiting.", "Tidak ada tugas dalam antrean.")}
-                          </div>
-                        ) : null}
-                      </div>
-                    </div>
+            {tasksSubTab === "board" ? (
+              <ProjectKanbanBoard agents={agents} onOpenAgentChat={onOpenAgentChat} onFlash={flash} />
+            ) : (
+              <div className="space-y-6">
+                <div className="k3-pane rounded-2xl p-5">
+                  <div className="mb-3 flex items-center gap-2 text-sm font-semibold text-[var(--k3-text-primary)]">
+                    <ListChecks className="h-4 w-4 text-emerald-400" />
+                    <span>{t("Quick Task Dispatcher", "Pengirim Tugas Cepat")}</span>
+                  </div>
+                  <form
+                    onSubmit={async (e) => {
+                      e.preventDefault();
+                      if (!taskAgentId || !taskPrompt.trim()) return;
+                      try {
+                        await window.sapbot.sendMessage({
+                          agentId: taskAgentId,
+                          prompt: taskPrompt.trim(),
+                          attachmentPaths: [],
+                        });
+                        setTaskPrompt("");
+                        flash(t("Task dispatched to agent!", "Tugas dikirim ke agen!"));
+                      } catch (err) {
+                        flash(
+                          err instanceof Error
+                            ? err.message
+                            : t("Failed to dispatch task.", "Gagal mengirim tugas."),
+                        );
+                      }
+                    }}
+                    className="flex flex-wrap gap-2 sm:flex-nowrap"
+                  >
+                    <select
+                      aria-label={t("Target agent", "Agen tujuan")}
+                      value={taskAgentId}
+                      onChange={(e) => setTaskAgentId(e.target.value)}
+                      className="k3-input rounded-xl px-3 py-2 text-xs focus:outline-none"
+                    >
+                      {agents.map((a) => (
+                        <option key={a.id} value={a.id}>
+                          {t("Assign to:", "Tugaskan ke:")} {a.name}
+                        </option>
+                      ))}
+                    </select>
+                    <input
+                      type="text"
+                      aria-label={t("Task prompt", "Perintah tugas")}
+                      value={taskPrompt}
+                      onChange={(e) => setTaskPrompt(e.target.value)}
+                      placeholder={t(
+                        "Describe a background task for the agent to run...",
+                        "Jelaskan tugas latar belakang untuk dijalankan agen...",
+                      )}
+                      className="k3-input min-w-0 flex-1 rounded-xl px-3 py-2 text-xs"
+                    />
                     <button
-                      type="button"
-                      onClick={() => onOpenAgentChat(agent.id)}
-                      className="k3-cta-secondary mt-4 w-full rounded-xl py-1.5 text-xs font-medium"
+                      type="submit"
+                      disabled={!taskAgentId || !taskPrompt.trim()}
+                      className="k3-cta-primary sapbot-press inline-flex shrink-0 items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold transition"
                     >
-                      {t("Open Agent Conversation", "Buka Percakapan Agen")}
+                      <Send className="h-3.5 w-3.5" />
+                      <span>{t("Dispatch Task", "Kirim Tugas")}</span>
                     </button>
-                  </div>
-                );
-              })}
-            </div>
-
-            {taskLeases.length > 0 ? (
-              <div className="k3-pane rounded-2xl p-5 space-y-3">
-                <div className="flex items-center justify-between">
-                  <div className="text-sm font-semibold text-[var(--k3-text-primary)]">
-                    {t("Active & Recent Task Leases", "Task Lease Aktif & Terbaru")}
-                  </div>
-                  <span className="font-mono text-xs text-[color:var(--k3-text-secondary)]">
-                    {taskLeases.filter((l) => l.status === "claimed").length} {t("claimed", "diklaim")}
-                  </span>
+                  </form>
                 </div>
-                <div className="space-y-2">
-                  {taskLeases.slice(0, 25).map((lease) => (
-                    <div
-                      key={lease.id}
-                      className="k3-surface flex flex-wrap items-center justify-between gap-2 rounded-xl px-3 py-2 text-xs"
-                    >
-                      <div className="min-w-0 flex-1 space-y-0.5">
-                        <div className="flex items-center gap-2">
-                          <span
-                            className={`rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase ${
-                              lease.status === "claimed"
-                                ? "bg-amber-500/20 text-amber-300"
-                                : lease.status === "completed"
+
+                <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+                  {agents.map((agent) => {
+                    const q = queueByAgent[agent.id] ?? [];
+                    return (
+                      <div
+                        key={agent.id}
+                        className="k3-surface flex flex-col justify-between rounded-2xl p-4"
+                      >
+                        <div>
+                          <div className="flex items-center justify-between">
+                            <span className="text-sm font-bold text-[var(--k3-text-primary)]">
+                              {agent.name}
+                            </span>
+                            <span
+                              className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                                agent.status === "running"
                                   ? "bg-emerald-500/20 text-emerald-300"
                                   : "k3-elevated text-[color:var(--k3-text-secondary)]"
-                            }`}
-                          >
-                            {lease.status}
-                          </span>
-                          <span className="truncate font-semibold text-[color:var(--k3-text-primary)]">
-                            {lease.title || lease.taskKey}
-                          </span>
-                          <span className="font-mono text-[10px] text-[color:var(--k3-text-tertiary)]">
-                            #{lease.fencingToken}
-                          </span>
+                              }`}
+                            >
+                              {agent.status === "running"
+                                ? t("running", "berjalan")
+                                : agent.status === "error"
+                                  ? t("error", "galat")
+                                  : t("idle", "siaga")}
+                            </span>
+                          </div>
+                          <div className="mt-1 text-xs text-[color:var(--k3-text-secondary)]">
+                            {agent.providerId} · {agent.model}
+                          </div>
+                          <div className="mt-3 space-y-1.5">
+                            {q.map((item) => (
+                              <div
+                                key={item.id}
+                                className="rounded-lg border border-[var(--k3-border-subtle)] bg-[var(--k3-bg-sidebar)] p-2 text-xs text-[color:var(--k3-text-secondary)]"
+                              >
+                                {item.prompt}
+                              </div>
+                            ))}
+                            {q.length === 0 ? (
+                              <div className="text-[11px] text-[color:var(--k3-text-tertiary)]">
+                                {t("No queued tasks waiting.", "Tidak ada tugas dalam antrean.")}
+                              </div>
+                            ) : null}
+                          </div>
                         </div>
-                        <div className="font-mono text-[10.5px] text-[color:var(--k3-text-secondary)]">
-                          {lease.namespace}/{lease.taskKey} ·{" "}
-                          {lease.holderAgentName ?? lease.holderAgentId ?? t("unassigned", "bebas")}
-                          {lease.expiresAt
-                            ? ` · ${t("exp", "kedaluwarsa")} ${new Date(lease.expiresAt).toLocaleTimeString()}`
-                            : ""}
-                        </div>
-                      </div>
-                      {lease.status === "claimed" ? (
                         <button
                           type="button"
-                          onClick={async () => {
-                            try {
-                              const released = await window.sapbot.releaseTaskLease(lease.id);
-                              if (released) {
-                                setTaskLeases((prev) =>
-                                  prev.map((item) => (item.id === released.id ? released : item)),
-                                );
-                                flash(t("Task lease released.", "Lease tugas dilepaskan."));
-                              }
-                            } catch (err) {
-                              flash(err instanceof Error ? err.message : String(err));
-                            }
-                          }}
-                          className="rounded-lg border border-rose-500/40 bg-rose-950/40 px-2.5 py-1 text-[11px] font-medium text-rose-300 hover:bg-rose-900/50"
+                          onClick={() => onOpenAgentChat(agent.id)}
+                          className="k3-cta-secondary mt-4 w-full rounded-xl py-1.5 text-xs font-medium"
                         >
-                          {t("Force Release", "Paksa Lepas")}
+                          {t("Open Agent Conversation", "Buka Percakapan Agen")}
                         </button>
-                      ) : null}
-                    </div>
-                  ))}
+                      </div>
+                    );
+                  })}
                 </div>
+
+                {taskLeases.length > 0 ? (
+                  <div className="k3-pane rounded-2xl p-5 space-y-3">
+                    <div className="flex items-center justify-between">
+                      <div className="text-sm font-semibold text-[var(--k3-text-primary)]">
+                        {t("Active & Recent Task Leases", "Task Lease Aktif & Terbaru")}
+                      </div>
+                      <span className="font-mono text-xs text-[color:var(--k3-text-secondary)]">
+                        {taskLeases.filter((l) => l.status === "claimed").length} {t("claimed", "diklaim")}
+                      </span>
+                    </div>
+                    <div className="space-y-2">
+                      {taskLeases.slice(0, 25).map((lease) => (
+                        <div
+                          key={lease.id}
+                          className="k3-surface flex flex-wrap items-center justify-between gap-2 rounded-xl px-3 py-2 text-xs"
+                        >
+                          <div className="min-w-0 flex-1 space-y-0.5">
+                            <div className="flex items-center gap-2">
+                              <span
+                                className={`rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase ${
+                                  lease.status === "claimed"
+                                    ? "bg-amber-500/20 text-amber-300"
+                                    : lease.status === "completed"
+                                      ? "bg-emerald-500/20 text-emerald-300"
+                                      : "k3-elevated text-[color:var(--k3-text-secondary)]"
+                                }`}
+                              >
+                                {lease.status}
+                              </span>
+                              <span className="truncate font-semibold text-[color:var(--k3-text-primary)]">
+                                {lease.title || lease.taskKey}
+                              </span>
+                              <span className="font-mono text-[10px] text-[color:var(--k3-text-tertiary)]">
+                                #{lease.fencingToken}
+                              </span>
+                            </div>
+                            <div className="font-mono text-[10.5px] text-[color:var(--k3-text-secondary)]">
+                              {lease.namespace}/{lease.taskKey} ·{" "}
+                              {lease.holderAgentName ?? lease.holderAgentId ?? t("unassigned", "bebas")}
+                              {lease.expiresAt
+                                ? ` · ${t("exp", "kedaluwarsa")} ${new Date(lease.expiresAt).toLocaleTimeString()}`
+                                : ""}
+                            </div>
+                          </div>
+                          {lease.status === "claimed" ? (
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                try {
+                                  const released = await window.sapbot.releaseTaskLease(lease.id);
+                                  if (released) {
+                                    setTaskLeases((prev) =>
+                                      prev.map((item) => (item.id === released.id ? released : item)),
+                                    );
+                                    flash(t("Task lease released.", "Lease tugas dilepaskan."));
+                                  }
+                                } catch (err) {
+                                  flash(err instanceof Error ? err.message : String(err));
+                                }
+                              }}
+                              className="rounded-lg border border-rose-500/40 bg-rose-950/40 px-2.5 py-1 text-[11px] font-medium text-rose-300 hover:bg-rose-900/50"
+                            >
+                              {t("Force Release", "Paksa Lepas")}
+                            </button>
+                          ) : null}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                ) : null}
               </div>
-            ) : null}
+            )}
           </div>
         ) : null}
 
