@@ -48,6 +48,7 @@ import { pruneTurnHistoryForContext } from "../providers/loop-guard.js";
 import type { ProviderRegistry } from "../providers/registry.js";
 import type { MacNodeTriggerOrigin } from "../services/mac-node-hub.js";
 import { formatUserErrorWithReference } from "../services/user-errors.js";
+import { estimateModelCostUsd } from "../storage/account-pool-store.js";
 import type { SapBotDatabase } from "../storage/database.js";
 import { resolveAgentByIdOrName } from "../tools/builtin-collab-tools.js";
 import type { SapBotToolEngine } from "../tools/builtin-tools.js";
@@ -72,7 +73,7 @@ import {
   selectRelevantSkillsAndPreload,
   type WorkspaceManager,
 } from "../workspace/workspace-manager.js";
-import { evaluateMonthlyBudget } from "./budget-guard.js";
+import { evaluateThreeLevelBudgets, type ThreeLevelBudgetAlert } from "./budget-guard.js";
 
 export interface SendMessageResult {
   agent: Agent;
@@ -1124,32 +1125,82 @@ export class TurnRunner {
     queueMs?: number;
     llmMs?: number;
     toolMs?: number;
+    projectId?: string | null;
+    workflowId?: string | null;
   }): void {
     const record = this.deps.db.recordUsageEvent(params);
     this.deps.emit({ type: "usage.recorded", record });
     const agent = this.deps.db.getAgent(params.agentId);
     if (agent) {
-      const evalRes = this.#evaluateAgentBudget(agent);
+      const evalRes = this.#evaluateAgentBudget(agent, {
+        projectId: params.projectId,
+        workflowId: params.workflowId,
+      });
       this.#emitBudgetAlerts(agent, evalRes.alerts);
     }
   }
 
-  #evaluateAgentBudget(agent: Agent) {
+  #evaluateAgentBudget(
+    agent: Agent,
+    options?: {
+      inFlightTurnCostUsd?: number;
+      projectId?: string | null;
+      workflowId?: string | null;
+    },
+  ) {
     const serverSettings = this.deps.db.getServerSettings();
     const monthly = this.deps.db.getMonthlySpendSnapshot();
-    return evaluateMonthlyBudget({
+    const daily = this.deps.db.getDailySpendSnapshot();
+
+    let projectSpec: { id: string; name: string; budgetUsd: number; spentUsd: number } | null = null;
+    if (options?.projectId) {
+      const proj = this.deps.db.getProject(options.projectId);
+      if (proj && proj.budgetUsd > 0) {
+        const spendMap = this.deps.db.getProjectSpendMap();
+        projectSpec = {
+          id: proj.id,
+          name: proj.name,
+          budgetUsd: proj.budgetUsd,
+          spentUsd: spendMap[proj.id] ?? 0,
+        };
+      }
+    }
+
+    let workflowSpec: { id: string; name: string; budgetUsd: number; spentUsd: number } | null = null;
+    if (options?.workflowId) {
+      const wf = this.deps.db.getWorkflow(options.workflowId);
+      const wfBudget = wf?.budgetUsd ?? 0;
+      if (wf && wfBudget > 0) {
+        const spendMap = this.deps.db.getWorkflowSpendMap();
+        workflowSpec = {
+          id: wf.id,
+          name: wf.name,
+          budgetUsd: wfBudget,
+          spentUsd: spendMap[wf.id] ?? 0,
+        };
+      }
+    }
+
+    return evaluateThreeLevelBudgets({
       agent,
       serverSettings,
       periodMonth: monthly.periodMonth,
-      serverSpentUsd: monthly.serverSpentUsd,
-      agentSpentUsd: monthly.byAgentUsd[agent.id] ?? 0,
+      periodDay: daily.periodDay,
+      serverMonthlySpentUsd: monthly.serverSpentUsd,
+      serverDailySpentUsd: daily.serverSpentUsd,
+      agentMonthlySpentUsd: monthly.byAgentUsd[agent.id] ?? 0,
+      agentDailySpentUsd: daily.byAgentUsd[agent.id] ?? 0,
+      inFlightTurnCostUsd: options?.inFlightTurnCostUsd ?? 0,
+      project: projectSpec,
+      workflow: workflowSpec,
     });
   }
 
-  #emitBudgetAlerts(agent: Agent, alerts: ReturnType<typeof evaluateMonthlyBudget>["alerts"]): void {
+  #emitBudgetAlerts(agent: Agent, alerts: ThreeLevelBudgetAlert[]): void {
     for (const alert of alerts) {
-      const key = `${alert.utilization.periodMonth}:${alert.scope}:${alert.scope === "agent" ? agent.id : "server"}:${alert.level}`;
-      if (this.emittedBudgetAlertKeys.has(key)) continue;
+      const scopeEntity = alert.entityId ?? (alert.scope.startsWith("agent") ? agent.id : "server");
+      const key = `${alert.utilization.periodMonth}:${alert.scope}:${scopeEntity}:${alert.level}`;
+      if (alert.scope !== "turn_circuit_breaker" && this.emittedBudgetAlertKeys.has(key)) continue;
       this.emittedBudgetAlertKeys.add(key);
       if (this.emittedBudgetAlertKeys.size > 500) {
         const first = this.emittedBudgetAlertKeys.values().next().value;
@@ -1158,14 +1209,20 @@ export class TurnRunner {
       this.deps.db.appendAuditLog({
         actor: agent.name,
         category: "provider",
-        action: `Monthly Budget ${alert.level === "exceeded" ? "Exceeded" : "Warning"}`,
+        action:
+          alert.scope === "turn_circuit_breaker"
+            ? "Mid-Turn Cost Circuit Breaker Tripped"
+            : `Budget ${alert.level === "exceeded" ? "Exceeded" : "Warning"} (${alert.scope})`,
         detail: `${alert.scope} budget reached ${alert.utilization.percentUsed}% ($${alert.utilization.spentUsd.toFixed(4)} / $${alert.utilization.limitUsd.toFixed(2)}) for ${alert.utilization.periodMonth}`,
       });
+      const isAgentScope =
+        alert.scope === "agent" || alert.scope === "agent_daily" || alert.scope === "turn_circuit_breaker";
       this.deps.emit({
         type: "budget.alert",
         scope: alert.scope,
-        agentId: alert.scope === "agent" ? agent.id : undefined,
-        agentName: alert.scope === "agent" ? agent.name : undefined,
+        agentId: isAgentScope ? agent.id : undefined,
+        agentName: isAgentScope ? agent.name : undefined,
+        entityId: alert.entityId,
         level: alert.level,
         spentUsd: alert.utilization.spentUsd,
         limitUsd: alert.utilization.limitUsd,
@@ -1817,6 +1874,24 @@ export class TurnRunner {
                   if (typeof event.inputTokens === "number") attemptInputTokens += event.inputTokens;
                   if (typeof event.outputTokens === "number") attemptOutputTokens += event.outputTokens;
                   if (typeof event.model === "string" && event.model.trim()) usedModel = event.model;
+                  const inFlightCostUsd = estimateModelCostUsd(
+                    usedProviderId,
+                    usedModel,
+                    attemptInputTokens,
+                    attemptOutputTokens,
+                    null,
+                  );
+                  if (inFlightCostUsd > 0) {
+                    const liveBudget = this.#evaluateAgentBudget(agent, {
+                      inFlightTurnCostUsd: inFlightCostUsd,
+                    });
+                    this.#emitBudgetAlerts(agent, liveBudget.alerts);
+                    if (liveBudget.blocked && liveBudget.blockReason) {
+                      turnError = liveBudget.blockReason;
+                      controller.abort(new Error(liveBudget.blockReason));
+                      break;
+                    }
+                  }
                 } else if (event.type === "error") {
                   turnError = event.message;
                 }
@@ -2217,6 +2292,8 @@ export class TurnRunner {
       overrideModel?: string | null;
       threadId?: string;
       channelId?: string;
+      projectId?: string | null;
+      workflowId?: string | null;
       signal?: AbortSignal;
       nonInteractive?: boolean;
       triggerOrigin?: MacNodeTriggerOrigin;
@@ -2268,7 +2345,10 @@ export class TurnRunner {
     const baseAgent = overrides?.workspacePathOverride
       ? { ...rawAgent, workspacePath: overrides.workspacePathOverride }
       : rawAgent;
-    const quickBudgetEval = this.#evaluateAgentBudget(baseAgent);
+    const quickBudgetEval = this.#evaluateAgentBudget(baseAgent, {
+      projectId: overrides?.projectId,
+      workflowId: overrides?.workflowId,
+    });
     this.#emitBudgetAlerts(baseAgent, quickBudgetEval.alerts);
     if (quickBudgetEval.blocked && quickBudgetEval.blockReason) {
       throw new Error(quickBudgetEval.blockReason);
@@ -2576,6 +2656,26 @@ export class TurnRunner {
                 if (typeof event.inputTokens === "number") inputTokens += event.inputTokens;
                 if (typeof event.outputTokens === "number") outputTokens += event.outputTokens;
                 if (typeof event.model === "string" && event.model.trim()) usedModel = event.model;
+                const liveQuickCost = estimateModelCostUsd(
+                  usedProviderId,
+                  usedModel,
+                  inputTokens,
+                  outputTokens,
+                  null,
+                );
+                if (liveQuickCost > 0) {
+                  const liveEval = this.#evaluateAgentBudget(baseAgent, {
+                    inFlightTurnCostUsd: liveQuickCost,
+                    projectId: overrides?.projectId,
+                    workflowId: overrides?.workflowId,
+                  });
+                  this.#emitBudgetAlerts(baseAgent, liveEval.alerts);
+                  if (liveEval.blocked && liveEval.blockReason) {
+                    errText = liveEval.blockReason;
+                    controller.abort(new Error(liveEval.blockReason));
+                    break;
+                  }
+                }
               } else if (event.type === "error") {
                 errText = event.message;
               }
@@ -2614,6 +2714,8 @@ export class TurnRunner {
                 queueMs: quickQueueMs,
                 llmMs,
                 toolMs,
+                projectId: overrides?.projectId ?? null,
+                workflowId: overrides?.workflowId ?? null,
               });
             }
           };
@@ -2683,6 +2785,8 @@ export class TurnRunner {
         queueMs: quickQueueMs,
         llmMs,
         toolMs,
+        projectId: overrides?.projectId ?? null,
+        workflowId: overrides?.workflowId ?? null,
       });
     }
 

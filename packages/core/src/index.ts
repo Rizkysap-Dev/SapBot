@@ -67,6 +67,15 @@ export {
   type ToolCallWave,
 } from "./providers/tool-parallelism.js";
 export {
+  computeBudgetUtilization,
+  evaluateMonthlyBudget,
+  evaluateThreeLevelBudgets,
+  type MonthlyBudgetEvaluation,
+  type ThreeLevelBudgetAlert,
+  type ThreeLevelBudgetEvaluation,
+  type ThreeLevelBudgetScope,
+} from "./runtime/budget-guard.js";
+export {
   computeNextRunIso,
   countMissedCronOccurrences,
   extractRateLimitHoldSeconds,

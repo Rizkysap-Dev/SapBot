@@ -41,7 +41,7 @@ When hosted GitHub Actions quota is available, verify green CI runs matching the
 
 Using synthetic disposable data (**never** unbacked production data):
 
-- [ ] Upgrade a `v0.1.0` (`schema_migrations` v17) SQLite database through the latest migration (`v33`) and verify all agents, threads, messages, channels, settings, audit logs, and memories preserve integrity.
+- [ ] Upgrade a `v0.1.0` (`schema_migrations` v17) SQLite database through the latest migration (`v34`) and verify all agents, threads, messages, channels, settings, audit logs, and memories preserve integrity.
 - [ ] Treat SQLite schema migrations as **forward-only**: run `./apps/server/scripts/backup-pull.sh` (verifying its `.sha256` manifest) or `--export-backup` *before* upgrading server containers (`SAPBOT_IMAGE_TAG`) or macOS bundles (`scripts/install-mac.sh`); rolling back across schema versions requires restoring the pre-upgrade database backup alongside the prior image/bundle.
 - [ ] Export a full portable ZIP with a passphrase and verify restore fails closed on wrong passphrase or tampered bytes before modifying an active database. Test the CLI backup separately. Its passphrase encrypts only the vault key.
 - [ ] Verify backup restore succeeds cleanly across macOS and Linux paths (`reconcilePortablePaths()`).

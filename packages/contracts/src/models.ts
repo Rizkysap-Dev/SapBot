@@ -285,6 +285,7 @@ export const AgentSchema = z.object({
   hidden: z.boolean().default(false),
   muted: z.boolean().default(false),
   maxTurnsPerHour: z.number().int().min(0).max(500).default(0),
+  dailyBudgetUsd: z.number().min(0).max(1_000_000).optional(),
   monthlyBudgetUsd: z.number().min(0).max(1_000_000).default(0),
   budgetWarnPercent: z.number().min(1).max(100).default(80),
   budgetHardStopEnabled: z.boolean().default(false),
@@ -317,6 +318,7 @@ export const CreateAgentInputSchema = z.object({
   workspacePath: z.string().trim().min(1).max(500).optional(),
   permissionMode: PermissionModeSchema.default("full-access"),
   executionSandbox: ExecutionSandboxSchema.optional(),
+  dailyBudgetUsd: z.number().min(0).max(1_000_000).optional(),
   monthlyBudgetUsd: z.number().min(0).max(1_000_000).optional(),
   budgetWarnPercent: z.number().min(1).max(100).optional(),
   budgetHardStopEnabled: z.boolean().optional(),
@@ -362,6 +364,7 @@ export const UpdateAgentInputSchema = z.object({
   hidden: z.boolean().optional(),
   muted: z.boolean().optional(),
   maxTurnsPerHour: z.number().int().min(0).max(500).optional(),
+  dailyBudgetUsd: z.number().min(0).max(1_000_000).optional(),
   monthlyBudgetUsd: z.number().min(0).max(1_000_000).optional(),
   budgetWarnPercent: z.number().min(1).max(100).optional(),
   budgetHardStopEnabled: z.boolean().optional(),
@@ -1567,6 +1570,7 @@ export const WorkflowSchema = z.object({
   edges: z.array(WorkflowEdgeSchema).default([]),
   graphRevision: z.number().int().default(1),
   webhookSlug: z.string().nullable().default(null),
+  budgetUsd: z.number().min(0).max(1_000_000).optional(),
   createdAt: z.string(),
   updatedAt: z.string(),
 });
@@ -1578,6 +1582,7 @@ export const CreateWorkflowInputSchema = z.object({
   steps: z.array(WorkflowStepSchema).max(20).default([]),
   nodes: z.array(WorkflowNodeSchema).max(50).optional(),
   edges: z.array(WorkflowEdgeSchema).max(100).optional(),
+  budgetUsd: z.number().min(0).max(1_000_000).default(0).optional(),
   webhookSlug: z
     .string()
     .trim()
@@ -1596,6 +1601,7 @@ export const UpdateWorkflowInputSchema = z.object({
   steps: z.array(WorkflowStepSchema).max(20).optional(),
   nodes: z.array(WorkflowNodeSchema).max(50).optional(),
   edges: z.array(WorkflowEdgeSchema).max(100).optional(),
+  budgetUsd: z.number().min(0).max(1_000_000).optional(),
   webhookSlug: z
     .string()
     .trim()
@@ -2194,7 +2200,9 @@ export const ServerSettingsSchema = z.object({
   timezone: z.string().default("Asia/Jakarta"),
   maxTurnLimit: z.number().int().min(1).max(200).default(40),
   maxParallelTasks: z.number().int().min(1).max(16).default(4),
+  dailyBudgetUsd: z.number().min(0).max(1_000_000).default(0),
   monthlyBudgetUsd: z.number().min(0).max(1_000_000).default(0),
+  maxTurnCostUsd: z.number().min(0).max(10_000).default(0),
   budgetWarnPercent: z.number().min(1).max(100).default(80),
   budgetHardStopEnabled: z.boolean().default(false),
   defaultAllowAutomation: z.boolean().default(true),
@@ -2449,9 +2457,22 @@ export const UsageRecordSchema = z.object({
   queueMs: z.number().int().nonnegative().optional(),
   llmMs: z.number().int().nonnegative().optional(),
   toolMs: z.number().int().nonnegative().optional(),
+  projectId: z.string().nullable().optional(),
+  workflowId: z.string().nullable().optional(),
   createdAt: z.string(),
 });
 export type UsageRecord = z.infer<typeof UsageRecordSchema>;
+
+export const UsageExportFormatSchema = z.enum(["csv", "json"]);
+export type UsageExportFormat = z.infer<typeof UsageExportFormatSchema>;
+
+export const UsageExportResultSchema = z.object({
+  filename: z.string(),
+  contentType: z.string(),
+  content: z.string(),
+  recordCount: z.number().int().nonnegative(),
+});
+export type UsageExportResult = z.infer<typeof UsageExportResultSchema>;
 
 export const UsageSummarySchema = z.object({
   totalInputTokens: z.number().int().nonnegative(),
@@ -2513,8 +2534,50 @@ export const UsageSummarySchema = z.object({
     }),
   ),
   recentRecords: z.array(UsageRecordSchema),
+  byModel: z
+    .array(
+      z.object({
+        providerId: z.string(),
+        model: z.string(),
+        inputTokens: z.number().int().nonnegative(),
+        outputTokens: z.number().int().nonnegative(),
+        costUsd: z.number().nonnegative(),
+        turns: z.number().int().nonnegative(),
+      }),
+    )
+    .optional(),
+  byProject: z
+    .array(
+      z.object({
+        projectId: z.string(),
+        projectName: z.string(),
+        inputTokens: z.number().int().nonnegative(),
+        outputTokens: z.number().int().nonnegative(),
+        costUsd: z.number().nonnegative(),
+        turns: z.number().int().nonnegative(),
+        budgetUsd: z.number().nonnegative(),
+      }),
+    )
+    .optional(),
+  byWorkflow: z
+    .array(
+      z.object({
+        workflowId: z.string(),
+        workflowName: z.string(),
+        inputTokens: z.number().int().nonnegative(),
+        outputTokens: z.number().int().nonnegative(),
+        costUsd: z.number().nonnegative(),
+        turns: z.number().int().nonnegative(),
+        budgetUsd: z.number().nonnegative(),
+      }),
+    )
+    .optional(),
   budget: BudgetUtilizationSchema.optional(),
+  dailyBudget: BudgetUtilizationSchema.optional(),
   agentBudgets: z.record(z.string(), BudgetUtilizationSchema).optional(),
+  agentDailyBudgets: z.record(z.string(), BudgetUtilizationSchema).optional(),
+  projectBudgets: z.record(z.string(), BudgetUtilizationSchema).optional(),
+  workflowBudgets: z.record(z.string(), BudgetUtilizationSchema).optional(),
 });
 export type UsageSummary = z.infer<typeof UsageSummarySchema>;
 

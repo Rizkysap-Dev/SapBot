@@ -79,6 +79,7 @@ const localApi: SapBotDesktopApi = {
   getUsageSummary: (days) => ipcRenderer.invoke(IPC_CHANNELS.usageGetSummary, days),
   refreshUsageSummary: (days) => ipcRenderer.invoke(IPC_CHANNELS.usageRefresh, days),
   clearUsageEvents: () => ipcRenderer.invoke(IPC_CHANNELS.usageClear),
+  exportUsageEvents: (days, format) => ipcRenderer.invoke(IPC_CHANNELS.usageExport, days, format),
   listAgentDataTables: () => ipcRenderer.invoke(IPC_CHANNELS.agentDataListTables),
   queryAgentData: (sql, params) => ipcRenderer.invoke(IPC_CHANNELS.agentDataQuery, sql, params),
   deleteAgentDataTable: (tableName) => ipcRenderer.invoke(IPC_CHANNELS.agentDataDeleteTable, tableName),

@@ -97,6 +97,7 @@ import type {
   Thread,
   TurnCheckpoint,
   UpdateCheckResult,
+  UsageExportResult,
   UsageSummary,
   VaultItem,
   VaultTotpCode,
@@ -737,6 +738,13 @@ export function createRemoteBridgeDesktopApi(transport: RemoteBridgeTransport): 
     clearUsageEvents: async () => {
       await req("DELETE", "/api/usage");
     },
+    exportUsageEvents: async (days = 30, format = "csv") =>
+      (
+        await req<{ export: UsageExportResult }>(
+          "GET",
+          `/api/usage/export?days=${enc(String(days))}&format=${enc(format)}`,
+        )
+      ).export,
     listAgentDataTables: async () =>
       (await req<{ tables: AgentDataTableSummary[] }>("GET", "/api/agent-data/tables")).tables,
     queryAgentData: (sql, params) =>

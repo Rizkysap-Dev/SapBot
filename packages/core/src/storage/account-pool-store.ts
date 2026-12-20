@@ -8,6 +8,8 @@ import type {
   ProviderCredentialInput,
   ProviderCredentialSummary,
   ProviderPoolStrategy,
+  UsageExportFormat,
+  UsageExportResult,
   UsageRecord,
   UsageSummary,
 } from "@sapbot/contracts";
@@ -816,6 +818,8 @@ export class AccountPoolStore {
     queueMs?: number;
     llmMs?: number;
     toolMs?: number;
+    projectId?: string | null;
+    workflowId?: string | null;
   }): UsageRecord {
     const id = randomUUID();
     const createdAt = nowIso();
@@ -836,12 +840,15 @@ export class AccountPoolStore {
     const queueMs = normPhaseMs(params.queueMs);
     const llmMs = normPhaseMs(params.llmMs);
     const toolMs = normPhaseMs(params.toolMs);
+    const projectId = params.projectId?.trim() || null;
+    const workflowId = params.workflowId?.trim() || null;
     this.#db
       .prepare(
         `INSERT INTO usage_events (
           id, agent_id, agent_name, thread_id, provider_id, account_id, model,
-          input_tokens, output_tokens, estimated_cost_usd, duration_ms, queue_ms, llm_ms, tool_ms, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          input_tokens, output_tokens, estimated_cost_usd, duration_ms, queue_ms, llm_ms, tool_ms,
+          project_id, workflow_id, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         id,
@@ -858,6 +865,8 @@ export class AccountPoolStore {
         queueMs,
         llmMs,
         toolMs,
+        projectId,
+        workflowId,
         createdAt,
       );
     return {
@@ -875,8 +884,74 @@ export class AccountPoolStore {
       ...(queueMs !== null ? { queueMs } : {}),
       ...(llmMs !== null ? { llmMs } : {}),
       ...(toolMs !== null ? { toolMs } : {}),
+      ...(projectId ? { projectId } : {}),
+      ...(workflowId ? { workflowId } : {}),
       createdAt,
     };
+  }
+
+  getDailySpendSnapshot(nowMs = Date.now()): {
+    periodDay: string;
+    dayStartIso: string;
+    serverSpentUsd: number;
+    byAgentUsd: Record<string, number>;
+  } {
+    const dt = new Date(nowMs);
+    const periodDay = dt.toISOString().slice(0, 10);
+    const dayStartIso = `${periodDay}T00:00:00.000Z`;
+    const rows = this.#db
+      .prepare(
+        `SELECT agent_id, COALESCE(SUM(estimated_cost_usd), 0) AS cost_usd
+         FROM usage_events
+         WHERE created_at >= ?
+         GROUP BY agent_id`,
+      )
+      .all(dayStartIso) as Array<{ agent_id: string; cost_usd: number }>;
+    const byAgentUsd: Record<string, number> = {};
+    let serverSpentUsd = 0;
+    for (const row of rows) {
+      const val = Number(row.cost_usd.toFixed(6));
+      byAgentUsd[row.agent_id] = val;
+      serverSpentUsd += val;
+    }
+    return {
+      periodDay,
+      dayStartIso,
+      serverSpentUsd: Number(serverSpentUsd.toFixed(6)),
+      byAgentUsd,
+    };
+  }
+
+  getProjectSpendMap(): Record<string, number> {
+    const rows = this.#db
+      .prepare(
+        `SELECT project_id, COALESCE(SUM(estimated_cost_usd), 0) AS cost_usd
+         FROM usage_events
+         WHERE project_id IS NOT NULL AND project_id != ''
+         GROUP BY project_id`,
+      )
+      .all() as Array<{ project_id: string; cost_usd: number }>;
+    const map: Record<string, number> = {};
+    for (const row of rows) {
+      map[row.project_id] = Number(row.cost_usd.toFixed(6));
+    }
+    return map;
+  }
+
+  getWorkflowSpendMap(): Record<string, number> {
+    const rows = this.#db
+      .prepare(
+        `SELECT workflow_id, COALESCE(SUM(estimated_cost_usd), 0) AS cost_usd
+         FROM usage_events
+         WHERE workflow_id IS NOT NULL AND workflow_id != ''
+         GROUP BY workflow_id`,
+      )
+      .all() as Array<{ workflow_id: string; cost_usd: number }>;
+    const map: Record<string, number> = {};
+    for (const row of rows) {
+      map[row.workflow_id] = Number(row.cost_usd.toFixed(6));
+    }
+    return map;
   }
 
   getMonthlySpendSnapshot(nowMs = Date.now()): {
@@ -1028,6 +1103,8 @@ export class AccountPoolStore {
         queue_ms: number | null;
         llm_ms: number | null;
         tool_ms: number | null;
+        project_id?: string | null;
+        workflow_id?: string | null;
         created_at: string;
       }>
     ).map((r) => ({
@@ -1045,7 +1122,105 @@ export class AccountPoolStore {
       ...(typeof r.queue_ms === "number" ? { queueMs: r.queue_ms } : {}),
       ...(typeof r.llm_ms === "number" ? { llmMs: r.llm_ms } : {}),
       ...(typeof r.tool_ms === "number" ? { toolMs: r.tool_ms } : {}),
+      ...(r.project_id ? { projectId: r.project_id } : {}),
+      ...(r.workflow_id ? { workflowId: r.workflow_id } : {}),
       createdAt: r.created_at,
+    }));
+
+    const byModel = (
+      this.#db
+        .prepare(
+          `SELECT provider_id, model,
+             COALESCE(SUM(input_tokens), 0) AS input_tokens,
+             COALESCE(SUM(output_tokens), 0) AS output_tokens,
+             COALESCE(SUM(estimated_cost_usd), 0) AS cost_usd,
+             COUNT(*) AS turns
+           FROM usage_events WHERE created_at >= ?
+           GROUP BY provider_id, model ORDER BY cost_usd DESC, input_tokens DESC`,
+        )
+        .all(cutoff) as Array<{
+        provider_id: string;
+        model: string;
+        input_tokens: number;
+        output_tokens: number;
+        cost_usd: number;
+        turns: number;
+      }>
+    ).map((r) => ({
+      providerId: r.provider_id,
+      model: r.model,
+      inputTokens: r.input_tokens,
+      outputTokens: r.output_tokens,
+      costUsd: Number(r.cost_usd.toFixed(6)),
+      turns: r.turns,
+    }));
+
+    const byProject = (
+      this.#db
+        .prepare(
+          `SELECT u.project_id,
+             COALESCE(p.name, u.project_id) AS project_name,
+             COALESCE(p.budget_usd, 0) AS budget_usd,
+             COALESCE(SUM(u.input_tokens), 0) AS input_tokens,
+             COALESCE(SUM(u.output_tokens), 0) AS output_tokens,
+             COALESCE(SUM(u.estimated_cost_usd), 0) AS cost_usd,
+             COUNT(*) AS turns
+           FROM usage_events u
+           LEFT JOIN projects p ON p.id = u.project_id
+           WHERE u.created_at >= ? AND u.project_id IS NOT NULL AND u.project_id != ''
+           GROUP BY u.project_id ORDER BY cost_usd DESC, input_tokens DESC`,
+        )
+        .all(cutoff) as Array<{
+        project_id: string;
+        project_name: string;
+        budget_usd: number;
+        input_tokens: number;
+        output_tokens: number;
+        cost_usd: number;
+        turns: number;
+      }>
+    ).map((r) => ({
+      projectId: r.project_id,
+      projectName: r.project_name,
+      inputTokens: r.input_tokens,
+      outputTokens: r.output_tokens,
+      costUsd: Number(r.cost_usd.toFixed(6)),
+      turns: r.turns,
+      budgetUsd: Number(r.budget_usd ?? 0),
+    }));
+
+    const byWorkflow = (
+      this.#db
+        .prepare(
+          `SELECT u.workflow_id,
+             COALESCE(w.name, u.workflow_id) AS workflow_name,
+             COALESCE(w.budget_usd, 0) AS budget_usd,
+             COALESCE(SUM(u.input_tokens), 0) AS input_tokens,
+             COALESCE(SUM(u.output_tokens), 0) AS output_tokens,
+             COALESCE(SUM(u.estimated_cost_usd), 0) AS cost_usd,
+             COUNT(*) AS turns
+           FROM usage_events u
+           LEFT JOIN workflows w ON w.id = u.workflow_id
+           WHERE u.created_at >= ? AND u.workflow_id IS NOT NULL AND u.workflow_id != ''
+           GROUP BY u.workflow_id ORDER BY cost_usd DESC, input_tokens DESC`,
+        )
+        .all(cutoff) as Array<{
+        workflow_id: string;
+        workflow_name: string;
+        budget_usd: number;
+        input_tokens: number;
+        output_tokens: number;
+        cost_usd: number;
+        turns: number;
+      }>
+    ).map((r) => ({
+      workflowId: r.workflow_id,
+      workflowName: r.workflow_name,
+      inputTokens: r.input_tokens,
+      outputTokens: r.output_tokens,
+      costUsd: Number(r.cost_usd.toFixed(6)),
+      turns: r.turns,
+      budgetUsd: Number(r.budget_usd ?? 0),
     }));
 
     const accountUsageRows = this.#db
@@ -1163,8 +1338,126 @@ export class AccountPoolStore {
       byProvider,
       byAgent,
       byAccount,
+      byModel,
+      byProject,
+      byWorkflow,
       recentDaily,
       recentRecords,
+    };
+  }
+
+  exportUsageEvents(days = 30, format: UsageExportFormat = "csv"): UsageExportResult {
+    const safeDays = Number.isFinite(days) && days > 0 ? Math.min(3650, days) : 30;
+    const cutoff = new Date(Date.now() - safeDays * 86_400_000).toISOString();
+    const rows = this.#db
+      .prepare("SELECT * FROM usage_events WHERE created_at >= ? ORDER BY created_at DESC LIMIT 10000")
+      .all(cutoff) as unknown as Array<{
+      id: string;
+      agent_id: string;
+      agent_name: string;
+      thread_id: string;
+      provider_id: string;
+      account_id: string | null;
+      model: string;
+      input_tokens: number;
+      output_tokens: number;
+      estimated_cost_usd: number;
+      duration_ms: number;
+      queue_ms: number | null;
+      llm_ms: number | null;
+      tool_ms: number | null;
+      project_id?: string | null;
+      workflow_id?: string | null;
+      created_at: string;
+    }>;
+
+    const stamp = new Date().toISOString().slice(0, 10);
+    if (format === "json") {
+      const records = rows.map((r) => ({
+        id: r.id,
+        createdAt: r.created_at,
+        agentId: r.agent_id,
+        agentName: r.agent_name,
+        threadId: r.thread_id,
+        providerId: r.provider_id,
+        accountId: r.account_id,
+        model: r.model,
+        inputTokens: r.input_tokens,
+        outputTokens: r.output_tokens,
+        totalTokens: r.input_tokens + r.output_tokens,
+        estimatedCostUsd: Number(r.estimated_cost_usd.toFixed(6)),
+        durationMs: r.duration_ms,
+        queueMs: r.queue_ms,
+        llmMs: r.llm_ms,
+        toolMs: r.tool_ms,
+        projectId: r.project_id ?? null,
+        workflowId: r.workflow_id ?? null,
+      }));
+      return {
+        filename: `sapbot-usage-${safeDays}d-${stamp}.json`,
+        contentType: "application/json; charset=utf-8",
+        content: JSON.stringify(
+          { exportedAt: new Date().toISOString(), days: safeDays, count: records.length, records },
+          null,
+          2,
+        ),
+        recordCount: records.length,
+      };
+    }
+
+    const csvCell = (raw: string | number | null | undefined): string => {
+      if (raw === null || raw === undefined) return "";
+      let s = String(raw);
+      if (/^[=+\-@\t\r]/.test(s)) {
+        s = `'${s}`;
+      }
+      if (/[",\r\n]/.test(s)) {
+        return `"${s.replace(/"/g, '""')}"`;
+      }
+      return s;
+    };
+
+    const headers = [
+      "created_at",
+      "agent_name",
+      "agent_id",
+      "provider_id",
+      "model",
+      "input_tokens",
+      "output_tokens",
+      "total_tokens",
+      "estimated_cost_usd",
+      "duration_ms",
+      "project_id",
+      "workflow_id",
+      "thread_id",
+    ];
+    const lines = [headers.join(",")];
+    for (const r of rows) {
+      lines.push(
+        [
+          csvCell(r.created_at),
+          csvCell(r.agent_name),
+          csvCell(r.agent_id),
+          csvCell(r.provider_id),
+          csvCell(r.model),
+          csvCell(r.input_tokens),
+          csvCell(r.output_tokens),
+          csvCell(r.input_tokens + r.output_tokens),
+          csvCell(Number(r.estimated_cost_usd.toFixed(6))),
+          csvCell(r.duration_ms),
+          csvCell(r.project_id ?? ""),
+          csvCell(r.workflow_id ?? ""),
+          csvCell(r.thread_id),
+        ].join(","),
+      );
+    }
+
+    return {
+      filename: `sapbot-usage-${safeDays}d-${stamp}.csv`,
+      contentType: "text/csv; charset=utf-8",
+      content: lines.join("\n"),
+      recordCount: rows.length,
     };
   }
 

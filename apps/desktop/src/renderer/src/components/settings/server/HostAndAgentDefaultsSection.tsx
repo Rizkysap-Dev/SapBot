@@ -185,6 +185,8 @@ export function HostAgentDefaultsSection({
   const [monthlyBudgetDraft, setMonthlyBudgetDraft] = useState(() =>
     String(serverSettings.monthlyBudgetUsd ?? 0),
   );
+  const [dailyBudgetDraft, setDailyBudgetDraft] = useState(() => String(serverSettings.dailyBudgetUsd ?? 0));
+  const [maxTurnCostDraft, setMaxTurnCostDraft] = useState(() => String(serverSettings.maxTurnCostUsd ?? 0));
   const [budgetWarnPctDraft, setBudgetWarnPctDraft] = useState(() =>
     String(serverSettings.budgetWarnPercent ?? 80),
   );
@@ -196,6 +198,14 @@ export function HostAgentDefaultsSection({
   useEffect(() => {
     setMonthlyBudgetDraft(String(serverSettings.monthlyBudgetUsd ?? 0));
   }, [serverSettings.monthlyBudgetUsd]);
+
+  useEffect(() => {
+    setDailyBudgetDraft(String(serverSettings.dailyBudgetUsd ?? 0));
+  }, [serverSettings.dailyBudgetUsd]);
+
+  useEffect(() => {
+    setMaxTurnCostDraft(String(serverSettings.maxTurnCostUsd ?? 0));
+  }, [serverSettings.maxTurnCostUsd]);
 
   useEffect(() => {
     setBudgetWarnPctDraft(String(serverSettings.budgetWarnPercent ?? 80));
@@ -442,7 +452,10 @@ export function HostAgentDefaultsSection({
               }}
               className="k3-input w-24 rounded-lg px-2.5 py-1 text-right font-mono text-xs"
             />
-            {(serverSettings.monthlyBudgetUsd ?? 0) > 0 || Number(monthlyBudgetDraft) > 0 ? (
+            {(serverSettings.monthlyBudgetUsd ?? 0) > 0 ||
+            Number(monthlyBudgetDraft) > 0 ||
+            (serverSettings.dailyBudgetUsd ?? 0) > 0 ||
+            Number(dailyBudgetDraft) > 0 ? (
               <>
                 <label className="flex items-center gap-1.5 text-[11px] text-[var(--k3-text-secondary)]">
                   <span>{t("Warn %", "Peringatan %")}</span>
@@ -489,6 +502,96 @@ export function HostAgentDefaultsSection({
                 />
               </>
             ) : null}
+          </div>
+        </div>
+        <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3.5">
+          <div>
+            <div className="text-sm font-medium text-[var(--k3-text-primary)]">
+              {t(
+                "Global daily cap & mid-turn circuit breaker ($ USD)",
+                "Batas harian global & pemutus biaya tengah-giliran ($ USD)",
+              )}
+            </div>
+            <div className="text-xs text-[var(--k3-text-tertiary)]">
+              {t(
+                "UTC daily spend cap and single-turn emergency fuse (0 = unlimited).",
+                "Batas pengeluaran harian UTC dan sekring darurat per satu giliran (0 = tanpa batas).",
+              )}
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-3">
+            <label className="flex items-center gap-1.5 text-[11px] text-[var(--k3-text-secondary)]">
+              <span>{t("Daily $", "Harian $")}</span>
+              <input
+                type="number"
+                aria-label={t("Global daily budget cap (USD)", "Batas anggaran harian global (USD)")}
+                min={0}
+                max={1000000}
+                step="0.5"
+                value={dailyBudgetDraft}
+                onChange={(e) => {
+                  const raw = e.target.value;
+                  setDailyBudgetDraft(raw);
+                  const numeric = Number(raw);
+                  if (raw.trim() !== "" && Number.isFinite(numeric)) {
+                    const clamped = Math.max(0, Math.min(1000000, numeric));
+                    scheduleDebouncedUpdate("dailyBudgetUsd", () => {
+                      void onUpdateServer({ dailyBudgetUsd: clamped });
+                    });
+                  }
+                }}
+                onBlur={() => {
+                  const numeric = Number(dailyBudgetDraft);
+                  const clamped =
+                    dailyBudgetDraft.trim() !== "" && Number.isFinite(numeric)
+                      ? Math.max(0, Math.min(1000000, numeric))
+                      : 0;
+                  setDailyBudgetDraft(String(clamped));
+                  flushDebouncedUpdate("dailyBudgetUsd", () => {
+                    if (clamped !== (serverSettings.dailyBudgetUsd ?? 0)) {
+                      void onUpdateServer({ dailyBudgetUsd: clamped });
+                    }
+                  });
+                }}
+                className="k3-input w-20 rounded-lg px-2 py-1 text-right font-mono text-xs"
+              />
+            </label>
+            <label className="flex items-center gap-1.5 text-[11px] text-[var(--k3-text-secondary)]">
+              <span>{t("Max / Turn $", "Maks / Giliran $")}</span>
+              <input
+                type="number"
+                aria-label={t("Mid-turn cost circuit breaker (USD)", "Pemutus biaya tengah-giliran (USD)")}
+                min={0}
+                max={10000}
+                step="0.1"
+                value={maxTurnCostDraft}
+                onChange={(e) => {
+                  const raw = e.target.value;
+                  setMaxTurnCostDraft(raw);
+                  const numeric = Number(raw);
+                  if (raw.trim() !== "" && Number.isFinite(numeric)) {
+                    const clamped = Math.max(0, Math.min(10000, numeric));
+                    scheduleDebouncedUpdate("maxTurnCostUsd", () => {
+                      void onUpdateServer({ maxTurnCostUsd: clamped });
+                    });
+                  }
+                }}
+                onBlur={() => {
+                  const numeric = Number(maxTurnCostDraft);
+                  const clamped =
+                    maxTurnCostDraft.trim() !== "" && Number.isFinite(numeric)
+                      ? Math.max(0, Math.min(10000, numeric))
+                      : 0;
+                  setMaxTurnCostDraft(String(clamped));
+                  flushDebouncedUpdate("maxTurnCostUsd", () => {
+                    if (clamped !== (serverSettings.maxTurnCostUsd ?? 0)) {
+                      void onUpdateServer({ maxTurnCostUsd: clamped });
+                    }
+                  });
+                }}
+                className="k3-input w-20 rounded-lg px-2 py-1 text-right font-mono text-xs"
+              />
+            </label>
           </div>
         </div>
         <SettingsSwitchRow

@@ -108,6 +108,8 @@ import {
   type UpdateVaultItemInput,
   type UpdateWorkflowInput,
   type UpsertCapabilityGovernanceInput,
+  type UsageExportFormat,
+  type UsageExportResult,
   type UsageRecord,
   type UsageSummary,
   type VaultItem,
@@ -905,6 +907,7 @@ export class SapBotDatabase {
     excludedFolders?: string[];
     customCommand?: string | null;
     preferredAccountId?: string | null;
+    dailyBudgetUsd?: number;
     monthlyBudgetUsd?: number;
     budgetWarnPercent?: number;
     budgetHardStopEnabled?: boolean;
@@ -928,6 +931,7 @@ export class SapBotDatabase {
       ...(params.excludedFolders ? { excludedFolders: params.excludedFolders } : {}),
       ...(params.mandatePolicy !== undefined ? { mandatePolicy: params.mandatePolicy } : {}),
       ...(params.systemPromptLocked !== undefined ? { systemPromptLocked: params.systemPromptLocked } : {}),
+      ...(params.dailyBudgetUsd !== undefined ? { dailyBudgetUsd: params.dailyBudgetUsd } : {}),
       ...(params.monthlyBudgetUsd !== undefined ? { monthlyBudgetUsd: params.monthlyBudgetUsd } : {}),
       ...(params.budgetWarnPercent !== undefined ? { budgetWarnPercent: params.budgetWarnPercent } : {}),
       ...(params.budgetHardStopEnabled !== undefined
@@ -1027,6 +1031,7 @@ export class SapBotDatabase {
       hidden: input.hidden ?? existing.hidden,
       muted: input.muted ?? existing.muted,
       maxTurnsPerHour: input.maxTurnsPerHour ?? existing.maxTurnsPerHour,
+      dailyBudgetUsd: input.dailyBudgetUsd ?? existing.dailyBudgetUsd,
       monthlyBudgetUsd: input.monthlyBudgetUsd ?? existing.monthlyBudgetUsd,
       budgetWarnPercent: input.budgetWarnPercent ?? existing.budgetWarnPercent,
       budgetHardStopEnabled: input.budgetHardStopEnabled ?? existing.budgetHardStopEnabled,
@@ -1092,6 +1097,7 @@ export class SapBotDatabase {
         allowedFolders: source.allowedFolders,
         excludedFolders: source.excludedFolders,
         maxTurnsPerHour: source.maxTurnsPerHour,
+        dailyBudgetUsd: source.dailyBudgetUsd,
         monthlyBudgetUsd: source.monthlyBudgetUsd,
         budgetWarnPercent: source.budgetWarnPercent,
         budgetHardStopEnabled: source.budgetHardStopEnabled,
@@ -1585,6 +1591,8 @@ export class SapBotDatabase {
     queueMs?: number;
     llmMs?: number;
     toolMs?: number;
+    projectId?: string | null;
+    workflowId?: string | null;
   }): UsageRecord {
     return this.#accountPoolStore.recordUsageEvent(params);
   }
@@ -1593,10 +1601,30 @@ export class SapBotDatabase {
     return this.#accountPoolStore.getMonthlySpendSnapshot(nowMs);
   }
 
+  getDailySpendSnapshot(nowMs = Date.now()) {
+    return this.#accountPoolStore.getDailySpendSnapshot(nowMs);
+  }
+
+  getProjectSpendMap(): Record<string, number> {
+    return this.#accountPoolStore.getProjectSpendMap();
+  }
+
+  getWorkflowSpendMap(): Record<string, number> {
+    return this.#accountPoolStore.getWorkflowSpendMap();
+  }
+
+  exportUsageEvents(days = 30, format: UsageExportFormat = "csv"): UsageExportResult {
+    return this.#accountPoolStore.exportUsageEvents(days, format);
+  }
+
   getUsageSummary(days = 30): UsageSummary {
     const base = this.#accountPoolStore.getUsageSummary(days);
     const serverSettings = this.getServerSettings();
     const monthly = this.#accountPoolStore.getMonthlySpendSnapshot();
+    const daily = this.#accountPoolStore.getDailySpendSnapshot();
+    const projectSpend = this.#accountPoolStore.getProjectSpendMap();
+    const workflowSpend = this.#accountPoolStore.getWorkflowSpendMap();
+
     const budget = computeBudgetUtilization({
       periodMonth: monthly.periodMonth,
       spentUsd: monthly.serverSpentUsd,
@@ -1604,7 +1632,15 @@ export class SapBotDatabase {
       warnPercent: serverSettings.budgetWarnPercent ?? 80,
       hardStopEnabled: Boolean(serverSettings.budgetHardStopEnabled),
     });
+    const dailyBudget = computeBudgetUtilization({
+      periodMonth: daily.periodDay,
+      spentUsd: daily.serverSpentUsd,
+      limitUsd: serverSettings.dailyBudgetUsd ?? 0,
+      warnPercent: serverSettings.budgetWarnPercent ?? 80,
+      hardStopEnabled: Boolean(serverSettings.budgetHardStopEnabled),
+    });
     const agentBudgets: Record<string, BudgetUtilization> = {};
+    const agentDailyBudgets: Record<string, BudgetUtilization> = {};
     for (const ag of this.listAgents()) {
       agentBudgets[ag.id] = computeBudgetUtilization({
         periodMonth: monthly.periodMonth,
@@ -1613,11 +1649,47 @@ export class SapBotDatabase {
         warnPercent: ag.budgetWarnPercent ?? 80,
         hardStopEnabled: Boolean(ag.budgetHardStopEnabled),
       });
+      agentDailyBudgets[ag.id] = computeBudgetUtilization({
+        periodMonth: daily.periodDay,
+        spentUsd: daily.byAgentUsd[ag.id] ?? 0,
+        limitUsd: ag.dailyBudgetUsd ?? 0,
+        warnPercent: ag.budgetWarnPercent ?? 80,
+        hardStopEnabled: Boolean(ag.budgetHardStopEnabled),
+      });
+    }
+    const projectBudgets: Record<string, BudgetUtilization> = {};
+    for (const proj of this.listProjects()) {
+      if (proj.budgetUsd > 0) {
+        projectBudgets[proj.id] = computeBudgetUtilization({
+          periodMonth: monthly.periodMonth,
+          spentUsd: projectSpend[proj.id] ?? 0,
+          limitUsd: proj.budgetUsd,
+          warnPercent: serverSettings.budgetWarnPercent ?? 80,
+          hardStopEnabled: Boolean(serverSettings.budgetHardStopEnabled),
+        });
+      }
+    }
+    const workflowBudgets: Record<string, BudgetUtilization> = {};
+    for (const wf of this.listWorkflows()) {
+      const wfBudget = wf.budgetUsd ?? 0;
+      if (wfBudget > 0) {
+        workflowBudgets[wf.id] = computeBudgetUtilization({
+          periodMonth: monthly.periodMonth,
+          spentUsd: workflowSpend[wf.id] ?? 0,
+          limitUsd: wfBudget,
+          warnPercent: serverSettings.budgetWarnPercent ?? 80,
+          hardStopEnabled: Boolean(serverSettings.budgetHardStopEnabled),
+        });
+      }
     }
     return {
       ...base,
       budget,
+      dailyBudget,
       agentBudgets,
+      agentDailyBudgets,
+      projectBudgets,
+      workflowBudgets,
     };
   }
 

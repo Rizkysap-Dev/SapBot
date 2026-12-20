@@ -83,6 +83,7 @@ import {
   UpdateVaultItemInputSchema,
   UpdateWorkflowInputSchema,
   UpsertCapabilityGovernanceInputSchema,
+  UsageExportFormatSchema,
   VoiceTranscribeInputSchema,
 } from "@sapbot/contracts";
 import {
@@ -717,6 +718,11 @@ export function registerIpcHandlers(options: RegisterIpcOptions): RegisteredIpcC
     return orchestrator.refreshUsageSummary(days, true);
   });
   handleTrusted(IPC_CHANNELS.usageClear, () => orchestrator.clearUsageEvents());
+  handleTrusted(IPC_CHANNELS.usageExport, (_ev, rawDays?: unknown, rawFormat?: unknown) => {
+    const days = typeof rawDays === "number" && Number.isFinite(rawDays) && rawDays > 0 ? rawDays : 30;
+    const format = rawFormat ? UsageExportFormatSchema.parse(rawFormat) : "csv";
+    return orchestrator.exportUsageEvents(days, format);
+  });
 
   handleTrusted(IPC_CHANNELS.agentDataListTables, () => orchestrator.listAgentDataTables());
   handleTrusted(IPC_CHANNELS.agentDataQuery, async (_ev, rawSql: unknown, rawParams?: unknown) => {

@@ -165,11 +165,16 @@ export async function handleAgentsThreadsRoutes(ctx: RouteContext): Promise<bool
         parsed.maxTurnsPerHour !== existing.maxTurnsPerHour &&
         (parsed.maxTurnsPerHour === 0 ||
           (existing.maxTurnsPerHour > 0 && parsed.maxTurnsPerHour > existing.maxTurnsPerHour));
+      const existingDailyBudget = existing.dailyBudgetUsd ?? 0;
       const relaxesBudgetCap =
         (parsed.monthlyBudgetUsd !== undefined &&
           parsed.monthlyBudgetUsd !== existing.monthlyBudgetUsd &&
           (parsed.monthlyBudgetUsd === 0 ||
             (existing.monthlyBudgetUsd > 0 && parsed.monthlyBudgetUsd > existing.monthlyBudgetUsd))) ||
+        (parsed.dailyBudgetUsd !== undefined &&
+          parsed.dailyBudgetUsd !== existingDailyBudget &&
+          (parsed.dailyBudgetUsd === 0 ||
+            (existingDailyBudget > 0 && parsed.dailyBudgetUsd > existingDailyBudget))) ||
         (parsed.budgetHardStopEnabled === false && existing.budgetHardStopEnabled);
       const serverCfg = orchestrator.getServerSettings();
       const switchesToPrivilegedProvider =
