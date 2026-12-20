@@ -2074,9 +2074,14 @@ export const PersonalSettingsSchema = z.object({
   speechModel: z
     .preprocess(
       (val) => (val === "xai-tts" ? "supertonic-local" : val),
-      z.enum(["supertonic-local", "elevenlabs-flash-v2.5"]),
+      z.enum(["supertonic-local", "kokoro-local", "piper-local", "elevenlabs-flash-v2.5"]),
     )
     .default("supertonic-local"),
+  localTtsEndpoint: z.string().max(512).default("http://127.0.0.1:8880/v1/audio/speech"),
+  piperVoiceModelPath: z.string().max(512).default(""),
+  realtimeVoiceEnabled: z.boolean().default(false),
+  realtimeVoiceModel: z.string().max(120).default("gpt-4o-realtime-preview"),
+  realtimeVoiceName: z.string().max(64).default("alloy"),
   speechVoice: z.string().default("Samantha"),
   speechVoiceId: z.string().default("Damayanti"),
   speechVoiceEn: z.string().default("Samantha"),
@@ -5001,3 +5006,80 @@ export const SubagentWorktreeMergeResultSchema = z.object({
   conflictedFiles: z.array(z.string()).default([]),
 });
 export type SubagentWorktreeMergeResult = z.infer<typeof SubagentWorktreeMergeResultSchema>;
+
+// ============================================================================
+// Wave 19B — Multi-Host Cockpit & Desktop Eval Suite + Prompt/Model Comparison
+// ============================================================================
+
+export const MultiHostOverviewSnapshotSchema = z.object({
+  id: z.string().min(1),
+  name: z.string().min(1),
+  kind: z.enum(["local", "remote"]),
+  url: z.string(),
+  isActive: z.boolean(),
+  reachable: z.boolean(),
+  latencyMs: z.number().int().nonnegative().nullable().default(null),
+  error: z.string().nullable().default(null),
+  overview: CommandCenterOverviewSchema.nullable().default(null),
+});
+export type MultiHostOverviewSnapshot = z.infer<typeof MultiHostOverviewSnapshotSchema>;
+
+export const EvalSuiteCaseResultSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  passed: z.boolean(),
+  durationMs: z.number().nonnegative(),
+  metrics: z.record(z.string(), z.union([z.number(), z.string(), z.boolean()])),
+  details: z.array(z.string()),
+});
+export type EvalSuiteCaseResult = z.infer<typeof EvalSuiteCaseResultSchema>;
+
+export const EvalSuiteReportSchema = z.object({
+  mode: z.enum(["offline", "live"]),
+  generatedAt: z.string(),
+  durationMs: z.number().nonnegative(),
+  passed: z.boolean(),
+  summary: z.object({
+    totalSuites: z.number().int().nonnegative(),
+    passedSuites: z.number().int().nonnegative(),
+    failedSuites: z.number().int().nonnegative(),
+  }),
+  suites: z.array(EvalSuiteCaseResultSchema),
+});
+export type EvalSuiteReport = z.infer<typeof EvalSuiteReportSchema>;
+
+export const PromptModelComparisonCandidateInputSchema = z.object({
+  label: z.string().trim().min(1).max(80),
+  agentId: z.string().trim().min(1),
+  overrideProviderId: AnyProviderIdSchema.nullable().optional(),
+  overrideModel: z.string().trim().max(160).nullable().optional(),
+});
+export type PromptModelComparisonCandidateInput = z.infer<typeof PromptModelComparisonCandidateInputSchema>;
+
+export const PromptModelComparisonInputSchema = z.object({
+  prompt: z.string().trim().min(1).max(16_000),
+  candidates: z.array(PromptModelComparisonCandidateInputSchema).min(1).max(4),
+});
+export type PromptModelComparisonInput = z.infer<typeof PromptModelComparisonInputSchema>;
+
+export const PromptModelComparisonCandidateResultSchema = z.object({
+  label: z.string(),
+  agentId: z.string(),
+  agentName: z.string(),
+  providerId: z.string(),
+  model: z.string(),
+  ok: z.boolean(),
+  output: z.string(),
+  error: z.string().nullable().default(null),
+  durationMs: z.number().int().nonnegative(),
+  charCount: z.number().int().nonnegative(),
+});
+export type PromptModelComparisonCandidateResult = z.infer<typeof PromptModelComparisonCandidateResultSchema>;
+
+export const PromptModelComparisonResultSchema = z.object({
+  prompt: z.string(),
+  generatedAt: z.string(),
+  totalDurationMs: z.number().int().nonnegative(),
+  results: z.array(PromptModelComparisonCandidateResultSchema),
+});
+export type PromptModelComparisonResult = z.infer<typeof PromptModelComparisonResultSchema>;

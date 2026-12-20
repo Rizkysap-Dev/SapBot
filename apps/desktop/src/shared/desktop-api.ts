@@ -70,6 +70,7 @@ import type {
   DesktopServerProfile,
   EnvironmentDescriptor,
   EstopStatus,
+  EvalSuiteReport,
   EventTrigger,
   ExternalAgent,
   GitHubConnectorStatus,
@@ -119,6 +120,7 @@ import type {
   Message,
   MessageSearchHit,
   MessagingBridge,
+  MultiHostOverviewSnapshot,
   NotificationCategory,
   NotificationInboxItem,
   NotificationInboxSummary,
@@ -131,6 +133,8 @@ import type {
   ProjectIssue,
   ProjectIssueComment,
   ProjectStatus,
+  PromptModelComparisonInput,
+  PromptModelComparisonResult,
   PromptTemplate,
   ProtonPassConnectorStatus,
   ProviderAccount,
@@ -510,6 +514,8 @@ export interface SapBotDesktopApi {
   createExternalAgent(input: CreateExternalAgentInput): Promise<ExternalAgent>;
   deleteExternalAgent(id: string): Promise<boolean>;
   invokeExternalAgent(id: string, prompt: string): Promise<InvokeExternalAgentResult>;
+  runOfflineEvalSuite(): Promise<EvalSuiteReport>;
+  runPromptModelComparison(input: PromptModelComparisonInput): Promise<PromptModelComparisonResult>;
 
   listRoutines(agentId: string): Promise<RoutineItem[]>;
   createRoutine(input: CreateRoutineInput): Promise<RoutineItem>;
@@ -906,6 +912,7 @@ export interface RemoteProfileProbeResult {
 
 export interface SapBotRemoteControlApi {
   listProfiles(): Promise<{ activeServerId: string; profiles: DesktopServerProfile[] }>;
+  probeAllHostsOverview(): Promise<MultiHostOverviewSnapshot[]>;
   getConnectionState(): Promise<RemoteConnectionState>;
   connectWithCredentials(input: {
     id?: string;

@@ -34,6 +34,7 @@ import type {
   DesktopServerProfile,
   EnvironmentDescriptor,
   EstopStatus,
+  EvalSuiteReport,
   EventTrigger,
   ExternalAgent,
   GitHubConnectorStatus,
@@ -82,6 +83,7 @@ import type {
   Project,
   ProjectIssue,
   ProjectIssueComment,
+  PromptModelComparisonResult,
   PromptTemplate,
   ProtonPassConnectorStatus,
   ProviderAccount,
@@ -1199,6 +1201,11 @@ export function createRemoteBridgeDesktopApi(transport: RemoteBridgeTransport): 
           prompt,
         })
       ).result,
+    runOfflineEvalSuite: async () =>
+      (await req<{ report: EvalSuiteReport }>("POST", "/api/evals/offline", {})).report,
+    runPromptModelComparison: async (input) =>
+      (await req<{ comparison: PromptModelComparisonResult }>("POST", "/api/evals/compare", input))
+        .comparison,
 
     listRoutines: async (agentId) =>
       (await req<{ routines: RoutineItem[] }>("GET", `/api/agents/${enc(agentId)}/routines`)).routines,

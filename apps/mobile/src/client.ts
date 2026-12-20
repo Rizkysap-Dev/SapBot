@@ -29,6 +29,7 @@ import {
   type CreateEventTriggerInput,
   type CreateExternalAgentInput,
   type CreateMcpServerInput,
+  type CreateMemoryInput,
   type CreateMessagingBridgeInput,
   type CreateRoutineFlowLinkInput,
   type CreateRoutineInput,
@@ -39,6 +40,7 @@ import {
   decodeRemoteDesktopVideoFrame,
   type EnvironmentDescriptor,
   type EstopStatus,
+  type EvalSuiteReport,
   type EventTrigger,
   type ExternalAgent,
   type GitHubConnectorStatus,
@@ -66,6 +68,7 @@ import {
   type McpResourceReadResult,
   type McpServer,
   type MeetingNoteRecord,
+  type MemoryItem,
   type Message,
   type MessageSearchHit,
   type MessagingBridge,
@@ -79,6 +82,8 @@ import {
   type Project,
   type ProjectIssue,
   type ProjectIssueComment,
+  type PromptModelComparisonInput,
+  type PromptModelComparisonResult,
   type PromptTemplate,
   type ProtonPassConnectorStatus,
   type ProviderAccount,
@@ -108,6 +113,7 @@ import {
   type SaveRecordedBrowserSkillResult,
   type ServerSettings,
   type SkillStudioDetail,
+  type SkillSummary,
   type StartConnectorOAuthInput,
   type StartMcpOAuthInput,
   type SubagentWorktreeDiffResult,
@@ -2851,5 +2857,54 @@ export class SapBotMobileClient {
       },
     );
     return res.result;
+  }
+
+  async runOfflineEvalSuite(): Promise<EvalSuiteReport> {
+    const res = await this.request<{ report: EvalSuiteReport }>("/api/evals/offline", {
+      method: "POST",
+      body: JSON.stringify({}),
+    });
+    return res.report;
+  }
+
+  async runPromptModelComparison(input: PromptModelComparisonInput): Promise<PromptModelComparisonResult> {
+    const res = await this.request<{ comparison: PromptModelComparisonResult }>("/api/evals/compare", {
+      method: "POST",
+      body: JSON.stringify(input),
+    });
+    return res.comparison;
+  }
+
+  async listMemories(agentId: string): Promise<MemoryItem[]> {
+    const res = await this.request<{ memories: MemoryItem[] }>(
+      `/api/agents/${encodeURIComponent(agentId)}/memories`,
+    );
+    return res.memories;
+  }
+
+  async createMemory(input: CreateMemoryInput): Promise<MemoryItem> {
+    const { agentId, ...rest } = input;
+    const res = await this.request<{ memory: MemoryItem }>(
+      `/api/agents/${encodeURIComponent(agentId)}/memories`,
+      {
+        method: "POST",
+        body: JSON.stringify(rest),
+      },
+    );
+    return res.memory;
+  }
+
+  async deleteMemory(memoryId: string): Promise<boolean> {
+    const res = await this.request<{ deleted: boolean }>(`/api/memories/${encodeURIComponent(memoryId)}`, {
+      method: "DELETE",
+    });
+    return res.deleted;
+  }
+
+  async listSkills(agentId: string): Promise<SkillSummary[]> {
+    const res = await this.request<{ skills: SkillSummary[] }>(
+      `/api/agents/${encodeURIComponent(agentId)}/skills`,
+    );
+    return res.skills;
   }
 }

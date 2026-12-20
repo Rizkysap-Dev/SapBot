@@ -92,8 +92,10 @@ async function resolveBridgeToken(preferredDbPath = null) {
   throw new Error("Missing SAPBOT_BRIDGE_TOKEN and could not read local bridge_auth_token from SapBot DB.");
 }
 
-function extractGlobalAdminPin(rawArgs) {
+function extractGlobalCliOptions(rawArgs) {
   let adminPin = "";
+  let hostUrl = "";
+  let bridgeToken = "";
   const remaining = [];
   let stopParsing = false;
   for (let i = 0; i < rawArgs.length; i++) {
@@ -126,9 +128,47 @@ function extractGlobalAdminPin(rawArgs) {
       adminPin = nextVal;
       continue;
     }
+    if (arg === "--host") {
+      if (i + 1 >= rawArgs.length) {
+        throw new Error("--host requires a server URL.");
+      }
+      const nextVal = rawArgs[++i];
+      if (!nextVal || nextVal.startsWith("--")) {
+        throw new Error("--host requires a server URL.");
+      }
+      hostUrl = nextVal.trim();
+      continue;
+    }
+    if (arg.startsWith("--host=")) {
+      const nextVal = arg.slice("--host=".length).trim();
+      if (!nextVal) {
+        throw new Error("--host requires a server URL.");
+      }
+      hostUrl = nextVal;
+      continue;
+    }
+    if (arg === "--token") {
+      if (i + 1 >= rawArgs.length) {
+        throw new Error("--token requires a bearer token.");
+      }
+      const nextVal = rawArgs[++i];
+      if (!nextVal || nextVal.startsWith("--")) {
+        throw new Error("--token requires a bearer token.");
+      }
+      bridgeToken = nextVal.trim();
+      continue;
+    }
+    if (arg.startsWith("--token=")) {
+      const nextVal = arg.slice("--token=".length).trim();
+      if (!nextVal) {
+        throw new Error("--token requires a bearer token.");
+      }
+      bridgeToken = nextVal;
+      continue;
+    }
     remaining.push(arg);
   }
-  return { adminPin, args: remaining };
+  return { adminPin, hostUrl, bridgeToken, args: remaining };
 }
 
 function getEffectiveAdminPin(explicitAdminPin) {
@@ -883,10 +923,13 @@ function printUsage() {
       "SapBot CLI",
       "",
       "Options:",
+      "  --host <url>        Target SapBot bridge URL (overrides SAPBOT_BRIDGE_URL)",
+      "  --token <token>     Bearer token for remote host (overrides SAPBOT_BRIDGE_TOKEN)",
       "  --admin-pin <pin>   Admin PIN for privileged operations (or set SAPBOT_ADMIN_PIN)",
       "",
       "Usage:",
       "  sapbot-cli status",
+      "  sapbot-cli usage [days]",
       "  sapbot-cli agents list",
       "  sapbot-cli agents send <agentId> [--wait] [--stream] [--json] [--thread <id>] [--attach <path>] [--timeout <sec>] <prompt...>",
       "  sapbot-cli agents abort <agentId>",
@@ -896,6 +939,15 @@ function printUsage() {
       "  sapbot-cli agents queue edit <itemId> <prompt...>",
       "  sapbot-cli agents queue steer <itemId>",
       "  sapbot-cli agents queue move <itemId> <up|down>",
+      "  sapbot-cli memories list <agentId>",
+      "  sapbot-cli memories search <agentId> <query...>",
+      "  sapbot-cli skills list <agentId>",
+      "  sapbot-cli projects list",
+      "  sapbot-cli issues list [projectId]",
+      "  sapbot-cli issues create <projectId> <title...>",
+      "  sapbot-cli swarms list",
+      "  sapbot-cli swarms get <swarmId>",
+      "  sapbot-cli evals run",
       "  sapbot-cli interactions list [agentId]",
       "  sapbot-cli interactions watch [agentId]",
       "  sapbot-cli interactions approve <id> [--always] [--answer <text>] [--secret <value>]",
@@ -915,7 +967,13 @@ function printUsage() {
 }
 
 async function main() {
-  const { adminPin, args } = extractGlobalAdminPin(process.argv.slice(2));
+  const { adminPin, hostUrl, bridgeToken, args } = extractGlobalCliOptions(process.argv.slice(2));
+  if (hostUrl) {
+    process.env.SAPBOT_BRIDGE_URL = hostUrl;
+  }
+  if (bridgeToken) {
+    process.env.SAPBOT_BRIDGE_TOKEN = bridgeToken;
+  }
   const apiOptions = { adminPin };
   const [group, sub, ...rest] = args;
 
@@ -1214,6 +1272,96 @@ async function main() {
   }
   if (group === "sites" && sub === "list") {
     console.log(JSON.stringify(await api("GET", "/api/sites", undefined, apiOptions), null, 2));
+    return;
+  }
+  if (group === "usage") {
+    const days = sub && /^\d+$/.test(sub) ? `?days=${sub}` : "";
+    console.log(JSON.stringify(await api("GET", `/api/usage${days}`, undefined, apiOptions), null, 2));
+    return;
+  }
+  if (group === "memories" && sub === "list") {
+    const [agentId] = rest;
+    if (!agentId) throw new Error("Usage: memories list <agentId>");
+    console.log(
+      JSON.stringify(
+        await api("GET", `/api/agents/${encodeURIComponent(agentId)}/memories`, undefined, apiOptions),
+        null,
+        2,
+      ),
+    );
+    return;
+  }
+  if (group === "memories" && sub === "search") {
+    const [agentId, ...queryParts] = rest;
+    const query = queryParts.join(" ").trim();
+    if (!agentId || !query) throw new Error("Usage: memories search <agentId> <query...>");
+    console.log(
+      JSON.stringify(
+        await api(
+          "GET",
+          `/api/agents/${encodeURIComponent(agentId)}/memories/search?q=${encodeURIComponent(query)}`,
+          undefined,
+          apiOptions,
+        ),
+        null,
+        2,
+      ),
+    );
+    return;
+  }
+  if (group === "skills" && sub === "list") {
+    const [agentId] = rest;
+    if (!agentId) throw new Error("Usage: skills list <agentId>");
+    console.log(
+      JSON.stringify(
+        await api("GET", `/api/agents/${encodeURIComponent(agentId)}/skills`, undefined, apiOptions),
+        null,
+        2,
+      ),
+    );
+    return;
+  }
+  if (group === "projects" && sub === "list") {
+    console.log(JSON.stringify(await api("GET", "/api/projects", undefined, apiOptions), null, 2));
+    return;
+  }
+  if (group === "issues" && sub === "list") {
+    const [projectId] = rest;
+    const qs = projectId ? `?projectId=${encodeURIComponent(projectId)}` : "";
+    console.log(JSON.stringify(await api("GET", `/api/issues${qs}`, undefined, apiOptions), null, 2));
+    return;
+  }
+  if (group === "issues" && sub === "create") {
+    const [projectId, ...titleParts] = rest;
+    const title = titleParts.join(" ").trim();
+    if (!projectId || !title) throw new Error("Usage: issues create <projectId> <title...>");
+    console.log(
+      JSON.stringify(
+        await api("POST", "/api/issues", { projectId, title, description: "" }, apiOptions),
+        null,
+        2,
+      ),
+    );
+    return;
+  }
+  if (group === "swarms" && sub === "list") {
+    console.log(JSON.stringify(await api("GET", "/api/swarms", undefined, apiOptions), null, 2));
+    return;
+  }
+  if (group === "swarms" && sub === "get") {
+    const [swarmId] = rest;
+    if (!swarmId) throw new Error("Usage: swarms get <swarmId>");
+    console.log(
+      JSON.stringify(
+        await api("GET", `/api/swarms/${encodeURIComponent(swarmId)}`, undefined, apiOptions),
+        null,
+        2,
+      ),
+    );
+    return;
+  }
+  if (group === "evals" && sub === "run") {
+    console.log(JSON.stringify(await api("POST", "/api/evals/offline", {}, apiOptions), null, 2));
     return;
   }
   if (group === "estop") {

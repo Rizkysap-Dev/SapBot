@@ -198,6 +198,8 @@ const localApi: SapBotDesktopApi = {
   createExternalAgent: (input) => ipcRenderer.invoke(IPC_CHANNELS.externalAgentsCreate, input),
   deleteExternalAgent: (id) => ipcRenderer.invoke(IPC_CHANNELS.externalAgentsDelete, id),
   invokeExternalAgent: (id, prompt) => ipcRenderer.invoke(IPC_CHANNELS.externalAgentsInvoke, id, prompt),
+  runOfflineEvalSuite: () => ipcRenderer.invoke(IPC_CHANNELS.evalsRunOffline),
+  runPromptModelComparison: (input) => ipcRenderer.invoke(IPC_CHANNELS.evalsComparePrompts, input),
 
   listRoutines: (agentId) => ipcRenderer.invoke(IPC_CHANNELS.routinesList, agentId),
   createRoutine: (input) => ipcRenderer.invoke(IPC_CHANNELS.routinesCreate, input),
@@ -601,6 +603,7 @@ function applyActiveServerId(nextServerId: string): void {
 
 const remoteControlApi: SapBotRemoteControlApi = {
   listProfiles: () => ipcRenderer.invoke(IPC_CHANNELS.remoteProfilesList),
+  probeAllHostsOverview: () => ipcRenderer.invoke(IPC_CHANNELS.remoteProbeAllHosts),
   getConnectionState: async () => {
     const state = (await ipcRenderer.invoke(IPC_CHANNELS.remoteConnectionGetState)) as RemoteConnectionState;
     applyActiveServerId(state.activeServerId);

@@ -1,6 +1,8 @@
 import type { Agent, CommandCenterOverview } from "@sapbot/contracts";
 import {
   Activity,
+  FlaskConical,
+  Globe,
   Lock,
   MessageSquare,
   Network,
@@ -13,8 +15,10 @@ import {
 import type React from "react";
 import { useCallback, useEffect, useState } from "react";
 import { useI18n } from "../i18n";
+import { EvalSuitePanel } from "./EvalSuitePanel";
 import { K3Checkbox } from "./K3Primitives.js";
 import { MemoryGraphPanel } from "./MemoryGraphPanel";
+import { MultiHostCockpitPanel } from "./MultiHostCockpitPanel";
 import { SwarmMissionControlPanel } from "./SwarmMissionControlPanel";
 import { K3EqualizerBar, K3MetricStrip, K3SegmentControl, K3StatusDot } from "./ui/HorizonPrimitives";
 
@@ -30,7 +34,9 @@ export function CommandCenterView({
   onFlash,
 }: CommandCenterViewProps): React.JSX.Element {
   const { t } = useI18n();
-  const [activeTab, setActiveTab] = useState<"overview" | "swarm" | "memory-graph">("overview");
+  const [activeTab, setActiveTab] = useState<"overview" | "multi-host" | "swarm" | "evals" | "memory-graph">(
+    "overview",
+  );
   const [overview, setOverview] = useState<CommandCenterOverview | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -119,7 +125,7 @@ export function CommandCenterView({
     <div className="space-y-5">
       {/* Sub-navigation Tabs & Global Cockpit Controls */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <K3SegmentControl<"overview" | "swarm" | "memory-graph">
+        <K3SegmentControl<"overview" | "multi-host" | "swarm" | "evals" | "memory-graph">
           value={activeTab}
           onChange={setActiveTab}
           options={[
@@ -129,9 +135,19 @@ export function CommandCenterView({
               icon: <Activity className="h-3.5 w-3.5" />,
             },
             {
+              id: "multi-host",
+              label: t("Multi-Host", "Multi-Host"),
+              icon: <Globe className="h-3.5 w-3.5" />,
+            },
+            {
               id: "swarm",
               label: t("Swarm & BYOA", "Swarm & BYOA"),
               icon: <Users className="h-3.5 w-3.5" />,
+            },
+            {
+              id: "evals",
+              label: t("Eval Suite", "Suite Eval"),
+              icon: <FlaskConical className="h-3.5 w-3.5" />,
             },
             {
               id: "memory-graph",
@@ -206,8 +222,12 @@ export function CommandCenterView({
         ) : null}
       </div>
 
-      {activeTab === "swarm" ? (
+      {activeTab === "multi-host" ? (
+        <MultiHostCockpitPanel onFlash={onFlash} />
+      ) : activeTab === "swarm" ? (
         <SwarmMissionControlPanel agents={agents} onFlash={onFlash} />
+      ) : activeTab === "evals" ? (
+        <EvalSuitePanel agents={agents} onFlash={onFlash} />
       ) : activeTab === "memory-graph" ? (
         <MemoryGraphPanel agents={agents} />
       ) : !overview ? (

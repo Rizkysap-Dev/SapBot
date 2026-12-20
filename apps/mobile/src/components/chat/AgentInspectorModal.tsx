@@ -1,0 +1,397 @@
+import type { Agent, MemoryItem, SkillSummary } from "@sapbot/contracts";
+import { useCallback, useEffect, useState } from "react";
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import type { SapBotMobileClient } from "../../client";
+import { useI18n } from "../../i18n";
+import { useHorizonPalette } from "../../theme";
+import { KeyboardSheetModal } from "../KeyboardSheetModal";
+
+interface AgentInspectorModalProps {
+  visible: boolean;
+  agent: Agent | null;
+  client: SapBotMobileClient | null;
+  onClose: () => void;
+}
+
+type InspectorTab = "memories" | "skills" | "permissions" | "models";
+
+export function AgentInspectorModal({ visible, agent, client, onClose }: AgentInspectorModalProps) {
+  const palette = useHorizonPalette();
+  const { language } = useI18n();
+  const tr = (en: string, id: string) => (language === "id" ? id : en);
+
+  const [tab, setTab] = useState<InspectorTab>("memories");
+  const [memories, setMemories] = useState<MemoryItem[]>([]);
+  const [skills, setSkills] = useState<SkillSummary[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [newMemory, setNewMemory] = useState("");
+  const [savingMem, setSavingMem] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const loadData = useCallback(async () => {
+    if (!client || !agent) return;
+    setLoading(true);
+    setError(null);
+    try {
+      const [mems, sks] = await Promise.all([
+        client.listMemories(agent.id).catch(() => []),
+        client.listSkills(agent.id).catch(() => []),
+      ]);
+      setMemories(mems);
+      setSkills(sks);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setLoading(false);
+    }
+  }, [client, agent]);
+
+  useEffect(() => {
+    if (visible && agent && client) {
+      void loadData();
+    }
+  }, [visible, agent, client, loadData]);
+
+  const handleAddMemory = async () => {
+    if (!client || !agent || !newMemory.trim() || savingMem) return;
+    setSavingMem(true);
+    setError(null);
+    try {
+      await client.createMemory({
+        agentId: agent.id,
+        content: newMemory.trim(),
+        tags: ["mobile"],
+      });
+      setNewMemory("");
+      await loadData();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setSavingMem(false);
+    }
+  };
+
+  const handleDeleteMemory = async (memId: string) => {
+    if (!client) return;
+    try {
+      await client.deleteMemory(memId);
+      setMemories((prev) => prev.filter((m) => m.id !== memId));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  if (!agent) return null;
+
+  const tabs: Array<{ id: InspectorTab; label: string }> = [
+    { id: "memories", label: `${tr("Memories", "Memori")} (${memories.length})` },
+    { id: "skills", label: `${tr("Skills", "Skill")} (${skills.length})` },
+    { id: "permissions", label: tr("Permissions", "Izin") },
+    { id: "models", label: tr("Models", "Model") },
+  ];
+
+  return (
+    <KeyboardSheetModal
+      visible={visible}
+      onClose={onClose}
+      header={
+        <View style={styles.headerRow}>
+          <View style={{ flex: 1 }}>
+            <Text style={[styles.title, { color: palette.text }]} numberOfLines={1}>
+              {agent.name}
+            </Text>
+            <Text style={[styles.subtitle, { color: palette.textMuted }]} numberOfLines={1}>
+              {tr("Agent Inspector", "Inspektor Agen")} · {agent.role || "Assistant"}
+            </Text>
+          </View>
+          <Pressable
+            onPress={onClose}
+            hitSlop={8}
+            style={[styles.closeBtn, { backgroundColor: palette.surface, borderColor: palette.border }]}
+          >
+            <Text style={{ color: palette.text, fontSize: 12, fontWeight: "600" }}>
+              {tr("Close", "Tutup")}
+            </Text>
+          </Pressable>
+        </View>
+      }
+    >
+      {/* Segment tabs */}
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: 10 }}>
+        <View style={styles.tabRow}>
+          {tabs.map((item) => {
+            const active = tab === item.id;
+            return (
+              <Pressable
+                key={item.id}
+                onPress={() => setTab(item.id)}
+                style={[
+                  styles.tabPill,
+                  {
+                    backgroundColor: active ? palette.accent : palette.surface,
+                    borderColor: active ? palette.accent : palette.border,
+                  },
+                ]}
+              >
+                <Text
+                  style={{
+                    color: active ? palette.dockActiveFg : palette.textSecondary,
+                    fontSize: 11.5,
+                    fontWeight: "600",
+                  }}
+                >
+                  {item.label}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </View>
+      </ScrollView>
+
+      {error ? <Text style={[styles.errorText, { color: palette.danger }]}>{error}</Text> : null}
+
+      {loading ? (
+        <View style={styles.centerBox}>
+          <ActivityIndicator color={palette.accent} />
+        </View>
+      ) : tab === "memories" ? (
+        <View style={{ gap: 8 }}>
+          <View style={styles.addRow}>
+            <TextInput
+              value={newMemory}
+              onChangeText={setNewMemory}
+              placeholder={tr(
+                "Add a durable memory for this agent...",
+                "Tambah memori permanen untuk agen...",
+              )}
+              placeholderTextColor={palette.textMuted}
+              style={[
+                styles.input,
+                {
+                  color: palette.text,
+                  backgroundColor: palette.surface,
+                  borderColor: palette.border,
+                },
+              ]}
+            />
+            <Pressable
+              disabled={savingMem || !newMemory.trim()}
+              onPress={() => void handleAddMemory()}
+              style={[styles.addBtn, { backgroundColor: palette.accent }]}
+            >
+              <Text style={{ color: palette.dockActiveFg, fontSize: 12, fontWeight: "700" }}>
+                {savingMem ? "..." : tr("Save", "Simpan")}
+              </Text>
+            </Pressable>
+          </View>
+
+          {memories.length === 0 ? (
+            <Text style={[styles.emptyText, { color: palette.textMuted }]}>
+              {tr("No memories stored for this agent yet.", "Belum ada memori tersimpan.")}
+            </Text>
+          ) : (
+            memories.map((m) => (
+              <View
+                key={m.id}
+                style={[styles.card, { backgroundColor: palette.surface, borderColor: palette.border }]}
+              >
+                <Text style={[styles.cardBody, { color: palette.text }]}>{m.content}</Text>
+                <View style={styles.cardFooter}>
+                  <Text style={[styles.metaText, { color: palette.textMuted }]}>
+                    {m.scope} {m.tags.length > 0 ? `· ${m.tags.join(", ")}` : ""}
+                  </Text>
+                  <Pressable onPress={() => void handleDeleteMemory(m.id)} hitSlop={8}>
+                    <Text style={{ color: palette.danger, fontSize: 11, fontWeight: "600" }}>
+                      {tr("Delete", "Hapus")}
+                    </Text>
+                  </Pressable>
+                </View>
+              </View>
+            ))
+          )}
+        </View>
+      ) : tab === "skills" ? (
+        <View style={{ gap: 8 }}>
+          {skills.length === 0 ? (
+            <Text style={[styles.emptyText, { color: palette.textMuted }]}>
+              {tr("No local skills installed for this agent.", "Belum ada skill lokal untuk agen ini.")}
+            </Text>
+          ) : (
+            skills.map((sk) => (
+              <View
+                key={sk.path}
+                style={[styles.card, { backgroundColor: palette.surface, borderColor: palette.border }]}
+              >
+                <View style={styles.cardFooter}>
+                  <Text style={[styles.cardTitle, { color: palette.text }]}>{sk.name}</Text>
+                  <Text style={[styles.metaText, { color: palette.textMuted }]}>{sk.scope}</Text>
+                </View>
+                {sk.description ? (
+                  <Text style={[styles.cardBody, { color: palette.textSecondary }]}>{sk.description}</Text>
+                ) : null}
+              </View>
+            ))
+          )}
+        </View>
+      ) : tab === "permissions" ? (
+        <View style={{ gap: 8 }}>
+          <View style={[styles.card, { backgroundColor: palette.surface, borderColor: palette.border }]}>
+            <Text style={[styles.cardTitle, { color: palette.text }]}>
+              {tr("Permission Mode", "Mode Izin")}: {agent.permissionMode.toUpperCase()}
+            </Text>
+            <Text style={[styles.metaText, { color: palette.textSecondary }]}>
+              {agent.permissionMode === "turbo"
+                ? tr(
+                    "Turbo Mode active — unrestricted autonomous execution without confirmation prompts.",
+                    "Mode Turbo aktif — eksekusi otonom bebas penuh tanpa popup konfirmasi.",
+                  )
+                : tr(
+                    `Automation: ${agent.allowAutomation ? "On" : "Off"} · Computer Use: ${agent.computerUse ? "On" : "Off"}`,
+                    `Otomasi: ${agent.allowAutomation ? "Aktif" : "Mati"} · Computer Use: ${agent.computerUse ? "Aktif" : "Mati"}`,
+                  )}
+            </Text>
+          </View>
+
+          <View style={[styles.card, { backgroundColor: palette.surface, borderColor: palette.border }]}>
+            <Text style={[styles.cardTitle, { color: palette.text }]}>
+              {tr("Workspace & Allowed Folders", "Workspace & Folder Diizinkan")}
+            </Text>
+            <Text style={[styles.monoText, { color: palette.textSecondary }]}>{agent.workspacePath}</Text>
+            {agent.allowedFolders.length > 0 ? (
+              agent.allowedFolders.map((folder) => (
+                <Text key={folder} style={[styles.monoText, { color: palette.textMuted }]}>
+                  • {folder}
+                </Text>
+              ))
+            ) : (
+              <Text style={[styles.metaText, { color: palette.textMuted }]}>
+                {tr("No extra folders mounted.", "Tidak ada folder tambahan.")}
+              </Text>
+            )}
+          </View>
+        </View>
+      ) : (
+        <View style={{ gap: 8 }}>
+          <View style={[styles.card, { backgroundColor: palette.surface, borderColor: palette.border }]}>
+            <Text style={[styles.cardTitle, { color: palette.text }]}>
+              {tr("Primary Provider & Model", "Provider & Model Utama")}
+            </Text>
+            <Text style={[styles.monoText, { color: palette.textSecondary }]}>
+              {agent.providerId} / {agent.model || "default"} ({agent.reasoningEffort})
+            </Text>
+          </View>
+
+          <View style={[styles.card, { backgroundColor: palette.surface, borderColor: palette.border }]}>
+            <Text style={[styles.cardTitle, { color: palette.text }]}>
+              {tr("Backup Model Failover Chain", "Rantai Model Cadangan")} ({agent.backupModels.length})
+            </Text>
+            {agent.backupModels.length === 0 ? (
+              <Text style={[styles.metaText, { color: palette.textMuted }]}>
+                {tr("No per-agent backup models configured.", "Belum ada model cadangan khusus agen ini.")}
+              </Text>
+            ) : (
+              agent.backupModels.map((b, idx) => (
+                <Text
+                  key={`${b.providerId}-${b.model}-${idx}`}
+                  style={[styles.monoText, { color: palette.textSecondary }]}
+                >
+                  {idx + 1}. {b.providerId} / {b.model}
+                </Text>
+              ))
+            )}
+          </View>
+        </View>
+      )}
+    </KeyboardSheetModal>
+  );
+}
+
+const styles = StyleSheet.create({
+  headerRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 10,
+  },
+  title: {
+    fontSize: 16,
+    fontWeight: "700",
+  },
+  subtitle: {
+    fontSize: 11.5,
+  },
+  closeBtn: {
+    borderWidth: 1,
+    borderRadius: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+  },
+  tabRow: {
+    flexDirection: "row",
+    gap: 6,
+  },
+  tabPill: {
+    borderWidth: 1,
+    borderRadius: 999,
+    paddingHorizontal: 11,
+    paddingVertical: 5,
+  },
+  centerBox: {
+    paddingVertical: 24,
+    alignItems: "center",
+  },
+  addRow: {
+    flexDirection: "row",
+    gap: 8,
+    alignItems: "center",
+  },
+  input: {
+    flex: 1,
+    borderWidth: 1,
+    borderRadius: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    fontSize: 12.5,
+  },
+  addBtn: {
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+  },
+  card: {
+    borderWidth: 1,
+    borderRadius: 10,
+    padding: 10,
+    gap: 5,
+  },
+  cardTitle: {
+    fontSize: 12.5,
+    fontWeight: "700",
+  },
+  cardBody: {
+    fontSize: 12.5,
+    lineHeight: 18,
+  },
+  cardFooter: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    gap: 8,
+  },
+  metaText: {
+    fontSize: 11,
+  },
+  monoText: {
+    fontSize: 11.5,
+    fontFamily: "monospace",
+  },
+  emptyText: {
+    textAlign: "center",
+    fontSize: 12,
+    paddingVertical: 18,
+  },
+  errorText: {
+    fontSize: 12,
+    marginBottom: 8,
+  },
+});
