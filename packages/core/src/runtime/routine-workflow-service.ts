@@ -68,6 +68,8 @@ export interface RoutineWorkflowServiceDeps {
       signal?: AbortSignal;
       nonInteractive?: boolean;
       triggerOrigin?: MacNodeTriggerOrigin;
+      workflowId?: string | null;
+      projectId?: string | null;
     },
   ) => Promise<string>;
   runWorkflow: (
@@ -1109,6 +1111,16 @@ export class RoutineWorkflowService {
     const wf = this.deps.db.getWorkflow(workflowId);
     if (!wf) throw new Error(`Workflow "${workflowId}" not found`);
 
+    const wfBudget = wf.budgetUsd ?? 0;
+    if (wfBudget > 0 && this.deps.db.getServerSettings().budgetHardStopEnabled) {
+      const wfSpend = this.deps.db.getWorkflowSpendMap()[wf.id] ?? 0;
+      if (wfSpend >= wfBudget) {
+        throw new Error(
+          `Workflow "${wf.name}" budget hard-stop reached ($${wfSpend.toFixed(4)} / $${wfBudget.toFixed(2)}).`,
+        );
+      }
+    }
+
     const { fallbackAgentId, involvedAgentIds } = this.#resolveAndValidateWorkflowAgents(wf);
 
     const initialStepResults: WorkflowStepResult[] =
@@ -1413,6 +1425,7 @@ export class RoutineWorkflowService {
               signal: signal ?? workflowController.signal,
               nonInteractive: true,
               triggerOrigin: "workflow",
+              workflowId: wf.id,
             }),
           runSubworkflow: async ({
             workflowId: subId,
@@ -1435,6 +1448,7 @@ export class RoutineWorkflowService {
                   signal: subSig ?? workflowController.signal,
                   nonInteractive: true,
                   triggerOrigin: "workflow",
+                  workflowId: subWf.id,
                 }),
               requestApproval: async () => false,
               deliverOutput: async () => undefined,

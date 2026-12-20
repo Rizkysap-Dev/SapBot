@@ -9,6 +9,7 @@ import {
   SignInProviderOptionsPatchSchema,
   SubmitProviderAuthCallbackInputSchema,
   UpdateVaultItemInputSchema,
+  UsageExportFormatSchema,
 } from "@sapbot/contracts";
 import { z } from "zod";
 import {
@@ -316,6 +317,14 @@ export async function handleProvidersVaultRoutes(ctx: RouteContext): Promise<boo
           patch.monthlyBudgetUsd !== current.monthlyBudgetUsd &&
           (patch.monthlyBudgetUsd === 0 ||
             (current.monthlyBudgetUsd > 0 && patch.monthlyBudgetUsd > current.monthlyBudgetUsd))) ||
+        (patch.dailyBudgetUsd !== undefined &&
+          patch.dailyBudgetUsd !== current.dailyBudgetUsd &&
+          (patch.dailyBudgetUsd === 0 ||
+            (current.dailyBudgetUsd > 0 && patch.dailyBudgetUsd > current.dailyBudgetUsd))) ||
+        (patch.maxTurnCostUsd !== undefined &&
+          patch.maxTurnCostUsd !== current.maxTurnCostUsd &&
+          (patch.maxTurnCostUsd === 0 ||
+            (current.maxTurnCostUsd > 0 && patch.maxTurnCostUsd > current.maxTurnCostUsd))) ||
         (patch.budgetHardStopEnabled === false && current.budgetHardStopEnabled);
       if (
         changesPrivilegedServerConfig &&
@@ -406,6 +415,23 @@ export async function handleProvidersVaultRoutes(ctx: RouteContext): Promise<boo
     }
     orchestrator.clearUsageEvents();
     writeJson(res, 200, { cleared: true });
+    return true;
+  }
+
+  if (pathname === "/api/usage/export" && method === "GET") {
+    const days = Number(url.searchParams.get("days") ?? 30) || 30;
+    const rawFormat = url.searchParams.get("format") ?? "csv";
+    const format = UsageExportFormatSchema.parse(rawFormat);
+    const exported = orchestrator.exportUsageEvents(days, format);
+    if (url.searchParams.get("download") === "1") {
+      res.writeHead(200, {
+        "Content-Type": exported.contentType,
+        "Content-Disposition": `attachment; filename="${exported.filename}"`,
+      });
+      res.end(exported.content);
+      return true;
+    }
+    writeJson(res, 200, { export: exported });
     return true;
   }
 

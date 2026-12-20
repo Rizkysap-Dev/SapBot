@@ -415,8 +415,8 @@ export class AutomationStore {
     this.#db
       .prepare(
         `INSERT INTO workflows (
-          id, name, description, steps_json, nodes_json, edges_json, graph_revision, webhook_slug, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?)`,
+          id, name, description, steps_json, nodes_json, edges_json, graph_revision, webhook_slug, budget_usd, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)`,
       )
       .run(
         id,
@@ -426,6 +426,7 @@ export class AutomationStore {
         JSON.stringify(nodes),
         JSON.stringify(edges),
         slug,
+        Math.max(0, Number(input.budgetUsd ?? 0)),
         now,
         now,
       );
@@ -461,7 +462,7 @@ export class AutomationStore {
         .prepare(
           `UPDATE workflows
            SET name = ?, description = ?, steps_json = ?, nodes_json = ?, edges_json = ?,
-               graph_revision = graph_revision + 1, webhook_slug = ?, updated_at = ?
+               graph_revision = graph_revision + 1, webhook_slug = ?, budget_usd = ?, updated_at = ?
            WHERE id = ?`,
         )
         .run(
@@ -471,6 +472,7 @@ export class AutomationStore {
           JSON.stringify(nextNodes),
           JSON.stringify(nextEdges),
           nextSlug,
+          input.budgetUsd !== undefined ? Math.max(0, Number(input.budgetUsd)) : (existing.budgetUsd ?? 0),
           now,
           input.id,
         );

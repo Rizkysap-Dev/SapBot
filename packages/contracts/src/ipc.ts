@@ -71,6 +71,7 @@ export const IPC_CHANNELS = {
   usageGetSummary: "sapbot:usage:get-summary",
   usageRefresh: "sapbot:usage:refresh",
   usageClear: "sapbot:usage:clear",
+  usageExport: "sapbot:usage:export",
   agentDataListTables: "sapbot:agent-data:list-tables",
   agentDataQuery: "sapbot:agent-data:query",
   agentDataDeleteTable: "sapbot:agent-data:delete-table",

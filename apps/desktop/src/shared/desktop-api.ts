@@ -172,6 +172,8 @@ import type {
   UpdateVaultItemInput,
   UpdateWorkflowInput,
   UpsertCapabilityGovernanceInput,
+  UsageExportFormat,
+  UsageExportResult,
   UsageSummary,
   VaultItem,
   VaultTotpCode,
@@ -332,6 +334,7 @@ export interface SapBotDesktopApi {
   getUsageSummary(days?: number): Promise<UsageSummary>;
   refreshUsageSummary(days?: number): Promise<UsageSummary>;
   clearUsageEvents(): Promise<void>;
+  exportUsageEvents(days?: number, format?: UsageExportFormat): Promise<UsageExportResult>;
   listAgentDataTables(): Promise<AgentDataTableSummary[]>;
   queryAgentData(sql: string, params?: unknown[]): Promise<AgentDataQueryResult>;
   deleteAgentDataTable(tableName: string): Promise<boolean>;

@@ -104,6 +104,9 @@ export function WindowPagesView({
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [metrics, setMetrics] = useState<SystemMetrics | null>(null);
   const [usageSummary, setUsageSummary] = useState<UsageSummary | null>(null);
+  const [usageDays, setUsageDays] = useState<number>(30);
+  const [usageChartMetric, setUsageChartMetric] = useState<"tokens" | "cost">("tokens");
+  const [exportingUsage, setExportingUsage] = useState(false);
   const [refreshingUsageLimits, setRefreshingUsageLimits] = useState(false);
   const [queueByAgent, setQueueByAgent] = useState<Record<string, QueueItem[]>>({});
   const [taskLeases, setTaskLeases] = useState<TaskLease[]>([]);
@@ -222,7 +225,7 @@ export function WindowPagesView({
         })
         .catch(() => {});
       void window.sapbot
-        .getUsageSummary()
+        .getUsageSummary(usageDays)
         .then((u) => {
           if (!cancelled) setUsageSummary(u);
         })
@@ -266,7 +269,7 @@ export function WindowPagesView({
         if (cancelled) return;
         if (event.type === "usage.recorded") {
           void window.sapbot
-            .getUsageSummary()
+            .getUsageSummary(usageDays)
             .then((u) => {
               if (!cancelled) setUsageSummary(u);
             })
@@ -335,7 +338,7 @@ export function WindowPagesView({
     return () => {
       cancelled = true;
     };
-  }, [page, agentIdsKey]);
+  }, [page, agentIdsKey, usageDays]);
 
   useEffect(() => {
     if (page !== "library" || !libraryAgentId) return;
@@ -842,13 +845,111 @@ export function WindowPagesView({
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
+                  <div className="inline-flex items-center rounded-xl border border-[var(--k3-border-subtle)] bg-[var(--k3-bg-surface)] p-0.5 text-[11px]">
+                    {[
+                      { label: "7d", days: 7 },
+                      { label: "30d", days: 30 },
+                      { label: "90d", days: 90 },
+                      { label: t("All", "Semua"), days: 3650 },
+                    ].map((opt) => (
+                      <button
+                        key={opt.days}
+                        type="button"
+                        onClick={async () => {
+                          setUsageDays(opt.days);
+                          try {
+                            setUsageSummary(await window.sapbot.getUsageSummary(opt.days));
+                          } catch {
+                            // keep previous summary
+                          }
+                        }}
+                        className={`rounded-lg px-2 py-1 font-medium transition ${
+                          usageDays === opt.days
+                            ? "bg-[var(--sapbot-accent)] text-white"
+                            : "text-[color:var(--k3-text-secondary)] hover:text-[color:var(--k3-text-primary)]"
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                  <button
+                    type="button"
+                    disabled={exportingUsage}
+                    onClick={async () => {
+                      setExportingUsage(true);
+                      try {
+                        const res = await window.sapbot.exportUsageEvents(usageDays, "csv");
+                        const blob = new Blob([res.content], { type: res.contentType });
+                        const url = URL.createObjectURL(blob);
+                        const a = document.createElement("a");
+                        a.href = url;
+                        a.download = res.filename;
+                        a.click();
+                        URL.revokeObjectURL(url);
+                        flash(
+                          t(
+                            `Exported ${res.recordCount} usage records (${res.filename}).`,
+                            `Mengekspor ${res.recordCount} catatan penggunaan (${res.filename}).`,
+                          ),
+                        );
+                      } catch (err) {
+                        flash(
+                          err instanceof Error
+                            ? err.message
+                            : t("Failed to export CSV.", "Gagal mengekspor CSV."),
+                        );
+                      } finally {
+                        setExportingUsage(false);
+                      }
+                    }}
+                    className="k3-cta-secondary inline-flex items-center gap-1 rounded-xl px-2.5 py-1.5 text-xs hover:border-emerald-500/40 hover:text-emerald-400 disabled:opacity-50"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    CSV
+                  </button>
+                  <button
+                    type="button"
+                    disabled={exportingUsage}
+                    onClick={async () => {
+                      setExportingUsage(true);
+                      try {
+                        const res = await window.sapbot.exportUsageEvents(usageDays, "json");
+                        const blob = new Blob([res.content], { type: res.contentType });
+                        const url = URL.createObjectURL(blob);
+                        const a = document.createElement("a");
+                        a.href = url;
+                        a.download = res.filename;
+                        a.click();
+                        URL.revokeObjectURL(url);
+                        flash(
+                          t(
+                            `Exported ${res.recordCount} usage records (${res.filename}).`,
+                            `Mengekspor ${res.recordCount} catatan penggunaan (${res.filename}).`,
+                          ),
+                        );
+                      } catch (err) {
+                        flash(
+                          err instanceof Error
+                            ? err.message
+                            : t("Failed to export JSON.", "Gagal mengekspor JSON."),
+                        );
+                      } finally {
+                        setExportingUsage(false);
+                      }
+                    }}
+                    className="k3-cta-secondary inline-flex items-center gap-1 rounded-xl px-2.5 py-1.5 text-xs hover:border-sky-500/40 hover:text-sky-400 disabled:opacity-50"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    JSON
+                  </button>
                   <button
                     type="button"
                     onClick={async () => {
                       setRefreshingUsageLimits(true);
                       try {
                         await window.sapbot.syncProviderAccounts();
-                        setUsageSummary(await window.sapbot.refreshUsageSummary());
+                        setUsageSummary(await window.sapbot.refreshUsageSummary(usageDays));
                         flash(
                           remoteState && remoteState.activeServerId !== "local"
                             ? t(
@@ -883,7 +984,7 @@ export function WindowPagesView({
                           setConfirmClearUsage(false);
                           try {
                             await window.sapbot.clearUsageEvents();
-                            setUsageSummary(await window.sapbot.getUsageSummary());
+                            setUsageSummary(await window.sapbot.getUsageSummary(usageDays));
                             flash(t("Cleared usage history.", "Riwayat penggunaan dibersihkan."));
                           } catch (err) {
                             flash(
@@ -978,21 +1079,46 @@ export function WindowPagesView({
               </div>
 
               {usageSummary?.budget ||
+              usageSummary?.dailyBudget ||
               (usageSummary?.agentBudgets && Object.keys(usageSummary.agentBudgets).length > 0) ? (
                 <div className="k3-surface mt-5 rounded-xl p-4 space-y-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="text-xs font-semibold text-[color:var(--k3-text-primary)]">
-                      {t("Monthly Budget Caps (UTC)", "Batas Anggaran Bulanan (UTC)")}
+                      {t("3-Level Budget Caps (UTC)", "Batas Anggaran 3-Level (UTC)")}
                     </div>
-                    {usageSummary.budget ? (
-                      <span className="font-mono text-[11px] text-[color:var(--k3-text-secondary)]">
-                        {t("Global:", "Global:")} ${usageSummary.budget.spentUsd.toFixed(4)}
-                        {usageSummary.budget.limitUsd > 0
-                          ? ` / $${usageSummary.budget.limitUsd.toFixed(2)} (${usageSummary.budget.percentUsed.toFixed(1)}%)`
-                          : ` (${t("Unlimited", "Tanpa Batas")})`}
-                      </span>
-                    ) : null}
+                    <div className="flex flex-wrap items-center gap-3 font-mono text-[11px] text-[color:var(--k3-text-secondary)]">
+                      {usageSummary.dailyBudget ? (
+                        <span>
+                          {t("Daily:", "Harian:")} ${usageSummary.dailyBudget.spentUsd.toFixed(4)}
+                          {usageSummary.dailyBudget.limitUsd > 0
+                            ? ` / $${usageSummary.dailyBudget.limitUsd.toFixed(2)} (${usageSummary.dailyBudget.percentUsed.toFixed(1)}%)`
+                            : ` (${t("Unlimited", "Tanpa Batas")})`}
+                        </span>
+                      ) : null}
+                      {usageSummary.budget ? (
+                        <span>
+                          {t("Monthly:", "Bulanan:")} ${usageSummary.budget.spentUsd.toFixed(4)}
+                          {usageSummary.budget.limitUsd > 0
+                            ? ` / $${usageSummary.budget.limitUsd.toFixed(2)} (${usageSummary.budget.percentUsed.toFixed(1)}%)`
+                            : ` (${t("Unlimited", "Tanpa Batas")})`}
+                        </span>
+                      ) : null}
+                    </div>
                   </div>
+                  {usageSummary.dailyBudget && usageSummary.dailyBudget.limitUsd > 0 ? (
+                    <div className="h-2 w-full overflow-hidden rounded-full bg-[var(--k3-border-subtle)]">
+                      <div
+                        style={{ width: `${Math.min(100, usageSummary.dailyBudget.percentUsed)}%` }}
+                        className={`h-full rounded-full transition-[width] ${
+                          usageSummary.dailyBudget.status === "exceeded"
+                            ? "bg-rose-500"
+                            : usageSummary.dailyBudget.status === "warning"
+                              ? "bg-amber-400"
+                              : "bg-sky-400"
+                        }`}
+                      />
+                    </div>
+                  ) : null}
                   {usageSummary.budget && usageSummary.budget.limitUsd > 0 ? (
                     <div className="h-2 w-full overflow-hidden rounded-full bg-[var(--k3-border-subtle)]">
                       <div
@@ -1045,16 +1171,48 @@ export function WindowPagesView({
 
               {usageSummary?.recentDaily && usageSummary.recentDaily.length > 0 && (
                 <div className="k3-surface mt-5 rounded-xl p-4">
-                  <div className="mb-2 text-xs font-semibold text-[color:var(--k3-text-primary)]">
-                    {t("Daily Token Trend", "Tren Token Harian")}
+                  <div className="mb-2 flex items-center justify-between gap-2">
+                    <div className="text-xs font-semibold text-[color:var(--k3-text-primary)]">
+                      {usageChartMetric === "cost"
+                        ? t("Daily Cost Trend (USD)", "Tren Biaya Harian (USD)")
+                        : t("Daily Token Trend", "Tren Token Harian")}
+                    </div>
+                    <div className="inline-flex items-center rounded-lg border border-[var(--k3-border-subtle)] bg-[var(--k3-bg-elevated)] p-0.5 text-[10px]">
+                      <button
+                        type="button"
+                        onClick={() => setUsageChartMetric("tokens")}
+                        className={`rounded-md px-2 py-0.5 font-medium ${
+                          usageChartMetric === "tokens"
+                            ? "bg-[var(--sapbot-accent)] text-white"
+                            : "text-[color:var(--k3-text-secondary)]"
+                        }`}
+                      >
+                        {t("Tokens", "Token")}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setUsageChartMetric("cost")}
+                        className={`rounded-md px-2 py-0.5 font-medium ${
+                          usageChartMetric === "cost"
+                            ? "bg-emerald-500 text-white"
+                            : "text-[color:var(--k3-text-secondary)]"
+                        }`}
+                      >
+                        {t("Cost ($)", "Biaya ($)")}
+                      </button>
+                    </div>
                   </div>
                   <div className="flex h-28 items-end gap-2">
                     {(() => {
                       const days = usageSummary.recentDaily.slice(-14);
-                      const maxTokens = Math.max(1, ...days.map((d) => d.inputTokens + d.outputTokens));
+                      const maxVal =
+                        usageChartMetric === "cost"
+                          ? Math.max(0.0001, ...days.map((d) => d.costUsd))
+                          : Math.max(1, ...days.map((d) => d.inputTokens + d.outputTokens));
                       return days.map((d, idx) => {
-                        const total = d.inputTokens + d.outputTokens;
-                        const pct = Math.max(6, Math.round((total / maxTokens) * 100));
+                        const totalTokens = d.inputTokens + d.outputTokens;
+                        const val = usageChartMetric === "cost" ? d.costUsd : totalTokens;
+                        const pct = Math.max(6, Math.round((val / maxVal) * 100));
                         const isLatest = idx === days.length - 1;
                         return (
                           <div
@@ -1063,12 +1221,16 @@ export function WindowPagesView({
                           >
                             <div className="flex w-full flex-1 items-end justify-center">
                               <div
-                                title={`${d.date}: ${total.toLocaleString()} token ($${d.costUsd.toFixed(4)})`}
+                                title={`${d.date}: ${totalTokens.toLocaleString()} token ($${d.costUsd.toFixed(4)})`}
                                 style={{ height: `${pct}%`, minHeight: 6 }}
                                 className={`w-full max-w-8 rounded-t-md transition-[height,background-color] duration-200 ${
                                   isLatest
-                                    ? "bg-[var(--sapbot-accent)]"
-                                    : "bg-zinc-500/45 hover:bg-[var(--sapbot-accent)]"
+                                    ? usageChartMetric === "cost"
+                                      ? "bg-emerald-400"
+                                      : "bg-[var(--sapbot-accent)]"
+                                    : usageChartMetric === "cost"
+                                      ? "bg-emerald-500/45 hover:bg-emerald-400"
+                                      : "bg-zinc-500/45 hover:bg-[var(--sapbot-accent)]"
                                 }`}
                               />
                             </div>
@@ -1122,6 +1284,78 @@ export function WindowPagesView({
                   </div>
                 </div>
               )}
+
+              {usageSummary &&
+                ((usageSummary.byModel?.length ?? 0) > 0 ||
+                  (usageSummary.byProject?.length ?? 0) > 0 ||
+                  (usageSummary.byWorkflow?.length ?? 0) > 0) && (
+                  <div className="mt-5 grid grid-cols-1 gap-4 md:grid-cols-2">
+                    {(usageSummary.byModel?.length ?? 0) > 0 ? (
+                      <div className="k3-surface rounded-xl p-3.5">
+                        <div className="mb-2 text-xs font-semibold text-[color:var(--k3-text-primary)]">
+                          {t("By Model", "Berdasarkan Model")}
+                        </div>
+                        <div className="divide-y divide-[color:var(--k3-border-subtle)] text-xs">
+                          {(usageSummary.byModel ?? []).slice(0, 12).map((row) => (
+                            <div
+                              key={`${row.providerId}:${row.model}`}
+                              className="flex items-center justify-between gap-2 py-1.5"
+                            >
+                              <span className="truncate font-mono text-[11px] text-[color:var(--k3-text-primary)]">
+                                {row.model}{" "}
+                                <span className="text-[color:var(--k3-text-tertiary)]">
+                                  ({row.providerId})
+                                </span>
+                              </span>
+                              <span className="shrink-0 font-mono text-[11px] text-[color:var(--k3-text-secondary)]">
+                                {(row.inputTokens + row.outputTokens).toLocaleString()} tok · $
+                                {row.costUsd.toFixed(4)}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    ) : null}
+                    {(usageSummary.byProject?.length ?? 0) > 0 ||
+                    (usageSummary.byWorkflow?.length ?? 0) > 0 ? (
+                      <div className="k3-surface rounded-xl p-3.5">
+                        <div className="mb-2 text-xs font-semibold text-[color:var(--k3-text-primary)]">
+                          {t("By Project & Workflow", "Berdasarkan Proyek & Alur Kerja")}
+                        </div>
+                        <div className="divide-y divide-[color:var(--k3-border-subtle)] text-xs">
+                          {(usageSummary.byProject ?? []).map((row) => (
+                            <div
+                              key={`p-${row.projectId}`}
+                              className="flex items-center justify-between py-1.5"
+                            >
+                              <span className="truncate font-medium text-[color:var(--k3-text-primary)]">
+                                {t("Project:", "Proyek:")} {row.projectName}
+                              </span>
+                              <span className="shrink-0 font-mono text-[11px] text-[color:var(--k3-text-secondary)]">
+                                ${row.costUsd.toFixed(4)}
+                                {row.budgetUsd > 0 ? ` / $${row.budgetUsd.toFixed(2)}` : ""}
+                              </span>
+                            </div>
+                          ))}
+                          {(usageSummary.byWorkflow ?? []).map((row) => (
+                            <div
+                              key={`w-${row.workflowId}`}
+                              className="flex items-center justify-between py-1.5"
+                            >
+                              <span className="truncate font-medium text-[color:var(--k3-text-primary)]">
+                                {t("Workflow:", "Alur:")} {row.workflowName}
+                              </span>
+                              <span className="shrink-0 font-mono text-[11px] text-[color:var(--k3-text-secondary)]">
+                                ${row.costUsd.toFixed(4)}
+                                {row.budgetUsd > 0 ? ` / $${row.budgetUsd.toFixed(2)}` : ""}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    ) : null}
+                  </div>
+                )}
 
               {usageSummary && usageSummary.byAccount.length > 0 && (
                 <div className="k3-surface mt-5 rounded-xl p-3.5">

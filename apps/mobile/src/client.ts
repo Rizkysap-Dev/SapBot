@@ -90,6 +90,8 @@ import {
   type UpdateMcpServerInput,
   type UpdateRoutineInput,
   type UpdateWorkflowInput,
+  type UsageExportFormat,
+  type UsageExportResult,
   type UsageSummary,
   type VoiceSpeakResult,
   type VoiceSynthesizeResult,
@@ -1437,6 +1439,13 @@ export class SapBotMobileClient {
       method: "POST",
     });
     return data.summary;
+  }
+
+  async exportUsageEvents(days = 30, format: UsageExportFormat = "csv"): Promise<UsageExportResult> {
+    const data = await this.request<{ export: UsageExportResult }>(
+      `/api/usage/export?days=${encodeURIComponent(String(days))}&format=${encodeURIComponent(format)}`,
+    );
+    return data.export;
   }
 
   async getPersonalSettings(): Promise<PersonalSettings> {

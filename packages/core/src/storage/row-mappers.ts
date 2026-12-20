@@ -166,6 +166,7 @@ export interface AgentMetadata {
   hidden?: boolean;
   muted?: boolean;
   maxTurnsPerHour?: number;
+  dailyBudgetUsd?: number;
   monthlyBudgetUsd?: number;
   budgetWarnPercent?: number;
   budgetHardStopEnabled?: boolean;
@@ -384,6 +385,7 @@ export interface WorkflowRow {
   edges_json?: string;
   graph_revision?: number;
   webhook_slug?: string | null;
+  budget_usd?: number;
   created_at: string;
   updated_at: string;
 }
@@ -577,6 +579,7 @@ export function mapAgentRow(row: AgentRow): Agent {
     hidden: meta.hidden ?? false,
     muted: meta.muted ?? false,
     maxTurnsPerHour: meta.maxTurnsPerHour ?? 0,
+    dailyBudgetUsd: typeof meta.dailyBudgetUsd === "number" ? Math.max(0, meta.dailyBudgetUsd) : 0,
     monthlyBudgetUsd: typeof meta.monthlyBudgetUsd === "number" ? Math.max(0, meta.monthlyBudgetUsd) : 0,
     budgetWarnPercent:
       typeof meta.budgetWarnPercent === "number" ? Math.min(100, Math.max(1, meta.budgetWarnPercent)) : 80,
@@ -935,6 +938,7 @@ export function mapWorkflowRow(row: WorkflowRow): Workflow {
     edges: parseJsonArray<WorkflowEdge>(row.edges_json),
     graphRevision: row.graph_revision ?? 1,
     webhookSlug: row.webhook_slug ?? null,
+    budgetUsd: typeof row.budget_usd === "number" ? Math.max(0, row.budget_usd) : 0,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };

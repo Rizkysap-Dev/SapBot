@@ -1125,4 +1125,25 @@ export const MIGRATIONS: readonly Migration[] = [
       `);
     },
   },
+  {
+    version: 34,
+    name: "wave16c_3level_budgets_and_usage_dimensions",
+    sql: "",
+    run(db) {
+      for (const [table, column, definition] of [
+        ["usage_events", "project_id", "TEXT"],
+        ["usage_events", "workflow_id", "TEXT"],
+        ["workflows", "budget_usd", "REAL NOT NULL DEFAULT 0"],
+      ] as const) {
+        if (!db.prepare(`SELECT 1 FROM pragma_table_info('${table}') WHERE name=?`).get(column)) {
+          db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+        }
+      }
+      db.exec(`
+        CREATE INDEX IF NOT EXISTS idx_usage_events_project ON usage_events(project_id, created_at DESC);
+        CREATE INDEX IF NOT EXISTS idx_usage_events_workflow ON usage_events(workflow_id, created_at DESC);
+        CREATE INDEX IF NOT EXISTS idx_usage_events_model ON usage_events(provider_id, model, created_at DESC);
+      `);
+    },
+  },
 ];

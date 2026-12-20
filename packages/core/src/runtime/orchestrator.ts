@@ -164,6 +164,8 @@ import type {
   UpdateVaultItemInput,
   UpdateWorkflowInput,
   UpsertCapabilityGovernanceInput,
+  UsageExportFormat,
+  UsageExportResult,
   UsageSummary,
   VaultItem,
   VaultItemType,
@@ -1567,6 +1569,7 @@ export class SapBotOrchestrator {
       workspaceRelPath: this.workspaceManager.toPortableRelativePath(workspacePath),
       permissionMode: input.permissionMode,
       executionSandbox: input.executionSandbox,
+      dailyBudgetUsd: input.dailyBudgetUsd,
       monthlyBudgetUsd: input.monthlyBudgetUsd,
       budgetWarnPercent: input.budgetWarnPercent,
       budgetHardStopEnabled: input.budgetHardStopEnabled,
@@ -3755,6 +3758,10 @@ export class SapBotOrchestrator {
 
   clearUsageEvents(): void {
     this.db.clearUsageEvents();
+  }
+
+  exportUsageEvents(days = 30, format: UsageExportFormat = "csv"): UsageExportResult {
+    return this.db.exportUsageEvents(days, format);
   }
 
   listAgentDataTables(): AgentDataTableSummary[] {
