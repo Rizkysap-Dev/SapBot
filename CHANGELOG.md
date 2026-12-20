@@ -4,6 +4,37 @@ All notable changes to **SapBot** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.8.0] - 2026-12-20
+
+### Added & Improved
+- **Wave 15 — Speed, Web Search, Native Media & Hidden Treasures (`#149`, `#150`, `#151`)**:
+  - Added multi-provider live Web Search (`web_search`: Tavily, Brave, Exa, Perplexity, SearXNG, DuckDuckGo) & `deep_research` tool, plus faster LLM turn responsiveness.
+  - Added Native Media Generation (`generate_image`, `generate_voice`, `generate_chart`) with Gemini/OpenAI/ElevenLabs provider configuration and inline chat preview.
+  - Exposed hidden core features in UI/tools: `execute_code` QuickJS sandbox, Meeting Notes, Mac Automation, and Hosted Sites workflows.
+- **Wave 16 — Projects/Kanban, Event-Driven Heartbeats & Governance (`#152`, `#153`, `#154`)**:
+  - Added Projects & Issue Kanban Board (`v32`, `ProjectIssueStore`, Desktop Board UI, and agent tools).
+  - Added Event-Driven Heartbeat Triggers & Anti-Stall Watchdog (`v33`, `HeartbeatWatchdogService`, proactive stall detection and automatic alerts).
+  - Added 3-Level Budget Controls (global/agent/project/workflow caps with warn + optional hard-stop) & Atomic Task Leases (`v34`).
+- **Wave 17 — Artifacts Canvas, Visual Diff, Worktrees & Record-to-Skill (`#155`, `#156`, `#157`)**:
+  - Added Persistent Canvas Artifacts Panel (`v35`, `ArtifactStore`, version history, restore, and inline comments across Desktop & Mobile).
+  - Added Visual Diff Viewer for Turn Checkpoints & Subagent Git Worktrees (`prepareSubagentWorktree`, diff/merge/discard controls in Desktop).
+  - Added Deterministic **Record-to-Skill** Browser Automation (`recorded-skill-service.ts`) with step checkpoints and 3-tier selector auto-repair.
+- **Wave 18 — Hybrid Semantic Memory, Knowledge Base RAG & 2-Way Bridges (`#158`, `#159`, `#160`)**:
+  - Added Hybrid Semantic Memory (`v36`, `embedding-service.ts`, `hybrid-memory-service.ts`) combining local/API vector similarity with BM25 Reciprocal Rank Fusion and typed memory lifecycle.
+  - Added Document & Knowledge Base RAG Indexing (`v37`, `knowledge-rag-store.ts`, `knowledge-rag-service.ts`) for Obsidian vaults and `Shared/` PDFs/docs with `knowledge_search`.
+  - Added Interactive 2-Way Messaging Bridges (media attachments, voice STT, inline Approve/Deny buttons, `/new`, `/stop`, `/status`, `/agent`, `/model`) and Notification Center Inbox with DND, escalation, and Expo Push (`v38`, `NotificationService`, `NotificationCenterInboxPanel`).
+- **Wave 19 — Swarm Mode, Full MCP Protocol, Plugin Hooks, BYOA (AG-UI), Multi-Host Cockpit, Eval Suite UI, Mobile Parity, Next-Gen Voice & CLI (`#161`, `#162`)**:
+  - Added **Swarm Mode (`/swarm`)** (`v39`, `SwarmService`, `SwarmAndByoaStore`) with parallel Coordinator + N workers, shared coordination board, optional isolated Git worktrees, and live Desktop `SwarmMissionControlPanel`.
+  - Upgraded **Full MCP Protocol** (`resources/list`, `resources/read`, `prompts/list`, `prompts/get`, plus server-initiated `sampling/createMessage` and `elicitation/create`).
+  - Added **Plugin & Lifecycle Hook SDK** (`LifecycleHookRegistry`: `beforeTurn`, `afterTurn`, `beforeTool`, `afterTool` with fault isolation wired into `TurnRunner` and `SapBotToolEngine`) and **BYOA / AG-UI Adapter** (`invokeExternalByoaAgent` with SSE/HTTP-JSON support and Vault-encrypted tokens).
+  - Added **Multi-Host Unified Cockpit** (`MultiHostCockpitPanel` probing Local Mac + saved VPS hosts simultaneously without switching active server) and **Desktop Eval Suite UI** (`EvalSuitePanel` for deterministic 4-suite offline benchmarks & side-by-side prompt/model comparisons).
+  - Added **Mobile Rich Parity**: native `react-native-svg` chart renderer (`bar`/`line`/`pie`), currency-safe LaTeX math typography, syntax-highlighted code blocks, and Per-Agent Inspector (`AgentInspectorModal`: Memories, Skills, Permissions, Backup Models).
+  - Added **Next-Gen Local Voice** (`kokoro-local` OpenAI-compatible HTTP TTS & `piper-local` Linux/offline CLI TTS + Realtime Voice settings) and complete **`sapbot-cli.mjs`** parity (`--host`, `--token`, `usage`, `memories`, `skills`, `projects`, `issues`, `swarms`, `evals`).
+
+### Upgrade
+- Back up all data (`./apps/server/scripts/backup-pull.sh` or `--export-backup`) before upgrading SQLite schema from `v31` → `v39` (forward-only migrations). Upgrade the host (VPS/Mac) before clients.
+- Mode Turbo (`permissionMode === "turbo"` / `globalTurboModeEnabled`) remains completely unrestricted without confirmation popups.
+
 ## [0.7.3] - 2026-12-20
 
 ### Added & Improved

@@ -1,6 +1,6 @@
 services:
   sapbot:
-    image: ${SAPBOT_SERVER_IMAGE:-sapbot-server}:${SAPBOT_IMAGE_TAG:-0.7.3}
+    image: ${SAPBOT_SERVER_IMAGE:-sapbot-server}:${SAPBOT_IMAGE_TAG:-0.8.0}
     build:
       context: ../..
       dockerfile: apps/server/Dockerfile
