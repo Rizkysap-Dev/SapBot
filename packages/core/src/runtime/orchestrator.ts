@@ -428,6 +428,7 @@ export class SapBotOrchestrator {
       computerUse: this.computerUse,
       macNodeHub: this.macNodeHub,
       checkpoints: this.checkpoints,
+      connectors: this.connectors,
       googleWorkspace: this.connectors.googleWorkspace,
       linkedIn: this.connectors.linkedIn,
       hostMode: this.mode,

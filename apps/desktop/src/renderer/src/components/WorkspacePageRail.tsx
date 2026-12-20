@@ -1,13 +1,13 @@
 import type { PersonalSettings } from "@sapbot/contracts";
 import {
   Bot,
-  CalendarClock,
   ChartArea,
   Ellipsis,
   GalleryVerticalEnd,
   HelpCircle,
   ListChecks,
   Monitor,
+  NotebookText,
   Pin,
   PinOff,
   Radar,
@@ -30,6 +30,7 @@ export type RailPageId =
   | "routines"
   | "workflows"
   | "tasks"
+  | "meetings"
   | "schedule"
   | "usage"
   | "library"
@@ -41,7 +42,15 @@ export type PinnableRailPageId = PersonalSettings["pinnedRailPages"][number];
 
 interface PinnablePageMeta {
   id: PinnableRailPageId;
-  labelKey: "commandCenter" | "routines" | "workflows" | "tasks" | "schedule" | "usage" | "library";
+  labelKey:
+    | "commandCenter"
+    | "routines"
+    | "workflows"
+    | "tasks"
+    | "meetings"
+    | "schedule"
+    | "usage"
+    | "library";
   icon: React.ComponentType<{ className?: string }>;
 }
 
@@ -50,7 +59,7 @@ export const PINNABLE_RAIL_PAGES: readonly PinnablePageMeta[] = [
   { id: "routines", labelKey: "routines", icon: Workflow },
   { id: "workflows", labelKey: "workflows", icon: Waypoints },
   { id: "tasks", labelKey: "tasks", icon: ListChecks },
-  { id: "schedule", labelKey: "schedule", icon: CalendarClock },
+  { id: "meetings", labelKey: "meetings", icon: NotebookText },
   { id: "usage", labelKey: "usage", icon: ChartArea },
   { id: "library", labelKey: "library", icon: GalleryVerticalEnd },
 ];

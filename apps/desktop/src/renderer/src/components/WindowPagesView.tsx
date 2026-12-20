@@ -51,6 +51,7 @@ import { AttachmentPreviewModal } from "./AttachmentPreviewModal";
 import { CommandCenterView } from "./CommandCenterView";
 import { K3Skeleton } from "./K3Primitives.js";
 import { MarketplaceCatalogView } from "./MarketplaceCatalogView";
+import { MeetingsPageView } from "./MeetingsPageView";
 import { RemoteDesktopViewer } from "./RemoteDesktopViewer";
 import { RichTextFilePreview } from "./RichTextFilePreview";
 import { RoutineCalendarBoard } from "./RoutineCalendarBoard";
@@ -466,13 +467,15 @@ export function WindowPagesView({
                       ? t("Workflows", "Alur Kerja")
                       : page === "tasks"
                         ? t("Tasks", "Tugas")
-                        : page === "schedule"
-                          ? t("Schedule", "Jadwal")
-                          : page === "usage"
-                            ? t("Usage", "Penggunaan")
-                            : page === "library"
-                              ? t("Library", "Pustaka")
-                              : t("Marketplace", "Marketplace")}
+                        : page === "meetings"
+                          ? t("Meetings", "Catatan Rapat")
+                          : page === "schedule"
+                            ? t("Routines & Schedule", "Rutinitas & Jadwal")
+                            : page === "usage"
+                              ? t("Usage", "Penggunaan")
+                              : page === "library"
+                                ? t("Library", "Pustaka")
+                                : t("Marketplace", "Marketplace")}
               </h1>
               <p className="text-xs text-[color:var(--k3-text-secondary)]">
                 {page === "command-center" &&
@@ -494,6 +497,11 @@ export function WindowPagesView({
                   t(
                     "Live agent execution board, active queues, and instant task dispatch.",
                     "Papan eksekusi agen langsung, antrean aktif, dan pengiriman tugas instan.",
+                  )}
+                {page === "meetings" &&
+                  t(
+                    "Searchable archive of meeting transcripts, summaries, and 1-click action item dispatch to agents.",
+                    "Arsip catatan rapat yang dapat dicari, ringkasan, dan kirim action item 1-klik ke agen.",
                   )}
                 {page === "schedule" &&
                   t(
@@ -544,6 +552,11 @@ export function WindowPagesView({
             onExportIcs={handleExportRoutinesIcs}
             onFlash={flash}
           />
+        ) : null}
+
+        {/* ==================== MEETINGS PAGE ==================== */}
+        {page === "meetings" ? (
+          <MeetingsPageView agents={agents} onOpenAgentChat={onOpenAgentChat} onFlash={flash} />
         ) : null}
 
         {/* ==================== WORKFLOWS PAGE ==================== */}
