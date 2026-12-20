@@ -50,6 +50,7 @@ import {
   MessageSquare,
   Monitor,
   Moon,
+  NotebookText,
   Pin,
   QrCode,
   Radar,
@@ -124,7 +125,7 @@ const LOGO_COLOR_HEX: Record<PersonalSettings["logoColor"], string> = {
 export function App() {
   const [activePage, setActivePage] = useState<RailPageId>("agents");
   const [settingsInitialServerSection, setSettingsInitialServerSection] = useState<
-    "general" | "transfer" | "agents"
+    "general" | "transfer" | "agents" | "memory"
   >("general");
   const [settingsInitialPersonalTab, setSettingsInitialPersonalTab] = useState<"general" | "mobile-connect">(
     "general",
@@ -237,14 +238,18 @@ export function App() {
 
   const [globalSearchOpen, setGlobalSearchOpen] = useState(false);
   const [globalSearchQuery, setGlobalSearchQuery] = useState("");
-  const [ftsMessages, setFtsMessages] = useState<MessageSearchHit[]>([]);
-  const [ftsMemories, setFtsMemories] = useState<MemorySearchHit[]>([]);
+  const [ftsMessages, setFtsMessages] = useState<
+    Array<MessageSearchHit & { agentId: string; agentName: string }>
+  >([]);
+  const [ftsMemories, setFtsMemories] = useState<
+    Array<MemorySearchHit & { agentId: string; agentName: string }>
+  >([]);
   const [ftsSearching, setFtsSearching] = useState(false);
   const [sideQuestionOpen, setSideQuestionOpen] = useState(false);
 
   useEffect(() => {
     const q = globalSearchQuery.trim();
-    if (!globalSearchOpen || !selectedAgentId || q.length < 2) {
+    if (!globalSearchOpen || agents.length === 0 || q.length < 2) {
       setFtsMessages([]);
       setFtsMemories([]);
       setFtsSearching(false);
@@ -252,15 +257,29 @@ export function App() {
     }
     let cancelled = false;
     setFtsSearching(true);
+    const orderedAgents = [
+      ...agents.filter((a) => a.id === selectedAgentId),
+      ...agents.filter((a) => a.id !== selectedAgentId),
+    ].slice(0, 12);
     const timer = setTimeout(() => {
-      void Promise.all([
-        window.sapbot.searchMessagesFts(selectedAgentId, q, { limit: 25 }).catch(() => []),
-        window.sapbot.searchMemoriesFts(selectedAgentId, q, { limit: 15 }).catch(() => []),
-      ])
-        .then(([msgHits, memHits]) => {
+      void Promise.all(
+        orderedAgents.map(async (ag) => {
+          const [msgs, mems] = await Promise.all([
+            window.sapbot.searchMessagesFts(ag.id, q, { limit: 6 }).catch(() => []),
+            window.sapbot.searchMemoriesFts(ag.id, q, { limit: 4 }).catch(() => []),
+          ]);
+          return {
+            msgs: msgs.map((hit) => ({ ...hit, agentId: ag.id, agentName: ag.name })),
+            mems: mems.map((mem) => ({ ...mem, agentId: ag.id, agentName: ag.name })),
+          };
+        }),
+      )
+        .then((batches) => {
           if (cancelled) return;
-          setFtsMessages(msgHits);
-          setFtsMemories(memHits);
+          const allMsgs = batches.flatMap((b) => b.msgs).slice(0, 30);
+          const allMems = batches.flatMap((b) => b.mems).slice(0, 20);
+          setFtsMessages(allMsgs);
+          setFtsMemories(allMems);
         })
         .finally(() => {
           if (!cancelled) setFtsSearching(false);
@@ -270,7 +289,7 @@ export function App() {
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [globalSearchOpen, globalSearchQuery, selectedAgentId]);
+  }, [globalSearchOpen, globalSearchQuery, selectedAgentId, agents]);
   const [sideQuestionPrompt, setSideQuestionPrompt] = useState("");
   const [sideQuestionAnswer, setSideQuestionAnswer] = useState<string | null>(null);
   const [sideQuestionLoading, setSideQuestionLoading] = useState(false);
@@ -2398,15 +2417,17 @@ export function App() {
                             ? t("Usage & Host", "Penggunaan & Host")
                             : activePage === "tasks"
                               ? t("Tasks & Queue", "Tugas & Antrean")
-                              : activePage === "library"
-                                ? t("Library", "Pustaka")
-                                : activePage === "routines" || activePage === "schedule"
-                                  ? t("Schedule & Routines", "Jadwal & Rutinitas")
-                                  : activePage === "marketplace"
-                                    ? t("Marketplace", "Pasar & Hub")
-                                    : selectedChannel
-                                      ? `${t("Channel", "Kanal")} · #${selectedChannel.name}`
-                                      : t("Workspace", "Ruang Kerja")}
+                              : activePage === "meetings"
+                                ? t("Meetings", "Catatan Rapat")
+                                : activePage === "library"
+                                  ? t("Library", "Pustaka")
+                                  : activePage === "routines" || activePage === "schedule"
+                                    ? t("Schedule & Routines", "Jadwal & Rutinitas")
+                                    : activePage === "marketplace"
+                                      ? t("Marketplace", "Pasar & Hub")
+                                      : selectedChannel
+                                        ? `${t("Channel", "Kanal")} · #${selectedChannel.name}`
+                                        : t("Workspace", "Ruang Kerja")}
                 </span>
               </span>
             </div>
@@ -3231,15 +3252,17 @@ export function App() {
                       ? t("Usage & Telemetry", "Usage & Telemetri")
                       : activePage === "tasks"
                         ? t("Tasks & Queue", "Tugas & Antrean")
-                        : activePage === "library"
-                          ? t("Library & Files", "Pustaka & SQLite")
-                          : activePage === "routines" || activePage === "schedule"
-                            ? t("Schedule & Routines", "Jadwal & Rutinitas")
-                            : activePage === "marketplace"
-                              ? t("Marketplace & Hub", "Pasar & Hub")
-                              : selectedChannel
-                                ? selectedChannel.name
-                                : t("Main Chat", "Obrolan Utama")}
+                        : activePage === "meetings"
+                          ? t("Meetings & Transcripts", "Catatan Rapat & Transkrip")
+                          : activePage === "library"
+                            ? t("Library & Files", "Pustaka & SQLite")
+                            : activePage === "routines" || activePage === "schedule"
+                              ? t("Schedule & Routines", "Jadwal & Rutinitas")
+                              : activePage === "marketplace"
+                                ? t("Marketplace & Hub", "Pasar & Hub")
+                                : selectedChannel
+                                  ? selectedChannel.name
+                                  : t("Main Chat", "Obrolan Utama")}
           </div>
 
           <div className="flex shrink-0 items-center gap-2">
@@ -3339,6 +3362,7 @@ export function App() {
                   className={`sapbot-press relative flex h-9 w-9 items-center justify-center rounded-full border transition ${
                     activePage === "usage" ||
                     activePage === "workflows" ||
+                    activePage === "meetings" ||
                     activePage === "library" ||
                     activePage === "marketplace"
                       ? effectiveAppearance === "light"
@@ -3368,6 +3392,11 @@ export function App() {
                         id: "workflows" as const,
                         label: t("Visual DAG", "Alur Kerja DAG"),
                         icon: Waypoints,
+                      },
+                      {
+                        id: "meetings" as const,
+                        label: t("Meetings & Transcripts", "Catatan Rapat"),
+                        icon: NotebookText,
                       },
                       {
                         id: "library" as const,
@@ -3685,8 +3714,8 @@ export function App() {
                   if (e.key === "Escape") setGlobalSearchOpen(false);
                 }}
                 placeholder={t(
-                  "Search agents, threads, channels, pages, or settings...",
-                  "Cari agen, thread, channel, halaman, atau pengaturan...",
+                  "Command Palette — search all agents, messages, memories, channels, meetings, or actions...",
+                  "Palet Perintah — cari seluruh agen, pesan, memori, kanal, rapat, atau aksi cepat...",
                 )}
                 className="flex-1 bg-transparent text-sm text-[color:var(--k3-text-primary)] placeholder:text-[color:var(--k3-text-tertiary)] focus:outline-none"
               />
@@ -3700,14 +3729,11 @@ export function App() {
             </div>
 
             <div className="max-h-96 space-y-3 overflow-y-auto p-3 text-xs">
-              {selectedAgentId && globalSearchQuery.trim().length >= 2 && (
+              {agents.length > 0 && globalSearchQuery.trim().length >= 2 && (
                 <>
                   <div>
                     <div className="flex items-center justify-between px-2 pb-1 text-[10px] font-semibold uppercase tracking-wider text-[color:var(--k3-text-tertiary)]">
-                      <span>
-                        {t("Messages (FTS5)", "Pesan (FTS5)")}
-                        {selectedAgent ? ` · ${selectedAgent.name}` : ""}
-                      </span>
+                      <span>{t("Messages Across All Agents (FTS5)", "Pesan Lintas Semua Agen (FTS5)")}</span>
                       {ftsSearching && (
                         <span className="font-mono text-[10px] text-[color:var(--k3-text-secondary)]">
                           {t("searching...", "mencari...")}
@@ -3718,15 +3744,15 @@ export function App() {
                       <div className="space-y-1">
                         {ftsMessages.map((hit) => (
                           <button
-                            key={hit.messageId}
+                            key={`${hit.agentId}:${hit.messageId}`}
                             type="button"
                             onClick={() => {
                               setActivePage("agents");
                               setSelectedChannelId(null);
-                              setSelectedAgentId(selectedAgentId);
+                              setSelectedAgentId(hit.agentId);
                               setSelectedThreadId(hit.threadId);
                               setSearchTarget({
-                                scope: JSON.stringify([activeServerId, selectedAgentId, hit.threadId]),
+                                scope: JSON.stringify([activeServerId, hit.agentId, hit.threadId]),
                                 hit,
                               });
                               setGlobalSearchOpen(false);
@@ -3735,6 +3761,9 @@ export function App() {
                           >
                             <div className="flex items-center justify-between gap-2">
                               <span className="truncate font-medium text-[color:var(--k3-text-primary)]">
+                                <span className="mr-1.5 rounded bg-[var(--k3-surface-2)] px-1.5 py-0.5 font-mono text-[10px] text-emerald-300">
+                                  {hit.agentName}
+                                </span>
                                 {hit.threadTitle}
                               </span>
                               <span className="shrink-0 font-mono text-[10px] text-[color:var(--k3-text-tertiary)]">
@@ -3757,16 +3786,17 @@ export function App() {
                   {ftsMemories.length > 0 && (
                     <div>
                       <div className="px-2 pb-1 text-[10px] font-semibold uppercase tracking-wider text-[color:var(--k3-text-tertiary)]">
-                        {t("Memories (FTS5)", "Memori (FTS5)")}
+                        {t("Memories Across All Agents (FTS5)", "Memori Lintas Semua Agen (FTS5)")}
                       </div>
                       <div className="space-y-1">
                         {ftsMemories.map((mem) => (
                           <button
-                            key={mem.id}
+                            key={`${mem.agentId}:${mem.id}`}
                             type="button"
                             onClick={() => {
                               setActivePage("agents");
                               setSelectedChannelId(null);
+                              setSelectedAgentId(mem.agentId);
                               setInspectorOpen(true);
                               setInspectorCollapsed(false);
                               setForceMemoryPageNonce((n) => n + 1);
@@ -3774,6 +3804,11 @@ export function App() {
                             }}
                             className="k3-row-hover flex w-full flex-col gap-1 rounded-xl px-3 py-2 text-left text-[color:var(--k3-text-primary)]"
                           >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="rounded bg-[var(--k3-surface-2)] px-1.5 py-0.5 font-mono text-[10px] text-sky-300">
+                                {mem.agentName}
+                              </span>
+                            </div>
                             <span className="line-clamp-2 text-[11px] text-[color:var(--k3-text-primary)]">
                               {mem.content}
                             </span>
@@ -3796,6 +3831,59 @@ export function App() {
                   )}
                 </>
               )}
+
+              <div>
+                <div className="px-2 pb-1 text-[10px] font-semibold uppercase tracking-wider text-[color:var(--k3-text-tertiary)]">
+                  {t("Quick Actions", "Aksi Cepat")}
+                </div>
+                <div className="grid grid-cols-2 gap-1">
+                  {[
+                    {
+                      id: "action-new-agent",
+                      label: t("+ Create New Agent", "+ Buat Agen Baru"),
+                      run: () => {
+                        setEditingAgent(null);
+                        setAgentModalOpen(true);
+                      },
+                    },
+                    {
+                      id: "action-meetings",
+                      label: t("Open Meeting Notes Archive", "Buka Arsip Catatan Rapat"),
+                      run: () => setActivePage("meetings"),
+                    },
+                    {
+                      id: "action-knowledge-sync",
+                      label: t("Configure Obsidian Knowledge Sync", "Atur Sinkronisasi Obsidian"),
+                      run: () => {
+                        setSettingsInitialServerSection("memory");
+                        setActivePage("server-settings");
+                      },
+                    },
+                    {
+                      id: "action-server-switcher",
+                      label: t("Switch Host (Local Mac / VPS)", "Ganti Host (Mac Lokal / VPS)"),
+                      run: () => setServerSwitcherOpen(true),
+                    },
+                  ]
+                    .filter((act) => {
+                      const q = globalSearchQuery.trim().toLowerCase();
+                      return !q || act.label.toLowerCase().includes(q);
+                    })
+                    .map((act) => (
+                      <button
+                        key={act.id}
+                        type="button"
+                        onClick={() => {
+                          act.run();
+                          setGlobalSearchOpen(false);
+                        }}
+                        className="k3-surface k3-row-hover rounded-xl px-3 py-2 text-left font-medium text-emerald-300 hover:text-emerald-200"
+                      >
+                        {act.label}
+                      </button>
+                    ))}
+                </div>
+              </div>
 
               <div>
                 <div className="px-2 pb-1 text-[10px] font-semibold uppercase tracking-wider text-[color:var(--k3-text-tertiary)]">
@@ -3906,8 +3994,8 @@ export function App() {
                         label: t("Queued & Background Tasks", "Tugas Antrean & Latar Belakang"),
                       },
                       {
-                        id: "schedule" as RailPageId,
-                        label: t("Schedule Calendar", "Kalender Jadwal"),
+                        id: "meetings" as RailPageId,
+                        label: t("Meetings & Transcripts", "Catatan Rapat & Transkrip"),
                       },
                       {
                         id: "usage" as RailPageId,

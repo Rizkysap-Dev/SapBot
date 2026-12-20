@@ -26,6 +26,7 @@ import type {
 } from "@sapbot/contracts";
 import type { McpManager } from "../mcp/mcp-manager";
 import type { ComputerUseController } from "../services/computer-use.js";
+import type { ConnectorsManager } from "../services/connectors-manager.js";
 import type { GoogleWorkspaceConnectorService } from "../services/google-workspace-connector.js";
 import type { LinkedInConnectorService } from "../services/linkedin-connector.js";
 import type { MacNodeHub, MacNodeTriggerOrigin } from "../services/mac-node-hub.js";
@@ -98,6 +99,7 @@ export interface BuiltinToolDeps {
   computerUse: ComputerUseController;
   macNodeHub?: MacNodeHub;
   checkpoints?: ShadowCheckpointManager;
+  connectors?: ConnectorsManager;
   googleWorkspace?: GoogleWorkspaceConnectorService;
   linkedIn?: LinkedInConnectorService;
   hostMode?: "local" | "vps";

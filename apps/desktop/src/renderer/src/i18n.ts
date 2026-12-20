@@ -14,6 +14,7 @@ export interface SapBotStrings {
   routines: string;
   workflows: string;
   tasks: string;
+  meetings: string;
   schedule: string;
   usage: string;
   library: string;
@@ -47,6 +48,7 @@ const EN: SapBotStrings = {
   routines: "Routines",
   workflows: "Workflows",
   tasks: "Tasks",
+  meetings: "Meetings",
   schedule: "Schedule",
   usage: "Usage",
   library: "Library",
@@ -80,6 +82,7 @@ const ID: SapBotStrings = {
   routines: "Rutinitas",
   workflows: "Alur Kerja",
   tasks: "Tugas",
+  meetings: "Rapat",
   schedule: "Jadwal",
   usage: "Pemakaian",
   library: "Pustaka",

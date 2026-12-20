@@ -708,6 +708,172 @@ export class ConnectorsManager {
     }));
   }
 
+  #assertValidGitHubRepo(repoFullName: string): string {
+    const cleanRepo = repoFullName.trim();
+    const parts = cleanRepo.split("/");
+    if (
+      parts.length !== 2 ||
+      !/^[A-Za-z0-9._-]+$/u.test(parts[0] ?? "") ||
+      !/^[A-Za-z0-9._-]+$/u.test(parts[1] ?? "") ||
+      parts[0] === "." ||
+      parts[0] === ".." ||
+      parts[1] === "." ||
+      parts[1] === ".."
+    ) {
+      throw new Error(`Invalid GitHub repository name "${repoFullName}". Expected "owner/repo".`);
+    }
+    return cleanRepo;
+  }
+
+  async getGitHubIssue(
+    repoFullName: string,
+    issueNumber: number,
+  ): Promise<{
+    number: number;
+    title: string;
+    state: string;
+    author: string;
+    body: string;
+    labels: string[];
+    url: string;
+    updatedAt: string;
+  }> {
+    const cleanRepo = this.#assertValidGitHubRepo(repoFullName);
+    const num = Math.floor(Number(issueNumber));
+    if (!Number.isFinite(num) || num <= 0) {
+      throw new Error("issueNumber must be a positive integer.");
+    }
+    const pat = this.getActiveGitHubToken();
+    if (pat) {
+      const res = await fetch(`https://api.github.com/repos/${cleanRepo}/issues/${num}`, {
+        headers: {
+          Authorization: `Bearer ${pat}`,
+          Accept: "application/vnd.github+json",
+          "User-Agent": "SapBot-Desktop",
+        },
+        signal: AbortSignal.timeout(10_000),
+      });
+      if (!res.ok) {
+        throw new Error(`GitHub issue fetch failed (HTTP ${res.status}).`);
+      }
+      const item = (await res.json()) as {
+        number?: number;
+        title?: string;
+        state?: string;
+        body?: string | null;
+        user?: { login?: string };
+        labels?: Array<{ name?: string } | string>;
+        html_url?: string;
+        updated_at?: string;
+      };
+      return {
+        number: item.number ?? num,
+        title: item.title ?? "",
+        state: item.state ?? "open",
+        author: item.user?.login ?? "",
+        body: item.body ?? "",
+        labels: (item.labels ?? []).map((l) => (typeof l === "string" ? l : (l.name ?? ""))).filter(Boolean),
+        url: item.html_url ?? "",
+        updatedAt: item.updated_at ?? "",
+      };
+    }
+
+    const cliRes = await runCliCommand("gh", [
+      "issue",
+      "view",
+      String(num),
+      "--repo",
+      cleanRepo,
+      "--json",
+      "number,title,state,author,body,labels,url,updatedAt",
+    ]);
+    if (!cliRes.ok || !cliRes.stdout) {
+      throw new Error(cliRes.stderr || "GitHub CLI failed to read issue.");
+    }
+    const item = JSON.parse(cliRes.stdout) as {
+      number?: number;
+      title?: string;
+      state?: string;
+      body?: string;
+      author?: { login?: string };
+      labels?: Array<{ name?: string }>;
+      url?: string;
+      updatedAt?: string;
+    };
+    return {
+      number: item.number ?? num,
+      title: item.title ?? "",
+      state: item.state ?? "OPEN",
+      author: item.author?.login ?? "",
+      body: item.body ?? "",
+      labels: (item.labels ?? []).map((l) => l.name ?? "").filter(Boolean),
+      url: item.url ?? "",
+      updatedAt: item.updatedAt ?? "",
+    };
+  }
+
+  async createGitHubIssue(
+    repoFullName: string,
+    input: { title: string; body?: string; labels?: string[] },
+  ): Promise<{ number: number; title: string; url: string; state: string }> {
+    const cleanRepo = this.#assertValidGitHubRepo(repoFullName);
+    const title = input.title.trim();
+    if (!title) throw new Error("Issue title cannot be empty.");
+    const body = input.body?.trim() ?? "";
+    const labels = (input.labels ?? []).map((l) => l.trim()).filter(Boolean);
+
+    const pat = this.getActiveGitHubToken();
+    if (pat) {
+      const res = await fetch(`https://api.github.com/repos/${cleanRepo}/issues`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${pat}`,
+          Accept: "application/vnd.github+json",
+          "Content-Type": "application/json",
+          "User-Agent": "SapBot-Desktop",
+        },
+        body: JSON.stringify({
+          title,
+          ...(body ? { body } : {}),
+          ...(labels.length > 0 ? { labels } : {}),
+        }),
+        signal: AbortSignal.timeout(12_000),
+      });
+      if (!res.ok) {
+        throw new Error(`GitHub create issue failed (HTTP ${res.status}).`);
+      }
+      const created = (await res.json()) as {
+        number?: number;
+        title?: string;
+        html_url?: string;
+        state?: string;
+      };
+      return {
+        number: created.number ?? 0,
+        title: created.title ?? title,
+        url: created.html_url ?? "",
+        state: created.state ?? "open",
+      };
+    }
+
+    const cliArgs = ["issue", "create", "--repo", cleanRepo, "--title", title, "--body", body || ""];
+    for (const label of labels) {
+      cliArgs.push("--label", label);
+    }
+    const cliRes = await runCliCommand("gh", cliArgs, undefined, 15_000);
+    if (!cliRes.ok) {
+      throw new Error(cliRes.stderr || "GitHub CLI failed to create issue.");
+    }
+    const url = cliRes.stdout.trim();
+    const numMatch = /\/issues\/(\d+)/.exec(url);
+    return {
+      number: numMatch ? Number(numMatch[1]) : 0,
+      title,
+      url,
+      state: "open",
+    };
+  }
+
   // ---- 1Password Connector ----
 
   async getOnePasswordStatus(): Promise<OnePasswordConnectorStatus> {
@@ -1471,6 +1637,55 @@ export class ConnectorsManager {
   disconnectComposio(): ComposioConnectorStatus {
     this.db.deleteConnectorConfig("composio");
     return this.getComposioStatus();
+  }
+
+  async listComposioActions(params?: { query?: string; appName?: string; limit?: number }): Promise<{
+    ok: boolean;
+    actions: Array<{ name: string; displayName: string; appName: string; description: string }>;
+    error: string | null;
+  }> {
+    const stored = this.db.getConnectorConfig<{ apiKey?: string }>("composio");
+    const apiKey = stored?.apiKey?.trim() || process.env.COMPOSIO_API_KEY?.trim();
+    if (!apiKey) {
+      return { ok: false, actions: [], error: "Composio API key is not configured." };
+    }
+    const search = new URLSearchParams();
+    if (params?.appName?.trim()) search.set("apps", params.appName.trim());
+    if (params?.query?.trim()) search.set("useCase", params.query.trim());
+    const limit = Math.min(30, Math.max(1, Math.floor(params?.limit ?? 15)));
+    search.set("limit", String(limit));
+
+    try {
+      const res = await fetch(`https://backend.composio.dev/api/v2/actions?${search.toString()}`, {
+        headers: { Accept: "application/json", "x-api-key": apiKey },
+        signal: AbortSignal.timeout(15_000),
+      });
+      if (!res.ok) {
+        return { ok: false, actions: [], error: `Composio HTTP ${res.status}` };
+      }
+      const data = (await res.json().catch(() => ({}))) as {
+        items?: Array<{
+          name?: string;
+          display_name?: string;
+          appName?: string;
+          app_name?: string;
+          description?: string;
+        }>;
+      };
+      const actions = (data.items ?? []).slice(0, limit).map((a) => ({
+        name: String(a.name ?? ""),
+        displayName: String(a.display_name ?? a.name ?? ""),
+        appName: String(a.appName ?? a.app_name ?? ""),
+        description: String(a.description ?? "").slice(0, 240),
+      }));
+      return { ok: true, actions: actions.filter((a) => Boolean(a.name)), error: null };
+    } catch (err) {
+      return {
+        ok: false,
+        actions: [],
+        error: `Composio request failed: ${err instanceof Error ? err.message : String(err)}`,
+      };
+    }
   }
 
   async executeComposioAction(

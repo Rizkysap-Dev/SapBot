@@ -1910,8 +1910,19 @@ export const PersonalSettingsSchema = z.object({
     .default("default-browser"),
   busyMessageMode: BusyMessageModeSchema.default("queue"),
   pinnedRailPages: z
-    .array(z.enum(["command-center", "routines", "workflows", "tasks", "schedule", "usage", "library"]))
-    .default(["command-center", "routines", "workflows", "tasks", "schedule", "usage", "library"]),
+    .array(
+      z.enum([
+        "command-center",
+        "routines",
+        "workflows",
+        "tasks",
+        "meetings",
+        "schedule",
+        "usage",
+        "library",
+      ]),
+    )
+    .default(["command-center", "routines", "workflows", "tasks", "meetings", "usage", "library"]),
 
   // Appearance > Colors & Text
   appearanceMode: z.enum(["dark", "light", "system"]).default("dark"),

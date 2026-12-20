@@ -22,6 +22,7 @@ import {
   promptInlineMcpSecretsBeforeCreate,
 } from "./connector-auth-prompts.js";
 import { recordAndEmitPermissionBlocked } from "./permission-blocked.js";
+import { registerRuntimeSecretValues } from "./secret-redaction.js";
 
 function resolveServices(deps: BuiltinToolDeps): {
   google: GoogleWorkspaceConnectorService;
@@ -769,6 +770,190 @@ export function createConnectorTools(deps: BuiltinToolDeps): BuiltinTool[] {
         }
 
         throw new Error(`Unsupported mcp_manage_connections action: "${String(args.action)}"`);
+      },
+    },
+    {
+      name: "github_list_repos",
+      description:
+        "List repositories from the connected GitHub account (via configured GitHub PAT or authenticated gh CLI).",
+      risk: "read",
+      parameters: {
+        type: "object",
+        properties: {},
+      },
+      execute: async () => {
+        if (!deps.connectors) throw new Error("Connectors service is not available.");
+        const repos = await deps.connectors.listGitHubRepos();
+        return JSON.stringify(repos, null, 2);
+      },
+    },
+    {
+      name: "github_list_issues",
+      description: "List open issues and pull requests in a GitHub repository ('owner/repo').",
+      risk: "read",
+      parameters: {
+        type: "object",
+        properties: {
+          repo: { type: "string", description: "Repository in 'owner/repo' format." },
+        },
+        required: ["repo"],
+      },
+      execute: async (args) => {
+        if (!deps.connectors) throw new Error("Connectors service is not available.");
+        const issues = await deps.connectors.listGitHubIssues(String(args.repo ?? ""));
+        return JSON.stringify(issues, null, 2);
+      },
+    },
+    {
+      name: "github_get_issue",
+      description: "Read the full body, labels, and metadata of a specific GitHub issue by number.",
+      risk: "read",
+      parameters: {
+        type: "object",
+        properties: {
+          repo: { type: "string", description: "Repository in 'owner/repo' format." },
+          issueNumber: { type: "number", description: "Issue number (positive integer)." },
+        },
+        required: ["repo", "issueNumber"],
+      },
+      execute: async (args) => {
+        if (!deps.connectors) throw new Error("Connectors service is not available.");
+        const issue = await deps.connectors.getGitHubIssue(String(args.repo ?? ""), Number(args.issueNumber));
+        return JSON.stringify(issue, null, 2);
+      },
+    },
+    {
+      name: "github_create_issue",
+      description: "Create a new GitHub issue in a repository ('owner/repo').",
+      risk: "external",
+      parameters: {
+        type: "object",
+        properties: {
+          repo: { type: "string", description: "Repository in 'owner/repo' format." },
+          title: { type: "string", description: "Issue title." },
+          body: { type: "string", description: "Optional Markdown issue body." },
+          labels: { type: "array", items: { type: "string" }, description: "Optional labels." },
+        },
+        required: ["repo", "title"],
+      },
+      execute: async (args) => {
+        if (!deps.connectors) throw new Error("Connectors service is not available.");
+        const labels = Array.isArray(args.labels) ? args.labels.map(String) : undefined;
+        const created = await deps.connectors.createGitHubIssue(String(args.repo ?? ""), {
+          title: String(args.title ?? ""),
+          body: typeof args.body === "string" ? args.body : undefined,
+          labels,
+        });
+        return JSON.stringify(created, null, 2);
+      },
+    },
+    {
+      name: "composio_list_actions",
+      description:
+        "Discover available Composio actions across 250+ connected apps (Notion, Trello, Shopify, Slack, etc.) by query or app name.",
+      risk: "read",
+      parameters: {
+        type: "object",
+        properties: {
+          query: { type: "string", description: "Optional natural-language use-case filter." },
+          appName: { type: "string", description: "Optional Composio app slug (e.g. 'notion', 'github')." },
+          limit: { type: "number", description: "Max actions to return (1-30, default 15)." },
+        },
+      },
+      execute: async (args) => {
+        if (!deps.connectors) throw new Error("Connectors service is not available.");
+        const res = await deps.connectors.listComposioActions({
+          query: typeof args.query === "string" ? args.query : undefined,
+          appName: typeof args.appName === "string" ? args.appName : undefined,
+          limit: typeof args.limit === "number" ? args.limit : undefined,
+        });
+        return JSON.stringify(res, null, 2);
+      },
+    },
+    {
+      name: "composio_execute_action",
+      description: "Execute a specific Composio action by name with a structured JSON input object.",
+      risk: "external",
+      parameters: {
+        type: "object",
+        properties: {
+          actionName: {
+            type: "string",
+            description: "Exact Composio action name from composio_list_actions.",
+          },
+          input: { type: "object", description: "JSON input parameters for the action." },
+        },
+        required: ["actionName"],
+      },
+      execute: async (args) => {
+        if (!deps.connectors) throw new Error("Connectors service is not available.");
+        const inputObj =
+          args.input && typeof args.input === "object" && !Array.isArray(args.input)
+            ? (args.input as Record<string, unknown>)
+            : {};
+        const res = await deps.connectors.executeComposioAction(String(args.actionName ?? ""), inputObj);
+        return JSON.stringify(res, null, 2);
+      },
+    },
+    {
+      name: "external_vault_list",
+      description:
+        "List available credential metadata (id, source, title, username, domain — never passwords) across connected external password managers (1Password, Bitwarden, ProtonPass).",
+      risk: "read",
+      parameters: {
+        type: "object",
+        properties: {
+          query: { type: "string", description: "Optional substring filter on title, domain, or username." },
+        },
+      },
+      execute: async (args) => {
+        if (!deps.connectors) throw new Error("Connectors service is not available.");
+        const all = await deps.connectors.listCombinedVaultLogins();
+        const q = typeof args.query === "string" ? args.query.trim().toLowerCase() : "";
+        const filtered = q
+          ? all.filter((item) =>
+              `${item.title} ${item.domain ?? ""} ${item.username ?? ""} ${item.source}`
+                .toLowerCase()
+                .includes(q),
+            )
+          : all;
+        return JSON.stringify(filtered.slice(0, 50), null, 2);
+      },
+    },
+    {
+      name: "external_vault_get",
+      description:
+        "Resolve a specific credential from a connected external password manager (1Password, Bitwarden, ProtonPass) by its id returned from external_vault_list.",
+      risk: "external",
+      parameters: {
+        type: "object",
+        properties: {
+          id: { type: "string", description: "External vault entry ID (e.g. 'op:...', 'bw:...', 'pp:...')." },
+        },
+        required: ["id"],
+      },
+      execute: async (args) => {
+        if (!deps.connectors) throw new Error("Connectors service is not available.");
+        const id = String(args.id ?? "").trim();
+        if (!id) throw new Error("id is required.");
+        const resolved = await deps.connectors.resolveAnyVaultCredentialWithMeta(id);
+        if (!resolved) {
+          throw new Error(`External vault credential not found or vault locked: "${id}"`);
+        }
+        if (resolved.password) {
+          registerRuntimeSecretValues([resolved.password]);
+        }
+        return JSON.stringify(
+          {
+            id,
+            itemType: resolved.itemType ?? "login",
+            domain: resolved.domain ?? "",
+            username: resolved.username,
+            hasPassword: Boolean(resolved.password),
+          },
+          null,
+          2,
+        );
       },
     },
   ];

@@ -45,6 +45,10 @@ const UNTRUSTED_EXTERNAL_READ_TOOLS = new Set([
   "gdrive_search",
   "gdrive_read",
   "linkedin_get_profile",
+  "github_list_repos",
+  "github_list_issues",
+  "github_get_issue",
+  "composio_list_actions",
 ]);
 
 export interface ExternalContentScreenResult {
