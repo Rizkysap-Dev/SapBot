@@ -6,6 +6,9 @@ import type {
   AgentMailItem,
   AgentWait,
   AppleAppQueryResult,
+  Artifact,
+  ArtifactComment,
+  ArtifactVersion,
   AuditLogListResult,
   AuthDeviceSession,
   AutomationHealthSummary,
@@ -1926,6 +1929,58 @@ export function createRemoteBridgeDesktopApi(transport: RemoteBridgeTransport): 
         await req<{ comment: ProjectIssueComment }>("POST", `/api/issues/${enc(issueId)}/comments`, body)
       ).comment;
     },
+    listArtifacts: async (filter) => {
+      const params = new URLSearchParams();
+      if (filter?.agentId) params.set("agentId", filter.agentId);
+      if (filter?.threadId) params.set("threadId", filter.threadId);
+      if (filter?.channelId) params.set("channelId", filter.channelId);
+      if (filter?.projectId) params.set("projectId", filter.projectId);
+      if (filter?.kind) params.set("kind", filter.kind);
+      if (filter?.limit !== undefined) params.set("limit", String(filter.limit));
+      const qs = params.toString() ? `?${params.toString()}` : "";
+      return (await req<{ artifacts: Artifact[] }>("GET", `/api/artifacts${qs}`)).artifacts;
+    },
+    getArtifact: async (id) =>
+      (await req<{ artifact: Artifact | null }>("GET", `/api/artifacts/${enc(id)}`)).artifact,
+    createArtifact: async (input) =>
+      (await req<{ artifact: Artifact }>("POST", "/api/artifacts", input)).artifact,
+    updateArtifact: async (input) => {
+      const { id, ...patch } = input;
+      return (await req<{ artifact: Artifact | null }>("PATCH", `/api/artifacts/${enc(id)}`, patch)).artifact;
+    },
+    deleteArtifact: async (id) =>
+      (await req<{ deleted: boolean }>("DELETE", `/api/artifacts/${enc(id)}`)).deleted,
+    listArtifactVersions: async (artifactId) =>
+      (await req<{ versions: ArtifactVersion[] }>("GET", `/api/artifacts/${enc(artifactId)}/versions`))
+        .versions,
+    restoreArtifactVersion: async (input) =>
+      (
+        await req<{ artifact: Artifact | null }>(
+          "POST",
+          `/api/artifacts/${enc(input.artifactId)}/versions/${enc(String(input.version))}/restore`,
+          { restoredBy: input.restoredBy },
+        )
+      ).artifact,
+    listArtifactComments: async (artifactId, status) => {
+      const qs = status ? `?status=${enc(status)}` : "";
+      return (
+        await req<{ comments: ArtifactComment[] }>("GET", `/api/artifacts/${enc(artifactId)}/comments${qs}`)
+      ).comments;
+    },
+    addArtifactComment: async (input) => {
+      const { artifactId, ...body } = input;
+      return (
+        await req<{ comment: ArtifactComment }>("POST", `/api/artifacts/${enc(artifactId)}/comments`, body)
+      ).comment;
+    },
+    resolveArtifactComment: async (input) =>
+      (
+        await req<{ comment: ArtifactComment | null }>(
+          "PATCH",
+          `/api/artifacts/any/comments/${enc(input.commentId)}`,
+          { status: input.status, resolvedBy: input.resolvedBy },
+        )
+      ).comment,
     focusMainWindow: (agentId) =>
       transport.focusMainWindow ? transport.focusMainWindow(agentId) : Promise.resolve(),
 

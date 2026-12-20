@@ -20,6 +20,7 @@ import {
   writeJson,
 } from "./http-helpers.js";
 import { handleAgentsThreadsRoutes } from "./routes/agents-threads-routes.js";
+import { handleArtifactRoutes } from "./routes/artifacts-routes.js";
 import { handleAuthRoutes, handlePublicAuthRoutes } from "./routes/auth-routes.js";
 import {
   handleChannelsWorkflowsRoutes,
@@ -391,6 +392,7 @@ export class HostBridgeServer {
         handleRemoteDesktopRoutes,
         handleConnectorsMacNodeRoutes,
         handleProjectsIssuesRoutes,
+        handleArtifactRoutes,
       ];
       for (const handler of handlers) {
         if (await handler(ctx)) {

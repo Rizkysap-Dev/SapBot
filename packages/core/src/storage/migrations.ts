@@ -1146,4 +1146,59 @@ export const MIGRATIONS: readonly Migration[] = [
       `);
     },
   },
+  {
+    version: 35,
+    name: "wave17a_artifacts_canvas_versions_comments",
+    sql: `
+      CREATE TABLE IF NOT EXISTS artifacts (
+        id TEXT PRIMARY KEY,
+        title TEXT NOT NULL,
+        kind TEXT NOT NULL DEFAULT 'markdown',
+        language TEXT,
+        content TEXT NOT NULL DEFAULT '',
+        version INTEGER NOT NULL DEFAULT 1,
+        agent_id TEXT REFERENCES agents(id) ON DELETE SET NULL,
+        thread_id TEXT,
+        channel_id TEXT REFERENCES channels(id) ON DELETE SET NULL,
+        project_id TEXT REFERENCES projects(id) ON DELETE SET NULL,
+        pinned INTEGER NOT NULL DEFAULT 0,
+        created_by TEXT NOT NULL DEFAULT 'Owner',
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_artifacts_thread ON artifacts(thread_id, updated_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_artifacts_agent ON artifacts(agent_id, updated_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_artifacts_channel ON artifacts(channel_id, updated_at DESC);
+
+      CREATE TABLE IF NOT EXISTS artifact_versions (
+        id TEXT PRIMARY KEY,
+        artifact_id TEXT NOT NULL REFERENCES artifacts(id) ON DELETE CASCADE,
+        version INTEGER NOT NULL,
+        title TEXT NOT NULL,
+        content TEXT NOT NULL,
+        summary TEXT NOT NULL DEFAULT '',
+        edited_by TEXT NOT NULL DEFAULT 'Owner',
+        created_at TEXT NOT NULL,
+        UNIQUE(artifact_id, version)
+      );
+      CREATE INDEX IF NOT EXISTS idx_artifact_versions_artifact ON artifact_versions(artifact_id, version DESC);
+
+      CREATE TABLE IF NOT EXISTS artifact_comments (
+        id TEXT PRIMARY KEY,
+        artifact_id TEXT NOT NULL REFERENCES artifacts(id) ON DELETE CASCADE,
+        version INTEGER NOT NULL DEFAULT 1,
+        quote TEXT NOT NULL DEFAULT '',
+        line_start INTEGER,
+        line_end INTEGER,
+        author TEXT NOT NULL,
+        author_agent_id TEXT,
+        body TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'open',
+        resolved_by TEXT,
+        resolved_at TEXT,
+        created_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_artifact_comments_artifact ON artifact_comments(artifact_id, status, created_at ASC);
+    `,
+  },
 ];

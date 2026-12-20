@@ -20,6 +20,8 @@ export const PARALLEL_SAFE_READ_ONLY_TOOLS = new Set<string>([
   "read_agent_recent_activity",
   "list_task_leases",
   "list_issues",
+  "list_artifacts",
+  "read_artifact_comments",
   "get_pipeline_checkpoint",
   "routine_notepad_get",
   "list_sites",

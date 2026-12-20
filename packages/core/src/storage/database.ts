@@ -3,6 +3,7 @@ import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import {
+  type AddArtifactCommentInput,
   type AddIssueCommentInput,
   type Agent,
   type AgentGovernanceDraft,
@@ -11,6 +12,10 @@ import {
   type AgentRuntimePolicy,
   type AgentStatus,
   type AgentWait,
+  type Artifact,
+  type ArtifactComment,
+  type ArtifactCommentStatus,
+  type ArtifactVersion,
   type AttachmentRef,
   type AuditLogCategory,
   type AuditLogEntry,
@@ -29,6 +34,7 @@ import {
   type ChannelMessage,
   type ClaimTaskLeaseResult,
   type CreateAgentWaitInput,
+  type CreateArtifactInput,
   type CreateBrowserProxyInput,
   type CreateChannelInput,
   type CreateEventTriggerInput,
@@ -83,6 +89,8 @@ import {
   type ProviderCredentialSummary,
   type ProviderPoolStrategy,
   type QueueItem,
+  type ResolveArtifactCommentInput,
+  type RestoreArtifactVersionInput,
   type RevokeMemoryShareInput,
   type RoutineFlowLink,
   type RoutineItem,
@@ -98,6 +106,7 @@ import {
   type ToolCallRecord,
   type TurnCheckpoint,
   type UpdateAgentInput,
+  type UpdateArtifactInput,
   type UpdateChannelInput,
   type UpdateEventTriggerInput,
   type UpdateMcpServerInput,
@@ -125,6 +134,7 @@ import type { DiscoveredCliAccount } from "../providers/account-discovery.js";
 import { computeBudgetUtilization } from "../runtime/budget-guard.js";
 import type { WorkspaceManager } from "../workspace/workspace-manager.js";
 import { AccountPoolStore } from "./account-pool-store.js";
+import { ArtifactStore, type ListArtifactsFilter } from "./artifact-store.js";
 import { AuditStore } from "./audit-store.js";
 import { AuthStore } from "./auth-store.js";
 import {
@@ -244,6 +254,7 @@ export class SapBotDatabase {
   #taskLeaseStore!: TaskLeaseStore;
   #projectIssueStore!: ProjectIssueStore;
   #heartbeatStore!: HeartbeatStore;
+  #artifactStore!: ArtifactStore;
   #checkpointStore!: CheckpointStore;
   #readPool: DatabaseSync[] = [];
   readonly #maxReadPoolSize = 3;
@@ -341,6 +352,7 @@ export class SapBotDatabase {
     this.#taskLeaseStore = new TaskLeaseStore(this.#db, withTx);
     this.#projectIssueStore = new ProjectIssueStore(this.#db, withTx);
     this.#heartbeatStore = new HeartbeatStore(this.#db);
+    this.#artifactStore = new ArtifactStore(this.#db, withTx);
     this.#checkpointStore = new CheckpointStore(this.#db, withTx);
     this.#ensureWave3CoordinationSchema();
 
@@ -1869,6 +1881,48 @@ export class SapBotDatabase {
 
   listWatchdogAlerts(options?: { includeResolved?: boolean; limit?: number }): WatchdogAlert[] {
     return this.#heartbeatStore.listWatchdogAlerts(options);
+  }
+
+  // ---- Persistent Canvas Artifacts, Versioning & Inline Comments (Wave 17A) ----
+
+  listArtifacts(filter?: ListArtifactsFilter): Artifact[] {
+    return this.#artifactStore.listArtifacts(filter);
+  }
+
+  getArtifact(id: string): Artifact | null {
+    return this.#artifactStore.getArtifact(id);
+  }
+
+  createArtifact(input: CreateArtifactInput): Artifact {
+    return this.#artifactStore.createArtifact(input);
+  }
+
+  updateArtifact(input: UpdateArtifactInput): Artifact | null {
+    return this.#artifactStore.updateArtifact(input);
+  }
+
+  deleteArtifact(id: string): boolean {
+    return this.#artifactStore.deleteArtifact(id);
+  }
+
+  listArtifactVersions(artifactId: string): ArtifactVersion[] {
+    return this.#artifactStore.listVersions(artifactId);
+  }
+
+  restoreArtifactVersion(input: RestoreArtifactVersionInput): Artifact | null {
+    return this.#artifactStore.restoreVersion(input);
+  }
+
+  listArtifactComments(artifactId: string, status?: ArtifactCommentStatus): ArtifactComment[] {
+    return this.#artifactStore.listComments(artifactId, status);
+  }
+
+  addArtifactComment(input: AddArtifactCommentInput): ArtifactComment {
+    return this.#artifactStore.addComment(input);
+  }
+
+  resolveArtifactComment(input: ResolveArtifactCommentInput): ArtifactComment | null {
+    return this.#artifactStore.resolveComment(input);
   }
 
   // ---- Turn Checkpoints ----

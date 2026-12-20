@@ -399,6 +399,18 @@ export const IPC_CHANNELS = {
   watchdogListAlerts: "sapbot:watchdog:list-alerts",
   watchdogSweep: "sapbot:watchdog:sweep",
 
+  // Wave 17A: Persistent Artifacts / Canvas Panel, Versioning & Inline Comments
+  artifactsList: "sapbot:artifacts:list",
+  artifactsGet: "sapbot:artifacts:get",
+  artifactsCreate: "sapbot:artifacts:create",
+  artifactsUpdate: "sapbot:artifacts:update",
+  artifactsDelete: "sapbot:artifacts:delete",
+  artifactsListVersions: "sapbot:artifacts:list-versions",
+  artifactsRestoreVersion: "sapbot:artifacts:restore-version",
+  artifactsListComments: "sapbot:artifacts:list-comments",
+  artifactsAddComment: "sapbot:artifacts:add-comment",
+  artifactsResolveComment: "sapbot:artifacts:resolve-comment",
+
   // Events main -> renderer
   streamEvent: "sapbot:stream:event",
 } as const;

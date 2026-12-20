@@ -23,6 +23,7 @@ import {
   Edit3,
   Eraser,
   EyeOff,
+  FileText,
   GitBranch,
   HelpCircle,
   Lock,
@@ -126,6 +127,9 @@ export interface ChatWorkspaceViewProps {
   sideQuestionLoading: boolean;
   inspectorOpen: boolean;
   setInspectorOpen: Dispatch<SetStateAction<boolean>>;
+  canvasOpen?: boolean;
+  setCanvasOpen?: Dispatch<SetStateAction<boolean>>;
+  artifactsCount?: number;
   confirmClearThread: boolean;
   setConfirmClearThread: Dispatch<SetStateAction<boolean>>;
   showScrollToBottom: boolean;
@@ -248,6 +252,9 @@ export const ChatWorkspaceView = memo(function ChatWorkspaceView({
   sideQuestionLoading,
   inspectorOpen,
   setInspectorOpen,
+  canvasOpen = false,
+  setCanvasOpen,
+  artifactsCount = 0,
   confirmClearThread,
   setConfirmClearThread,
   showScrollToBottom,
@@ -833,6 +840,28 @@ export const ChatWorkspaceView = memo(function ChatWorkspaceView({
                   </>
                 )}
               </div>
+
+              {setCanvasOpen ? (
+                <button
+                  type="button"
+                  onClick={() => setCanvasOpen((v) => !v)}
+                  aria-pressed={canvasOpen}
+                  aria-label={t("Toggle artifact canvas panel", "Buka/tutup panel kanvas artifak")}
+                  className={`inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full border px-3 text-xs font-medium transition ${
+                    canvasOpen
+                      ? "sapbot-active-chip"
+                      : "k3-cta-secondary text-[color:var(--k3-text-secondary)]"
+                  }`}
+                >
+                  <FileText className="h-3.5 w-3.5" />
+                  <span>{t("Canvas", "Kanvas")}</span>
+                  {artifactsCount > 0 ? (
+                    <span className="rounded-full bg-[var(--sapbot-accent)]/20 px-1.5 py-0.2 font-mono text-[10px] font-semibold text-[var(--sapbot-accent)]">
+                      {artifactsCount}
+                    </span>
+                  ) : null}
+                </button>
+              ) : null}
 
               <button
                 type="button"

@@ -1,6 +1,11 @@
 import {
   type Agent,
   type AgentGovernanceDraft,
+  type Artifact,
+  type ArtifactComment,
+  type ArtifactCommentStatus,
+  type ArtifactKind,
+  type ArtifactVersion,
   type AttachmentRef,
   type AuditLogListQuery,
   type AuditLogListResult,
@@ -17,6 +22,7 @@ import {
   type ComposioConnectorStatus,
   type ConnectorOAuthFlowStatus,
   type CreateAgentInput,
+  type CreateArtifactInput,
   type CreateChannelInput,
   type CreateEventTriggerInput,
   type CreateMcpServerInput,
@@ -85,6 +91,7 @@ import {
   type TurnCheckpoint,
   type UnlockBitwardenInput,
   type UpdateAgentInput,
+  type UpdateArtifactInput,
   type UpdateChannelInput,
   type UpdateEventTriggerInput,
   type UpdateMcpServerInput,
@@ -2399,6 +2406,104 @@ export class SapBotMobileClient {
       {
         method: "POST",
         body: JSON.stringify({ body, author }),
+      },
+    );
+    return res.comment;
+  }
+
+  // ---- Wave 17A: Canvas Artifacts, Versioning & Inline Comments ----
+
+  async listArtifacts(filter?: {
+    agentId?: string;
+    threadId?: string;
+    channelId?: string;
+    kind?: ArtifactKind;
+    limit?: number;
+  }): Promise<Artifact[]> {
+    const params = new URLSearchParams();
+    if (filter?.agentId) params.set("agentId", filter.agentId);
+    if (filter?.threadId) params.set("threadId", filter.threadId);
+    if (filter?.channelId) params.set("channelId", filter.channelId);
+    if (filter?.kind) params.set("kind", filter.kind);
+    if (filter?.limit !== undefined) params.set("limit", String(filter.limit));
+    const qs = params.toString() ? `?${params.toString()}` : "";
+    const res = await this.request<{ artifacts: Artifact[] }>(`/api/artifacts${qs}`);
+    return res.artifacts ?? [];
+  }
+
+  async createArtifact(input: CreateArtifactInput): Promise<Artifact> {
+    const res = await this.request<{ artifact: Artifact }>("/api/artifacts", {
+      method: "POST",
+      body: JSON.stringify(input),
+    });
+    return res.artifact;
+  }
+
+  async updateArtifact(id: string, patch: Omit<UpdateArtifactInput, "id">): Promise<Artifact | null> {
+    const res = await this.request<{ artifact: Artifact | null }>(
+      `/api/artifacts/${encodeURIComponent(id)}`,
+      {
+        method: "PATCH",
+        body: JSON.stringify(patch),
+      },
+    );
+    return res.artifact;
+  }
+
+  async listArtifactVersions(artifactId: string): Promise<ArtifactVersion[]> {
+    const res = await this.request<{ versions: ArtifactVersion[] }>(
+      `/api/artifacts/${encodeURIComponent(artifactId)}/versions`,
+    );
+    return res.versions ?? [];
+  }
+
+  async restoreArtifactVersion(artifactId: string, version: number): Promise<Artifact | null> {
+    const res = await this.request<{ artifact: Artifact | null }>(
+      `/api/artifacts/${encodeURIComponent(artifactId)}/versions/${encodeURIComponent(String(version))}/restore`,
+      { method: "POST", body: JSON.stringify({ restoredBy: "Owner" }) },
+    );
+    return res.artifact;
+  }
+
+  async listArtifactComments(artifactId: string, status?: ArtifactCommentStatus): Promise<ArtifactComment[]> {
+    const qs = status ? `?status=${encodeURIComponent(status)}` : "";
+    const res = await this.request<{ comments: ArtifactComment[] }>(
+      `/api/artifacts/${encodeURIComponent(artifactId)}/comments${qs}`,
+    );
+    return res.comments ?? [];
+  }
+
+  async addArtifactComment(
+    artifactId: string,
+    body: string,
+    options?: { quote?: string; lineStart?: number | null; lineEnd?: number | null },
+  ): Promise<ArtifactComment> {
+    const res = await this.request<{ comment: ArtifactComment }>(
+      `/api/artifacts/${encodeURIComponent(artifactId)}/comments`,
+      {
+        method: "POST",
+        body: JSON.stringify({
+          body,
+          quote: options?.quote ?? "",
+          lineStart: options?.lineStart ?? null,
+          lineEnd: options?.lineEnd ?? null,
+          author: "Owner",
+        }),
+      },
+    );
+    return res.comment;
+  }
+
+  async resolveArtifactComment(
+    artifactId: string,
+    commentId: string,
+    status: ArtifactCommentStatus,
+  ): Promise<ArtifactComment | null> {
+    const res = await this.request<{ comment: ArtifactComment | null }>(
+      `/api/artifacts/${encodeURIComponent(artifactId)}/comments/${encodeURIComponent(commentId)}`,
+      {
+        method: "PATCH",
+        body: JSON.stringify({ status, resolvedBy: "Owner" }),
       },
     );
     return res.comment;
