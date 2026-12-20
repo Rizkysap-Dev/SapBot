@@ -1,4 +1,11 @@
-import type { MacNodeStatus, ServerSettings, VaultItem, WebSearchProvider } from "@sapbot/contracts";
+import type {
+  MacNodeStatus,
+  MediaImageProvider,
+  MediaVoiceProvider,
+  ServerSettings,
+  VaultItem,
+  WebSearchProvider,
+} from "@sapbot/contracts";
 import { Trash2 } from "lucide-react";
 import type React from "react";
 import { useEffect, useState } from "react";
@@ -33,6 +40,39 @@ const WEB_SEARCH_PROVIDER_OPTIONS: Array<{ value: WebSearchProvider; labelEn: st
   },
 ];
 
+const MEDIA_IMAGE_PROVIDER_OPTIONS: Array<{
+  value: MediaImageProvider;
+  labelEn: string;
+  labelId: string;
+}> = [
+  {
+    value: "auto",
+    labelEn: "Auto (Gemini → OpenAI → OpenAI-Compatible)",
+    labelId: "Otomatis (Gemini → OpenAI → OpenAI-Compatible)",
+  },
+  {
+    value: "gemini",
+    labelEn: "Gemini Native Image / Nano Banana & Imagen",
+    labelId: "Gemini Native Image / Nano Banana & Imagen",
+  },
+  { value: "openai", labelEn: "OpenAI Image (gpt-image-1)", labelId: "OpenAI Image (gpt-image-1)" },
+  {
+    value: "openai-compatible",
+    labelEn: "OpenAI-Compatible / Flux Endpoint",
+    labelId: "OpenAI-Compatible / Endpoint Flux",
+  },
+];
+
+const MEDIA_VOICE_PROVIDER_OPTIONS: Array<{
+  value: MediaVoiceProvider;
+  labelEn: string;
+  labelId: string;
+}> = [
+  { value: "auto", labelEn: "Auto (ElevenLabs → OpenAI TTS)", labelId: "Otomatis (ElevenLabs → OpenAI TTS)" },
+  { value: "elevenlabs", labelEn: "ElevenLabs (Flash v2.5)", labelId: "ElevenLabs (Flash v2.5)" },
+  { value: "openai", labelEn: "OpenAI TTS (gpt-4o-mini-tts)", labelId: "OpenAI TTS (gpt-4o-mini-tts)" },
+];
+
 export interface BrowserProfilesSectionProps {
   serverSettings: ServerSettings;
   vaultItems?: VaultItem[];
@@ -56,10 +96,32 @@ export function BrowserProfilesSection({
   const [searxngUrlDraft, setSearxngUrlDraft] = useState(serverSettings.webSearchSearxngUrl ?? "");
   const [quickKeyDraft, setQuickKeyDraft] = useState("");
   const [savingSearchKey, setSavingSearchKey] = useState(false);
+  const [mediaImageModelDraft, setMediaImageModelDraft] = useState(serverSettings.mediaImageModel ?? "");
+  const [mediaImageBaseUrlDraft, setMediaImageBaseUrlDraft] = useState(
+    serverSettings.mediaImageBaseUrl ?? "",
+  );
+  const [mediaVoiceModelDraft, setMediaVoiceModelDraft] = useState(serverSettings.mediaVoiceModel ?? "");
+  const [mediaVoiceIdDraft, setMediaVoiceIdDraft] = useState(serverSettings.mediaVoiceId ?? "");
 
   useEffect(() => {
     setSearxngUrlDraft(serverSettings.webSearchSearxngUrl ?? "");
   }, [serverSettings.webSearchSearxngUrl]);
+
+  useEffect(() => {
+    setMediaImageModelDraft(serverSettings.mediaImageModel ?? "");
+  }, [serverSettings.mediaImageModel]);
+
+  useEffect(() => {
+    setMediaImageBaseUrlDraft(serverSettings.mediaImageBaseUrl ?? "");
+  }, [serverSettings.mediaImageBaseUrl]);
+
+  useEffect(() => {
+    setMediaVoiceModelDraft(serverSettings.mediaVoiceModel ?? "");
+  }, [serverSettings.mediaVoiceModel]);
+
+  useEffect(() => {
+    setMediaVoiceIdDraft(serverSettings.mediaVoiceId ?? "");
+  }, [serverSettings.mediaVoiceId]);
 
   const apiKeyVaultItems = vaultItems.filter((item) => item.itemType === "api-key");
   const selectedProvider = serverSettings.webSearchProvider ?? "auto";
@@ -221,6 +283,234 @@ export function BrowserProfilesSection({
                 className="k3-cta-secondary shrink-0 px-3 py-1.5 text-xs disabled:opacity-50"
               >
                 {t("Save URL", "Simpan URL")}
+              </button>
+            </form>
+          </div>
+        </div>
+      </SettingsCardGroup>
+
+      <SettingsCardGroup
+        title={t("Native Media Generation (Image & Voiceover)", "Generasi Media Native (Gambar & Voiceover)")}
+      >
+        <div className="space-y-3 p-4">
+          <p className="text-xs text-[var(--k3-text-secondary)]">
+            {t(
+              "Powers generate_image, edit_image, and generate_voiceover tools directly via API (automatically reuses existing Gemini / OpenAI provider credentials or Vault API keys).",
+              "Digunakan oleh tool generate_image, edit_image, dan generate_voiceover langsung lewat API (otomatis memakai kunci Gemini / OpenAI yang sudah tersimpan di Provider atau Vault).",
+            )}
+          </p>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <label className="block space-y-1">
+              <span className="text-[11px] font-medium text-[var(--k3-text-secondary)]">
+                {t("Image Provider", "Penyedia Gambar")}
+              </span>
+              <select
+                aria-label={t("Image Provider", "Penyedia Gambar")}
+                value={serverSettings.mediaImageProvider ?? "auto"}
+                onChange={(e) => {
+                  void onUpdateServer({ mediaImageProvider: e.target.value as MediaImageProvider });
+                  onNotify(t("Image provider updated.", "Penyedia gambar diperbarui."));
+                }}
+                className="k3-input w-full px-3 py-1.5 text-xs"
+              >
+                {MEDIA_IMAGE_PROVIDER_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {t(opt.labelEn, opt.labelId)}
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            <label className="block space-y-1">
+              <span className="text-[11px] font-medium text-[var(--k3-text-secondary)]">
+                {t("Image Vault API Key (Optional)", "Kunci Vault Gambar (Opsional)")}
+              </span>
+              <select
+                aria-label={t("Image Vault API Key", "Kunci Vault Gambar")}
+                value={serverSettings.mediaImageVaultItemId ?? ""}
+                onChange={(e) => {
+                  void onUpdateServer({ mediaImageVaultItemId: e.target.value });
+                  onNotify(t("Image Vault key updated.", "Kunci Vault gambar diperbarui."));
+                }}
+                className="k3-input w-full px-3 py-1.5 text-xs"
+              >
+                <option value="">
+                  {t(
+                    "Auto-reuse Gemini / OpenAI Provider or Vault",
+                    "Otomatis pakai Provider Gemini / OpenAI atau Vault",
+                  )}
+                </option>
+                {apiKeyVaultItems.map((item) => (
+                  <option key={item.id} value={item.id}>
+                    {item.label} {item.domain ? `(${item.domain})` : ""}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                void onUpdateServer({ mediaImageModel: mediaImageModelDraft.trim() });
+                onNotify(t("Image model saved.", "Model gambar tersimpan."));
+              }}
+              className="flex gap-2"
+            >
+              <input
+                type="text"
+                aria-label={t("Optional Image Model Override", "Model Gambar Opsional")}
+                value={mediaImageModelDraft}
+                onChange={(e) => setMediaImageModelDraft(e.target.value)}
+                placeholder={t(
+                  "Model override (default: gemini-2.5-flash-image / gpt-image-1)",
+                  "Override model (bawaan: gemini-2.5-flash-image / gpt-image-1)",
+                )}
+                className="k3-input min-w-0 flex-1 px-3 py-1.5 font-mono text-xs"
+              />
+              <button
+                type="submit"
+                disabled={mediaImageModelDraft.trim() === (serverSettings.mediaImageModel ?? "").trim()}
+                className="k3-cta-secondary shrink-0 px-3 py-1.5 text-xs disabled:opacity-50"
+              >
+                {t("Save", "Simpan")}
+              </button>
+            </form>
+
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                void onUpdateServer({ mediaImageBaseUrl: mediaImageBaseUrlDraft.trim() });
+                onNotify(t("Custom image endpoint saved.", "Endpoint gambar kustom tersimpan."));
+              }}
+              className="flex gap-2"
+            >
+              <input
+                type="url"
+                aria-label={t("Optional OpenAI-Compatible Image Base URL", "URL Endpoint Gambar Kustom")}
+                value={mediaImageBaseUrlDraft}
+                onChange={(e) => setMediaImageBaseUrlDraft(e.target.value)}
+                placeholder={t(
+                  "Optional Flux / OpenAI-compatible base URL",
+                  "URL Flux / OpenAI-compatible (opsional)",
+                )}
+                className="k3-input min-w-0 flex-1 px-3 py-1.5 font-mono text-xs"
+              />
+              <button
+                type="submit"
+                disabled={mediaImageBaseUrlDraft.trim() === (serverSettings.mediaImageBaseUrl ?? "").trim()}
+                className="k3-cta-secondary shrink-0 px-3 py-1.5 text-xs disabled:opacity-50"
+              >
+                {t("Save", "Simpan")}
+              </button>
+            </form>
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 border-t border-[var(--k3-border-subtle)] pt-3 sm:grid-cols-2">
+            <label className="block space-y-1">
+              <span className="text-[11px] font-medium text-[var(--k3-text-secondary)]">
+                {t("Voiceover Provider", "Penyedia Voiceover")}
+              </span>
+              <select
+                aria-label={t("Voiceover Provider", "Penyedia Voiceover")}
+                value={serverSettings.mediaVoiceProvider ?? "auto"}
+                onChange={(e) => {
+                  void onUpdateServer({ mediaVoiceProvider: e.target.value as MediaVoiceProvider });
+                  onNotify(t("Voiceover provider updated.", "Penyedia voiceover diperbarui."));
+                }}
+                className="k3-input w-full px-3 py-1.5 text-xs"
+              >
+                {MEDIA_VOICE_PROVIDER_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {t(opt.labelEn, opt.labelId)}
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            <label className="block space-y-1">
+              <span className="text-[11px] font-medium text-[var(--k3-text-secondary)]">
+                {t("Voiceover Vault API Key (Optional)", "Kunci Vault Voiceover (Opsional)")}
+              </span>
+              <select
+                aria-label={t("Voiceover Vault API Key", "Kunci Vault Voiceover")}
+                value={serverSettings.mediaVoiceVaultItemId ?? ""}
+                onChange={(e) => {
+                  void onUpdateServer({ mediaVoiceVaultItemId: e.target.value });
+                  onNotify(t("Voiceover Vault key updated.", "Kunci Vault voiceover diperbarui."));
+                }}
+                className="k3-input w-full px-3 py-1.5 text-xs"
+              >
+                <option value="">
+                  {t(
+                    "Auto-reuse ElevenLabs Vault / OpenAI Provider",
+                    "Otomatis pakai Vault ElevenLabs / OpenAI",
+                  )}
+                </option>
+                {apiKeyVaultItems.map((item) => (
+                  <option key={item.id} value={item.id}>
+                    {item.label} {item.domain ? `(${item.domain})` : ""}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                void onUpdateServer({ mediaVoiceModel: mediaVoiceModelDraft.trim() });
+                onNotify(t("Voiceover model saved.", "Model voiceover tersimpan."));
+              }}
+              className="flex gap-2"
+            >
+              <input
+                type="text"
+                aria-label={t("Optional Voiceover Model", "Model Voiceover Opsional")}
+                value={mediaVoiceModelDraft}
+                onChange={(e) => setMediaVoiceModelDraft(e.target.value)}
+                placeholder={t(
+                  "Model (default: eleven_flash_v2_5 / gpt-4o-mini-tts)",
+                  "Model (bawaan: eleven_flash_v2_5 / gpt-4o-mini-tts)",
+                )}
+                className="k3-input min-w-0 flex-1 px-3 py-1.5 font-mono text-xs"
+              />
+              <button
+                type="submit"
+                disabled={mediaVoiceModelDraft.trim() === (serverSettings.mediaVoiceModel ?? "").trim()}
+                className="k3-cta-secondary shrink-0 px-3 py-1.5 text-xs disabled:opacity-50"
+              >
+                {t("Save", "Simpan")}
+              </button>
+            </form>
+
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                void onUpdateServer({ mediaVoiceId: mediaVoiceIdDraft.trim() });
+                onNotify(t("Default Voice ID saved.", "Voice ID bawaan tersimpan."));
+              }}
+              className="flex gap-2"
+            >
+              <input
+                type="text"
+                aria-label={t("Default Voice ID or Name", "Voice ID atau Nama Suara Bawaan")}
+                value={mediaVoiceIdDraft}
+                onChange={(e) => setMediaVoiceIdDraft(e.target.value)}
+                placeholder={t(
+                  "Voice ID / name (e.g. nova or ElevenLabs ID)",
+                  "Voice ID / nama (mis. nova atau ID ElevenLabs)",
+                )}
+                className="k3-input min-w-0 flex-1 px-3 py-1.5 font-mono text-xs"
+              />
+              <button
+                type="submit"
+                disabled={mediaVoiceIdDraft.trim() === (serverSettings.mediaVoiceId ?? "").trim()}
+                className="k3-cta-secondary shrink-0 px-3 py-1.5 text-xs disabled:opacity-50"
+              >
+                {t("Save", "Simpan")}
               </button>
             </form>
           </div>

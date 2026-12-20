@@ -2128,6 +2128,12 @@ export const WebSearchProviderSchema = z.enum([
 ]);
 export type WebSearchProvider = z.infer<typeof WebSearchProviderSchema>;
 
+export const MediaImageProviderSchema = z.enum(["auto", "gemini", "openai", "openai-compatible"]);
+export type MediaImageProvider = z.infer<typeof MediaImageProviderSchema>;
+
+export const MediaVoiceProviderSchema = z.enum(["auto", "elevenlabs", "openai"]);
+export type MediaVoiceProvider = z.infer<typeof MediaVoiceProviderSchema>;
+
 export const ServerSettingsSchema = z.object({
   // 1. General (This Computer)
   computerName: z.string().default("This Computer"),
@@ -2174,10 +2180,18 @@ export const ServerSettingsSchema = z.object({
   customAcpAgents: z.array(CustomAcpAgentSchema).default([]),
   providerPoolStrategies: z.record(z.string(), ProviderPoolStrategySchema).default({}),
 
-  // 7. Browser Profiles, Web Search, Sites & Audit
+  // 7. Browser Profiles, Web Search, Native Media Generation, Sites & Audit
   webSearchProvider: WebSearchProviderSchema.default("auto"),
   webSearchSearxngUrl: z.string().default(""),
   webSearchVaultItemId: z.string().default(""),
+  mediaImageProvider: MediaImageProviderSchema.default("auto"),
+  mediaImageModel: z.string().default(""),
+  mediaImageBaseUrl: z.string().default(""),
+  mediaImageVaultItemId: z.string().default(""),
+  mediaVoiceProvider: MediaVoiceProviderSchema.default("auto"),
+  mediaVoiceModel: z.string().default(""),
+  mediaVoiceId: z.string().default(""),
+  mediaVoiceVaultItemId: z.string().default(""),
   browserProfiles: z.array(BrowserProfileItemSchema).default([
     {
       id: "default-work",
