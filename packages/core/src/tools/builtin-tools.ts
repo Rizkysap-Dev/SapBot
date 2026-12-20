@@ -556,7 +556,7 @@ export class SapBotToolEngine {
     const allowedList = Array.from(EXECUTE_CODE_ALLOWED_TOOLS).join(", ");
     return {
       name: "execute_code",
-      description: `Run a single-turn sandboxed JavaScript batch script (QuickJS WASM) to chain up to 50 read/search/notepad tool calls locally without multi-turn LLM round-trips. Helpers: readFile(path, offset?, limit?), listFiles(path?), grepSearch(pattern, path?), memorySearch(query, limit?), historySearch(query, limit?), callTool(name, args), log(...args), jsonParse(raw, fallback). Allowed tools: ${allowedList}. Return a JSON-serializable value (or set globalThis.__result).`,
+      description: `Run a single-turn sandboxed JavaScript batch script (QuickJS WASM) to chain up to 50 read/search/data/notepad tool calls locally without multi-turn LLM round-trips. Helpers: readFile(path, offset?, limit?), listFiles(path?), grepSearch(pattern, path?), memorySearch(query, limit?), historySearch(query, limit?), listTables(), queryData(sql, params?), webSearch(query, maxResults?), callTool(name, args), log(...args), jsonParse(raw, fallback). Allowed tools: ${allowedList}. Return a JSON-serializable value (or set globalThis.__result).`,
       risk: "read",
       parameters: {
         type: "object",
@@ -806,7 +806,7 @@ export class SapBotToolEngine {
     }
     if (
       mode === "workspace-only" &&
-      (tool.name === "web_search" || tool.name === "fetch_url") &&
+      (tool.name === "web_search" || tool.name === "fetch_url" || tool.name === "deep_research") &&
       !dangerousReason
     ) {
       return;

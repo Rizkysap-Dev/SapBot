@@ -19,6 +19,9 @@ export const EXECUTE_CODE_ALLOWED_TOOLS = new Set([
   "read_local_skill",
   "routine_notepad_get",
   "routine_notepad_set",
+  "list_tables",
+  "query_data",
+  "web_search",
 ]);
 
 export interface CodeExecutionResult {
@@ -77,6 +80,15 @@ const memorySearch = (query, limit) => callTool("memory_search", {
 const historySearch = (query, limit) => callTool("history_search", {
   query: String(query || ""),
   ...(limit !== undefined ? { limit } : {}),
+});
+const listTables = () => callTool("list_tables", {});
+const queryData = (sql, params) => callTool("query_data", {
+  sql: String(sql || ""),
+  ...(Array.isArray(params) ? { params } : {}),
+});
+const webSearch = (query, maxResults) => callTool("web_search", {
+  query: String(query || ""),
+  ...(maxResults !== undefined ? { maxResults } : {}),
 });
 const jsonParse = (raw, fallback = null) => {
   try { return JSON.parse(String(raw)); } catch { return fallback; }

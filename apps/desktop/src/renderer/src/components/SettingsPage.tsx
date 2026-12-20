@@ -813,7 +813,9 @@ export function SettingsPage({
           {mode === "server" && serverSection === "browser-profiles" ? (
             <BrowserProfilesSection
               serverSettings={serverSettings}
+              vaultItems={vaultItems}
               onUpdateServer={onUpdateServer}
+              onRefreshAutomationData={onRefreshAutomationData}
               onNotify={notify}
             />
           ) : null}

@@ -193,8 +193,9 @@ export const SERVER_NAV_ITEMS: Array<SettingsNavItem<ServerSectionId>> = [
   },
   {
     id: "browser-profiles",
-    label: "Browser Profiles",
-    description: "Named isolated Chromium sessions, user agents, and proxy routing.",
+    label: "Browser & Web Search",
+    description:
+      "Multi-provider web search (Tavily, Brave, Exa, Perplexity, SearXNG), named Chromium sessions, and proxy routing.",
     group: "Security & System",
     icon: Globe,
   },
