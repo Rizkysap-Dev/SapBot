@@ -182,6 +182,13 @@ export {
   type StreamedPortableBackupFile,
 } from "./services/instance-transfer.js";
 export {
+  chunkDocumentText,
+  extractTextFromPdfFile,
+  getKnowledgeRagStatus,
+  reindexKnowledgeBase,
+  searchKnowledgeBase,
+} from "./services/knowledge-rag-service.js";
+export {
   getKnowledgeArchitectureSummary,
   resolveKnowledgeConflict,
   scanAndSyncKnowledgeVault,

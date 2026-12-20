@@ -85,6 +85,10 @@ import type {
   InteractionRequest,
   IssueStatus,
   KnowledgeArchitectureSummary,
+  KnowledgeRagIndexResult,
+  KnowledgeRagStatus,
+  KnowledgeSearchHit,
+  KnowledgeSourceKind,
   KnowledgeSyncConfig,
   KnowledgeSyncConflict,
   KnowledgeSyncScanResult,
@@ -459,6 +463,12 @@ export interface SapBotDesktopApi {
   updateKnowledgeSyncConfig(input: UpdateKnowledgeSyncConfigInput): Promise<KnowledgeSyncConfig>;
   scanAndSyncKnowledgeVault(): Promise<KnowledgeSyncScanResult>;
   resolveKnowledgeConflict(input: ResolveKnowledgeConflictInput): Promise<KnowledgeSyncConflict | null>;
+  getKnowledgeRagStatus(): Promise<KnowledgeRagStatus>;
+  reindexKnowledgeBase(options?: { force?: boolean }): Promise<KnowledgeRagIndexResult>;
+  searchKnowledgeBase(
+    query: string,
+    options?: { limit?: number; sourceKind?: KnowledgeSourceKind; autoIndex?: boolean },
+  ): Promise<KnowledgeSearchHit[]>;
 
   listRoutines(agentId: string): Promise<RoutineItem[]>;
   createRoutine(input: CreateRoutineInput): Promise<RoutineItem>;

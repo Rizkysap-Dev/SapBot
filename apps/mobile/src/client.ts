@@ -48,6 +48,10 @@ import {
   type InteractionRequest,
   isRemoteDesktopBinaryFrame,
   isRemoteDesktopVideoFrame,
+  type KnowledgeRagIndexResult,
+  type KnowledgeRagStatus,
+  type KnowledgeSearchHit,
+  type KnowledgeSourceKind,
   type LinkedInConfigInput,
   type LinkedInConnectorStatus,
   type MacNodeStatus,
@@ -2619,5 +2623,39 @@ export class SapBotMobileClient {
       body: JSON.stringify(input),
     });
     return res.detail;
+  }
+
+  async getKnowledgeRagStatus(): Promise<KnowledgeRagStatus> {
+    const res = await this.request<{ status: KnowledgeRagStatus }>("/api/knowledge/index/status");
+    return res.status;
+  }
+
+  async reindexKnowledgeBase(
+    options?: { force?: boolean },
+    adminPin?: string,
+  ): Promise<KnowledgeRagIndexResult> {
+    const headers: Record<string, string> = {};
+    if (adminPin?.trim()) headers["X-SapBot-Admin-Pin"] = adminPin.trim();
+    const res = await this.request<{ result: KnowledgeRagIndexResult }>("/api/knowledge/index/reindex", {
+      method: "POST",
+      headers,
+      body: JSON.stringify(options ?? {}),
+    });
+    return res.result;
+  }
+
+  async searchKnowledgeBase(
+    query: string,
+    options?: { limit?: number; sourceKind?: KnowledgeSourceKind; autoIndex?: boolean },
+  ): Promise<KnowledgeSearchHit[]> {
+    const qs = new URLSearchParams();
+    qs.set("q", query);
+    if (options?.limit !== undefined) qs.set("limit", String(options.limit));
+    if (options?.sourceKind) qs.set("sourceKind", options.sourceKind);
+    if (options?.autoIndex === false) qs.set("autoIndex", "false");
+    const res = await this.request<{ hits: KnowledgeSearchHit[] }>(
+      `/api/knowledge/index/search?${qs.toString()}`,
+    );
+    return res.hits ?? [];
   }
 }

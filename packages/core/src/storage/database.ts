@@ -167,6 +167,7 @@ import {
   type SweepTransition,
 } from "./governance-draft-store.js";
 import { HeartbeatStore } from "./heartbeat-store.js";
+import { KnowledgeRagStore } from "./knowledge-rag-store.js";
 import { MessagingStore } from "./messaging-store.js";
 import { MIGRATIONS } from "./migrations.js";
 import { type ListIssuesFilter, ProjectIssueStore } from "./project-issue-store.js";
@@ -274,6 +275,7 @@ export class SapBotDatabase {
   #heartbeatStore!: HeartbeatStore;
   #artifactStore!: ArtifactStore;
   #checkpointStore!: CheckpointStore;
+  #knowledgeRagStore!: KnowledgeRagStore;
   #readPool: DatabaseSync[] = [];
   readonly #maxReadPoolSize = 3;
   #isClosing = false;
@@ -368,6 +370,7 @@ export class SapBotDatabase {
     this.#authStore = new AuthStore(this.#db, this.#vaultStore);
     this.#governanceDraftStore = new GovernanceDraftStore(this.#db, withTx);
     this.#taskLeaseStore = new TaskLeaseStore(this.#db, withTx);
+    this.#knowledgeRagStore = new KnowledgeRagStore(this.#db, withTx);
     this.#projectIssueStore = new ProjectIssueStore(this.#db, withTx);
     this.#heartbeatStore = new HeartbeatStore(this.#db);
     this.#artifactStore = new ArtifactStore(this.#db, withTx);
@@ -2645,6 +2648,10 @@ export class SapBotDatabase {
   }
 
   // ---- Knowledge Sync Governance & Conflict State (SETUP-06) ----
+
+  get knowledgeRag(): KnowledgeRagStore {
+    return this.#knowledgeRagStore;
+  }
 
   getKnowledgeSyncConfig(): KnowledgeSyncConfig {
     const raw = this.getSetting("setup_knowledge_sync_config");

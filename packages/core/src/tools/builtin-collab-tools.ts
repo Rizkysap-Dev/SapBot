@@ -1,6 +1,7 @@
 import { statSync } from "node:fs";
 import { basename } from "node:path";
 import { isAutonomousPermissionMode, type PermissionMode } from "@sapbot/contracts";
+import { searchKnowledgeBase } from "../services/knowledge-rag-service.js";
 import type { BuiltinTool, BuiltinToolDeps } from "./builtin-types";
 import { recordAndEmitPermissionBlocked } from "./permission-blocked.js";
 import { resolveAuthorizedPath } from "./tool-security";
@@ -230,6 +231,54 @@ export function createCollabTools(deps: BuiltinToolDeps): BuiltinTool[] {
           embeddingConfig: deps.db.resolveEmbeddingProviderConfig(),
         });
         return JSON.stringify(hits, null, 2);
+      },
+    },
+    {
+      name: "knowledge_search",
+      description:
+        "Search the indexed Knowledge Base (Obsidian vault + Shared/ Markdown, PDF, CSV, text, and code documents) using Hybrid Semantic RAG (Vector Cosine + SQLite FTS5 BM25) and return cited passages with exact file paths and line ranges.",
+      risk: "read",
+      parameters: {
+        type: "object",
+        properties: {
+          query: { type: "string", description: "Search query, concept, or question to look up" },
+          limit: { type: "number", description: "Max cited chunks to return (default 8, max 25)" },
+          sourceKind: {
+            type: "string",
+            enum: ["all", "obsidian", "shared"],
+            description: "Optional filter to restrict search to obsidian or shared documents",
+          },
+          autoIndex: {
+            type: "boolean",
+            description: "Automatically run fast SHA-256 incremental indexing if stale (default true)",
+          },
+        },
+        required: ["query"],
+      },
+      execute: async (args) => {
+        const query = String(args.query ?? "").trim();
+        if (!query) throw new Error("query is required for knowledge_search.");
+        const limit = Math.min(25, Math.max(1, Number(args.limit ?? 8)));
+        const rawSource = typeof args.sourceKind === "string" ? args.sourceKind.trim() : "";
+        const sourceKind = rawSource === "obsidian" || rawSource === "shared" ? rawSource : undefined;
+        const hits = await searchKnowledgeBase({
+          db: deps.db,
+          workspaceManager: deps.workspaceManager,
+          query,
+          limit,
+          sourceKind,
+          autoIndex: args.autoIndex !== false,
+          embeddingConfig: deps.db.resolveEmbeddingProviderConfig(),
+        });
+        return JSON.stringify(
+          {
+            query,
+            hitCount: hits.length,
+            hits,
+          },
+          null,
+          2,
+        );
       },
     },
     {

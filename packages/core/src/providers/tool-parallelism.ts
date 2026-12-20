@@ -9,6 +9,7 @@ export const PARALLEL_SAFE_READ_ONLY_TOOLS = new Set<string>([
   "list_files",
   "grep_search",
   "memory_search",
+  "knowledge_search",
   "history_search",
   "history_read",
   "read_local_skill",

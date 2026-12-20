@@ -3,6 +3,8 @@ import type {
   KnowledgeArchitectureSummary,
   KnowledgeConflictPolicy,
   KnowledgeHostAuthority,
+  KnowledgeRagStatus,
+  KnowledgeSearchHit,
   KnowledgeSharingPolicy,
   ProviderAvailability,
   ServerSettings,
@@ -13,7 +15,7 @@ import {
   getProviderDescriptor,
   MAX_HOST_PERSONALITY_LENGTH,
 } from "@sapbot/contracts";
-import { Copy, Pencil, RefreshCw, ShieldCheck, Trash2 } from "lucide-react";
+import { Copy, Database, Pencil, RefreshCw, Search, ShieldCheck, Trash2 } from "lucide-react";
 import type React from "react";
 import { useCallback, useEffect, useState } from "react";
 import { useI18n } from "../../../i18n";
@@ -708,13 +710,23 @@ export function HostMemorySection({
   const [backupDraft, setBackupDraft] = useState("");
   const [syncNotice, setSyncNotice] = useState<string | null>(null);
   const [syncBusy, setSyncBusy] = useState(false);
+  const [ragStatus, setRagStatus] = useState<KnowledgeRagStatus | null>(null);
+  const [ragBusy, setRagBusy] = useState(false);
+  const [ragNotice, setRagNotice] = useState<string | null>(null);
+  const [ragQuery, setRagQuery] = useState("");
+  const [ragSearching, setRagSearching] = useState(false);
+  const [ragHits, setRagHits] = useState<KnowledgeSearchHit[] | null>(null);
 
   const loadArchitecture = useCallback(async () => {
     try {
-      const summary = await window.sapbot.getKnowledgeArchitectureSummary();
+      const [summary, indexStatus] = await Promise.all([
+        window.sapbot.getKnowledgeArchitectureSummary(),
+        window.sapbot.getKnowledgeRagStatus().catch(() => null),
+      ]);
       setArch(summary);
       setVaultDraft(summary.config.obsidianVaultPath ?? "");
       setBackupDraft(summary.config.backupTargetPath ?? "");
+      if (indexStatus) setRagStatus(indexStatus);
     } catch {
       // Ignore if host session is unavailable
     }
@@ -1040,6 +1052,139 @@ export function HostMemorySection({
               )}
             </div>
           )}
+        </div>
+      </SettingsCardGroup>
+
+      <SettingsCardGroup
+        title={t(
+          "Document & Knowledge Base RAG Index (Obsidian + Shared/)",
+          "Indeks RAG Dokumen & Basis Pengetahuan (Obsidian + Shared/)",
+        )}
+      >
+        <div className="space-y-3 p-4 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Database className="h-4 w-4 text-sky-400" />
+              <div>
+                <div className="font-semibold text-[var(--k3-text-primary)]">
+                  {t(
+                    `${ragStatus?.totalDocuments ?? 0} indexed files · ${ragStatus?.totalChunks ?? 0} searchable chunks`,
+                    `${ragStatus?.totalDocuments ?? 0} berkas terindeks · ${ragStatus?.totalChunks ?? 0} potongan siap cari`,
+                  )}
+                </div>
+                <div className="text-[11px] text-[var(--k3-text-tertiary)]">
+                  Obsidian: {ragStatus?.bySource?.obsidian ?? 0} · Shared/: {ragStatus?.bySource?.shared ?? 0}
+                  {ragStatus?.lastIndexedAt
+                    ? ` · ${t("Updated", "Diperbarui")} ${new Date(ragStatus.lastIndexedAt).toLocaleString()}`
+                    : ` · ${t("Not indexed yet", "Belum diindeks")}`}
+                </div>
+              </div>
+            </div>
+            <button
+              type="button"
+              disabled={ragBusy}
+              onClick={async () => {
+                setRagBusy(true);
+                setRagNotice(null);
+                try {
+                  const res = await window.sapbot.reindexKnowledgeBase({ force: false });
+                  setRagStatus(res.status);
+                  setRagNotice(
+                    t(
+                      `Indexed ${res.indexedFiles} changed file(s), skipped ${res.unchangedFiles} unchanged, removed ${res.removedFiles} deleted (${res.durationMs}ms).`,
+                      `Mengindeks ${res.indexedFiles} berkas baru/berubah, melewati ${res.unchangedFiles} tetap, menghapus ${res.removedFiles} usang (${res.durationMs}ms).`,
+                    ),
+                  );
+                } catch (err) {
+                  setRagNotice(
+                    err instanceof Error ? err.message : t("Re-index failed.", "Indeks ulang gagal."),
+                  );
+                } finally {
+                  setRagBusy(false);
+                }
+              }}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-sky-500 px-3 py-1.5 text-[11px] font-semibold text-[#090A0C] hover:bg-sky-400 disabled:opacity-50"
+            >
+              <RefreshCw className={`h-3 w-3 ${ragBusy ? "animate-spin" : ""}`} />
+              <span>{ragBusy ? t("Indexing...", "Mengindeks...") : t("Re-index Now", "Indeks Ulang")}</span>
+            </button>
+          </div>
+
+          {ragNotice ? <div className="text-[11px] text-emerald-300">{ragNotice}</div> : null}
+
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (!ragQuery.trim()) return;
+              setRagSearching(true);
+              setRagNotice(null);
+              try {
+                const hits = await window.sapbot.searchKnowledgeBase(ragQuery.trim(), {
+                  limit: 6,
+                  autoIndex: true,
+                });
+                setRagHits(hits);
+                const latestStatus = await window.sapbot.getKnowledgeRagStatus().catch(() => null);
+                if (latestStatus) setRagStatus(latestStatus);
+              } catch (err) {
+                setRagNotice(err instanceof Error ? err.message : t("Search failed.", "Pencarian gagal."));
+              } finally {
+                setRagSearching(false);
+              }
+            }}
+            className="flex items-center gap-2"
+          >
+            <input
+              type="search"
+              value={ragQuery}
+              onChange={(e) => setRagQuery(e.target.value)}
+              placeholder={t(
+                "Test knowledge_search across Obsidian notes, PDFs, CSVs, and Shared/ docs...",
+                "Uji knowledge_search lintas catatan Obsidian, PDF, CSV, dan dokumen Shared/...",
+              )}
+              className="k3-input min-w-0 flex-1 rounded-lg px-3 py-1.5 text-xs"
+            />
+            <button
+              type="submit"
+              disabled={ragSearching || !ragQuery.trim()}
+              className="k3-cta-secondary inline-flex shrink-0 items-center gap-1.5 rounded-lg px-3 py-1.5 text-[11px] font-semibold disabled:opacity-50"
+            >
+              <Search className="h-3.5 w-3.5" />
+              <span>{ragSearching ? t("Searching...", "Mencari...") : t("Search", "Cari")}</span>
+            </button>
+          </form>
+
+          {ragHits !== null ? (
+            ragHits.length === 0 ? (
+              <div className="rounded-lg border border-[var(--k3-border-subtle)] bg-[var(--k3-bg-surface)] px-3 py-2 text-[11px] text-[var(--k3-text-tertiary)]">
+                {t("No matching passages found.", "Tidak ditemukan potongan dokumen yang cocok.")}
+              </div>
+            ) : (
+              <div className="space-y-1.5">
+                {ragHits.map((hit) => (
+                  <div
+                    key={hit.chunkId}
+                    className="space-y-1 rounded-lg border border-[var(--k3-border-subtle)] bg-[var(--k3-bg-surface)] p-2.5"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-[10.5px]">
+                      <span className="font-mono font-semibold text-sky-300">{hit.citation}</span>
+                      <span className="font-mono text-[10px] text-[var(--k3-text-tertiary)]">
+                        {hit.searchMode} · {hit.score}
+                      </span>
+                    </div>
+                    {hit.heading ? (
+                      <div className="text-[10.5px] font-medium text-[var(--k3-text-secondary)]">
+                        {hit.heading}
+                      </div>
+                    ) : null}
+                    <div className="line-clamp-3 whitespace-pre-wrap text-[11px] text-[var(--k3-text-primary)]">
+                      {hit.excerpt}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )
+          ) : null}
         </div>
       </SettingsCardGroup>
     </div>

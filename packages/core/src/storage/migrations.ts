@@ -1244,4 +1244,64 @@ export const MIGRATIONS: readonly Migration[] = [
       `);
     },
   },
+  {
+    version: 37,
+    name: "wave18b_knowledge_base_rag_index",
+    sql: `
+      CREATE TABLE IF NOT EXISTS knowledge_documents (
+        id TEXT PRIMARY KEY,
+        source_kind TEXT NOT NULL,
+        file_path TEXT NOT NULL UNIQUE,
+        relative_path TEXT NOT NULL,
+        title TEXT NOT NULL,
+        file_ext TEXT NOT NULL,
+        content_sha256 TEXT NOT NULL,
+        byte_size INTEGER NOT NULL DEFAULT 0,
+        chunk_count INTEGER NOT NULL DEFAULT 0,
+        indexed_at TEXT NOT NULL,
+        mtime_iso TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_knowledge_documents_source
+        ON knowledge_documents(source_kind, indexed_at DESC);
+
+      CREATE TABLE IF NOT EXISTS knowledge_chunks (
+        id TEXT PRIMARY KEY,
+        document_id TEXT NOT NULL REFERENCES knowledge_documents(id) ON DELETE CASCADE,
+        chunk_index INTEGER NOT NULL,
+        heading TEXT NOT NULL DEFAULT '',
+        content TEXT NOT NULL,
+        line_start INTEGER NOT NULL DEFAULT 1,
+        line_end INTEGER NOT NULL DEFAULT 1,
+        embedding_provider TEXT NOT NULL,
+        embedding_model TEXT NOT NULL,
+        vector_json TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_knowledge_chunks_document
+        ON knowledge_chunks(document_id, chunk_index ASC);
+
+      CREATE VIRTUAL TABLE IF NOT EXISTS knowledge_chunks_fts USING fts5(
+        chunk_id UNINDEXED,
+        document_id UNINDEXED,
+        heading,
+        content,
+        tokenize='unicode61'
+      );
+
+      CREATE TRIGGER IF NOT EXISTS trg_knowledge_chunks_fts_ai AFTER INSERT ON knowledge_chunks BEGIN
+        INSERT INTO knowledge_chunks_fts (chunk_id, document_id, heading, content)
+        VALUES (NEW.id, NEW.document_id, NEW.heading, NEW.content);
+      END;
+
+      CREATE TRIGGER IF NOT EXISTS trg_knowledge_chunks_fts_au AFTER UPDATE OF heading, content ON knowledge_chunks BEGIN
+        DELETE FROM knowledge_chunks_fts WHERE chunk_id = OLD.id;
+        INSERT INTO knowledge_chunks_fts (chunk_id, document_id, heading, content)
+        VALUES (NEW.id, NEW.document_id, NEW.heading, NEW.content);
+      END;
+
+      CREATE TRIGGER IF NOT EXISTS trg_knowledge_chunks_fts_ad AFTER DELETE ON knowledge_chunks BEGIN
+        DELETE FROM knowledge_chunks_fts WHERE chunk_id = OLD.id;
+      END;
+    `,
+  },
 ];
