@@ -107,6 +107,11 @@ export {
   parseHttpByteRange,
 } from "./server/http-helpers.js";
 export {
+  type InvokeExternalAgentOptions,
+  invokeExternalByoaAgent,
+  parseAgUiSseBody,
+} from "./services/byoa-agui-adapter.js";
+export {
   importExternalCliSessions,
   installOrUpdateCliProvider,
   removeCliProvider,
@@ -231,6 +236,17 @@ export {
   sendExpoPushNotifications,
 } from "./services/notification-service.js";
 export {
+  type AfterToolHookContext,
+  type AfterToolHookResult,
+  type AfterTurnHookContext,
+  type BeforeToolHookContext,
+  type BeforeToolHookResult,
+  type BeforeTurnHookContext,
+  type BeforeTurnHookResult,
+  LifecycleHookRegistry,
+  type SapBotLifecyclePlugin,
+} from "./services/plugin-hooks.js";
+export {
   buildCapabilityCatalogSummary,
   buildReadinessDiagnostics,
 } from "./services/readiness-service.js";
@@ -300,6 +316,7 @@ export {
   upsertSkillsLockEntry,
   verifySkillsLockEntry,
 } from "./services/skill-package-guard.js";
+export { SwarmService, type SwarmServiceDeps } from "./services/swarm-service.js";
 export { ThemeManager } from "./services/theme-manager.js";
 export {
   checkGitHubReleasesUpdate,

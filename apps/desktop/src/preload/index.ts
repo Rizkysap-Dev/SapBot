@@ -183,6 +183,21 @@ const localApi: SapBotDesktopApi = {
   registerPushToken: (input) => ipcRenderer.invoke(IPC_CHANNELS.notificationsRegisterPushToken, input),
   unregisterPushToken: (expoPushToken) =>
     ipcRenderer.invoke(IPC_CHANNELS.notificationsUnregisterPushToken, expoPushToken),
+  listSwarmSessions: (limit) => ipcRenderer.invoke(IPC_CHANNELS.swarmsList, limit),
+  getSwarmDetail: (swarmId) => ipcRenderer.invoke(IPC_CHANNELS.swarmsGet, swarmId),
+  launchSwarm: (input, awaitCompletion) =>
+    ipcRenderer.invoke(IPC_CHANNELS.swarmsLaunch, input, awaitCompletion),
+  postSwarmBoardMessage: (swarmId, author, content) =>
+    ipcRenderer.invoke(IPC_CHANNELS.swarmsPostBoard, swarmId, author, content),
+  cancelSwarm: (swarmId) => ipcRenderer.invoke(IPC_CHANNELS.swarmsCancel, swarmId),
+  listMcpResources: (serverId) => ipcRenderer.invoke(IPC_CHANNELS.mcpListResources, serverId),
+  readMcpResource: (serverId, uri) => ipcRenderer.invoke(IPC_CHANNELS.mcpReadResource, serverId, uri),
+  listMcpPrompts: (serverId) => ipcRenderer.invoke(IPC_CHANNELS.mcpListPrompts, serverId),
+  getMcpPrompt: (serverId, name, args) => ipcRenderer.invoke(IPC_CHANNELS.mcpGetPrompt, serverId, name, args),
+  listExternalAgents: () => ipcRenderer.invoke(IPC_CHANNELS.externalAgentsList),
+  createExternalAgent: (input) => ipcRenderer.invoke(IPC_CHANNELS.externalAgentsCreate, input),
+  deleteExternalAgent: (id) => ipcRenderer.invoke(IPC_CHANNELS.externalAgentsDelete, id),
+  invokeExternalAgent: (id, prompt) => ipcRenderer.invoke(IPC_CHANNELS.externalAgentsInvoke, id, prompt),
 
   listRoutines: (agentId) => ipcRenderer.invoke(IPC_CHANNELS.routinesList, agentId),
   createRoutine: (input) => ipcRenderer.invoke(IPC_CHANNELS.routinesCreate, input),

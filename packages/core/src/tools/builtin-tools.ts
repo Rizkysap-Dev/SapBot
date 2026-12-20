@@ -624,10 +624,42 @@ export class SapBotToolEngine {
       }
     }
 
+    const hookStartMs = Date.now();
+    let effectiveRawArgs = rawParsedArgs;
+    if (this.#deps.hooks) {
+      const beforeHook = await this.#deps.hooks.runBeforeTool({
+        agentId: ctx.agent.id,
+        threadId: ctx.threadId,
+        toolName,
+        args: effectiveRawArgs,
+      });
+      if (beforeHook.blocked) {
+        return {
+          content: beforeHook.reason ?? `Tool "${toolName}" was blocked by plugin hook.`,
+          isError: true,
+        };
+      }
+      effectiveRawArgs = beforeHook.args;
+    }
+
+    const runAfterHook = async (res: { content: string; isError: boolean }) => {
+      if (!this.#deps.hooks) return res;
+      const transformed = await this.#deps.hooks.runAfterTool({
+        agentId: ctx.agent.id,
+        threadId: ctx.threadId,
+        toolName,
+        args: effectiveRawArgs,
+        output: res.content,
+        durationMs: Math.max(0, Date.now() - hookStartMs),
+        isError: res.isError,
+      });
+      return { content: transformed, isError: res.isError };
+    };
+
     const builtin = this.#builtins.get(toolName);
     if (builtin) {
       try {
-        const args = coerceToolArgsToSchema(rawParsedArgs, builtin.parameters);
+        const args = coerceToolArgsToSchema(effectiveRawArgs, builtin.parameters);
         await this.#enforcePermissionGate(builtin, args, ctx);
         if (MUTATING_WORKSPACE_CHECKPOINT_TOOLS.has(builtin.name) && this.#deps.checkpoints) {
           const snapshotRoot = ctx.agent.workspacePath?.trim() || this.#deps.workspaceManager.sharedRoot;
@@ -647,18 +679,19 @@ export class SapBotToolEngine {
             });
           }
         }
-        return { content: output, isError: false };
+        return await runAfterHook({ content: output, isError: false });
       } catch (err) {
-        return {
+        return await runAfterHook({
           content: err instanceof Error ? err.message : String(err),
           isError: true,
-        };
+        });
       }
     }
 
     const mcpTarget = this.#listConnectedMcpTargets().get(toolName);
     if (mcpTarget) {
-      return await this.#executeMcpTarget(toolName, mcpTarget, rawParsedArgs, ctx);
+      const mcpResult = await this.#executeMcpTarget(toolName, mcpTarget, effectiveRawArgs, ctx);
+      return await runAfterHook(mcpResult);
     }
 
     return { content: `Unknown tool: ${toolName}`, isError: true };

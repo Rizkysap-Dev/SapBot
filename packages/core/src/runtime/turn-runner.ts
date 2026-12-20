@@ -47,6 +47,7 @@ export function resolveTextDeltaAfterToolBoundary(
 import { pruneTurnHistoryForContext } from "../providers/loop-guard.js";
 import type { ProviderRegistry } from "../providers/registry.js";
 import type { MacNodeTriggerOrigin } from "../services/mac-node-hub.js";
+import type { LifecycleHookRegistry } from "../services/plugin-hooks.js";
 import { formatUserErrorWithReference } from "../services/user-errors.js";
 import { estimateModelCostUsd } from "../storage/account-pool-store.js";
 import type { SapBotDatabase } from "../storage/database.js";
@@ -171,6 +172,7 @@ export interface TurnRunnerDeps {
   toolEngine: SapBotToolEngine;
   mcpBridge: McpBridgeServer;
   checkpoints?: ShadowCheckpointManager;
+  hooks?: LifecycleHookRegistry;
   emit: (event: WsServerEvent) => void;
   isDisposed: () => boolean;
   isEstopEngaged?: () => boolean;
@@ -1322,6 +1324,17 @@ export class TurnRunner {
     if (runningAgent) {
       this.deps.emit({ type: "agent.upserted", agent: runningAgent });
     }
+    const turnHookStartMs = Date.now();
+    if (this.deps.hooks) {
+      const beforeTurnCtx = await this.deps.hooks.runBeforeTurn({
+        agentId: agent.id,
+        threadId: item.threadId,
+        prompt: item.prompt,
+      });
+      if (beforeTurnCtx.prompt !== item.prompt) {
+        item = { ...item, prompt: beforeTurnCtx.prompt };
+      }
+    }
 
     // Keep the original messages intact when trimming the active provider context.
     const serverSettings = this.deps.db.getServerSettings();
@@ -2278,6 +2291,17 @@ export class TurnRunner {
       voiceTurn: Boolean(turnOverrides?.voiceTurn),
       replyToMessageId: turnOverrides?.userMessageId,
     });
+
+    if (this.deps.hooks) {
+      await this.deps.hooks.runAfterTurn({
+        agentId: agent.id,
+        threadId: item.threadId,
+        prompt: item.prompt,
+        output: finalized.content,
+        durationMs: Math.max(0, Date.now() - turnHookStartMs),
+        error: formattedTurnError ?? null,
+      });
+    }
 
     return finalStatus;
   }

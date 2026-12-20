@@ -4,10 +4,12 @@ import {
   ApplyRecordedSkillRepairInputSchema,
   CreateAgentInputSchema,
   CreateAgentWaitInputSchema,
+  CreateExternalAgentInputSchema,
   CreateMemoryInputSchema,
   CreatePromptTemplateInputSchema,
   InstallMarketplaceSkillInputSchema,
   isAutonomousPermissionMode,
+  LaunchSwarmInputSchema,
   MemoryGraphQuerySchema,
   MemoryScopeSchema,
   NotificationCategorySchema,
@@ -762,6 +764,144 @@ export async function handleAgentsThreadsRoutes(ctx: RouteContext): Promise<bool
   if (pathname === "/api/notifications/escalate-check" && method === "POST") {
     const result = await orchestrator.checkApprovalEscalations();
     writeJson(res, 200, result);
+    return true;
+  }
+
+  // ---- Swarm Mode (/swarm) ----
+
+  if (pathname === "/api/swarms" && method === "GET") {
+    const limitRaw = Number(url.searchParams.get("limit") ?? 30);
+    const limit = Number.isFinite(limitRaw) && limitRaw > 0 ? Math.min(100, Math.floor(limitRaw)) : 30;
+    writeJson(res, 200, { swarms: orchestrator.listSwarmSessions(limit) });
+    return true;
+  }
+
+  if (pathname === "/api/swarms" && method === "POST") {
+    if (!auth.requireAdminPinHttp(req, res, "Launch Swarm session")) {
+      return true;
+    }
+    const rawBody = (await readJsonBody(req)) as Record<string, unknown>;
+    const awaitCompletion = rawBody?.awaitCompletion === true;
+    const parsed = LaunchSwarmInputSchema.parse(rawBody);
+    const swarm = await orchestrator.launchSwarm(parsed, { awaitCompletion });
+    writeJson(res, 201, { swarm });
+    return true;
+  }
+
+  const swarmDetailMatch = pathname.match(/^\/api\/swarms\/([^/]+)$/);
+  if (swarmDetailMatch && method === "GET") {
+    const swarmId = decodeRouteParam(swarmDetailMatch[1], "swarmId");
+    const swarm = orchestrator.getSwarmDetail(swarmId);
+    writeJson(res, swarm ? 200 : 404, { swarm });
+    return true;
+  }
+
+  const swarmBoardMatch = pathname.match(/^\/api\/swarms\/([^/]+)\/board$/);
+  if (swarmBoardMatch && method === "POST") {
+    const swarmId = decodeRouteParam(swarmBoardMatch[1], "swarmId");
+    const body = z
+      .object({
+        author: z.string().trim().min(1).max(80).default("Owner"),
+        content: z.string().trim().min(1).max(8000),
+      })
+      .parse(await readJsonBody(req));
+    const message = orchestrator.postSwarmBoardMessage(swarmId, body.author, body.content);
+    writeJson(res, 201, { message });
+    return true;
+  }
+
+  const swarmCancelMatch = pathname.match(/^\/api\/swarms\/([^/]+)\/cancel$/);
+  if (swarmCancelMatch && method === "POST") {
+    const swarmId = decodeRouteParam(swarmCancelMatch[1], "swarmId");
+    const swarm = orchestrator.cancelSwarm(swarmId);
+    writeJson(res, swarm ? 200 : 404, { swarm });
+    return true;
+  }
+
+  // ---- Full MCP Protocol (Resources & Prompts) ----
+
+  const mcpResourcesMatch = pathname.match(/^\/api\/mcp-servers\/([^/]+)\/resources$/);
+  if (mcpResourcesMatch && method === "GET") {
+    const serverId = decodeRouteParam(mcpResourcesMatch[1], "serverId");
+    const resources = await orchestrator.listMcpResources(serverId);
+    writeJson(res, 200, { resources });
+    return true;
+  }
+
+  const mcpReadResourceMatch = pathname.match(/^\/api\/mcp-servers\/([^/]+)\/resources\/read$/);
+  if (mcpReadResourceMatch && method === "POST") {
+    const serverId = decodeRouteParam(mcpReadResourceMatch[1], "serverId");
+    const body = z.object({ uri: z.string().min(1) }).parse(await readJsonBody(req));
+    const contents = await orchestrator.readMcpResource(serverId, body.uri);
+    writeJson(res, 200, { contents });
+    return true;
+  }
+
+  const mcpPromptsMatch = pathname.match(/^\/api\/mcp-servers\/([^/]+)\/prompts$/);
+  if (mcpPromptsMatch && method === "GET") {
+    const serverId = decodeRouteParam(mcpPromptsMatch[1], "serverId");
+    const prompts = await orchestrator.listMcpPrompts(serverId);
+    writeJson(res, 200, { prompts });
+    return true;
+  }
+
+  const mcpGetPromptMatch = pathname.match(/^\/api\/mcp-servers\/([^/]+)\/prompts\/get$/);
+  if (mcpGetPromptMatch && method === "POST") {
+    const serverId = decodeRouteParam(mcpGetPromptMatch[1], "serverId");
+    const body = z
+      .object({
+        name: z.string().min(1),
+        arguments: z.record(z.string(), z.string()).optional(),
+      })
+      .parse(await readJsonBody(req));
+    const prompt = await orchestrator.getMcpPrompt(serverId, body.name, body.arguments);
+    writeJson(res, 200, { prompt });
+    return true;
+  }
+
+  // ---- External BYOA / AG-UI Agents ----
+
+  if (pathname === "/api/external-agents" && method === "GET") {
+    writeJson(res, 200, { agents: orchestrator.listExternalAgents() });
+    return true;
+  }
+
+  if (pathname === "/api/external-agents" && method === "POST") {
+    if (!auth.requireAdminPinHttp(req, res, "Register external BYOA/AG-UI agent")) {
+      return true;
+    }
+    const parsed = CreateExternalAgentInputSchema.parse(await readJsonBody(req));
+    const agent = orchestrator.createExternalAgent(parsed);
+    writeJson(res, 201, { agent });
+    return true;
+  }
+
+  const extAgentDeleteMatch = pathname.match(/^\/api\/external-agents\/([^/]+)$/);
+  if (extAgentDeleteMatch && method === "DELETE") {
+    if (!auth.requireAdminPinHttp(req, res, "Delete external BYOA/AG-UI agent")) {
+      return true;
+    }
+    const id = decodeRouteParam(extAgentDeleteMatch[1], "externalAgentId");
+    const deleted = orchestrator.deleteExternalAgent(id);
+    writeJson(res, 200, { deleted });
+    return true;
+  }
+
+  const extAgentInvokeMatch = pathname.match(/^\/api\/external-agents\/([^/]+)\/invoke$/);
+  if (extAgentInvokeMatch && method === "POST") {
+    const id = decodeRouteParam(extAgentInvokeMatch[1], "externalAgentId");
+    const body = z
+      .object({
+        prompt: z.string().min(1),
+        threadId: z.string().optional(),
+        state: z.record(z.string(), z.unknown()).optional(),
+      })
+      .parse(await readJsonBody(req));
+    const result = await orchestrator.invokeExternalAgent(id, body.prompt, {
+      threadId: body.threadId,
+      state: body.state,
+    });
+    writeJson(res, 200, { result });
     return true;
   }
 

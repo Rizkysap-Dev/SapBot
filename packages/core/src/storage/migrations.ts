@@ -1341,4 +1341,66 @@ export const MIGRATIONS: readonly Migration[] = [
       );
     `,
   },
+  {
+    version: 39,
+    name: "wave19a_swarm_mode_and_external_byoa_agents",
+    sql: `
+      CREATE TABLE IF NOT EXISTS swarm_sessions (
+        id TEXT PRIMARY KEY,
+        title TEXT NOT NULL,
+        goal TEXT NOT NULL,
+        coordinator_agent_id TEXT NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
+        status TEXT NOT NULL DEFAULT 'running',
+        summary TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL,
+        completed_at TEXT
+      );
+      CREATE INDEX IF NOT EXISTS idx_swarm_sessions_created
+        ON swarm_sessions(created_at DESC);
+
+      CREATE TABLE IF NOT EXISTS swarm_workers (
+        id TEXT PRIMARY KEY,
+        swarm_id TEXT NOT NULL REFERENCES swarm_sessions(id) ON DELETE CASCADE,
+        name TEXT NOT NULL,
+        agent_id TEXT NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
+        task_brief TEXT NOT NULL,
+        workspace_mode TEXT NOT NULL DEFAULT 'inherit',
+        worktree_branch TEXT,
+        worktree_path TEXT,
+        status TEXT NOT NULL DEFAULT 'queued',
+        output TEXT NOT NULL DEFAULT '',
+        error TEXT,
+        started_at TEXT,
+        completed_at TEXT
+      );
+      CREATE INDEX IF NOT EXISTS idx_swarm_workers_swarm
+        ON swarm_workers(swarm_id);
+
+      CREATE TABLE IF NOT EXISTS swarm_board_messages (
+        seq INTEGER PRIMARY KEY AUTOINCREMENT,
+        swarm_id TEXT NOT NULL REFERENCES swarm_sessions(id) ON DELETE CASCADE,
+        author TEXT NOT NULL,
+        content TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_swarm_board_swarm_seq
+        ON swarm_board_messages(swarm_id, seq ASC);
+
+      CREATE TABLE IF NOT EXISTS external_agents (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        role TEXT NOT NULL DEFAULT 'External Agent',
+        protocol TEXT NOT NULL DEFAULT 'ag-ui',
+        endpoint_url TEXT NOT NULL,
+        auth_token_enc TEXT,
+        headers_json TEXT NOT NULL DEFAULT '{}',
+        capabilities_json TEXT NOT NULL DEFAULT '[]',
+        enabled INTEGER NOT NULL DEFAULT 1,
+        status TEXT NOT NULL DEFAULT 'idle',
+        last_error TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+    `,
+  },
 ];

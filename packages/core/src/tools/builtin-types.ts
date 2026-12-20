@@ -30,6 +30,7 @@ import type { ConnectorsManager } from "../services/connectors-manager.js";
 import type { GoogleWorkspaceConnectorService } from "../services/google-workspace-connector.js";
 import type { LinkedInConnectorService } from "../services/linkedin-connector.js";
 import type { MacNodeHub, MacNodeTriggerOrigin } from "../services/mac-node-hub.js";
+import type { LifecycleHookRegistry } from "../services/plugin-hooks.js";
 import type { SapBotDatabase } from "../storage/database";
 import type { WorkspaceManager } from "../workspace/workspace-manager";
 import type { AgentDataDatabase } from "./agent-data-db";
@@ -96,6 +97,7 @@ export interface BuiltinToolDeps {
   workspaceManager: WorkspaceManager;
   mcpManager: McpManager;
   interactions: InteractionManager;
+  hooks?: LifecycleHookRegistry;
   computerUse: ComputerUseController;
   macNodeHub?: MacNodeHub;
   checkpoints?: ShadowCheckpointManager;

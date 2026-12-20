@@ -1,0 +1,221 @@
+import type { LaunchSwarmInput, SwarmSessionDetail, SwarmWorkerRecord } from "@sapbot/contracts";
+import type { SapBotDatabase } from "../storage/database.js";
+import { prepareSubagentWorktree } from "../tools/subagent-worktree.js";
+
+export interface SwarmServiceDeps {
+  db: SapBotDatabase;
+  runQuickPrompt: (
+    agentId: string,
+    prompt: string,
+    history: [],
+    overrides: {
+      signal?: AbortSignal;
+      nonInteractive?: boolean;
+      workspacePathOverride?: string;
+    },
+  ) => Promise<string>;
+}
+
+/**
+ * Orchestrates multi-agent Swarm sessions: 1 Coordinator + N parallel workers
+ * sharing a persistent Swarm coordination board, with optional isolated Git worktrees.
+ */
+export class SwarmService {
+  readonly #deps: SwarmServiceDeps;
+  readonly #activeControllers = new Map<string, AbortController>();
+
+  constructor(deps: SwarmServiceDeps) {
+    this.#deps = deps;
+  }
+
+  dispose(): void {
+    for (const ac of this.#activeControllers.values()) {
+      ac.abort();
+    }
+    this.#activeControllers.clear();
+  }
+
+  cancelSwarm(swarmId: string): SwarmSessionDetail | null {
+    const controller = this.#activeControllers.get(swarmId);
+    if (controller) {
+      controller.abort();
+      this.#activeControllers.delete(swarmId);
+    }
+    const existing = this.#deps.db.swarms.getSwarmDetail(swarmId);
+    if (!existing) return null;
+    for (const w of existing.workers) {
+      if (w.status === "queued" || w.status === "running") {
+        this.#deps.db.swarms.updateSwarmWorker(w.id, {
+          status: "cancelled",
+          completedAt: new Date().toISOString(),
+        });
+      }
+    }
+    this.#deps.db.swarms.postBoardMessage(swarmId, "coordinator", "Swarm cancelled by Owner.");
+    this.#deps.db.swarms.updateSwarmSession(swarmId, {
+      status: "cancelled",
+      summary: existing.summary || "Swarm was cancelled before completion.",
+    });
+    return this.#deps.db.swarms.getSwarmDetail(swarmId);
+  }
+
+  /**
+   * Launches a Swarm session, executes all workers concurrently (with optional isolated
+   * Git worktrees retained for diff/merge review), and runs a Coordinator synthesis pass.
+   */
+  async launchSwarm(
+    input: LaunchSwarmInput,
+    options?: { awaitCompletion?: boolean },
+  ): Promise<SwarmSessionDetail> {
+    const detail = this.#deps.db.swarms.createSwarmSession(input);
+    const controller = new AbortController();
+    this.#activeControllers.set(detail.id, controller);
+
+    const runPromise = this.#executeSwarm(detail, controller.signal).finally(() => {
+      if (this.#activeControllers.get(detail.id) === controller) {
+        this.#activeControllers.delete(detail.id);
+      }
+    });
+
+    if (options?.awaitCompletion !== false) {
+      await runPromise;
+      return this.#deps.db.swarms.getSwarmDetail(detail.id) ?? detail;
+    }
+
+    void runPromise.catch(() => {});
+    return detail;
+  }
+
+  async #executeSwarm(detail: SwarmSessionDetail, signal: AbortSignal): Promise<void> {
+    const runWorker = async (worker: SwarmWorkerRecord): Promise<void> => {
+      if (signal.aborted) {
+        this.#deps.db.swarms.updateSwarmWorker(worker.id, {
+          status: "cancelled",
+          completedAt: new Date().toISOString(),
+        });
+        return;
+      }
+
+      const agent = this.#deps.db.getAgent(worker.agentId);
+      if (!agent) {
+        this.#deps.db.swarms.updateSwarmWorker(worker.id, {
+          status: "failed",
+          error: `Worker agent "${worker.agentId}" not found.`,
+          completedAt: new Date().toISOString(),
+        });
+        return;
+      }
+
+      let workspaceOverride: string | undefined;
+      let worktreeBranch: string | null = null;
+      let worktreePath: string | null = null;
+
+      if (worker.workspaceMode === "worktree" && agent.workspacePath) {
+        const wt = prepareSubagentWorktree(agent.workspacePath, `swarm-${worker.name}`);
+        if (wt) {
+          workspaceOverride = wt.worktreePath;
+          worktreeBranch = wt.branchName;
+          worktreePath = wt.worktreePath;
+        }
+      }
+
+      this.#deps.db.swarms.updateSwarmWorker(worker.id, {
+        status: "running",
+        worktreeBranch,
+        worktreePath,
+        startedAt: new Date().toISOString(),
+      });
+      this.#deps.db.swarms.postBoardMessage(
+        detail.id,
+        worker.name,
+        `Started task${worktreeBranch ? ` in isolated worktree ${worktreeBranch}` : ""}: ${worker.taskBrief.slice(0, 200)}`,
+      );
+
+      const workerPrompt = [
+        `<swarm_assignment swarm_id="${detail.id}" worker="${worker.name}">`,
+        `Swarm Goal: ${detail.goal}`,
+        `Your Assignment: ${worker.taskBrief}`,
+        worktreeBranch ? `Isolated Git Worktree Branch: ${worktreeBranch}` : "",
+        "You may coordinate with sibling workers using swarm_read_board and swarm_post_board (discoverable via tool_search).",
+        "Return a clear, concrete summary of what you completed and any artifacts/files changed.",
+        "</swarm_assignment>",
+      ]
+        .filter(Boolean)
+        .join("\n");
+
+      try {
+        const output = await this.#deps.runQuickPrompt(worker.agentId, workerPrompt, [], {
+          signal,
+          nonInteractive: true,
+          workspacePathOverride: workspaceOverride,
+        });
+        this.#deps.db.swarms.updateSwarmWorker(worker.id, {
+          status: "completed",
+          output,
+          completedAt: new Date().toISOString(),
+        });
+        this.#deps.db.swarms.postBoardMessage(detail.id, worker.name, `Completed:\n${output.slice(0, 2000)}`);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        const status = signal.aborted ? "cancelled" : "failed";
+        this.#deps.db.swarms.updateSwarmWorker(worker.id, {
+          status,
+          error: msg,
+          completedAt: new Date().toISOString(),
+        });
+        this.#deps.db.swarms.postBoardMessage(detail.id, worker.name, `${status.toUpperCase()}: ${msg}`);
+      }
+    };
+
+    // Execute all Swarm workers concurrently
+    await Promise.allSettled(detail.workers.map((w) => runWorker(w)));
+
+    if (signal.aborted) {
+      this.#deps.db.swarms.updateSwarmSession(detail.id, {
+        status: "cancelled",
+        summary: "Swarm cancelled.",
+      });
+      return;
+    }
+
+    const latest = this.#deps.db.swarms.getSwarmDetail(detail.id);
+    if (!latest) return;
+
+    const allFailed = latest.workers.every((w) => w.status === "failed");
+    const workerDigest = latest.workers
+      .map(
+        (w) =>
+          `### Worker ${w.name} (${w.status}${w.worktreeBranch ? `, branch: ${w.worktreeBranch}` : ""})\n${w.output || w.error || "(no output)"}`,
+      )
+      .join("\n\n");
+
+    let summary = workerDigest;
+    try {
+      const synthPrompt = [
+        `<swarm_synthesis swarm_id="${detail.id}">`,
+        `Goal: ${detail.goal}`,
+        "Worker results:",
+        workerDigest.slice(0, 12_000),
+        "Synthesize one crisp executive summary for the Owner highlighting completed results, any branches/worktrees ready to merge, and any failed worker items.",
+        "</swarm_synthesis>",
+      ].join("\n\n");
+      const synth = await this.#deps.runQuickPrompt(detail.coordinatorAgentId, synthPrompt, [], {
+        signal,
+        nonInteractive: true,
+      });
+      if (synth.trim()) summary = synth.trim();
+    } catch {
+      // Keep workerDigest fallback if coordinator synthesis fails
+    }
+
+    this.#deps.db.swarms.postBoardMessage(
+      detail.id,
+      "coordinator",
+      `Final Summary:\n${summary.slice(0, 3000)}`,
+    );
+    this.#deps.db.swarms.updateSwarmSession(detail.id, {
+      status: allFailed ? "failed" : "completed",
+      summary,
+    });
+  }
+}

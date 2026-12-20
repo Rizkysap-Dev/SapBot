@@ -1,6 +1,7 @@
 import { statSync } from "node:fs";
 import { basename } from "node:path";
 import { isAutonomousPermissionMode, type PermissionMode } from "@sapbot/contracts";
+import { invokeExternalByoaAgent } from "../services/byoa-agui-adapter.js";
 import { searchKnowledgeBase } from "../services/knowledge-rag-service.js";
 import type { BuiltinTool, BuiltinToolDeps } from "./builtin-types";
 import { recordAndEmitPermissionBlocked } from "./permission-blocked.js";
@@ -279,6 +280,164 @@ export function createCollabTools(deps: BuiltinToolDeps): BuiltinTool[] {
           null,
           2,
         );
+      },
+    },
+    {
+      name: "swarm_post_board",
+      description: "Post a coordination update to an active Swarm session's shared message board.",
+      risk: "write",
+      parameters: {
+        type: "object",
+        properties: {
+          swarmId: { type: "string" },
+          content: { type: "string" },
+        },
+        required: ["swarmId", "content"],
+      },
+      execute: async (args, ctx) => {
+        const swarmId = String(args.swarmId ?? "").trim();
+        const content = String(args.content ?? "").trim();
+        if (!swarmId || !content) throw new Error("swarmId and content are required.");
+        const msg = deps.db.swarms.postBoardMessage(swarmId, ctx.agent.name, content);
+        return JSON.stringify(msg, null, 2);
+      },
+    },
+    {
+      name: "swarm_read_board",
+      description: "Read recent messages from an active Swarm session's shared coordination board.",
+      risk: "read",
+      parameters: {
+        type: "object",
+        properties: {
+          swarmId: { type: "string" },
+          sinceSeq: { type: "number" },
+          limit: { type: "number" },
+        },
+        required: ["swarmId"],
+      },
+      execute: async (args) => {
+        const swarmId = String(args.swarmId ?? "").trim();
+        if (!swarmId) throw new Error("swarmId is required.");
+        const sinceSeq = typeof args.sinceSeq === "number" ? args.sinceSeq : 0;
+        const limit = typeof args.limit === "number" ? args.limit : 40;
+        const messages = deps.db.swarms.readBoardMessages(swarmId, sinceSeq, limit);
+        return JSON.stringify(messages, null, 2);
+      },
+    },
+    {
+      name: "mcp_list_resources",
+      description: "List available resources exposed by a connected MCP server (resources/list).",
+      risk: "read",
+      parameters: {
+        type: "object",
+        properties: { serverId: { type: "string" } },
+        required: ["serverId"],
+      },
+      execute: async (args) => {
+        const serverId = String(args.serverId ?? "").trim();
+        const server = deps.db.listMcpServers().find((s) => s.id === serverId || s.name === serverId);
+        if (!server) throw new Error(`MCP server "${serverId}" not found.`);
+        const resources = await deps.mcpManager.listResources(server);
+        return JSON.stringify(resources, null, 2);
+      },
+    },
+    {
+      name: "mcp_read_resource",
+      description: "Read a specific resource URI from a connected MCP server (resources/read).",
+      risk: "read",
+      parameters: {
+        type: "object",
+        properties: {
+          serverId: { type: "string" },
+          uri: { type: "string" },
+        },
+        required: ["serverId", "uri"],
+      },
+      execute: async (args) => {
+        const serverId = String(args.serverId ?? "").trim();
+        const uri = String(args.uri ?? "").trim();
+        const server = deps.db.listMcpServers().find((s) => s.id === serverId || s.name === serverId);
+        if (!server) throw new Error(`MCP server "${serverId}" not found.`);
+        const contents = await deps.mcpManager.readResource(server, uri);
+        return JSON.stringify(contents, null, 2);
+      },
+    },
+    {
+      name: "mcp_list_prompts",
+      description: "List prompt templates exposed by a connected MCP server (prompts/list).",
+      risk: "read",
+      parameters: {
+        type: "object",
+        properties: { serverId: { type: "string" } },
+        required: ["serverId"],
+      },
+      execute: async (args) => {
+        const serverId = String(args.serverId ?? "").trim();
+        const server = deps.db.listMcpServers().find((s) => s.id === serverId || s.name === serverId);
+        if (!server) throw new Error(`MCP server "${serverId}" not found.`);
+        const prompts = await deps.mcpManager.listPrompts(server);
+        return JSON.stringify(prompts, null, 2);
+      },
+    },
+    {
+      name: "mcp_get_prompt",
+      description: "Resolve a prompt template from a connected MCP server (prompts/get).",
+      risk: "read",
+      parameters: {
+        type: "object",
+        properties: {
+          serverId: { type: "string" },
+          name: { type: "string" },
+          arguments: { type: "object", additionalProperties: { type: "string" } },
+        },
+        required: ["serverId", "name"],
+      },
+      execute: async (args) => {
+        const serverId = String(args.serverId ?? "").trim();
+        const name = String(args.name ?? "").trim();
+        const server = deps.db.listMcpServers().find((s) => s.id === serverId || s.name === serverId);
+        if (!server) throw new Error(`MCP server "${serverId}" not found.`);
+        const promptArgs: Record<string, string> = {};
+        if (args.arguments && typeof args.arguments === "object" && !Array.isArray(args.arguments)) {
+          for (const [k, v] of Object.entries(args.arguments as Record<string, unknown>)) {
+            promptArgs[k] = String(v ?? "");
+          }
+        }
+        const prompt = await deps.mcpManager.getPrompt(server, name, promptArgs);
+        return JSON.stringify(prompt, null, 2);
+      },
+    },
+    {
+      name: "invoke_external_agent",
+      description:
+        "Delegate a task to a registered external BYOA / AG-UI agent (CrewAI, LangGraph, or custom HTTP agent) and return its response.",
+      risk: "external",
+      parameters: {
+        type: "object",
+        properties: {
+          externalAgentId: { type: "string", description: "External agent ID or exact name" },
+          prompt: { type: "string" },
+          state: { type: "object" },
+        },
+        required: ["externalAgentId", "prompt"],
+      },
+      execute: async (args, ctx) => {
+        const target = String(args.externalAgentId ?? "").trim();
+        const prompt = String(args.prompt ?? "").trim();
+        const all = deps.db.swarms.listExternalAgents();
+        const matched = all.find((a) => a.id === target || a.name.toLowerCase() === target.toLowerCase());
+        if (!matched) throw new Error(`External agent "${target}" not found.`);
+        const withToken = deps.db.swarms.getExternalAgentWithToken(matched.id);
+        if (!withToken) throw new Error(`External agent "${target}" not found.`);
+        const result = await invokeExternalByoaAgent(withToken.agent, withToken.authToken, {
+          prompt,
+          threadId: ctx.threadId,
+          state:
+            args.state && typeof args.state === "object" && !Array.isArray(args.state)
+              ? (args.state as Record<string, unknown>)
+              : undefined,
+        });
+        return JSON.stringify(result, null, 2);
       },
     },
     {

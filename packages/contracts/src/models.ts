@@ -4293,6 +4293,158 @@ export const NotificationInboxSummarySchema = z.object({
 });
 export type NotificationInboxSummary = z.infer<typeof NotificationInboxSummarySchema>;
 
+// ---- Wave 19A: Swarm Mode, Full MCP Protocol, Plugin Hooks & BYOA (AG-UI) ----
+
+export const SwarmStatusSchema = z.enum(["running", "completed", "cancelled", "failed"]);
+export type SwarmStatus = z.infer<typeof SwarmStatusSchema>;
+
+export const SwarmWorkerStatusSchema = z.enum(["queued", "running", "completed", "failed", "cancelled"]);
+export type SwarmWorkerStatus = z.infer<typeof SwarmWorkerStatusSchema>;
+
+export const SwarmWorkerSpecSchema = z.object({
+  name: z.string().trim().min(1).max(64),
+  agentId: z.string().trim().min(1),
+  taskBrief: z.string().trim().min(1).max(4000),
+  workspaceMode: z.enum(["inherit", "worktree"]).default("inherit"),
+});
+export type SwarmWorkerSpec = z.infer<typeof SwarmWorkerSpecSchema>;
+
+export const LaunchSwarmInputSchema = z.object({
+  title: z.string().trim().min(1).max(160),
+  goal: z.string().trim().min(1).max(8000),
+  coordinatorAgentId: z.string().trim().min(1),
+  workers: z.array(SwarmWorkerSpecSchema).min(1).max(12),
+});
+export type LaunchSwarmInput = z.infer<typeof LaunchSwarmInputSchema>;
+
+export const SwarmWorkerRecordSchema = z.object({
+  id: z.string(),
+  swarmId: z.string(),
+  name: z.string(),
+  agentId: z.string(),
+  taskBrief: z.string(),
+  workspaceMode: z.enum(["inherit", "worktree"]),
+  worktreeBranch: z.string().nullable().default(null),
+  worktreePath: z.string().nullable().default(null),
+  status: SwarmWorkerStatusSchema,
+  output: z.string().default(""),
+  error: z.string().nullable().default(null),
+  startedAt: z.string().nullable().default(null),
+  completedAt: z.string().nullable().default(null),
+});
+export type SwarmWorkerRecord = z.infer<typeof SwarmWorkerRecordSchema>;
+
+export const SwarmBoardMessageSchema = z.object({
+  seq: z.number().int().positive(),
+  swarmId: z.string(),
+  author: z.string(),
+  content: z.string(),
+  createdAt: z.string(),
+});
+export type SwarmBoardMessage = z.infer<typeof SwarmBoardMessageSchema>;
+
+export const SwarmSessionSchema = z.object({
+  id: z.string(),
+  title: z.string(),
+  goal: z.string(),
+  coordinatorAgentId: z.string(),
+  status: SwarmStatusSchema,
+  summary: z.string().default(""),
+  createdAt: z.string(),
+  completedAt: z.string().nullable().default(null),
+});
+export type SwarmSession = z.infer<typeof SwarmSessionSchema>;
+
+export const SwarmSessionDetailSchema = SwarmSessionSchema.extend({
+  workers: z.array(SwarmWorkerRecordSchema),
+  board: z.array(SwarmBoardMessageSchema),
+});
+export type SwarmSessionDetail = z.infer<typeof SwarmSessionDetailSchema>;
+
+export const McpResourceDescriptorSchema = z.object({
+  uri: z.string(),
+  name: z.string(),
+  description: z.string().optional(),
+  mimeType: z.string().optional(),
+});
+export type McpResourceDescriptor = z.infer<typeof McpResourceDescriptorSchema>;
+
+export const McpResourceReadResultSchema = z.object({
+  uri: z.string(),
+  mimeType: z.string().optional(),
+  text: z.string().optional(),
+  blobBase64: z.string().optional(),
+});
+export type McpResourceReadResult = z.infer<typeof McpResourceReadResultSchema>;
+
+export const McpPromptArgumentSchema = z.object({
+  name: z.string(),
+  description: z.string().optional(),
+  required: z.boolean().optional(),
+});
+export type McpPromptArgument = z.infer<typeof McpPromptArgumentSchema>;
+
+export const McpPromptDescriptorSchema = z.object({
+  name: z.string(),
+  description: z.string().optional(),
+  arguments: z.array(McpPromptArgumentSchema).default([]),
+});
+export type McpPromptDescriptor = z.infer<typeof McpPromptDescriptorSchema>;
+
+export const McpPromptGetResultSchema = z.object({
+  description: z.string().optional(),
+  messages: z.array(
+    z.object({
+      role: z.string(),
+      content: z.string(),
+    }),
+  ),
+});
+export type McpPromptGetResult = z.infer<typeof McpPromptGetResultSchema>;
+
+export const ExternalAgentProtocolSchema = z.enum(["ag-ui", "http-json"]);
+export type ExternalAgentProtocol = z.infer<typeof ExternalAgentProtocolSchema>;
+
+export const ExternalAgentSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  role: z.string().default("External Agent"),
+  protocol: ExternalAgentProtocolSchema.default("ag-ui"),
+  endpointUrl: z.string(),
+  hasAuthToken: z.boolean().default(false),
+  headers: z.record(z.string(), z.string()).default({}),
+  capabilities: z.array(z.string()).default([]),
+  enabled: z.boolean().default(true),
+  status: z.enum(["idle", "running", "error"]).default("idle"),
+  lastError: z.string().nullable().default(null),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+});
+export type ExternalAgent = z.infer<typeof ExternalAgentSchema>;
+
+export const CreateExternalAgentInputSchema = z.object({
+  name: z.string().trim().min(1).max(120),
+  role: z.string().trim().max(160).default("External Agent"),
+  protocol: ExternalAgentProtocolSchema.default("ag-ui"),
+  endpointUrl: z.string().trim().url().max(2048),
+  authToken: z.string().max(4096).optional(),
+  headers: z.record(z.string(), z.string()).default({}),
+  capabilities: z.array(z.string().trim().min(1).max(64)).max(30).default([]),
+  enabled: z.boolean().default(true),
+});
+export type CreateExternalAgentInput = z.infer<typeof CreateExternalAgentInputSchema>;
+
+export const InvokeExternalAgentResultSchema = z.object({
+  ok: z.boolean(),
+  agentId: z.string(),
+  protocol: ExternalAgentProtocolSchema,
+  output: z.string(),
+  eventsCount: z.number().int().nonnegative().default(0),
+  durationMs: z.number().int().nonnegative(),
+  error: z.string().nullable().default(null),
+});
+export type InvokeExternalAgentResult = z.infer<typeof InvokeExternalAgentResultSchema>;
+
 // ---- Wave 3C: Atomic Task Leases & Multi-Agent Coordination ----
 
 export const TaskLeaseStatusSchema = z.enum(["claimed", "completed", "failed", "released"]);
