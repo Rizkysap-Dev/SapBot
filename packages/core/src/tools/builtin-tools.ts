@@ -6,6 +6,7 @@ import { createFsTools } from "./builtin-fs-tools";
 import { createInteractiveAndWebTools } from "./builtin-interactive-web-tools";
 import { createLibraryAndSiteTools } from "./builtin-library-tools";
 import { createMacNodeTools } from "./builtin-mac-node-tools";
+import { createMediaTools } from "./builtin-media-tools";
 import type { BuiltinTool, BuiltinToolDeps, ToolExecutionContext } from "./builtin-types";
 import { EXECUTE_CODE_ALLOWED_TOOLS, runSandboxedCodeExecution } from "./code-execution-sandbox.js";
 import {
@@ -107,6 +108,7 @@ export class SapBotToolEngine {
       ...createLibraryAndSiteTools(deps),
       ...createMacNodeTools(deps),
       ...createConnectorTools(deps),
+      ...createMediaTools(deps),
       this.#createToolSearchBuiltin(),
       this.#createCallMcpToolBuiltin(),
       this.#createExecuteCodeBuiltin(),

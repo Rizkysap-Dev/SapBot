@@ -193,9 +193,9 @@ export const SERVER_NAV_ITEMS: Array<SettingsNavItem<ServerSectionId>> = [
   },
   {
     id: "browser-profiles",
-    label: "Browser & Web Search",
+    label: "Search, Media & Browser",
     description:
-      "Multi-provider web search (Tavily, Brave, Exa, Perplexity, SearXNG), named Chromium sessions, and proxy routing.",
+      "Multi-provider web search (Tavily, Brave, Exa, Perplexity, SearXNG), native image & voiceover generation (Gemini Nano Banana, OpenAI, Flux, ElevenLabs), Chromium sessions, and proxies.",
     group: "Security & System",
     icon: Globe,
   },

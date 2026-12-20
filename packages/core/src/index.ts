@@ -160,6 +160,19 @@ export {
   type MacNodeTriggerOrigin,
 } from "./services/mac-node-hub.js";
 export {
+  type ConcreteImageProvider,
+  type ConcreteVoiceProvider,
+  editImageMedia,
+  type GeneratedMediaFile,
+  type GenerateImageResult,
+  type GenerateVoiceoverResult,
+  generateImageMedia,
+  generateVoiceoverMedia,
+  type MediaAspectRatio,
+  type MediaGenerationRuntimeDeps,
+  mapAspectRatioToOpenAiSize,
+} from "./services/media-generation.js";
+export {
   buildDeterministicMeetingSummary,
   formatMeetingNoteMarkdown,
   MeetingNotesService,
