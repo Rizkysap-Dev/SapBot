@@ -30,11 +30,13 @@ import type {
   DesktopServerProfile,
   EnvironmentDescriptor,
   EstopStatus,
+  EventTrigger,
   GitHubConnectorStatus,
   GitHubDeviceFlowState,
   GitHubIssueOrPr,
   GitHubRepoSummary,
   GoogleWorkspaceConnectorStatus,
+  HeartbeatEvent,
   HostBridgeInfo,
   HostedSite,
   InitOwnerAccountInput,
@@ -101,6 +103,8 @@ import type {
   VoiceStatus,
   VoiceSynthesizeResult,
   VoiceTranscribeResult,
+  WatchdogAlert,
+  WatchdogSweepResult,
   WebhookRoute,
   Workflow,
   WorkflowRun,
@@ -1374,10 +1378,42 @@ export function createRemoteBridgeDesktopApi(transport: RemoteBridgeTransport): 
       (await req<{ run: WorkflowRun }>("POST", `/api/workflows/${enc(workflowId)}/run`, { input })).run,
     resumeWorkflowRun: async (runId, options) =>
       (await req<{ run: WorkflowRun }>("POST", `/api/workflow-runs/${enc(runId)}/resume`, options ?? {})).run,
+    resolveWorkflowApproval: async (runId, input) =>
+      (await req<{ run: WorkflowRun }>("POST", `/api/workflow-runs/${enc(runId)}/approve`, input)).run,
     listWorkflowRuns: async (workflowId) => {
       const runs = (await req<{ runs: WorkflowRun[] }>("GET", "/api/workflows")).runs;
       return workflowId ? runs.filter((r) => r.workflowId === workflowId) : runs;
     },
+    listEventTriggers: async (eventType) => {
+      const qs = eventType ? `?eventType=${enc(eventType)}` : "";
+      return (await req<{ triggers: EventTrigger[] }>("GET", `/api/heartbeats/triggers${qs}`)).triggers;
+    },
+    createEventTrigger: async (input) =>
+      (await req<{ trigger: EventTrigger }>("POST", "/api/heartbeats/triggers", input)).trigger,
+    updateEventTrigger: async (input) => {
+      const { id, ...rest } = input;
+      return (
+        await req<{ trigger: EventTrigger | null }>("PATCH", `/api/heartbeats/triggers/${enc(id)}`, rest)
+      ).trigger;
+    },
+    deleteEventTrigger: async (id) =>
+      (await req<{ deleted: boolean }>("DELETE", `/api/heartbeats/triggers/${enc(id)}`)).deleted,
+    listHeartbeatEvents: async (limit, eventType) => {
+      const params = new URLSearchParams();
+      if (limit !== undefined) params.set("limit", String(limit));
+      if (eventType) params.set("eventType", eventType);
+      const qs = params.toString() ? `?${params.toString()}` : "";
+      return (await req<{ events: HeartbeatEvent[] }>("GET", `/api/heartbeats/events${qs}`)).events;
+    },
+    listWatchdogAlerts: async (options) => {
+      const params = new URLSearchParams();
+      if (options?.includeResolved) params.set("includeResolved", "true");
+      if (options?.limit !== undefined) params.set("limit", String(options.limit));
+      const qs = params.toString() ? `?${params.toString()}` : "";
+      return (await req<{ alerts: WatchdogAlert[] }>("GET", `/api/watchdog/alerts${qs}`)).alerts;
+    },
+    runWatchdogSweep: async () =>
+      (await req<{ result: WatchdogSweepResult }>("POST", "/api/watchdog/sweep", {})).result,
     previewRoutineImpact: async (routineId) =>
       (await req<{ preview: RoutineImpactPreview | null }>("GET", `/api/routines/${enc(routineId)}/impact`))
         .preview,

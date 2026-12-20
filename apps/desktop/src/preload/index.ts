@@ -261,7 +261,17 @@ const localApi: SapBotDesktopApi = {
   deleteWorkflow: (id) => ipcRenderer.invoke(IPC_CHANNELS.workflowsDelete, id),
   runWorkflow: (workflowId, input) => ipcRenderer.invoke(IPC_CHANNELS.workflowsRun, workflowId, input),
   resumeWorkflowRun: (runId, options) => ipcRenderer.invoke(IPC_CHANNELS.workflowsResumeRun, runId, options),
+  resolveWorkflowApproval: (runId, input) =>
+    ipcRenderer.invoke(IPC_CHANNELS.workflowsResolveApproval, runId, input),
   listWorkflowRuns: (workflowId) => ipcRenderer.invoke(IPC_CHANNELS.workflowsListRuns, workflowId),
+  listEventTriggers: (eventType) => ipcRenderer.invoke(IPC_CHANNELS.heartbeatsListTriggers, eventType),
+  createEventTrigger: (input) => ipcRenderer.invoke(IPC_CHANNELS.heartbeatsCreateTrigger, input),
+  updateEventTrigger: (input) => ipcRenderer.invoke(IPC_CHANNELS.heartbeatsUpdateTrigger, input),
+  deleteEventTrigger: (id) => ipcRenderer.invoke(IPC_CHANNELS.heartbeatsDeleteTrigger, id),
+  listHeartbeatEvents: (limit, eventType) =>
+    ipcRenderer.invoke(IPC_CHANNELS.heartbeatsListEvents, limit, eventType),
+  listWatchdogAlerts: (options) => ipcRenderer.invoke(IPC_CHANNELS.watchdogListAlerts, options),
+  runWatchdogSweep: () => ipcRenderer.invoke(IPC_CHANNELS.watchdogSweep),
   previewRoutineImpact: (routineId) => ipcRenderer.invoke(IPC_CHANNELS.routinesPreviewImpact, routineId),
   previewRoutineImpactDraft: (input) => ipcRenderer.invoke(IPC_CHANNELS.routinesPreviewDraftImpact, input),
   getAutomationHealthSummary: () => ipcRenderer.invoke(IPC_CHANNELS.automationGetHealth),

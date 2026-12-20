@@ -348,6 +348,32 @@ export class TaskLeaseStore {
       .run(nowIso());
   }
 
+  expireOverdueLeases(referenceIso = nowIso()): TaskLease[] {
+    return this.withTransaction(() => {
+      const overdue = this.db
+        .prepare(
+          `SELECT * FROM task_leases
+           WHERE status = 'claimed' AND expires_at IS NOT NULL AND expires_at <= ?`,
+        )
+        .all(referenceIso) as unknown as TaskLeaseRow[];
+      if (overdue.length === 0) return [];
+      const stmt = this.db.prepare(
+        `UPDATE task_leases
+         SET status = 'expired', holder_run_id = NULL, updated_at = ?
+         WHERE id = ?`,
+      );
+      const expired: TaskLease[] = [];
+      for (const row of overdue) {
+        stmt.run(referenceIso, row.id);
+        const updated = this.db.prepare("SELECT * FROM task_leases WHERE id = ?").get(row.id) as
+          | TaskLeaseRow
+          | undefined;
+        if (updated) expired.push(mapTaskLeaseRow(updated));
+      }
+      return expired;
+    });
+  }
+
   pruneOldLeases(cutoffIso: string): number {
     const res = this.db
       .prepare(

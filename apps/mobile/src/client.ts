@@ -18,6 +18,7 @@ import {
   type ConnectorOAuthFlowStatus,
   type CreateAgentInput,
   type CreateChannelInput,
+  type CreateEventTriggerInput,
   type CreateMcpServerInput,
   type CreateMessagingBridgeInput,
   type CreateRoutineFlowLinkInput,
@@ -29,10 +30,13 @@ import {
   decodeRemoteDesktopVideoFrame,
   type EnvironmentDescriptor,
   type EstopStatus,
+  type EventTrigger,
   type GitHubConnectorStatus,
   type GitHubDeviceFlowState,
   type GoogleWorkspaceConfigInput,
   type GoogleWorkspaceConnectorStatus,
+  type HeartbeatEvent,
+  type HeartbeatEventType,
   type InteractionRequest,
   isRemoteDesktopBinaryFrame,
   isRemoteDesktopVideoFrame,
@@ -66,6 +70,7 @@ import {
   type RemoteDesktopVideoPacket,
   type ResolveGovernanceDraftInput,
   type ResolveInteractionInput,
+  type ResolveWorkflowApprovalInput,
   type RestoreCheckpointResult,
   type ResumeWorkflowRunInput,
   type RoutineFlowLink,
@@ -81,6 +86,7 @@ import {
   type UnlockBitwardenInput,
   type UpdateAgentInput,
   type UpdateChannelInput,
+  type UpdateEventTriggerInput,
   type UpdateMcpServerInput,
   type UpdateRoutineInput,
   type UpdateWorkflowInput,
@@ -88,6 +94,8 @@ import {
   type VoiceSpeakResult,
   type VoiceSynthesizeResult,
   type VoiceTranscribeResult,
+  type WatchdogAlert,
+  type WatchdogSweepResult,
   type WebhookRoute,
   type Workflow,
   type WorkflowRun,
@@ -850,6 +858,94 @@ export class SapBotMobileClient {
       },
     );
     return res.run;
+  }
+
+  async resolveWorkflowApproval(
+    runId: string,
+    input: ResolveWorkflowApprovalInput,
+    adminPin?: string | null,
+  ): Promise<WorkflowRun> {
+    const res = await this.request<{ run: WorkflowRun }>(
+      `/api/workflow-runs/${encodeURIComponent(runId)}/approve`,
+      {
+        method: "POST",
+        headers: this.adminHeaders(adminPin),
+        body: JSON.stringify(input),
+      },
+    );
+    return res.run;
+  }
+
+  async listEventTriggers(eventType?: HeartbeatEventType): Promise<EventTrigger[]> {
+    const qs = eventType ? `?eventType=${encodeURIComponent(eventType)}` : "";
+    const res = await this.request<{ triggers: EventTrigger[] }>(`/api/heartbeats/triggers${qs}`);
+    return res.triggers;
+  }
+
+  async createEventTrigger(input: CreateEventTriggerInput, adminPin?: string | null): Promise<EventTrigger> {
+    const res = await this.request<{ trigger: EventTrigger }>("/api/heartbeats/triggers", {
+      method: "POST",
+      headers: this.adminHeaders(adminPin),
+      body: JSON.stringify(input),
+    });
+    return res.trigger;
+  }
+
+  async updateEventTrigger(
+    id: string,
+    patch: Omit<UpdateEventTriggerInput, "id">,
+    adminPin?: string | null,
+  ): Promise<EventTrigger | null> {
+    const res = await this.request<{ trigger: EventTrigger | null }>(
+      `/api/heartbeats/triggers/${encodeURIComponent(id)}`,
+      {
+        method: "PATCH",
+        headers: this.adminHeaders(adminPin),
+        body: JSON.stringify(patch),
+      },
+    );
+    return res.trigger;
+  }
+
+  async deleteEventTrigger(id: string, adminPin?: string | null): Promise<boolean> {
+    const res = await this.request<{ deleted: boolean }>(
+      `/api/heartbeats/triggers/${encodeURIComponent(id)}`,
+      {
+        method: "DELETE",
+        headers: this.adminHeaders(adminPin),
+      },
+    );
+    return res.deleted;
+  }
+
+  async listHeartbeatEvents(limit = 100, eventType?: HeartbeatEventType): Promise<HeartbeatEvent[]> {
+    const params = new URLSearchParams({ limit: String(limit) });
+    if (eventType) params.set("eventType", eventType);
+    const res = await this.request<{ events: HeartbeatEvent[] }>(
+      `/api/heartbeats/events?${params.toString()}`,
+    );
+    return res.events;
+  }
+
+  async listWatchdogAlerts(options?: {
+    includeResolved?: boolean;
+    limit?: number;
+  }): Promise<WatchdogAlert[]> {
+    const params = new URLSearchParams();
+    if (options?.includeResolved) params.set("includeResolved", "true");
+    if (options?.limit !== undefined) params.set("limit", String(options.limit));
+    const qs = params.toString() ? `?${params.toString()}` : "";
+    const res = await this.request<{ alerts: WatchdogAlert[] }>(`/api/watchdog/alerts${qs}`);
+    return res.alerts;
+  }
+
+  async runWatchdogSweep(adminPin?: string | null): Promise<WatchdogSweepResult> {
+    const res = await this.request<{ result: WatchdogSweepResult }>("/api/watchdog/sweep", {
+      method: "POST",
+      headers: this.adminHeaders(adminPin),
+      body: JSON.stringify({}),
+    });
+    return res.result;
   }
 
   async createWorkflow(input: CreateWorkflowInput, adminPin?: string | null): Promise<Workflow> {

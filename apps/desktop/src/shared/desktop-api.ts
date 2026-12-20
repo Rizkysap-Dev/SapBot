@@ -43,6 +43,7 @@ import type {
   CreateAgentWaitInput,
   CreateBrowserProxyInput,
   CreateChannelInput,
+  CreateEventTriggerInput,
   CreateHostedSiteInput,
   CreateMcpServerInput,
   CreateMemoryInput,
@@ -59,12 +60,15 @@ import type {
   DesktopServerProfile,
   EnvironmentDescriptor,
   EstopStatus,
+  EventTrigger,
   GitHubConnectorStatus,
   GitHubDeviceFlowState,
   GitHubIssueOrPr,
   GitHubRepoSummary,
   GoogleWorkspaceConfigInput,
   GoogleWorkspaceConnectorStatus,
+  HeartbeatEvent,
+  HeartbeatEventType,
   HostBridgeInfo,
   HostedSite,
   InitOwnerAccountInput,
@@ -123,6 +127,7 @@ import type {
   ResolveGovernanceDraftInput,
   ResolveInteractionInput,
   ResolveKnowledgeConflictInput,
+  ResolveWorkflowApprovalInput,
   RestoreCheckpointResult,
   ResumeWorkflowRunInput,
   RevokeMemoryShareInput,
@@ -157,6 +162,7 @@ import type {
   UpdateAgentInput,
   UpdateChannelInput,
   UpdateCheckResult,
+  UpdateEventTriggerInput,
   UpdateKnowledgeSyncConfigInput,
   UpdateMcpServerInput,
   UpdateProjectInput,
@@ -173,6 +179,8 @@ import type {
   VoiceStatus,
   VoiceTranscribeInput,
   VoiceTranscribeResult,
+  WatchdogAlert,
+  WatchdogSweepResult,
   WebhookRoute,
   Workflow,
   WorkflowRun,
@@ -510,7 +518,15 @@ export interface SapBotDesktopApi {
   deleteWorkflow(id: string): Promise<boolean>;
   runWorkflow(workflowId: string, input: string): Promise<WorkflowRun>;
   resumeWorkflowRun(runId: string, options?: Partial<ResumeWorkflowRunInput>): Promise<WorkflowRun>;
+  resolveWorkflowApproval(runId: string, input: ResolveWorkflowApprovalInput): Promise<WorkflowRun>;
   listWorkflowRuns(workflowId?: string): Promise<WorkflowRun[]>;
+  listEventTriggers(eventType?: HeartbeatEventType): Promise<EventTrigger[]>;
+  createEventTrigger(input: CreateEventTriggerInput): Promise<EventTrigger>;
+  updateEventTrigger(input: UpdateEventTriggerInput): Promise<EventTrigger | null>;
+  deleteEventTrigger(id: string): Promise<boolean>;
+  listHeartbeatEvents(limit?: number, eventType?: HeartbeatEventType): Promise<HeartbeatEvent[]>;
+  listWatchdogAlerts(options?: { includeResolved?: boolean; limit?: number }): Promise<WatchdogAlert[]>;
+  runWatchdogSweep(): Promise<WatchdogSweepResult>;
   previewRoutineImpact(routineId: string): Promise<RoutineImpactPreview | null>;
   previewRoutineImpactDraft(input: PreviewRoutineImpactDraftInput): Promise<RoutineImpactPreview>;
   getAutomationHealthSummary(): Promise<AutomationHealthSummary>;

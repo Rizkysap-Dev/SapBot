@@ -536,13 +536,39 @@ export class AutomationStore {
 
   updateWorkflowRun(
     runId: string,
-    status: "running" | "completed" | "interrupted" | "failed",
+    status: "running" | "waiting_approval" | "completed" | "interrupted" | "failed",
     stepResults: WorkflowStepResult[],
     completedAt: string | null = null,
+    approvalMeta?: {
+      suspendedAt?: string | null;
+      pendingApprovalNodeId?: string | null;
+      approvalPrompt?: string | null;
+      approvalNote?: string | null;
+    },
   ): WorkflowRun | null {
-    this.#db
-      .prepare("UPDATE workflow_runs SET status = ?, step_results_json = ?, completed_at = ? WHERE id = ?")
-      .run(status, JSON.stringify(stepResults), completedAt, runId);
+    if (approvalMeta) {
+      this.#db
+        .prepare(
+          `UPDATE workflow_runs
+           SET status = ?, step_results_json = ?, completed_at = ?,
+               suspended_at = ?, pending_approval_node_id = ?, approval_prompt = ?, approval_note = ?
+           WHERE id = ?`,
+        )
+        .run(
+          status,
+          JSON.stringify(stepResults),
+          completedAt,
+          approvalMeta.suspendedAt ?? null,
+          approvalMeta.pendingApprovalNodeId ?? null,
+          approvalMeta.approvalPrompt ?? null,
+          approvalMeta.approvalNote ?? null,
+          runId,
+        );
+    } else {
+      this.#db
+        .prepare("UPDATE workflow_runs SET status = ?, step_results_json = ?, completed_at = ? WHERE id = ?")
+        .run(status, JSON.stringify(stepResults), completedAt, runId);
+    }
     const row = this.#db.prepare("SELECT * FROM workflow_runs WHERE id = ?").get(runId) as
       | WorkflowRunRow
       | undefined;

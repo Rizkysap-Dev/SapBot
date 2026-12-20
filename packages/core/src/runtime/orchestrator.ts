@@ -45,6 +45,7 @@ import type {
   CreateAgentWaitInput,
   CreateBrowserProxyInput,
   CreateChannelInput,
+  CreateEventTriggerInput,
   CreateHostedSiteInput,
   CreateMcpServerInput,
   CreateMemoryInput,
@@ -60,12 +61,15 @@ import type {
   CreateWorkflowInput,
   EnvironmentDescriptor,
   EstopStatus,
+  EventTrigger,
   GitHubConnectorStatus,
   GitHubDeviceFlowState,
   GitHubIssueOrPr,
   GitHubRepoSummary,
   GoogleWorkspaceConfigInput,
   GoogleWorkspaceConnectorStatus,
+  HeartbeatEvent,
+  HeartbeatEventType,
   HostedSite,
   InstallMarketplaceSkillInput,
   InstanceBundle,
@@ -117,6 +121,7 @@ import type {
   RemoteDesktopVideoCodec,
   ResolveInteractionInput,
   ResolveKnowledgeConflictInput,
+  ResolveWorkflowApprovalInput,
   RestoreCheckpointResult,
   RevokeMemoryShareInput,
   RollbackSkillRevisionInput,
@@ -149,6 +154,7 @@ import type {
   UpdateAgentInput,
   UpdateChannelInput,
   UpdateCheckResult,
+  UpdateEventTriggerInput,
   UpdateKnowledgeSyncConfigInput,
   UpdateMcpServerInput,
   UpdateProjectInput,
@@ -167,6 +173,8 @@ import type {
   VoiceSynthesizeResult,
   VoiceTranscribeInput,
   VoiceTranscribeResult,
+  WatchdogAlert,
+  WatchdogSweepResult,
   WebhookRoute,
   Workflow,
   WorkflowRun,
@@ -211,6 +219,7 @@ import {
 } from "../services/cli-importer.js";
 import { ComputerUseController } from "../services/computer-use.js";
 import { ConnectorsManager } from "../services/connectors-manager.js";
+import { HeartbeatWatchdogService } from "../services/heartbeat-watchdog-service.js";
 import { HostedSitesManager } from "../services/hosted-sites.js";
 import {
   applyFullPortableBackupZip,
@@ -334,6 +343,7 @@ export class SapBotOrchestrator {
   readonly estop: EstopManager;
   readonly skillCurator: SkillCurator;
   readonly meetingNotes: MeetingNotesService;
+  readonly heartbeats: HeartbeatWatchdogService;
 
   private readonly pendingProfileLabels = new Map<string, string>();
   private readonly listeners = new Set<(event: WsServerEvent) => void>();
@@ -569,6 +579,21 @@ export class SapBotOrchestrator {
       cancelQueuedTurn: (agentId, id) => this.turnRunner.cancelTurn(agentId, id),
       sendMessage: (input, sendOptions) => this.sendMessage(input, sendOptions),
       sendChannelMessage: (input, channelOptions) => this.sendChannelMessage(input, channelOptions),
+      onHeartbeatEvent: (eventType, payload) => {
+        void this.heartbeats.emitEvent(eventType, payload);
+      },
+    });
+
+    this.heartbeats = new HeartbeatWatchdogService({
+      db: this.db,
+      emit: (event) => this.emit(event),
+      isDisposed: () => this.disposed,
+      isEstopEngaged: () => this.estop.isEngaged(),
+      sendAgentMail: (input) => this.sendAgentMail(input),
+      runWorkflow: (workflowId, initialInput, triggeredBy) =>
+        this.runWorkflow(workflowId, initialInput, triggeredBy),
+      sendChannelMessage: (input, channelOptions) => this.sendChannelMessage(input, channelOptions),
+      getActiveTurnSnapshots: () => this.turnRunner.getActiveTurnSnapshots(),
     });
 
     this.db.recoverInterruptedState();
@@ -626,6 +651,7 @@ export class SapBotOrchestrator {
       void this.turnRunner.pruneTempAttachments();
       this.routineTimer = setInterval(() => {
         void this.routineWorkflows.tickRoutines();
+        void this.heartbeats.runWatchdogSweep();
         this.#runPeriodicMaintenance();
       }, pollMs);
       this.routineTimer.unref();
@@ -2752,6 +2778,50 @@ export class SapBotOrchestrator {
     return this.routineWorkflows.resumeWorkflowRun(runId, options);
   }
 
+  resolveWorkflowApproval(runId: string, input: ResolveWorkflowApprovalInput): Promise<WorkflowRun> {
+    return this.routineWorkflows.resolveWorkflowApproval(runId, input);
+  }
+
+  // ---- Event-Driven Heartbeats & Anti-Stall Watchdog (Wave 16B) ----
+
+  listEventTriggers(eventType?: HeartbeatEventType): EventTrigger[] {
+    return this.heartbeats.listTriggers(eventType);
+  }
+
+  createEventTrigger(input: CreateEventTriggerInput): EventTrigger {
+    return this.heartbeats.createTrigger(input);
+  }
+
+  updateEventTrigger(input: UpdateEventTriggerInput): EventTrigger | null {
+    return this.heartbeats.updateTrigger(input);
+  }
+
+  deleteEventTrigger(id: string): boolean {
+    return this.heartbeats.deleteTrigger(id);
+  }
+
+  listHeartbeatEvents(limit = 100, eventType?: HeartbeatEventType): HeartbeatEvent[] {
+    return this.heartbeats.listEvents(limit, eventType);
+  }
+
+  emitHeartbeatEvent(
+    eventType: HeartbeatEventType,
+    input: { sourceId: string; summary: string; payload?: Record<string, unknown>; now?: Date },
+  ): Promise<HeartbeatEvent[]> {
+    return this.heartbeats.emitEvent(eventType, input);
+  }
+
+  listWatchdogAlerts(options?: { includeResolved?: boolean; limit?: number }): WatchdogAlert[] {
+    return this.heartbeats.listWatchdogAlerts(options);
+  }
+
+  runWatchdogSweep(
+    now?: Date,
+    options?: { workflowStallThresholdMs?: number; turnStallThresholdMs?: number },
+  ): Promise<WatchdogSweepResult> {
+    return this.heartbeats.runWatchdogSweep(now, options);
+  }
+
   // ---- Messaging Bridges (Telegram / Discord / Slack / WhatsApp) ----
 
   handleIncomingBridgeMessage(incoming: {
@@ -3294,13 +3364,56 @@ export class SapBotOrchestrator {
   createIssue(input: CreateProjectIssueInput): ProjectIssue {
     const issue = this.db.createIssue(input);
     this.emit({ type: "issue.updated", issue });
+    if (issue.assigneeAgentId) {
+      void this.heartbeats.emitEvent("issue.assigned", {
+        sourceId: issue.id,
+        summary: `Issue "${issue.title}" assigned to agent ${issue.assigneeAgentId}`,
+        payload: {
+          issueId: issue.id,
+          projectId: issue.projectId,
+          title: issue.title,
+          status: issue.status,
+          priority: issue.priority,
+          assigneeAgentId: issue.assigneeAgentId,
+        },
+      });
+    }
     return issue;
   }
 
   updateIssue(input: UpdateProjectIssueInput): ProjectIssue | null {
+    const previous = this.db.getIssue(input.id);
     const issue = this.db.updateIssue(input);
     if (issue) {
       this.emit({ type: "issue.updated", issue });
+      if (issue.assigneeAgentId && issue.assigneeAgentId !== previous?.assigneeAgentId) {
+        void this.heartbeats.emitEvent("issue.assigned", {
+          sourceId: issue.id,
+          summary: `Issue "${issue.title}" assigned to agent ${issue.assigneeAgentId}`,
+          payload: {
+            issueId: issue.id,
+            projectId: issue.projectId,
+            title: issue.title,
+            status: issue.status,
+            priority: issue.priority,
+            assigneeAgentId: issue.assigneeAgentId,
+          },
+        });
+      }
+      if (previous && issue.status !== previous.status) {
+        void this.heartbeats.emitEvent("issue.status_changed", {
+          sourceId: issue.id,
+          summary: `Issue "${issue.title}" moved ${previous.status} → ${issue.status}`,
+          payload: {
+            issueId: issue.id,
+            projectId: issue.projectId,
+            title: issue.title,
+            previousStatus: previous.status,
+            status: issue.status,
+            assigneeAgentId: issue.assigneeAgentId,
+          },
+        });
+      }
     }
     return issue;
   }

@@ -20,6 +20,7 @@ import {
   CreateAgentWaitInputSchema,
   CreateBrowserProxyInputSchema,
   CreateChannelInputSchema,
+  CreateEventTriggerInputSchema,
   CreateHostedSiteInputSchema,
   CreateMcpServerInputSchema,
   CreateMemoryInputSchema,
@@ -34,6 +35,7 @@ import {
   CreateWebhookInputSchema,
   CreateWorkflowInputSchema,
   GoogleWorkspaceConfigInputSchema,
+  HeartbeatEventTypeSchema,
   InitOwnerAccountInputSchema,
   InstallMarketplaceSkillInputSchema,
   IPC_CHANNELS,
@@ -52,6 +54,7 @@ import {
   ResolveGovernanceDraftInputSchema,
   ResolveInteractionInputSchema,
   ResolveKnowledgeConflictInputSchema,
+  ResolveWorkflowApprovalInputSchema,
   ResumeWorkflowRunInputSchema,
   RevokeMemoryShareInputSchema,
   RollbackSkillRevisionInputSchema,
@@ -70,6 +73,7 @@ import {
   UnlockBitwardenInputSchema,
   UpdateAgentInputSchema,
   UpdateChannelInputSchema,
+  UpdateEventTriggerInputSchema,
   UpdateKnowledgeSyncConfigInputSchema,
   UpdateMcpServerInputSchema,
   UpdateProjectInputSchema,
@@ -1404,10 +1408,47 @@ export function registerIpcHandlers(options: RegisterIpcOptions): RegisteredIpcC
     const options = rawOptions ? ResumeWorkflowRunInputSchema.parse(rawOptions) : undefined;
     return orchestrator.resumeWorkflowRun(runId, options);
   });
+  handleTrusted(IPC_CHANNELS.workflowsResolveApproval, (_ev, rawRunId: unknown, rawInput: unknown) => {
+    const runId = z.string().min(1).parse(rawRunId);
+    const parsed = ResolveWorkflowApprovalInputSchema.parse(rawInput);
+    return orchestrator.resolveWorkflowApproval(runId, parsed);
+  });
   handleTrusted(IPC_CHANNELS.workflowsListRuns, (_ev, rawWfId: unknown) => {
     const wfId = z.string().optional().parse(rawWfId);
     return orchestrator.listWorkflowRuns(wfId);
   });
+  handleTrusted(IPC_CHANNELS.heartbeatsListTriggers, (_ev, rawEventType?: unknown) => {
+    const eventType = rawEventType ? HeartbeatEventTypeSchema.parse(rawEventType) : undefined;
+    return orchestrator.listEventTriggers(eventType);
+  });
+  handleTrusted(IPC_CHANNELS.heartbeatsCreateTrigger, (_ev, rawInput: unknown) => {
+    const parsed = CreateEventTriggerInputSchema.parse(rawInput);
+    return orchestrator.createEventTrigger(parsed);
+  });
+  handleTrusted(IPC_CHANNELS.heartbeatsUpdateTrigger, (_ev, rawInput: unknown) => {
+    const parsed = UpdateEventTriggerInputSchema.parse(rawInput);
+    return orchestrator.updateEventTrigger(parsed);
+  });
+  handleTrusted(IPC_CHANNELS.heartbeatsDeleteTrigger, (_ev, rawId: unknown) => {
+    const id = z.string().min(1).parse(rawId);
+    return orchestrator.deleteEventTrigger(id);
+  });
+  handleTrusted(IPC_CHANNELS.heartbeatsListEvents, (_ev, rawLimit?: unknown, rawEventType?: unknown) => {
+    const limit = typeof rawLimit === "number" ? rawLimit : 100;
+    const eventType = rawEventType ? HeartbeatEventTypeSchema.parse(rawEventType) : undefined;
+    return orchestrator.listHeartbeatEvents(limit, eventType);
+  });
+  handleTrusted(IPC_CHANNELS.watchdogListAlerts, (_ev, rawOptions?: unknown) => {
+    const options = z
+      .object({
+        includeResolved: z.boolean().optional(),
+        limit: z.number().int().min(1).max(500).optional(),
+      })
+      .optional()
+      .parse(rawOptions);
+    return orchestrator.listWatchdogAlerts(options);
+  });
+  handleTrusted(IPC_CHANNELS.watchdogSweep, () => orchestrator.runWatchdogSweep());
   handleTrusted(IPC_CHANNELS.routinesPreviewImpact, (_ev, rawRoutineId: unknown) => {
     const routineId = z.string().min(1).parse(rawRoutineId);
     return orchestrator.previewRoutineImpact(routineId);

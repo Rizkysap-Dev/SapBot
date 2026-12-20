@@ -391,12 +391,16 @@ export interface WorkflowRow {
 export interface WorkflowRunRow {
   id: string;
   workflow_id: string;
-  status: "running" | "completed" | "interrupted" | "failed";
+  status: "running" | "waiting_approval" | "completed" | "interrupted" | "failed";
   input: string;
   triggered_by?: "manual" | "schedule" | "webhook";
   step_results_json: string;
   started_at: string;
   completed_at: string | null;
+  suspended_at?: string | null;
+  pending_approval_node_id?: string | null;
+  approval_prompt?: string | null;
+  approval_note?: string | null;
 }
 
 export interface MessagingBridgeRow {
@@ -946,6 +950,10 @@ export function mapWorkflowRunRow(row: WorkflowRunRow): WorkflowRun {
     stepResults: parseJsonArray<WorkflowStepResult>(row.step_results_json),
     startedAt: row.started_at,
     completedAt: row.completed_at,
+    suspendedAt: row.suspended_at ?? null,
+    pendingApprovalNodeId: row.pending_approval_node_id ?? null,
+    approvalPrompt: row.approval_prompt ?? null,
+    approvalNote: row.approval_note ?? null,
   };
 }
 

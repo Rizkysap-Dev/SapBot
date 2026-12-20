@@ -225,6 +225,7 @@ export const IPC_CHANNELS = {
   workflowsDelete: "sapbot:workflows:delete",
   workflowsRun: "sapbot:workflows:run",
   workflowsResumeRun: "sapbot:workflows:resume-run",
+  workflowsResolveApproval: "sapbot:workflows:resolve-approval",
   workflowsListRuns: "sapbot:workflows:list-runs",
   routinesPreviewImpact: "sapbot:routines:preview-impact",
   routinesPreviewDraftImpact: "sapbot:routines:preview-draft-impact",
@@ -387,6 +388,15 @@ export const IPC_CHANNELS = {
   issuesDelete: "sapbot:issues:delete",
   issuesListComments: "sapbot:issues:list-comments",
   issuesAddComment: "sapbot:issues:add-comment",
+
+  // Wave 16B: Event-Driven Heartbeats & Anti-Stall Watchdog
+  heartbeatsListTriggers: "sapbot:heartbeats:list-triggers",
+  heartbeatsCreateTrigger: "sapbot:heartbeats:create-trigger",
+  heartbeatsUpdateTrigger: "sapbot:heartbeats:update-trigger",
+  heartbeatsDeleteTrigger: "sapbot:heartbeats:delete-trigger",
+  heartbeatsListEvents: "sapbot:heartbeats:list-events",
+  watchdogListAlerts: "sapbot:watchdog:list-alerts",
+  watchdogSweep: "sapbot:watchdog:sweep",
 
   // Events main -> renderer
   streamEvent: "sapbot:stream:event",
