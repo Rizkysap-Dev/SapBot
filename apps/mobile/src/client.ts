@@ -48,6 +48,9 @@ import {
   type OnePasswordConnectorStatus,
   type PersonalSettings,
   type PreviewRoutineImpactDraftInput,
+  type Project,
+  type ProjectIssue,
+  type ProjectIssueComment,
   type PromptTemplate,
   type ProtonPassConnectorStatus,
   type ProviderAccount,
@@ -2208,5 +2211,91 @@ export class SapBotMobileClient {
         socket?.close();
       },
     };
+  }
+
+  async listProjects(): Promise<Project[]> {
+    const res = await this.request<{ projects: Project[] }>("/api/projects");
+    return res.projects ?? [];
+  }
+
+  async createProject(input: {
+    name: string;
+    description?: string;
+    ownerAgentId?: string | null;
+    channelId?: string | null;
+    budgetUsd?: number;
+  }): Promise<Project> {
+    const res = await this.request<{ project: Project }>("/api/projects", {
+      method: "POST",
+      body: JSON.stringify(input),
+    });
+    return res.project;
+  }
+
+  async listIssues(filter?: {
+    projectId?: string;
+    status?: ProjectIssue["status"];
+    assigneeAgentId?: string;
+  }): Promise<ProjectIssue[]> {
+    const qs = new URLSearchParams();
+    if (filter?.projectId) qs.set("projectId", filter.projectId);
+    if (filter?.status) qs.set("status", filter.status);
+    if (filter?.assigneeAgentId) qs.set("assigneeAgentId", filter.assigneeAgentId);
+    const query = qs.toString();
+    const res = await this.request<{ issues: ProjectIssue[] }>(`/api/issues${query ? `?${query}` : ""}`);
+    return res.issues ?? [];
+  }
+
+  async createIssue(input: {
+    title: string;
+    description?: string;
+    projectId?: string | null;
+    parentIssueId?: string | null;
+    status?: ProjectIssue["status"];
+    priority?: ProjectIssue["priority"];
+    assigneeAgentId?: string | null;
+    acceptanceCriteria?: string;
+  }): Promise<ProjectIssue> {
+    const res = await this.request<{ issue: ProjectIssue }>("/api/issues", {
+      method: "POST",
+      body: JSON.stringify(input),
+    });
+    return res.issue;
+  }
+
+  async updateIssue(
+    id: string,
+    patch: Partial<{
+      title: string;
+      description: string;
+      status: ProjectIssue["status"];
+      priority: ProjectIssue["priority"];
+      assigneeAgentId: string | null;
+      acceptanceCriteria: string;
+    }>,
+  ): Promise<ProjectIssue | null> {
+    const res = await this.request<{ issue: ProjectIssue | null }>(`/api/issues/${encodeURIComponent(id)}`, {
+      method: "PATCH",
+      body: JSON.stringify(patch),
+    });
+    return res.issue ?? null;
+  }
+
+  async listIssueComments(issueId: string): Promise<ProjectIssueComment[]> {
+    const res = await this.request<{ comments: ProjectIssueComment[] }>(
+      `/api/issues/${encodeURIComponent(issueId)}/comments`,
+    );
+    return res.comments ?? [];
+  }
+
+  async addIssueComment(issueId: string, body: string, author = "Owner"): Promise<ProjectIssueComment> {
+    const res = await this.request<{ comment: ProjectIssueComment }>(
+      `/api/issues/${encodeURIComponent(issueId)}/comments`,
+      {
+        method: "POST",
+        body: JSON.stringify({ body, author }),
+      },
+    );
+    return res.comment;
   }
 }

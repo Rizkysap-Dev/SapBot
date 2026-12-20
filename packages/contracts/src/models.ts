@@ -4127,3 +4127,121 @@ export const MemoryGraphResultSchema = z.object({
   }),
 });
 export type MemoryGraphResult = z.infer<typeof MemoryGraphResultSchema>;
+
+// ============================================================================
+// Wave 16A — Projects & Issue Kanban Board (Paperclip-Style Work Coordination)
+// ============================================================================
+
+export const ProjectStatusSchema = z.enum(["active", "paused", "completed", "archived"]);
+export type ProjectStatus = z.infer<typeof ProjectStatusSchema>;
+
+export const ProjectSchema = z.object({
+  id: z.string().min(1),
+  name: z.string().min(1).max(120),
+  description: z.string().max(4000).default(""),
+  status: ProjectStatusSchema.default("active"),
+  ownerAgentId: z.string().nullable().default(null),
+  channelId: z.string().nullable().default(null),
+  budgetUsd: z.number().min(0).max(1_000_000).default(0),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+});
+export type Project = z.infer<typeof ProjectSchema>;
+
+export const CreateProjectInputSchema = z.object({
+  name: z.string().trim().min(1).max(120),
+  description: z.string().max(4000).default(""),
+  status: ProjectStatusSchema.default("active"),
+  ownerAgentId: z.string().nullable().optional(),
+  channelId: z.string().nullable().optional(),
+  budgetUsd: z.number().min(0).max(1_000_000).default(0),
+});
+export type CreateProjectInput = z.infer<typeof CreateProjectInputSchema>;
+
+export const UpdateProjectInputSchema = z.object({
+  id: z.string().min(1),
+  name: z.string().trim().min(1).max(120).optional(),
+  description: z.string().max(4000).optional(),
+  status: ProjectStatusSchema.optional(),
+  ownerAgentId: z.string().nullable().optional(),
+  channelId: z.string().nullable().optional(),
+  budgetUsd: z.number().min(0).max(1_000_000).optional(),
+});
+export type UpdateProjectInput = z.infer<typeof UpdateProjectInputSchema>;
+
+export const IssueStatusSchema = z.enum(["backlog", "in_progress", "review", "blocked", "done"]);
+export type IssueStatus = z.infer<typeof IssueStatusSchema>;
+
+export const IssuePrioritySchema = z.enum(["low", "medium", "high", "urgent"]);
+export type IssuePriority = z.infer<typeof IssuePrioritySchema>;
+
+export const ProjectIssueCommentSchema = z.object({
+  id: z.string().min(1),
+  issueId: z.string().min(1),
+  author: z.string().min(1),
+  authorAgentId: z.string().nullable().default(null),
+  body: z.string().min(1).max(16_000),
+  createdAt: z.string(),
+});
+export type ProjectIssueComment = z.infer<typeof ProjectIssueCommentSchema>;
+
+export const ProjectIssueSchema = z.object({
+  id: z.string().min(1),
+  projectId: z.string().nullable().default(null),
+  parentIssueId: z.string().nullable().default(null),
+  title: z.string().min(1).max(200),
+  description: z.string().max(16_000).default(""),
+  status: IssueStatusSchema.default("backlog"),
+  priority: IssuePrioritySchema.default("medium"),
+  assigneeAgentId: z.string().nullable().default(null),
+  channelId: z.string().nullable().default(null),
+  threadId: z.string().nullable().default(null),
+  acceptanceCriteria: z.string().max(4000).default(""),
+  estimatedCostUsd: z.number().min(0).default(0),
+  commentsCount: z.number().int().nonnegative().default(0),
+  createdBy: z.string().default("Owner"),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+  completedAt: z.string().nullable().default(null),
+});
+export type ProjectIssue = z.infer<typeof ProjectIssueSchema>;
+
+export const CreateProjectIssueInputSchema = z.object({
+  projectId: z.string().nullable().optional(),
+  parentIssueId: z.string().nullable().optional(),
+  title: z.string().trim().min(1).max(200),
+  description: z.string().max(16_000).default(""),
+  status: IssueStatusSchema.default("backlog"),
+  priority: IssuePrioritySchema.default("medium"),
+  assigneeAgentId: z.string().nullable().optional(),
+  channelId: z.string().nullable().optional(),
+  threadId: z.string().nullable().optional(),
+  acceptanceCriteria: z.string().max(4000).default(""),
+  estimatedCostUsd: z.number().min(0).default(0),
+  createdBy: z.string().max(120).optional(),
+});
+export type CreateProjectIssueInput = z.infer<typeof CreateProjectIssueInputSchema>;
+
+export const UpdateProjectIssueInputSchema = z.object({
+  id: z.string().min(1),
+  projectId: z.string().nullable().optional(),
+  parentIssueId: z.string().nullable().optional(),
+  title: z.string().trim().min(1).max(200).optional(),
+  description: z.string().max(16_000).optional(),
+  status: IssueStatusSchema.optional(),
+  priority: IssuePrioritySchema.optional(),
+  assigneeAgentId: z.string().nullable().optional(),
+  channelId: z.string().nullable().optional(),
+  threadId: z.string().nullable().optional(),
+  acceptanceCriteria: z.string().max(4000).optional(),
+  estimatedCostUsd: z.number().min(0).optional(),
+});
+export type UpdateProjectIssueInput = z.infer<typeof UpdateProjectIssueInputSchema>;
+
+export const AddIssueCommentInputSchema = z.object({
+  issueId: z.string().min(1),
+  author: z.string().trim().min(1).max(120).default("Owner"),
+  authorAgentId: z.string().nullable().optional(),
+  body: z.string().trim().min(1).max(16_000),
+});
+export type AddIssueCommentInput = z.infer<typeof AddIssueCommentInputSchema>;

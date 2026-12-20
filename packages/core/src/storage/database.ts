@@ -3,6 +3,7 @@ import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import {
+  type AddIssueCommentInput,
   type Agent,
   type AgentGovernanceDraft,
   type AgentGovernanceDraftSource,
@@ -34,6 +35,8 @@ import {
   type CreateMcpServerInput,
   type CreateMemoryInput,
   type CreateMessagingBridgeInput,
+  type CreateProjectInput,
+  type CreateProjectIssueInput,
   type CreatePromptTemplateInput,
   type CreateProviderAccountInput,
   type CreateRoutineFlowLinkInput,
@@ -65,6 +68,10 @@ import {
   type PermissionMode,
   type PersonalSettings,
   PersonalSettingsSchema,
+  type Project,
+  type ProjectIssue,
+  type ProjectIssueComment,
+  type ProjectStatus,
   type PromptTemplate,
   type ProviderAccount,
   type ProviderCredentialInput,
@@ -88,6 +95,8 @@ import {
   type UpdateAgentInput,
   type UpdateChannelInput,
   type UpdateMcpServerInput,
+  type UpdateProjectInput,
+  type UpdateProjectIssueInput,
   type UpdatePromptTemplateInput,
   type UpdateRoutineInput,
   type UpdateVaultItemInput,
@@ -120,6 +129,7 @@ import {
 } from "./governance-draft-store.js";
 import { MessagingStore } from "./messaging-store.js";
 import { MIGRATIONS } from "./migrations.js";
+import { type ListIssuesFilter, ProjectIssueStore } from "./project-issue-store.js";
 import {
   type AgentMetadata,
   type AgentRow,
@@ -220,6 +230,7 @@ export class SapBotDatabase {
   #authStore!: AuthStore;
   #governanceDraftStore!: GovernanceDraftStore;
   #taskLeaseStore!: TaskLeaseStore;
+  #projectIssueStore!: ProjectIssueStore;
   #checkpointStore!: CheckpointStore;
   #readPool: DatabaseSync[] = [];
   readonly #maxReadPoolSize = 3;
@@ -315,6 +326,7 @@ export class SapBotDatabase {
     this.#authStore = new AuthStore(this.#db, this.#vaultStore);
     this.#governanceDraftStore = new GovernanceDraftStore(this.#db, withTx);
     this.#taskLeaseStore = new TaskLeaseStore(this.#db, withTx);
+    this.#projectIssueStore = new ProjectIssueStore(this.#db, withTx);
     this.#checkpointStore = new CheckpointStore(this.#db, withTx);
     this.#ensureWave3CoordinationSchema();
 
@@ -1647,6 +1659,60 @@ export class SapBotDatabase {
 
   forceReleaseTaskLease(leaseId: string): TaskLease | null {
     return this.#taskLeaseStore.forceReleaseLease(leaseId);
+  }
+
+  // ---- Projects & Issue Kanban Board (Wave 16A) ----
+
+  listProjects(status?: ProjectStatus): Project[] {
+    return this.#projectIssueStore.listProjects(status);
+  }
+
+  getProject(id: string): Project | null {
+    return this.#projectIssueStore.getProject(id);
+  }
+
+  findProjectByName(name: string): Project | null {
+    return this.#projectIssueStore.findProjectByName(name);
+  }
+
+  createProject(input: CreateProjectInput): Project {
+    return this.#projectIssueStore.createProject(input);
+  }
+
+  updateProject(input: UpdateProjectInput): Project | null {
+    return this.#projectIssueStore.updateProject(input);
+  }
+
+  deleteProject(id: string): boolean {
+    return this.#projectIssueStore.deleteProject(id);
+  }
+
+  listIssues(filter?: ListIssuesFilter): ProjectIssue[] {
+    return this.#projectIssueStore.listIssues(filter);
+  }
+
+  getIssue(id: string): ProjectIssue | null {
+    return this.#projectIssueStore.getIssue(id);
+  }
+
+  createIssue(input: CreateProjectIssueInput): ProjectIssue {
+    return this.#projectIssueStore.createIssue(input);
+  }
+
+  updateIssue(input: UpdateProjectIssueInput): ProjectIssue | null {
+    return this.#projectIssueStore.updateIssue(input);
+  }
+
+  deleteIssue(id: string): boolean {
+    return this.#projectIssueStore.deleteIssue(id);
+  }
+
+  listIssueComments(issueId: string): ProjectIssueComment[] {
+    return this.#projectIssueStore.listComments(issueId);
+  }
+
+  addIssueComment(input: AddIssueCommentInput): ProjectIssueComment {
+    return this.#projectIssueStore.addComment(input);
   }
 
   // ---- Turn Checkpoints ----

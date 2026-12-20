@@ -1011,4 +1011,54 @@ export const MIGRATIONS: readonly Migration[] = [
       CREATE INDEX IF NOT EXISTS idx_active_channel ON channel_messages(channel_id,archived,created_at);`);
     },
   },
+  {
+    version: 32,
+    name: "wave16a_projects_and_issue_kanban_board",
+    sql: `
+      CREATE TABLE IF NOT EXISTS projects (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        description TEXT NOT NULL DEFAULT '',
+        status TEXT NOT NULL DEFAULT 'active',
+        owner_agent_id TEXT REFERENCES agents(id) ON DELETE SET NULL,
+        channel_id TEXT REFERENCES channels(id) ON DELETE SET NULL,
+        budget_usd REAL NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_projects_status ON projects(status, updated_at DESC);
+
+      CREATE TABLE IF NOT EXISTS project_issues (
+        id TEXT PRIMARY KEY,
+        project_id TEXT REFERENCES projects(id) ON DELETE SET NULL,
+        parent_issue_id TEXT REFERENCES project_issues(id) ON DELETE SET NULL,
+        title TEXT NOT NULL,
+        description TEXT NOT NULL DEFAULT '',
+        status TEXT NOT NULL DEFAULT 'backlog',
+        priority TEXT NOT NULL DEFAULT 'medium',
+        assignee_agent_id TEXT REFERENCES agents(id) ON DELETE SET NULL,
+        channel_id TEXT REFERENCES channels(id) ON DELETE SET NULL,
+        thread_id TEXT,
+        acceptance_criteria TEXT NOT NULL DEFAULT '',
+        estimated_cost_usd REAL NOT NULL DEFAULT 0,
+        created_by TEXT NOT NULL DEFAULT 'Owner',
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        completed_at TEXT
+      );
+      CREATE INDEX IF NOT EXISTS idx_project_issues_project_status ON project_issues(project_id, status, updated_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_project_issues_assignee ON project_issues(assignee_agent_id, status, updated_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_project_issues_parent ON project_issues(parent_issue_id);
+
+      CREATE TABLE IF NOT EXISTS project_issue_comments (
+        id TEXT PRIMARY KEY,
+        issue_id TEXT NOT NULL REFERENCES project_issues(id) ON DELETE CASCADE,
+        author TEXT NOT NULL,
+        author_agent_id TEXT,
+        body TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_issue_comments_issue ON project_issue_comments(issue_id, created_at ASC);
+    `,
+  },
 ];
