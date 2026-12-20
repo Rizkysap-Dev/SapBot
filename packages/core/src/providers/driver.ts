@@ -56,6 +56,7 @@ export interface TurnInput {
     details?: string;
   }) => Promise<{ approved: boolean; alwaysAllow: boolean }>;
   maxTurnLimit?: number;
+  contextWindowTokens?: number;
   promptCacheTtl?: "5m" | "1h" | "off";
   customProvider?: CustomProviderEndpoint | null;
   customAcp?: CustomAcpAgent | null;

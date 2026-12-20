@@ -9,6 +9,7 @@ import {
   type TurnEvent,
   type TurnInput,
 } from "./driver.js";
+import { selectHistoryMessagesForContext } from "./history-window.js";
 import {
   condenseToolResultForLlm,
   parseAndRepairToolArgsJson,
@@ -18,6 +19,7 @@ import {
 import { syncProviderModels } from "./model-sync.js";
 import { fetchProviderEndpoint } from "./provider-http.js";
 import { DEFAULT_PROVIDER_IDLE_TIMEOUT_MS } from "./provider-idle-watchdog.js";
+import { partitionToolCallWaves } from "./tool-parallelism.js";
 
 type AnthropicCacheControl = { type: "ephemeral"; ttl?: "1h" };
 
@@ -122,7 +124,9 @@ function buildCachedAnthropicMessages(
 
 function buildInitialMessages(input: TurnInput): AnthropicMessage[] {
   const messages: AnthropicMessage[] = [];
-  for (const item of input.history.slice(-24)) {
+  for (const item of selectHistoryMessagesForContext(input.history, {
+    maxContextTokens: input.contextWindowTokens,
+  })) {
     if (item.role === "assistant") {
       pushMergedMessage(messages, { role: "assistant", content: item.content });
     } else if (item.role === "system") {
@@ -672,52 +676,82 @@ export class AnthropicApiDriver implements ProviderDriver {
       const toolResults: AnthropicContentBlock[] = [];
       const loopSteers: string[] = [];
       const midBatchUserSteers: string[] = [];
-      for (const tc of calls) {
+      const toolWaves = partitionToolCallWaves(calls);
+      for (const wave of toolWaves) {
         if (input.signal.aborted) {
           return;
         }
-        const rawInput = tc.inputJson.trim() || "{}";
-        const loopCheck = toolLoopDetector.recordAndCheck(tc.name, parsedInputs.get(tc.id) ?? rawInput);
-        if (loopCheck.shouldSteer && !loopCheck.isLooping && loopCheck.steerDirective) {
-          loopSteers.push(loopCheck.steerDirective);
+        const preparedWave = wave.calls.map((tc) => {
+          const rawInput = tc.inputJson.trim() || "{}";
+          const parsedInput = parsedInputs.get(tc.id) ?? rawInput;
+          const loopCheck = toolLoopDetector.recordAndCheck(tc.name, parsedInput);
+          const parseErr = parseErrors.get(tc.id);
+          return { tc, rawInput, parsedInput, loopCheck, parseErr };
+        });
+
+        for (const item of preparedWave) {
+          if (item.loopCheck.shouldSteer && !item.loopCheck.isLooping && item.loopCheck.steerDirective) {
+            loopSteers.push(item.loopCheck.steerDirective);
+            yield {
+              type: "reasoning-delta",
+              text: `\n[Loop Guard Steer] Injected anti-loop guidance on repeated "${item.tc.name}" call before circuit-break.\n`,
+            };
+          }
           yield {
-            type: "reasoning-delta",
-            text: `\n[Loop Guard Steer] Injected anti-loop guidance on repeated "${tc.name}" call before circuit-break.\n`,
+            type: "tool-call",
+            id: item.tc.id,
+            name: item.tc.name,
+            input: item.rawInput.slice(0, 500),
+            status: "running",
           };
         }
-        yield {
-          type: "tool-call",
-          id: tc.id,
-          name: tc.name,
-          input: rawInput.slice(0, 500),
-          status: "running",
+
+        const executeToolFn = input.executeTool;
+        const runOne = async (item: (typeof preparedWave)[number]) => {
+          if (item.parseErr) {
+            return { content: item.parseErr, isError: true };
+          }
+          if (item.loopCheck.isLooping) {
+            return {
+              content:
+                item.loopCheck.reason ?? `[Loop Guard] Halted repeated identical call to "${item.tc.name}".`,
+              isError: true,
+            };
+          }
+          if (!executeToolFn) {
+            return { content: `Tool executor unavailable for "${item.tc.name}".`, isError: true };
+          }
+          return await executeToolFn(item.tc.name, item.parsedInput);
         };
-        const parseErr = parseErrors.get(tc.id);
-        const res = parseErr
-          ? { content: parseErr, isError: true }
-          : loopCheck.isLooping
-            ? {
-                content: loopCheck.reason ?? `[Loop Guard] Halted repeated identical call to "${tc.name}".`,
-                isError: true,
-              }
-            : await input.executeTool(tc.name, parsedInputs.get(tc.id) ?? rawInput);
-        yield {
-          type: "tool-call",
-          id: tc.id,
-          name: tc.name,
-          input: rawInput.slice(0, 500),
-          output: res.content.slice(0, 2000),
-          status: res.isError ? "error" : "completed",
-        };
-        if (input.signal.aborted) {
-          return;
+
+        const results = wave.parallel
+          ? await Promise.all(preparedWave.map((item) => runOne(item)))
+          : preparedWave[0]
+            ? [await runOne(preparedWave[0])]
+            : [];
+
+        for (let idx = 0; idx < preparedWave.length; idx += 1) {
+          const item = preparedWave[idx];
+          const res = results[idx];
+          if (!item || !res) continue;
+          yield {
+            type: "tool-call",
+            id: item.tc.id,
+            name: item.tc.name,
+            input: item.rawInput.slice(0, 500),
+            output: res.content.slice(0, 2000),
+            status: res.isError ? "error" : "completed",
+          };
+          if (input.signal.aborted) {
+            return;
+          }
+          toolResults.push({
+            type: "tool_result",
+            tool_use_id: item.tc.id,
+            content: condenseToolResultForLlm(res.content, { toolName: item.tc.name }),
+            is_error: res.isError || undefined,
+          });
         }
-        toolResults.push({
-          type: "tool_result",
-          tool_use_id: tc.id,
-          content: condenseToolResultForLlm(res.content, { toolName: tc.name }),
-          is_error: res.isError || undefined,
-        });
         const liveInBatch = input.consumeSteerMessages?.() ?? [];
         if (liveInBatch.length > 0) {
           midBatchUserSteers.push(...liveInBatch);

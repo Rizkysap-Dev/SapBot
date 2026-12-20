@@ -5,7 +5,9 @@ import {
   type BrowserActionInput,
   type ComputerUseActionInput,
   isAutonomousPermissionMode,
+  type WebSearchProvider,
 } from "@sapbot/contracts";
+import { executeWebSearch, runDeepResearch } from "../services/web-search-service.js";
 import type { BuiltinTool, BuiltinToolDeps, ToolExecutionContext } from "./builtin-types";
 import { stripUnsafeInvisibleUnicode } from "./external-content-guard";
 import { safePublicFetch } from "./network-security";
@@ -530,13 +532,24 @@ export function createInteractiveAndWebTools(deps: BuiltinToolDeps): BuiltinTool
     },
     {
       name: "web_search",
-      description: "Search the live public web and return matching titles, URLs, and snippets.",
+      description:
+        "Search the live public web using the configured multi-provider search engine (Tavily, Brave, Exa, Perplexity, SearXNG, or DuckDuckGo fallback) and return matching titles, URLs, snippets, and optional synthesized answers. For multi-query parallel research with automatic page extraction, use deep_research (discoverable via tool_search).",
       risk: "external",
       parameters: {
         type: "object",
         properties: {
           query: { type: "string" },
           maxResults: { type: "number" },
+          provider: {
+            type: "string",
+            enum: ["auto", "tavily", "brave", "exa", "perplexity", "searxng", "duckduckgo"],
+            description: "Optional provider override; defaults to Server Settings.",
+          },
+          searchDepth: {
+            type: "string",
+            enum: ["basic", "advanced"],
+            description: "Optional search depth for providers that support it (e.g. Tavily).",
+          },
         },
         required: ["query"],
       },
@@ -548,40 +561,93 @@ export function createInteractiveAndWebTools(deps: BuiltinToolDeps): BuiltinTool
           10,
           Math.max(1, Number.isFinite(rawMaxResults) ? Math.floor(rawMaxResults) : 6),
         );
-        const url = `https://html.duckduckgo.com/html/?q=${encodeURIComponent(query)}`;
-        const signal = AbortSignal.any([ctx.signal, AbortSignal.timeout(20_000)]);
-        const { response: res } = await safePublicFetch(url, {
-          allowHttp: false,
-          headers: {
-            "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36",
+        const providerOverride =
+          typeof args.provider === "string" && args.provider.trim()
+            ? (args.provider.trim() as WebSearchProvider)
+            : undefined;
+        const searchDepth = args.searchDepth === "advanced" ? "advanced" : "basic";
+        const signal = AbortSignal.any([ctx.signal, AbortSignal.timeout(25_000)]);
+        const response = await executeWebSearch(
+          {
+            query,
+            maxResults,
+            providerOverride,
+            searchDepth,
+            signal,
           },
-          signal,
-        });
-        if (!res.ok) {
-          throw new Error(`Search HTTP ${res.status}`);
-        }
-        const html = await readResponseTextCapped(res, 512 * 1024);
-        const results: Array<{ title: string; url: string; snippet: string }> = [];
-        const linkRegex = /<a[^>]*class="result__a"[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/gi;
-        const snippetRegex = /<a[^>]*class="result__snippet"[^>]*>([\s\S]*?)<\/a>/gi;
-        const links = Array.from(html.matchAll(linkRegex));
-        const snippets = Array.from(html.matchAll(snippetRegex));
-        for (let i = 0; i < Math.min(maxResults, links.length); i += 1) {
-          const href = links[i]?.[1] ?? "";
-          let cleanHref = href;
-          try {
-            const parsed = new URL(href, "https://duckduckgo.com");
-            cleanHref = parsed.searchParams.get("uddg") ?? parsed.toString();
-          } catch {
-            // Keep raw href
-          }
-          results.push({
-            title: stripHtmlToText(links[i]?.[2] ?? ""),
-            url: cleanHref,
-            snippet: stripHtmlToText(snippets[i]?.[1] ?? ""),
-          });
-        }
-        return JSON.stringify({ query, results }, null, 2);
+          {
+            db: deps.db,
+            serverSettings: ctx.serverSettings,
+            agentId: ctx.agent.id,
+          },
+        );
+        return JSON.stringify(response, null, 2);
+      },
+    },
+    {
+      name: "deep_research",
+      description:
+        "Run parallel multi-query web search across focused research angles, deduplicate top sources, and concurrently fetch/extract page contents into a structured cited research dossier.",
+      risk: "external",
+      parameters: {
+        type: "object",
+        properties: {
+          topic: {
+            type: "string",
+            description: "Main research question or product/technical topic.",
+          },
+          queries: {
+            type: "array",
+            items: { type: "string" },
+            description:
+              "Optional up to 5 focused sub-queries to execute in parallel (auto-generated from topic if omitted).",
+          },
+          maxSources: {
+            type: "number",
+            description: "Maximum deduplicated sources to fetch in parallel (1-8, default 5).",
+          },
+          maxCharsPerSource: {
+            type: "number",
+            description: "Maximum extracted text characters per fetched source (800-8000, default 4000).",
+          },
+          provider: {
+            type: "string",
+            enum: ["auto", "tavily", "brave", "exa", "perplexity", "searxng", "duckduckgo"],
+            description: "Optional search provider override.",
+          },
+        },
+        required: ["topic"],
+      },
+      execute: async (args, ctx) => {
+        const topic = String(args.topic ?? "").trim();
+        if (!topic) throw new Error("topic cannot be empty.");
+        const queries = Array.isArray(args.queries)
+          ? args.queries.map((q) => String(q ?? "").trim()).filter(Boolean)
+          : undefined;
+        const maxSources = typeof args.maxSources === "number" ? args.maxSources : undefined;
+        const maxCharsPerSource =
+          typeof args.maxCharsPerSource === "number" ? args.maxCharsPerSource : undefined;
+        const providerOverride =
+          typeof args.provider === "string" && args.provider.trim()
+            ? (args.provider.trim() as WebSearchProvider)
+            : undefined;
+        const signal = AbortSignal.any([ctx.signal, AbortSignal.timeout(45_000)]);
+        const dossier = await runDeepResearch(
+          {
+            topic,
+            queries,
+            maxSources,
+            maxCharsPerSource,
+            providerOverride,
+            signal,
+          },
+          {
+            db: deps.db,
+            serverSettings: ctx.serverSettings,
+            agentId: ctx.agent.id,
+          },
+        );
+        return JSON.stringify(dossier, null, 2);
       },
     },
     {

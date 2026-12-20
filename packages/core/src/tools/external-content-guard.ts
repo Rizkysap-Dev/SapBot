@@ -32,6 +32,7 @@ const EXTERNAL_INJECTION_RULES: readonly InjectionRule[] = [
 const UNTRUSTED_EXTERNAL_READ_TOOLS = new Set([
   "web_search",
   "fetch_url",
+  "deep_research",
   "inspect_online_video",
   "browser_open",
   "browser_action",

@@ -31,6 +31,11 @@ export type {
   TurnInput,
 } from "./providers/driver.js";
 export {
+  estimateHistoryEntryTokens,
+  type HistoryWindowOptions,
+  selectHistoryMessagesForContext,
+} from "./providers/history-window.js";
+export {
   type BotLoopCheckResult,
   BotLoopGuard,
   buildCanonicalToolSignature,
@@ -54,6 +59,13 @@ export {
   stripAnsiControlSequences,
 } from "./providers/provider-auth-flow.js";
 export { ProviderRegistry } from "./providers/registry.js";
+export {
+  isParallelSafeToolCall,
+  MAX_PARALLEL_TOOL_WAVE,
+  PARALLEL_SAFE_READ_ONLY_TOOLS,
+  partitionToolCallWaves,
+  type ToolCallWave,
+} from "./providers/tool-parallelism.js";
 export {
   computeNextRunIso,
   countMissedCronOccurrences,
@@ -237,6 +249,18 @@ export {
   stripMarkdownForSpeech,
   VoiceService,
 } from "./services/voice-service.js";
+export {
+  buildDeepResearchQueries,
+  type ConcreteWebSearchProvider,
+  type DeepResearchResponse,
+  type DeepResearchSource,
+  executeWebSearch,
+  normalizeUrlForDedup,
+  runDeepResearch,
+  type WebSearchResponse,
+  type WebSearchResultItem,
+  type WebSearchRuntimeDeps,
+} from "./services/web-search-service.js";
 export {
   evaluateWorkflowCondition,
   executeWorkflowGraph,

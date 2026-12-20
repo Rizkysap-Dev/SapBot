@@ -174,7 +174,7 @@ export function buildCommandCenterOverview(params: {
       .prepare(
         `SELECT agent_id, status, COUNT(*) AS cnt
          FROM message_queue
-         WHERE status IN ('pending', 'running')
+         WHERE status IN ('queued', 'pending', 'running')
          GROUP BY agent_id, status`,
       )
       .all() as Array<{ agent_id: string; status: string; cnt: number }>;
@@ -182,7 +182,7 @@ export function buildCommandCenterOverview(params: {
     let queuePending = 0;
     let queueRunning = 0;
     for (const row of queueCountRows) {
-      if (row.status === "pending") {
+      if (row.status === "queued" || row.status === "pending") {
         queuePending += Number(row.cnt ?? 0);
         pendingByAgent.set(row.agent_id, (pendingByAgent.get(row.agent_id) ?? 0) + Number(row.cnt ?? 0));
       } else if (row.status === "running") {

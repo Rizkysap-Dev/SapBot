@@ -2117,6 +2117,17 @@ export const DEFAULT_SAPBOT_GIT_CO_AUTHOR_TRAILER =
   "Co-Authored-By: SapBot <365882615+sapbot-ai@users.noreply.github.com>";
 export const LEGACY_SAPBOT_GIT_CO_AUTHOR_TRAILER = "Co-Authored-By: SapBot <agent@sapbot.local>";
 
+export const WebSearchProviderSchema = z.enum([
+  "auto",
+  "tavily",
+  "brave",
+  "exa",
+  "perplexity",
+  "searxng",
+  "duckduckgo",
+]);
+export type WebSearchProvider = z.infer<typeof WebSearchProviderSchema>;
+
 export const ServerSettingsSchema = z.object({
   // 1. General (This Computer)
   computerName: z.string().default("This Computer"),
@@ -2163,7 +2174,10 @@ export const ServerSettingsSchema = z.object({
   customAcpAgents: z.array(CustomAcpAgentSchema).default([]),
   providerPoolStrategies: z.record(z.string(), ProviderPoolStrategySchema).default({}),
 
-  // 7. Browser Profiles & Sites & Audit
+  // 7. Browser Profiles, Web Search, Sites & Audit
+  webSearchProvider: WebSearchProviderSchema.default("auto"),
+  webSearchSearxngUrl: z.string().default(""),
+  webSearchVaultItemId: z.string().default(""),
   browserProfiles: z.array(BrowserProfileItemSchema).default([
     {
       id: "default-work",
