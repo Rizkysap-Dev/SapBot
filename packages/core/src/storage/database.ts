@@ -31,6 +31,7 @@ import {
   type CreateAgentWaitInput,
   type CreateBrowserProxyInput,
   type CreateChannelInput,
+  type CreateEventTriggerInput,
   type CreateHostedSiteInput,
   type CreateMcpServerInput,
   type CreateMemoryInput,
@@ -46,8 +47,12 @@ import {
   type CreateWorkflowInput,
   DEFAULT_PERSONAL_SETTINGS,
   DEFAULT_SERVER_SETTINGS,
+  type EventTrigger,
   type ExecutionSandbox,
   type GoalItem,
+  type HeartbeatEvent,
+  type HeartbeatEventStatus,
+  type HeartbeatEventType,
   type HostedSite,
   type KnowledgeSyncConfig,
   KnowledgeSyncConfigSchema,
@@ -94,6 +99,7 @@ import {
   type TurnCheckpoint,
   type UpdateAgentInput,
   type UpdateChannelInput,
+  type UpdateEventTriggerInput,
   type UpdateMcpServerInput,
   type UpdateProjectInput,
   type UpdateProjectIssueInput,
@@ -105,6 +111,9 @@ import {
   type UsageRecord,
   type UsageSummary,
   type VaultItem,
+  type WatchdogAlert,
+  type WatchdogAlertKind,
+  type WatchdogAlertSeverity,
   type WebhookRoute,
   type Workflow,
   type WorkflowRun,
@@ -127,6 +136,7 @@ import {
   GovernanceDraftStore,
   type SweepTransition,
 } from "./governance-draft-store.js";
+import { HeartbeatStore } from "./heartbeat-store.js";
 import { MessagingStore } from "./messaging-store.js";
 import { MIGRATIONS } from "./migrations.js";
 import { type ListIssuesFilter, ProjectIssueStore } from "./project-issue-store.js";
@@ -231,6 +241,7 @@ export class SapBotDatabase {
   #governanceDraftStore!: GovernanceDraftStore;
   #taskLeaseStore!: TaskLeaseStore;
   #projectIssueStore!: ProjectIssueStore;
+  #heartbeatStore!: HeartbeatStore;
   #checkpointStore!: CheckpointStore;
   #readPool: DatabaseSync[] = [];
   readonly #maxReadPoolSize = 3;
@@ -327,6 +338,7 @@ export class SapBotDatabase {
     this.#governanceDraftStore = new GovernanceDraftStore(this.#db, withTx);
     this.#taskLeaseStore = new TaskLeaseStore(this.#db, withTx);
     this.#projectIssueStore = new ProjectIssueStore(this.#db, withTx);
+    this.#heartbeatStore = new HeartbeatStore(this.#db);
     this.#checkpointStore = new CheckpointStore(this.#db, withTx);
     this.#ensureWave3CoordinationSchema();
 
@@ -1661,6 +1673,10 @@ export class SapBotDatabase {
     return this.#taskLeaseStore.forceReleaseLease(leaseId);
   }
 
+  expireOverdueTaskLeases(referenceIso?: string): TaskLease[] {
+    return this.#taskLeaseStore.expireOverdueLeases(referenceIso);
+  }
+
   // ---- Projects & Issue Kanban Board (Wave 16A) ----
 
   listProjects(status?: ProjectStatus): Project[] {
@@ -1713,6 +1729,74 @@ export class SapBotDatabase {
 
   addIssueComment(input: AddIssueCommentInput): ProjectIssueComment {
     return this.#projectIssueStore.addComment(input);
+  }
+
+  // ---- Event-Driven Heartbeats & Watchdog Alerts (Wave 16B) ----
+
+  listEventTriggers(eventType?: HeartbeatEventType): EventTrigger[] {
+    return this.#heartbeatStore.listEventTriggers(eventType);
+  }
+
+  getEventTrigger(id: string): EventTrigger | null {
+    return this.#heartbeatStore.getEventTrigger(id);
+  }
+
+  createEventTrigger(input: CreateEventTriggerInput): EventTrigger {
+    return this.#heartbeatStore.createEventTrigger(input);
+  }
+
+  updateEventTrigger(input: UpdateEventTriggerInput): EventTrigger | null {
+    return this.#heartbeatStore.updateEventTrigger(input);
+  }
+
+  markEventTriggerFired(id: string, atIso?: string): EventTrigger | null {
+    return this.#heartbeatStore.markEventTriggerFired(id, atIso);
+  }
+
+  deleteEventTrigger(id: string): boolean {
+    return this.#heartbeatStore.deleteEventTrigger(id);
+  }
+
+  recordHeartbeatEvent(input: {
+    triggerId?: string | null;
+    eventType: HeartbeatEventType;
+    sourceId: string;
+    summary: string;
+    payload?: Record<string, unknown>;
+    targetId?: string | null;
+    status: HeartbeatEventStatus;
+    error?: string | null;
+    createdAt?: string;
+  }): HeartbeatEvent {
+    return this.#heartbeatStore.recordHeartbeatEvent(input);
+  }
+
+  listHeartbeatEvents(limit = 100, eventType?: HeartbeatEventType): HeartbeatEvent[] {
+    return this.#heartbeatStore.listHeartbeatEvents(limit, eventType);
+  }
+
+  hasUnresolvedWatchdogAlert(kind: WatchdogAlertKind, entityId: string): boolean {
+    return this.#heartbeatStore.hasUnresolvedWatchdogAlert(kind, entityId);
+  }
+
+  recordWatchdogAlert(input: {
+    kind: WatchdogAlertKind;
+    severity: WatchdogAlertSeverity;
+    entityId: string;
+    agentId?: string | null;
+    title: string;
+    detail: string;
+    createdAt?: string;
+  }): WatchdogAlert {
+    return this.#heartbeatStore.recordWatchdogAlert(input);
+  }
+
+  resolveWatchdogAlertsForEntity(kind: WatchdogAlertKind, entityId: string, atIso?: string): number {
+    return this.#heartbeatStore.resolveWatchdogAlertsForEntity(kind, entityId, atIso);
+  }
+
+  listWatchdogAlerts(options?: { includeResolved?: boolean; limit?: number }): WatchdogAlert[] {
+    return this.#heartbeatStore.listWatchdogAlerts(options);
   }
 
   // ---- Turn Checkpoints ----
@@ -2398,11 +2482,17 @@ export class SapBotDatabase {
 
   updateWorkflowRun(
     runId: string,
-    status: "running" | "completed" | "interrupted" | "failed",
+    status: "running" | "waiting_approval" | "completed" | "interrupted" | "failed",
     stepResults: WorkflowStepResult[],
     completedAt: string | null = null,
+    approvalMeta?: {
+      suspendedAt?: string | null;
+      pendingApprovalNodeId?: string | null;
+      approvalPrompt?: string | null;
+      approvalNote?: string | null;
+    },
   ): WorkflowRun | null {
-    return this.#automationStore.updateWorkflowRun(runId, status, stepResults, completedAt);
+    return this.#automationStore.updateWorkflowRun(runId, status, stepResults, completedAt, approvalMeta);
   }
 
   // A lease alone cannot tell whether the recipient already accepted a request.

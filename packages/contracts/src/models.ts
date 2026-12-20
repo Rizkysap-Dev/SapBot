@@ -1507,10 +1507,16 @@ export const WorkflowNodeKindSchema = z.enum([
   "agent",
   "condition",
   "approval",
+  "http",
+  "loop",
+  "subworkflow",
   "output",
   "note",
 ]);
 export type WorkflowNodeKind = z.infer<typeof WorkflowNodeKindSchema>;
+
+export const WorkflowHttpMethodSchema = z.enum(["GET", "POST", "PUT", "PATCH", "DELETE"]);
+export type WorkflowHttpMethod = z.infer<typeof WorkflowHttpMethodSchema>;
 
 export const WorkflowNodeSchema = z.object({
   id: z.string().min(1),
@@ -1524,6 +1530,13 @@ export const WorkflowNodeSchema = z.object({
   outputTargetType: z.enum(["none", "channel", "bridge", "webhook"]).default("none"),
   outputTargetId: z.string().nullable().default(null),
   scheduleCron: z.string().max(120).nullable().default(null),
+  httpUrl: z.string().max(2_000).nullable().optional(),
+  httpMethod: WorkflowHttpMethodSchema.optional(),
+  httpHeaders: z.record(z.string(), z.string()).optional(),
+  loopDelimiter: z.string().max(32).optional(),
+  loopMaxItems: z.number().int().min(1).max(100).optional(),
+  subworkflowId: z.string().max(120).nullable().optional(),
+  durableApproval: z.boolean().optional(),
   x: z.number().default(120),
   y: z.number().default(120),
 });
@@ -1594,7 +1607,14 @@ export const UpdateWorkflowInputSchema = z.object({
 });
 export type UpdateWorkflowInput = z.infer<typeof UpdateWorkflowInputSchema>;
 
-export const WorkflowStepStatusSchema = z.enum(["pending", "running", "completed", "interrupted", "failed"]);
+export const WorkflowStepStatusSchema = z.enum([
+  "pending",
+  "running",
+  "waiting_approval",
+  "completed",
+  "interrupted",
+  "failed",
+]);
 export type WorkflowStepStatus = z.infer<typeof WorkflowStepStatusSchema>;
 
 export const WorkflowStepSideEffectStatusSchema = z.enum(["none", "pending", "confirmed", "uncertain"]);
@@ -1616,7 +1636,13 @@ export const WorkflowStepResultSchema = z.object({
 });
 export type WorkflowStepResult = z.infer<typeof WorkflowStepResultSchema>;
 
-export const WorkflowRunStatusSchema = z.enum(["running", "completed", "interrupted", "failed"]);
+export const WorkflowRunStatusSchema = z.enum([
+  "running",
+  "waiting_approval",
+  "completed",
+  "interrupted",
+  "failed",
+]);
 export type WorkflowRunStatus = z.infer<typeof WorkflowRunStatusSchema>;
 
 export const WorkflowRunSchema = z.object({
@@ -1628,6 +1654,10 @@ export const WorkflowRunSchema = z.object({
   stepResults: z.array(WorkflowStepResultSchema),
   startedAt: z.string(),
   completedAt: z.string().nullable(),
+  suspendedAt: z.string().nullable().optional(),
+  pendingApprovalNodeId: z.string().nullable().optional(),
+  approvalPrompt: z.string().nullable().optional(),
+  approvalNote: z.string().nullable().optional(),
 });
 export type WorkflowRun = z.infer<typeof WorkflowRunSchema>;
 
@@ -1636,6 +1666,12 @@ export const ResumeWorkflowRunInputSchema = z.object({
   rerunUncertainStepIds: z.array(z.string().min(1)).default([]),
 });
 export type ResumeWorkflowRunInput = z.infer<typeof ResumeWorkflowRunInputSchema>;
+
+export const ResolveWorkflowApprovalInputSchema = z.object({
+  approved: z.boolean(),
+  note: z.string().max(2_000).optional(),
+});
+export type ResolveWorkflowApprovalInput = z.infer<typeof ResolveWorkflowApprovalInputSchema>;
 
 // ---- Staged Routine Impact Preview & Failure/Pending Visibility (SETUP-07) ----
 
@@ -4245,3 +4281,107 @@ export const AddIssueCommentInputSchema = z.object({
   body: z.string().trim().min(1).max(16_000),
 });
 export type AddIssueCommentInput = z.infer<typeof AddIssueCommentInputSchema>;
+
+// ============================================================================
+// Wave 16B — Event-Driven Heartbeats & Anti-Stall Watchdog
+// ============================================================================
+
+export const HeartbeatEventTypeSchema = z.enum([
+  "issue.assigned",
+  "issue.status_changed",
+  "file.created",
+  "webhook.received",
+  "workflow.completed",
+  "turn.stalled",
+]);
+export type HeartbeatEventType = z.infer<typeof HeartbeatEventTypeSchema>;
+
+export const EventTriggerActionTypeSchema = z.enum(["wake_agent", "run_workflow", "post_channel"]);
+export type EventTriggerActionType = z.infer<typeof EventTriggerActionTypeSchema>;
+
+export const EventTriggerSchema = z.object({
+  id: z.string().min(1),
+  name: z.string().min(1).max(120),
+  eventType: HeartbeatEventTypeSchema,
+  filterPattern: z.string().max(300).default(""),
+  actionType: EventTriggerActionTypeSchema.default("wake_agent"),
+  targetId: z.string().min(1),
+  promptTemplate: z.string().max(8_000).default(""),
+  cooldownSeconds: z.number().int().min(0).max(86_400).default(60),
+  enabled: z.boolean().default(true),
+  lastTriggeredAt: z.string().nullable().default(null),
+  triggerCount: z.number().int().nonnegative().default(0),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+});
+export type EventTrigger = z.infer<typeof EventTriggerSchema>;
+
+export const CreateEventTriggerInputSchema = z.object({
+  name: z.string().trim().min(1).max(120),
+  eventType: HeartbeatEventTypeSchema,
+  filterPattern: z.string().max(300).default(""),
+  actionType: EventTriggerActionTypeSchema.default("wake_agent"),
+  targetId: z.string().trim().min(1),
+  promptTemplate: z.string().max(8_000).default(""),
+  cooldownSeconds: z.number().int().min(0).max(86_400).default(60),
+  enabled: z.boolean().default(true),
+});
+export type CreateEventTriggerInput = z.infer<typeof CreateEventTriggerInputSchema>;
+
+export const UpdateEventTriggerInputSchema = z.object({
+  id: z.string().min(1),
+  name: z.string().trim().min(1).max(120).optional(),
+  eventType: HeartbeatEventTypeSchema.optional(),
+  filterPattern: z.string().max(300).optional(),
+  actionType: EventTriggerActionTypeSchema.optional(),
+  targetId: z.string().trim().min(1).optional(),
+  promptTemplate: z.string().max(8_000).optional(),
+  cooldownSeconds: z.number().int().min(0).max(86_400).optional(),
+  enabled: z.boolean().optional(),
+});
+export type UpdateEventTriggerInput = z.infer<typeof UpdateEventTriggerInputSchema>;
+
+export const HeartbeatEventStatusSchema = z.enum(["dispatched", "skipped_cooldown", "failed"]);
+export type HeartbeatEventStatus = z.infer<typeof HeartbeatEventStatusSchema>;
+
+export const HeartbeatEventSchema = z.object({
+  id: z.string().min(1),
+  triggerId: z.string().nullable().default(null),
+  eventType: HeartbeatEventTypeSchema,
+  sourceId: z.string(),
+  summary: z.string(),
+  payloadJson: z.string().default("{}"),
+  targetId: z.string().nullable().default(null),
+  status: HeartbeatEventStatusSchema,
+  error: z.string().nullable().default(null),
+  createdAt: z.string(),
+});
+export type HeartbeatEvent = z.infer<typeof HeartbeatEventSchema>;
+
+export const WatchdogAlertKindSchema = z.enum(["lease_expired", "workflow_stalled", "turn_stalled"]);
+export type WatchdogAlertKind = z.infer<typeof WatchdogAlertKindSchema>;
+
+export const WatchdogAlertSeveritySchema = z.enum(["warning", "critical"]);
+export type WatchdogAlertSeverity = z.infer<typeof WatchdogAlertSeveritySchema>;
+
+export const WatchdogAlertSchema = z.object({
+  id: z.string().min(1),
+  kind: WatchdogAlertKindSchema,
+  severity: WatchdogAlertSeveritySchema,
+  entityId: z.string(),
+  agentId: z.string().nullable().default(null),
+  title: z.string(),
+  detail: z.string(),
+  resolvedAt: z.string().nullable().default(null),
+  createdAt: z.string(),
+});
+export type WatchdogAlert = z.infer<typeof WatchdogAlertSchema>;
+
+export const WatchdogSweepResultSchema = z.object({
+  expiredLeases: z.number().int().nonnegative(),
+  stalledWorkflowRuns: z.number().int().nonnegative(),
+  stalledTurns: z.number().int().nonnegative(),
+  alerts: z.array(WatchdogAlertSchema),
+  sweptAt: z.string(),
+});
+export type WatchdogSweepResult = z.infer<typeof WatchdogSweepResultSchema>;

@@ -7,6 +7,7 @@ import {
   BrowserControlStateSchema,
   ChannelMessageSchema,
   ChannelSchema,
+  HeartbeatEventSchema,
   InteractionRequestSchema,
   InteractionStatusSchema,
   MacNodeStatusSchema,
@@ -25,6 +26,7 @@ import {
   ToolCallRecordSchema,
   TurnCheckpointSchema,
   UsageRecordSchema,
+  WatchdogAlertSchema,
   WorkflowRunSchema,
 } from "./models";
 
@@ -382,6 +384,14 @@ export const WsServerEventSchema = z
     z.object({
       type: z.literal("issue.updated"),
       issue: ProjectIssueSchema,
+    }),
+    z.object({
+      type: z.literal("heartbeat.fired"),
+      event: HeartbeatEventSchema,
+    }),
+    z.object({
+      type: z.literal("watchdog.alert"),
+      alert: WatchdogAlertSchema,
     }),
   ])
   .and(

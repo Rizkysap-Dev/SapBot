@@ -404,6 +404,17 @@ function createToolDurationTracker(): ToolDurationTracker {
 export class TurnRunner {
   private readonly deps: TurnRunnerDeps;
   private readonly activeRuns = new Map<string, AbortController>();
+  private readonly activeTurnActivity = new Map<
+    string,
+    {
+      runId: string;
+      agentId: string;
+      agentName: string;
+      threadId: string;
+      startedAtMs: number;
+      lastActivityAtMs: number;
+    }
+  >();
   private readonly ephemeralRuns = new Map<AbortController, string>();
   private readonly drainingAgents = new Set<string>();
   private readonly activeSteerableRuns = new Map<string, ActiveSteerableRunMeta>();
@@ -435,6 +446,7 @@ export class TurnRunner {
       this.deps.interactions.cancelAllForAgent(agentId);
     }
     this.activeRuns.clear();
+    this.activeTurnActivity.clear();
     for (const controller of this.ephemeralRuns.keys()) {
       controller.abort();
     }
@@ -475,6 +487,17 @@ export class TurnRunner {
   }
   hasActiveRun(agentId: string): boolean {
     return this.activeRuns.has(agentId);
+  }
+
+  getActiveTurnSnapshots(): Array<{
+    runId: string;
+    agentId: string;
+    agentName: string;
+    threadId: string;
+    startedAtMs: number;
+    lastActivityAtMs: number;
+  }> {
+    return [...this.activeTurnActivity.values()].map((entry) => ({ ...entry }));
   }
 
   abortAgentRuns(agentId: string): boolean {
@@ -1432,6 +1455,18 @@ export class TurnRunner {
     if (this.deps.isEstopEngaged?.()) controller.abort();
 
     const turnStartedAt = Date.now();
+    this.activeTurnActivity.set(agent.id, {
+      runId: assistantMessage.id,
+      agentId: agent.id,
+      agentName: agent.name,
+      threadId: item.threadId,
+      startedAtMs: turnStartedAt,
+      lastActivityAtMs: turnStartedAt,
+    });
+    const touchTurnActivity = () => {
+      const snap = this.activeTurnActivity.get(agent.id);
+      if (snap) snap.lastActivityAtMs = Date.now();
+    };
     const itemQueuedAtMs = Date.parse(item.createdAt);
     const turnQueueMs = Number.isFinite(itemQueuedAtMs) ? Math.max(0, turnStartedAt - itemQueuedAtMs) : 0;
     const turnToolTimer = createToolDurationTracker();
@@ -1498,6 +1533,7 @@ export class TurnRunner {
         toolCalls.push(nextRecord);
       }
       dirtySinceFlush = true;
+      touchTurnActivity();
       this.deps.emit({
         type: "message.delta",
         agentId: agent.id,
@@ -1749,6 +1785,7 @@ export class TurnRunner {
                   hadToolCallSinceText = false;
                   textContent += separatedDelta;
                   dirtySinceFlush = true;
+                  touchTurnActivity();
                   this.deps.emit({
                     type: "message.delta",
                     agentId: agent.id,
@@ -1759,6 +1796,7 @@ export class TurnRunner {
                 } else if (event.type === "reasoning-delta") {
                   reasoningContent += event.text;
                   dirtySinceFlush = true;
+                  touchTurnActivity();
                   this.deps.emit({
                     type: "message.delta",
                     agentId: agent.id,
@@ -2037,6 +2075,7 @@ export class TurnRunner {
       mcpBridgeRun?.unregister();
       this.currentMessageIds.delete(agent.id);
       this.activeRuns.delete(agent.id);
+      this.activeTurnActivity.delete(agent.id);
       this.deps.interactions.cancelAllForAgent(agent.id);
       this.notifyExecutionWaiters();
     }

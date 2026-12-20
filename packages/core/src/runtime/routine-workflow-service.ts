@@ -8,8 +8,10 @@ import type {
   CreateRoutineInput,
   CreateWebhookInput,
   CreateWorkflowInput,
+  HeartbeatEventType,
   Message,
   PreviewRoutineImpactDraftInput,
+  ResolveWorkflowApprovalInput,
   ResumeWorkflowRunInput,
   RoutineFlowLink,
   RoutineImpactPreview,
@@ -83,6 +85,10 @@ export interface RoutineWorkflowServiceDeps {
     input: SendChannelMessageInput,
     options?: { nonInteractive?: boolean },
   ) => Promise<ChannelMessage>;
+  onHeartbeatEvent?: (
+    eventType: HeartbeatEventType,
+    input: { sourceId: string; summary: string; payload?: Record<string, unknown> },
+  ) => void;
 }
 
 /**
@@ -899,6 +905,11 @@ export class RoutineWorkflowService {
       return { ok: false, message: "Emergency Stop (ESTOP) is active; webhook trigger paused." };
     }
     const rendered = hook.promptTemplate.replaceAll("{{payload}}", payloadText);
+    this.deps.onHeartbeatEvent?.("webhook.received", {
+      sourceId: hook.slug,
+      summary: `Webhook "${hook.name}" received payload`,
+      payload: { webhookId: hook.id, slug: hook.slug, targetType: hook.targetType, targetId: hook.targetId },
+    });
 
     if (hook.targetType === "agent") {
       await this.deps.sendMessage(
@@ -1267,6 +1278,96 @@ export class RoutineWorkflowService {
     return resumedRun;
   }
 
+  async resolveWorkflowApproval(runId: string, input: ResolveWorkflowApprovalInput): Promise<WorkflowRun> {
+    if (this.deps.isEstopEngaged?.()) {
+      throw new Error("Emergency Stop (ESTOP) is active. Release ESTOP before resolving workflow approvals.");
+    }
+    const existingRun = this.deps.db.getWorkflowRun(runId);
+    if (!existingRun) {
+      throw new Error(`Workflow run "${runId}" not found`);
+    }
+    if (existingRun.status !== "waiting_approval") {
+      throw new Error(
+        `Workflow run "${runId}" is not waiting for approval (current status: "${existingRun.status}").`,
+      );
+    }
+    if (this.activeWorkflowRuns.has(runId)) {
+      throw new Error(`Workflow run "${runId}" is already running.`);
+    }
+
+    const now = new Date().toISOString();
+    const note = input.note?.trim() || null;
+    const targetStepId =
+      existingRun.pendingApprovalNodeId ??
+      existingRun.stepResults.find((s) => s.status === "waiting_approval")?.stepId ??
+      null;
+
+    const updatedSteps: WorkflowStepResult[] = existingRun.stepResults.map((step) => {
+      if (step.status !== "waiting_approval" && step.stepId !== targetStepId) {
+        return step;
+      }
+      if (input.approved) {
+        const approvalSummary = note ? `Approved by owner: ${note}` : "Approved by owner.";
+        return {
+          ...step,
+          status: "completed" as const,
+          sideEffectStatus: "confirmed" as const,
+          forwardedOutput: step.forwardedOutput ?? step.output,
+          output: approvalSummary,
+          completedAt: now,
+        };
+      }
+      return {
+        ...step,
+        status: "failed" as const,
+        sideEffectStatus: "none" as const,
+        output: note ? `Rejected by owner: ${note}` : "Rejected by owner.",
+        completedAt: now,
+      };
+    });
+
+    if (!input.approved) {
+      const rejectedRun =
+        this.deps.db.updateWorkflowRun(runId, "failed", updatedSteps, now, {
+          suspendedAt: null,
+          pendingApprovalNodeId: null,
+          approvalPrompt: existingRun.approvalPrompt ?? null,
+          approvalNote: note,
+        }) ?? existingRun;
+      this.deps.emit({ type: "workflow.run.updated", run: rejectedRun });
+      return rejectedRun;
+    }
+
+    const snapshot = this.deps.db.getRunSnapshot(runId);
+    const wf = snapshot?.wf ?? this.deps.db.getWorkflow(existingRun.workflowId);
+    if (!wf) {
+      throw new Error(`Workflow "${existingRun.workflowId}" not found`);
+    }
+    const { fallbackAgentId, involvedAgentIds } = this.#resolveAndValidateWorkflowAgents(wf);
+
+    const resumedRun =
+      this.deps.db.updateWorkflowRun(runId, "running", updatedSteps, null, {
+        suspendedAt: null,
+        pendingApprovalNodeId: null,
+        approvalPrompt: existingRun.approvalPrompt ?? null,
+        approvalNote: note,
+      }) ?? existingRun;
+    this.deps.emit({ type: "workflow.run.updated", run: resumedRun });
+
+    this.#launchWorkflowExecution({
+      wf,
+      run: resumedRun,
+      triggerNodeId: snapshot?.triggerNodeId,
+      initialInput: existingRun.input,
+      fallbackAgentId,
+      involvedAgentIds,
+      initialStepResults: updatedSteps,
+      previousResults: updatedSteps,
+    });
+
+    return resumedRun;
+  }
+
   #launchWorkflowExecution(params: {
     triggerNodeId?: string;
     wf: Workflow;
@@ -1313,6 +1414,37 @@ export class RoutineWorkflowService {
               nonInteractive: true,
               triggerOrigin: "workflow",
             }),
+          runSubworkflow: async ({
+            workflowId: subId,
+            input: subInput,
+            depth,
+            ancestorWorkflowIds,
+            signal,
+          }) => {
+            const subWf = this.deps.db.getWorkflow(subId);
+            if (!subWf) throw new Error(`Subworkflow "${subId}" not found.`);
+            const { fallbackAgentId: subFallback } = this.#resolveAndValidateWorkflowAgents(subWf);
+            const subOutcome = await executeWorkflowGraph(subWf, subInput, subFallback, {
+              signal: signal ?? workflowController.signal,
+              subworkflowDepth: depth,
+              ancestorWorkflowIds,
+              runAgentPrompt: ({ agentId, prompt, overrideProviderId, overrideModel, signal: subSig }) =>
+                this.deps.runQuickPrompt(agentId, prompt, [], {
+                  overrideProviderId,
+                  overrideModel,
+                  signal: subSig ?? workflowController.signal,
+                  nonInteractive: true,
+                  triggerOrigin: "workflow",
+                }),
+              requestApproval: async () => false,
+              deliverOutput: async () => undefined,
+              onProgress: () => {},
+            });
+            if (subOutcome.status !== "completed") {
+              throw new Error(`Subworkflow "${subWf.name}" ended with status "${subOutcome.status}".`);
+            }
+            return subOutcome.finalOutput;
+          },
           requestApproval: async ({ workflowName, nodeTitle, previewText, agentId, signal }) => {
             const targetAgent = this.deps.db.getAgent(agentId) ?? this.deps.db.listAgents()[0];
             if (!targetAgent) return false;
@@ -1359,13 +1491,34 @@ export class RoutineWorkflowService {
         });
 
         if (this.deps.isDisposed()) return;
-        const finalRun = this.deps.db.updateWorkflowRun(
-          run.id,
-          outcome.status,
-          outcome.results,
-          outcome.status === "interrupted" ? null : new Date().toISOString(),
-        );
+        const nowIso = new Date().toISOString();
+        const finalRun =
+          outcome.status === "waiting_approval"
+            ? this.deps.db.updateWorkflowRun(run.id, "waiting_approval", outcome.results, null, {
+                suspendedAt: nowIso,
+                pendingApprovalNodeId: outcome.pendingApprovalNodeId ?? null,
+                approvalPrompt: outcome.approvalPrompt ?? null,
+                approvalNote: null,
+              })
+            : this.deps.db.updateWorkflowRun(
+                run.id,
+                outcome.status,
+                outcome.results,
+                outcome.status === "interrupted" ? null : nowIso,
+              );
         if (finalRun) this.deps.emit({ type: "workflow.run.updated", run: finalRun });
+        if (outcome.status === "completed") {
+          this.deps.onHeartbeatEvent?.("workflow.completed", {
+            sourceId: wf.id,
+            summary: `Workflow "${wf.name}" completed (${outcome.results.length} step(s))`,
+            payload: {
+              workflowId: wf.id,
+              workflowName: wf.name,
+              runId: run.id,
+              finalOutputPreview: outcome.finalOutput.slice(0, 500),
+            },
+          });
+        }
       } catch (err) {
         if (this.deps.isDisposed()) return;
         const errMsg = err instanceof Error ? err.message : "Workflow execution failed unexpectedly";

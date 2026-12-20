@@ -49,6 +49,12 @@ export function WorkflowsTabView({
     if (status === "running") {
       return { label: strings.hubWorkflowStatusRunning, color: palette.amber };
     }
+    if (status === "waiting_approval") {
+      return {
+        label: language === "id" ? "Menunggu Persetujuan" : "Waiting Approval",
+        color: palette.amber,
+      };
+    }
     if (status === "interrupted") {
       return {
         label: language === "id" ? "Terputus" : "Interrupted",
@@ -61,10 +67,14 @@ export function WorkflowsTabView({
     return { label: strings.hubWorkflowStatusFailed, color: palette.danger };
   };
 
-  const getStepStatusColor = (status: "pending" | "running" | "completed" | "interrupted" | "failed") => {
+  const getStepStatusColor = (
+    status: "pending" | "running" | "waiting_approval" | "completed" | "interrupted" | "failed",
+  ) => {
     if (status === "completed") return palette.emerald;
     if (status === "failed") return palette.danger;
-    if (status === "running" || status === "interrupted") return palette.amber;
+    if (status === "running" || status === "waiting_approval" || status === "interrupted") {
+      return palette.amber;
+    }
     return palette.textMuted;
   };
 

@@ -1,14 +1,18 @@
 import {
   CreateChannelInputSchema,
+  CreateEventTriggerInputSchema,
   CreateRoutineFlowLinkInputSchema,
   CreateRoutineInputSchema,
   CreateWebhookInputSchema,
   CreateWorkflowInputSchema,
+  HeartbeatEventTypeSchema,
   PreviewRoutineImpactDraftInputSchema,
+  ResolveWorkflowApprovalInputSchema,
   ResumeWorkflowRunInputSchema,
   SendChannelMessageInputSchema,
   SummarizeMeetingInputSchema,
   UpdateChannelInputSchema,
+  UpdateEventTriggerInputSchema,
   UpdateRoutineInputSchema,
   UpdateWorkflowInputSchema,
 } from "@sapbot/contracts";
@@ -346,6 +350,95 @@ export async function handleChannelsWorkflowsRoutes(ctx: RouteContext): Promise<
         error: err instanceof Error ? err.message : "Failed to resume workflow run",
       });
     }
+    return true;
+  }
+
+  const wfApproveMatch = pathname.match(/^\/api\/workflow-runs\/([^/]+)\/approve$/);
+  if (wfApproveMatch && method === "POST") {
+    const runId = decodeRouteParam(wfApproveMatch[1], "runId");
+    const parsed = ResolveWorkflowApprovalInputSchema.parse(await readJsonBody(req));
+    if (!auth.requireAdminPinHttp(req, res, `Resolve workflow approval "${runId}"`)) {
+      return true;
+    }
+    if (!orchestrator.db.getWorkflowRun(runId)) {
+      writeJson(res, 404, { error: `Workflow run "${runId}" not found` });
+      return true;
+    }
+    try {
+      const run = await orchestrator.resolveWorkflowApproval(runId, parsed);
+      writeJson(res, 202, { run });
+    } catch (err) {
+      writeJson(res, 409, {
+        error: err instanceof Error ? err.message : "Failed to resolve workflow approval",
+      });
+    }
+    return true;
+  }
+
+  // ---- Event-Driven Heartbeats & Anti-Stall Watchdog (Wave 16B) ----
+
+  if (pathname === "/api/heartbeats/triggers" && method === "GET") {
+    const rawType = url.searchParams.get("eventType");
+    const eventType = rawType ? HeartbeatEventTypeSchema.parse(rawType) : undefined;
+    writeJson(res, 200, { triggers: orchestrator.listEventTriggers(eventType) });
+    return true;
+  }
+
+  if (pathname === "/api/heartbeats/triggers" && method === "POST") {
+    const parsed = CreateEventTriggerInputSchema.parse(await readJsonBody(req));
+    if (!auth.requireAdminPinHttp(req, res, `Create event trigger "${parsed.name}"`)) {
+      return true;
+    }
+    writeJson(res, 201, { trigger: orchestrator.createEventTrigger(parsed) });
+    return true;
+  }
+
+  const triggerMatch = pathname.match(/^\/api\/heartbeats\/triggers\/([^/]+)$/);
+  if (triggerMatch && method === "PATCH") {
+    const id = decodeRouteParam(triggerMatch[1], "triggerId");
+    const body = JsonRecordSchema.parse(await readJsonBody(req));
+    const parsed = UpdateEventTriggerInputSchema.parse({ ...body, id });
+    if (!auth.requireAdminPinHttp(req, res, `Update event trigger "${id}"`)) {
+      return true;
+    }
+    const trigger = orchestrator.updateEventTrigger(parsed);
+    writeJson(res, trigger ? 200 : 404, { trigger });
+    return true;
+  }
+
+  if (triggerMatch && method === "DELETE") {
+    const id = decodeRouteParam(triggerMatch[1], "triggerId");
+    if (!auth.requireAdminPinHttp(req, res, `Delete event trigger "${id}"`)) {
+      return true;
+    }
+    const deleted = orchestrator.deleteEventTrigger(id);
+    writeJson(res, deleted ? 200 : 404, { deleted });
+    return true;
+  }
+
+  if (pathname === "/api/heartbeats/events" && method === "GET") {
+    const limitRaw = Number(url.searchParams.get("limit") ?? 100);
+    const limit = Number.isFinite(limitRaw) ? Math.max(1, Math.min(500, Math.round(limitRaw))) : 100;
+    const rawType = url.searchParams.get("eventType");
+    const eventType = rawType ? HeartbeatEventTypeSchema.parse(rawType) : undefined;
+    writeJson(res, 200, { events: orchestrator.listHeartbeatEvents(limit, eventType) });
+    return true;
+  }
+
+  if (pathname === "/api/watchdog/alerts" && method === "GET") {
+    const includeResolved = url.searchParams.get("includeResolved") === "true";
+    const limitRaw = Number(url.searchParams.get("limit") ?? 100);
+    const limit = Number.isFinite(limitRaw) ? Math.max(1, Math.min(500, Math.round(limitRaw))) : 100;
+    writeJson(res, 200, { alerts: orchestrator.listWatchdogAlerts({ includeResolved, limit }) });
+    return true;
+  }
+
+  if (pathname === "/api/watchdog/sweep" && method === "POST") {
+    if (!auth.requireAdminPinHttp(req, res, "Run anti-stall watchdog sweep")) {
+      return true;
+    }
+    const result = await orchestrator.runWatchdogSweep();
+    writeJson(res, 200, { result });
     return true;
   }
 

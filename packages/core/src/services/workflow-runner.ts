@@ -7,6 +7,7 @@ import type {
   WorkflowStepResult,
 } from "@sapbot/contracts";
 import { computeNextRunIso } from "../runtime/cron.js";
+import { safePublicFetch } from "../tools/network-security.js";
 
 /**
  * Evaluates a workflow Condition node expression safely without arbitrary code execution.
@@ -315,6 +316,25 @@ export interface WorkflowDagRunnerHooks {
   rerunUncertainStepIds?: readonly string[];
   hasCompletedDelivery?: (deliveryKey: string) => boolean | Promise<boolean>;
   triggerNodeId?: string;
+  hibernateOnApproval?: boolean;
+  runSubworkflow?: (params: {
+    workflowId: string;
+    input: string;
+    depth: number;
+    ancestorWorkflowIds: readonly string[];
+    signal?: AbortSignal;
+  }) => Promise<string>;
+  subworkflowDepth?: number;
+  ancestorWorkflowIds?: readonly string[];
+  httpFetch?: (
+    url: string,
+    options: {
+      method: string;
+      headers?: Record<string, string>;
+      body?: string;
+      signal?: AbortSignal;
+    },
+  ) => Promise<{ status: number; bodyText: string }>;
 }
 
 async function runWithAbortAndTimeout<T>(
@@ -367,9 +387,11 @@ export async function executeWorkflowGraph(
   fallbackAgentId: string,
   hooks: WorkflowDagRunnerHooks,
 ): Promise<{
-  status: "completed" | "interrupted" | "failed";
+  status: "completed" | "waiting_approval" | "interrupted" | "failed";
   results: WorkflowStepResult[];
   finalOutput: string;
+  pendingApprovalNodeId?: string | null;
+  approvalPrompt?: string | null;
 }> {
   const nodeTimeoutMs = Math.max(1_000, hooks.nodeTimeoutMs ?? DEFAULT_WORKFLOW_NODE_TIMEOUT_MS);
   const previousByStepId = new Map((hooks.previousResults ?? []).map((prev) => [prev.stepId, prev] as const));
@@ -516,12 +538,13 @@ export async function executeWorkflowGraph(
       stepId: n.id,
       stepName: n.title,
       agentId: n.agentId ?? fallbackAgentId,
-      status: prev?.status === "interrupted" ? "interrupted" : "pending",
-      output: prev?.status === "interrupted" ? prev.output : "",
+      status: prev?.status === "interrupted" || prev?.status === "waiting_approval" ? prev.status : "pending",
+      output: prev?.status === "interrupted" || prev?.status === "waiting_approval" ? prev.output : "",
       startedAt: prev?.startedAt ?? null,
       completedAt: null,
       sideEffectStatus: prev?.sideEffectStatus,
       deliveryKey: prev?.deliveryKey ?? null,
+      forwardedOutput: prev?.forwardedOutput,
     };
   });
 
@@ -547,44 +570,60 @@ export async function executeWorkflowGraph(
     }
   }
 
+  const MAX_HTTP_RESPONSE_CHARS = 100_000;
+  const MAX_SUBWORKFLOW_DEPTH = 3;
+  const MAX_LOOP_CONCURRENCY = 3;
+
+  const processed = new Set<string>();
+
+  // Fast-forward already completed steps during safe resume while reconstructing active edges and outputs
   for (let i = 0; i < orderedNodes.length; i += 1) {
     const node = orderedNodes[i];
     const slot = results[i];
-    if (!node || !slot) continue;
-
-    // Fast-forward already completed steps during safe resume while reconstructing active edges and outputs
-    if (slot.status === "completed") {
-      const skipped = slot.output === "(skipped: upstream branch did not fire)";
-      if (!skipped) {
-        nodeOutputs.set(node.id, slot.forwardedOutput ?? slot.output);
-        latestOutput = slot.forwardedOutput ?? slot.output;
-        if (node.kind === "condition") {
-          const matched =
-            slot.conditionMatched !== undefined ? slot.conditionMatched : slot.output.startsWith("yes:");
-          for (const edge of outgoingEdges.get(node.id) ?? []) {
-            if (
-              edge.branch === "always" ||
-              (matched && edge.branch === "yes") ||
-              (!matched && edge.branch === "no")
-            ) {
-              activeEdges.add(edge.id);
-            }
-          }
-        } else {
-          for (const edge of outgoingEdges.get(node.id) ?? []) {
+    if (!node || !slot || slot.status !== "completed") continue;
+    processed.add(node.id);
+    const skipped = slot.output === "(skipped: upstream branch did not fire)";
+    if (!skipped) {
+      nodeOutputs.set(node.id, slot.forwardedOutput ?? slot.output);
+      latestOutput = slot.forwardedOutput ?? slot.output;
+      if (node.kind === "condition") {
+        const matched =
+          slot.conditionMatched !== undefined ? slot.conditionMatched : slot.output.startsWith("yes:");
+        for (const edge of outgoingEdges.get(node.id) ?? []) {
+          if (
+            edge.branch === "always" ||
+            (matched && edge.branch === "yes") ||
+            (!matched && edge.branch === "no")
+          ) {
             activeEdges.add(edge.id);
           }
         }
+      } else {
+        for (const edge of outgoingEdges.get(node.id) ?? []) {
+          activeEdges.add(edge.id);
+        }
       }
-      continue;
     }
+  }
+
+  type WaveNodeOutcome =
+    | { kind: "completed"; index: number; outputText: string }
+    | { kind: "skipped"; index: number }
+    | { kind: "waiting_approval"; index: number; nodeId: string; approvalPrompt: string; prevText: string }
+    | { kind: "interrupted"; index: number }
+    | { kind: "failed"; index: number };
+
+  const executeSingleNode = async (index: number): Promise<WaveNodeOutcome> => {
+    const node = orderedNodes[index];
+    const slot = results[index];
+    if (!node || !slot) return { kind: "skipped", index };
 
     if (hooks.signal?.aborted) {
       slot.status = "failed";
       slot.output = "Workflow execution was aborted.";
       slot.completedAt = new Date().toISOString();
       hooks.onProgress([...results]);
-      return { status: "failed", results, finalOutput: latestOutput };
+      return { kind: "failed", index };
     }
 
     // Skip nodes outside the triggered subgraph when triggerNodeId is specified
@@ -594,7 +633,7 @@ export async function executeWorkflowGraph(
       slot.output = "(skipped: upstream branch did not fire)";
       slot.completedAt = new Date().toISOString();
       hooks.onProgress([...results]);
-      continue;
+      return { kind: "skipped", index };
     }
 
     // Skip conditional branch targets whose incoming edges did not fire when incoming edges exist
@@ -605,7 +644,7 @@ export async function executeWorkflowGraph(
       slot.output = "(skipped: upstream branch did not fire)";
       slot.completedAt = new Date().toISOString();
       hooks.onProgress([...results]);
-      continue;
+      return { kind: "skipped", index };
     }
 
     const upstreamInputs = incoming
@@ -628,7 +667,7 @@ export async function executeWorkflowGraph(
       slot.completedAt = new Date().toISOString();
       for (const edge of outgoingEdges.get(node.id) ?? []) activeEdges.add(edge.id);
       hooks.onProgress([...results]);
-      continue;
+      return { kind: "completed", index, outputText: prevText };
     }
 
     const deliveryKey =
@@ -642,7 +681,14 @@ export async function executeWorkflowGraph(
     slot.completedAt = null;
     slot.deliveryKey = deliveryKey;
     slot.sideEffectStatus =
-      node.kind === "llm" || node.kind === "agent" || node.kind === "output" ? "uncertain" : "none";
+      node.kind === "llm" ||
+      node.kind === "agent" ||
+      node.kind === "output" ||
+      node.kind === "http" ||
+      node.kind === "loop" ||
+      node.kind === "subworkflow"
+        ? "uncertain"
+        : "none";
     hooks.onProgress([...results]);
 
     try {
@@ -685,12 +731,30 @@ export async function executeWorkflowGraph(
           }
         }
       } else if (node.kind === "approval") {
+        const shouldHibernate =
+          node.durableApproval === true || (node.durableApproval !== false && hooks.hibernateOnApproval);
+        const approvalPrompt = resolvedPrompt || prevText || `Approval required for "${node.title}"`;
+        if (shouldHibernate) {
+          slot.status = "waiting_approval";
+          slot.sideEffectStatus = "none";
+          slot.forwardedOutput = prevText;
+          slot.output = approvalPrompt;
+          slot.completedAt = null;
+          hooks.onProgress([...results]);
+          return {
+            kind: "waiting_approval",
+            index,
+            nodeId: node.id,
+            approvalPrompt,
+            prevText,
+          };
+        }
         const approved = await runWithAbortAndTimeout(
           (signal) =>
             hooks.requestApproval({
               workflowName: workflow.name,
               nodeTitle: node.title,
-              previewText: resolvedPrompt || prevText,
+              previewText: approvalPrompt,
               agentId: node.agentId ?? fallbackAgentId,
               signal,
             }),
@@ -703,9 +767,148 @@ export async function executeWorkflowGraph(
           slot.output = "Rejected during workflow approval gate.";
           slot.completedAt = new Date().toISOString();
           hooks.onProgress([...results]);
-          return { status: "failed", results, finalOutput: prevText };
+          return { kind: "failed", index };
         }
         outputText = prevText;
+        slot.sideEffectStatus = "confirmed";
+        for (const edge of outgoingEdges.get(node.id) ?? []) activeEdges.add(edge.id);
+      } else if (node.kind === "http") {
+        const rawUrl = (node.httpUrl ?? "")
+          .replace(/\{\{\s*input\s*\}\}/gi, () => encodeURIComponent(initialInput))
+          .replace(/\{\{\s*(?:prev|previous)\s*\}\}/gi, () => encodeURIComponent(prevText))
+          .trim();
+        if (!rawUrl) {
+          throw new Error(`HTTP node "${node.title}" requires a valid httpUrl.`);
+        }
+        const method = (node.httpMethod ?? "GET").toUpperCase();
+        const body =
+          method !== "GET" && method !== "DELETE" && node.promptTemplate.trim() ? resolvedPrompt : undefined;
+        const headers: Record<string, string> = { ...(node.httpHeaders ?? {}) };
+        if (body && !Object.keys(headers).some((k) => k.toLowerCase() === "content-type")) {
+          headers["Content-Type"] = "application/json";
+        }
+        const httpResult = await runWithAbortAndTimeout(
+          async (signal) => {
+            if (hooks.httpFetch) {
+              return hooks.httpFetch(rawUrl, { method, headers, body, signal });
+            }
+            const { response } = await safePublicFetch(rawUrl, {
+              method,
+              headers,
+              body,
+              signal,
+            });
+            const text = await response.text();
+            return { status: response.status, bodyText: text };
+          },
+          Math.min(nodeTimeoutMs, 60_000),
+          hooks.signal,
+        );
+        if (httpResult.status >= 400) {
+          throw new Error(
+            `HTTP ${method} ${rawUrl} failed with status ${httpResult.status}: ${httpResult.bodyText.slice(0, 500)}`,
+          );
+        }
+        outputText = httpResult.bodyText.slice(0, MAX_HTTP_RESPONSE_CHARS);
+        slot.sideEffectStatus = "confirmed";
+        for (const edge of outgoingEdges.get(node.id) ?? []) activeEdges.add(edge.id);
+      } else if (node.kind === "loop") {
+        const delimiter = node.loopDelimiter ?? "\n";
+        const maxItems = Math.max(1, Math.min(100, node.loopMaxItems ?? 25));
+        let items: string[] = [];
+        if (delimiter.toLowerCase() === "json") {
+          try {
+            const parsed: unknown = JSON.parse(prevText);
+            if (Array.isArray(parsed)) {
+              items = parsed.map((entry) => (typeof entry === "string" ? entry : JSON.stringify(entry)));
+            }
+          } catch {
+            items = prevText
+              .split("\n")
+              .map((s) => s.trim())
+              .filter(Boolean);
+          }
+        } else {
+          const splitToken = delimiter === "\\n" ? "\n" : delimiter || "\n";
+          items = prevText
+            .split(splitToken)
+            .map((s) => s.trim())
+            .filter(Boolean);
+        }
+        const boundedItems = items.slice(0, maxItems);
+        const template = node.promptTemplate.trim() || "{{item}}";
+        const useAgent = Boolean(node.agentId || node.model || node.providerId);
+        const mappedOutputs: string[] = new Array(boundedItems.length);
+        let cursor = 0;
+        const workerCount = Math.min(MAX_LOOP_CONCURRENCY, Math.max(1, boundedItems.length));
+        await Promise.all(
+          Array.from({ length: workerCount }, async () => {
+            while (cursor < boundedItems.length) {
+              const idx = cursor;
+              cursor += 1;
+              const item = boundedItems[idx] ?? "";
+              const itemPrompt = template
+                .replace(/\{\{\s*item\s*\}\}/gi, () => item)
+                .replace(/\{\{\s*index\s*\}\}/gi, () => String(idx))
+                .replace(/\{\{\s*input\s*\}\}/gi, () => initialInput)
+                .replace(/\{\{\s*(?:prev|previous)\s*\}\}/gi, () => prevText);
+              if (useAgent) {
+                mappedOutputs[idx] = await runWithAbortAndTimeout(
+                  (signal) =>
+                    hooks.runAgentPrompt({
+                      agentId: node.agentId ?? fallbackAgentId,
+                      prompt: itemPrompt,
+                      overrideProviderId: node.providerId,
+                      overrideModel: node.model,
+                      signal,
+                    }),
+                  nodeTimeoutMs,
+                  hooks.signal,
+                );
+              } else {
+                mappedOutputs[idx] = itemPrompt;
+              }
+            }
+          }),
+        );
+        outputText = mappedOutputs.join("\n");
+        slot.sideEffectStatus = "confirmed";
+        for (const edge of outgoingEdges.get(node.id) ?? []) activeEdges.add(edge.id);
+      } else if (node.kind === "subworkflow") {
+        const targetWorkflowId = node.subworkflowId?.trim();
+        if (!targetWorkflowId) {
+          throw new Error(`Subworkflow node "${node.title}" is missing target subworkflowId.`);
+        }
+        const currentDepth = hooks.subworkflowDepth ?? 0;
+        if (currentDepth >= MAX_SUBWORKFLOW_DEPTH) {
+          throw new Error(
+            `Subworkflow nesting limit (${MAX_SUBWORKFLOW_DEPTH}) exceeded at node "${node.title}".`,
+          );
+        }
+        const ancestors = new Set([...(hooks.ancestorWorkflowIds ?? []), workflow.id]);
+        if (ancestors.has(targetWorkflowId)) {
+          throw new Error(
+            `Subworkflow cycle detected: workflow "${targetWorkflowId}" is already an active ancestor.`,
+          );
+        }
+        if (!hooks.runSubworkflow) {
+          throw new Error(`Subworkflow execution hook is not configured for node "${node.title}".`);
+        }
+        const subInput = node.promptTemplate.trim() ? resolvedPrompt : prevText;
+        outputText = await runWithAbortAndTimeout(
+          (signal) =>
+            hooks.runSubworkflow
+              ? hooks.runSubworkflow({
+                  workflowId: targetWorkflowId,
+                  input: subInput,
+                  depth: currentDepth + 1,
+                  ancestorWorkflowIds: [...ancestors],
+                  signal,
+                })
+              : Promise.reject(new Error("Subworkflow runner unavailable")),
+          nodeTimeoutMs,
+          hooks.signal,
+        );
         slot.sideEffectStatus = "confirmed";
         for (const edge of outgoingEdges.get(node.id) ?? []) activeEdges.add(edge.id);
       } else if (node.kind === "output") {
@@ -740,7 +943,7 @@ export async function executeWorkflowGraph(
             slot.sideEffectStatus = "pending";
             slot.output = textToDeliver;
             hooks.onProgress([...results]);
-            return { status: "interrupted", results, finalOutput: latestOutput };
+            return { kind: "interrupted", index };
           }
         }
         outputText = textToDeliver;
@@ -749,17 +952,69 @@ export async function executeWorkflowGraph(
       }
 
       nodeOutputs.set(node.id, outputText);
-      latestOutput = outputText;
       slot.status = "completed";
       slot.output = outputText;
       slot.completedAt = new Date().toISOString();
       hooks.onProgress([...results]);
+      return { kind: "completed", index, outputText };
     } catch (err) {
       slot.status = "failed";
       slot.output = err instanceof Error ? err.message : "Node failed";
       slot.completedAt = new Date().toISOString();
       hooks.onProgress([...results]);
+      return { kind: "failed", index };
+    }
+  };
+
+  // Execute topological dependency waves in parallel when edges exist;
+  // fall back to sequential execution when a DAG has zero edges (legacy sequential chain).
+  while (processed.size < orderedNodes.length) {
+    let readyIndices: number[];
+    if (workflow.edges.length === 0) {
+      const nextIdx = orderedNodes.findIndex((n) => !processed.has(n.id));
+      readyIndices = nextIdx >= 0 ? [nextIdx] : [];
+    } else {
+      readyIndices = [];
+      for (let i = 0; i < orderedNodes.length; i += 1) {
+        const node = orderedNodes[i];
+        if (!node || processed.has(node.id)) continue;
+        const incoming = incomingEdges.get(node.id) ?? [];
+        if (incoming.every((edge) => processed.has(edge.fromNodeId))) {
+          readyIndices.push(i);
+        }
+      }
+    }
+
+    if (readyIndices.length === 0) break;
+
+    const waveOutcomes = await Promise.all(readyIndices.map((idx) => executeSingleNode(idx)));
+
+    for (const idx of readyIndices) {
+      const node = orderedNodes[idx];
+      if (node) processed.add(node.id);
+    }
+
+    for (const outcome of waveOutcomes) {
+      if (outcome.kind === "completed") {
+        latestOutput = outcome.outputText;
+      }
+    }
+
+    if (waveOutcomes.some((o) => o.kind === "failed")) {
       return { status: "failed", results, finalOutput: latestOutput };
+    }
+    if (waveOutcomes.some((o) => o.kind === "interrupted")) {
+      return { status: "interrupted", results, finalOutput: latestOutput };
+    }
+    const waiting = waveOutcomes.find((o) => o.kind === "waiting_approval");
+    if (waiting && waiting.kind === "waiting_approval") {
+      return {
+        status: "waiting_approval",
+        results,
+        finalOutput: waiting.prevText,
+        pendingApprovalNodeId: waiting.nodeId,
+        approvalPrompt: waiting.approvalPrompt,
+      };
     }
   }
 

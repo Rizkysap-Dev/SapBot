@@ -93,6 +93,27 @@ const NODE_KIND_META: Record<
     badgeClass: "bg-[#FF9829]/20 text-[#FF9829]",
     icon: ShieldAlert,
   },
+  http: {
+    label: "HTTP Request",
+    labelId: "Permintaan HTTP",
+    colorClass: "border-[#38BDF8]/65 bg-[var(--k3-bg-surface)]",
+    badgeClass: "bg-[#38BDF8]/15 text-[#38BDF8]",
+    icon: Link2,
+  },
+  loop: {
+    label: "Loop / Map",
+    labelId: "Perulangan",
+    colorClass: "border-[#14B8A6]/65 bg-[var(--k3-bg-surface)]",
+    badgeClass: "bg-[#14B8A6]/15 text-[#14B8A6]",
+    icon: LayoutGrid,
+  },
+  subworkflow: {
+    label: "Subworkflow",
+    labelId: "Sub-Alur",
+    colorClass: "border-[#C084FC]/65 bg-[var(--k3-bg-surface)]",
+    badgeClass: "bg-[#C084FC]/15 text-[#C084FC]",
+    icon: GitBranch,
+  },
   output: {
     label: "Output",
     labelId: "Keluaran",
@@ -610,6 +631,33 @@ export function WorkflowGraphCanvas({
         err instanceof Error
           ? err.message
           : t("Failed to resume interrupted workflow", "Gagal melanjutkan alur kerja yang terputus"),
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleResolveApproval = async (run: WorkflowRun, approved: boolean) => {
+    setBusy(true);
+    try {
+      const updated = await window.sapbot.resolveWorkflowApproval(run.id, { approved });
+      await onRefresh();
+      onNotify?.(
+        approved
+          ? t(
+              `Approved workflow run ${updated.id.slice(0, 8)} — resuming execution`,
+              `Menyetujui alur kerja ${updated.id.slice(0, 8)} — melanjutkan eksekusi`,
+            )
+          : t(
+              `Rejected workflow run ${updated.id.slice(0, 8)}`,
+              `Menolak alur kerja ${updated.id.slice(0, 8)}`,
+            ),
+      );
+    } catch (err) {
+      onNotify?.(
+        err instanceof Error
+          ? err.message
+          : t("Failed to resolve workflow approval", "Gagal memproses persetujuan alur kerja"),
       );
     } finally {
       setBusy(false);
@@ -1262,6 +1310,123 @@ export function WorkflowGraphCanvas({
                 </div>
               ) : null}
 
+              {selectedNode.kind === "approval" ? (
+                <label className="flex items-center gap-2 rounded-[8px] border border-[var(--k3-border-subtle)] bg-[var(--k3-bg-elevated)] px-2.5 py-2 text-[11px] text-[var(--k3-text-primary)]">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(selectedNode.durableApproval)}
+                    onChange={(e) => updateSelectedNode({ durableApproval: e.target.checked })}
+                    className="h-3.5 w-3.5 accent-[#FF9829]"
+                  />
+                  <span>
+                    {t(
+                      "Durable hibernation (survives restarts until approved)",
+                      "Hibernasi persisten (bertahan meski server restart hingga disetujui)",
+                    )}
+                  </span>
+                </label>
+              ) : null}
+
+              {selectedNode.kind === "http" ? (
+                <div className="space-y-2">
+                  <div className="grid grid-cols-3 gap-2">
+                    <div>
+                      <label htmlFor="wf-node-http-method" className="k3-eyebrow mb-1 block">
+                        {t("Method", "Metode")}
+                      </label>
+                      <select
+                        id="wf-node-http-method"
+                        value={selectedNode.httpMethod ?? "GET"}
+                        onChange={(e) =>
+                          updateSelectedNode({
+                            httpMethod: e.target.value as WorkflowNode["httpMethod"],
+                          })
+                        }
+                        className="k3-input w-full px-2 py-1.5 text-xs"
+                      >
+                        <option value="GET">GET</option>
+                        <option value="POST">POST</option>
+                        <option value="PUT">PUT</option>
+                        <option value="PATCH">PATCH</option>
+                        <option value="DELETE">DELETE</option>
+                      </select>
+                    </div>
+                    <div className="col-span-2">
+                      <label htmlFor="wf-node-http-url" className="k3-eyebrow mb-1 block">
+                        {t("URL (SSRF-guarded)", "URL (dilindungi SSRF)")}
+                      </label>
+                      <input
+                        id="wf-node-http-url"
+                        type="url"
+                        value={selectedNode.httpUrl ?? ""}
+                        onChange={(e) => updateSelectedNode({ httpUrl: e.target.value || null })}
+                        placeholder="https://api.example.com/v1/items"
+                        className="k3-input w-full px-2.5 py-1.5 font-mono text-[11px]"
+                      />
+                    </div>
+                  </div>
+                </div>
+              ) : null}
+
+              {selectedNode.kind === "loop" ? (
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label htmlFor="wf-node-loop-delim" className="k3-eyebrow mb-1 block">
+                      {t("Split Mode", "Pemisah Item")}
+                    </label>
+                    <input
+                      id="wf-node-loop-delim"
+                      type="text"
+                      value={selectedNode.loopDelimiter ?? "\\n"}
+                      onChange={(e) => updateSelectedNode({ loopDelimiter: e.target.value || "\n" })}
+                      placeholder="\\n or json or ,"
+                      className="k3-input w-full px-2.5 py-1.5 font-mono text-[11px]"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="wf-node-loop-max" className="k3-eyebrow mb-1 block">
+                      {t("Max Items", "Maks. Item")}
+                    </label>
+                    <input
+                      id="wf-node-loop-max"
+                      type="number"
+                      min={1}
+                      max={100}
+                      value={selectedNode.loopMaxItems ?? 25}
+                      onChange={(e) =>
+                        updateSelectedNode({
+                          loopMaxItems: Math.max(1, Math.min(100, Number(e.target.value) || 25)),
+                        })
+                      }
+                      className="k3-input w-full px-2.5 py-1.5 font-mono text-[11px]"
+                    />
+                  </div>
+                </div>
+              ) : null}
+
+              {selectedNode.kind === "subworkflow" ? (
+                <div>
+                  <label htmlFor="wf-node-subwf" className="k3-eyebrow mb-1 block">
+                    {t("Target Subworkflow", "Sub-Alur Target")}
+                  </label>
+                  <select
+                    id="wf-node-subwf"
+                    value={selectedNode.subworkflowId ?? ""}
+                    onChange={(e) => updateSelectedNode({ subworkflowId: e.target.value || null })}
+                    className="k3-input w-full px-2.5 py-1.5 text-xs"
+                  >
+                    <option value="">{t("-- Select Workflow --", "-- Pilih Alur Kerja --")}</option>
+                    {workflows
+                      .filter((w) => w.id !== selectedWorkflowId)
+                      .map((w) => (
+                        <option key={w.id} value={w.id}>
+                          {w.name}
+                        </option>
+                      ))}
+                  </select>
+                </div>
+              ) : null}
+
               {selectedNode.kind === "output" ? (
                 <div className="grid grid-cols-2 gap-2">
                   <div>
@@ -1403,7 +1568,8 @@ export function WorkflowGraphCanvas({
                 tone={
                   latestRunForSelected.status === "completed"
                     ? "healthy"
-                    : latestRunForSelected.status === "interrupted"
+                    : latestRunForSelected.status === "interrupted" ||
+                        latestRunForSelected.status === "waiting_approval"
                       ? "warning"
                       : latestRunForSelected.status === "failed"
                         ? "danger"
@@ -1414,7 +1580,26 @@ export function WorkflowGraphCanvas({
               {latestRunForSelected.triggeredBy}
             </span>
             <div className="flex flex-wrap items-center gap-2">
-              {latestRunForSelected.stepResults.some((s) => s.sideEffectStatus === "pending") ? (
+              {latestRunForSelected.status === "waiting_approval" ? (
+                <>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void handleResolveApproval(latestRunForSelected, true)}
+                    className="rounded-[8px] border border-[#2CE58B]/40 bg-[#2CE58B]/15 px-2.5 py-1 text-[11px] font-semibold text-[#2CE58B] hover:bg-[#2CE58B]/25 disabled:opacity-50"
+                  >
+                    {t("Approve & Resume", "Setujui & Lanjutkan")}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void handleResolveApproval(latestRunForSelected, false)}
+                    className="rounded-[8px] border border-[#E5484D]/40 bg-[#E5484D]/15 px-2.5 py-1 text-[11px] font-semibold text-[#E5484D] hover:bg-[#E5484D]/25 disabled:opacity-50"
+                  >
+                    {t("Reject", "Tolak")}
+                  </button>
+                </>
+              ) : latestRunForSelected.stepResults.some((s) => s.sideEffectStatus === "pending") ? (
                 <span
                   role="status"
                   className="inline-flex items-center rounded-[8px] border border-amber-400/35 bg-amber-500/10 px-2.5 py-1 text-[11px] font-medium text-amber-200"
@@ -1457,7 +1642,8 @@ export function WorkflowGraphCanvas({
                 className={`rounded px-2 py-0.5 font-mono text-[10px] font-semibold ${
                   latestRunForSelected.status === "completed"
                     ? "bg-[#2CE58B]/15 text-[#2CE58B]"
-                    : latestRunForSelected.status === "interrupted"
+                    : latestRunForSelected.status === "interrupted" ||
+                        latestRunForSelected.status === "waiting_approval"
                       ? "bg-[#FF9829]/15 text-[#FF9829]"
                       : latestRunForSelected.status === "failed"
                         ? "bg-[#E5484D]/15 text-[#E5484D]"

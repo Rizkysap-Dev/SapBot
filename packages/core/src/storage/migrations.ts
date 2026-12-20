@@ -1061,4 +1061,68 @@ export const MIGRATIONS: readonly Migration[] = [
       CREATE INDEX IF NOT EXISTS idx_issue_comments_issue ON project_issue_comments(issue_id, created_at ASC);
     `,
   },
+  {
+    version: 33,
+    name: "wave16b_heartbeats_watchdog_durable_workflows",
+    sql: "",
+    run(db) {
+      for (const [table, column, definition] of [
+        ["workflow_runs", "suspended_at", "TEXT"],
+        ["workflow_runs", "pending_approval_node_id", "TEXT"],
+        ["workflow_runs", "approval_prompt", "TEXT"],
+        ["workflow_runs", "approval_note", "TEXT"],
+      ] as const) {
+        if (!db.prepare(`SELECT 1 FROM pragma_table_info('${table}') WHERE name=?`).get(column)) {
+          db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+        }
+      }
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS event_triggers (
+          id TEXT PRIMARY KEY,
+          name TEXT NOT NULL,
+          event_type TEXT NOT NULL,
+          filter_pattern TEXT NOT NULL DEFAULT '',
+          action_type TEXT NOT NULL DEFAULT 'wake_agent',
+          target_id TEXT NOT NULL,
+          prompt_template TEXT NOT NULL DEFAULT '',
+          cooldown_seconds INTEGER NOT NULL DEFAULT 60,
+          enabled INTEGER NOT NULL DEFAULT 1,
+          last_triggered_at TEXT,
+          trigger_count INTEGER NOT NULL DEFAULT 0,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_event_triggers_type ON event_triggers(event_type, enabled);
+
+        CREATE TABLE IF NOT EXISTS heartbeat_events (
+          id TEXT PRIMARY KEY,
+          trigger_id TEXT REFERENCES event_triggers(id) ON DELETE SET NULL,
+          event_type TEXT NOT NULL,
+          source_id TEXT NOT NULL,
+          summary TEXT NOT NULL,
+          payload_json TEXT NOT NULL DEFAULT '{}',
+          target_id TEXT,
+          status TEXT NOT NULL,
+          error TEXT,
+          created_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_heartbeat_events_created ON heartbeat_events(created_at DESC);
+        CREATE INDEX IF NOT EXISTS idx_heartbeat_events_type ON heartbeat_events(event_type, created_at DESC);
+
+        CREATE TABLE IF NOT EXISTS watchdog_alerts (
+          id TEXT PRIMARY KEY,
+          kind TEXT NOT NULL,
+          severity TEXT NOT NULL,
+          entity_id TEXT NOT NULL,
+          agent_id TEXT,
+          title TEXT NOT NULL,
+          detail TEXT NOT NULL,
+          resolved_at TEXT,
+          created_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_watchdog_alerts_open ON watchdog_alerts(resolved_at, created_at DESC);
+        CREATE INDEX IF NOT EXISTS idx_watchdog_alerts_entity ON watchdog_alerts(kind, entity_id, resolved_at);
+      `);
+    },
+  },
 ];

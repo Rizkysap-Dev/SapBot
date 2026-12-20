@@ -117,6 +117,12 @@ export {
   evalSkillTriggerRecall,
   runOfflineEvalSuite,
 } from "./services/eval-suite.js";
+export {
+  type ActiveTurnSnapshot,
+  DEFAULT_TURN_STALL_THRESHOLD_MS,
+  DEFAULT_WORKFLOW_STALL_THRESHOLD_MS,
+  HeartbeatWatchdogService,
+} from "./services/heartbeat-watchdog-service.js";
 export { HostedSitesManager } from "./services/hosted-sites.js";
 export {
   type ApplyFullBackupParams,
