@@ -4,6 +4,8 @@ import {
   AgentMailItemSchema,
   AgentSchema,
   AgentWaitSchema,
+  ArtifactCommentSchema,
+  ArtifactSchema,
   BrowserControlStateSchema,
   ChannelMessageSchema,
   ChannelSchema,
@@ -401,6 +403,19 @@ export const WsServerEventSchema = z
     z.object({
       type: z.literal("watchdog.alert"),
       alert: WatchdogAlertSchema,
+    }),
+    z.object({
+      type: z.literal("artifact.updated"),
+      artifact: ArtifactSchema,
+    }),
+    z.object({
+      type: z.literal("artifact.deleted"),
+      artifactId: z.string(),
+    }),
+    z.object({
+      type: z.literal("artifact.comment.updated"),
+      artifactId: z.string(),
+      comment: ArtifactCommentSchema,
     }),
   ])
   .and(

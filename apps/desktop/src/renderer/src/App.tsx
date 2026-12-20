@@ -1,6 +1,7 @@
 import {
   type Agent,
   type AgentGovernanceDraft,
+  type Artifact,
   type AttachmentRef,
   type Channel,
   DEFAULT_PERSONAL_SETTINGS,
@@ -72,6 +73,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import type { AppInfo } from "../../shared/desktop-api.js";
 import { AdminPinUnlockModal } from "./components/AdminPinUnlockModal.js";
 import { AgentModal } from "./components/AgentModal.js";
+import { ArtifactCanvasPanel } from "./components/ArtifactCanvasPanel.js";
 import { AttachmentPreviewModal } from "./components/AttachmentPreviewModal.js";
 import { AutomationHubModal, type HubTab } from "./components/AutomationHubModal.js";
 import { ACCENT_HEX, BotAvatar, ChannelLogo } from "./components/BotAvatar.js";
@@ -179,6 +181,9 @@ export function App() {
   const [transcribing, setTranscribing] = useState(false);
   const [dictationSeconds, setDictationSeconds] = useState(0);
   const [inspectorOpen, setInspectorOpen] = useState(false);
+  const [canvasOpen, setCanvasOpen] = useState(false);
+  const [threadArtifacts, setThreadArtifacts] = useState<Artifact[]>([]);
+  const [selectedArtifactId, setSelectedArtifactId] = useState<string | null>(null);
   const [inspectorCollapsed, setInspectorCollapsed] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [requestNewChannelNonce, setRequestNewChannelNonce] = useState(0);
@@ -1578,6 +1583,47 @@ export function App() {
   const onMessageBranch = useCallback((id: string) => void handleBranchThread(id), [handleBranchThread]);
   const handleSendRef = useRef(handleSend);
   handleSendRef.current = handleSend;
+
+  const refreshThreadArtifacts = useCallback(async () => {
+    if (!selectedAgentId) {
+      setThreadArtifacts([]);
+      return;
+    }
+    const items = await window.sapbot
+      .listArtifacts(selectedThreadId ? { threadId: selectedThreadId } : { agentId: selectedAgentId })
+      .catch(() => [] as Artifact[]);
+    setThreadArtifacts(items);
+  }, [selectedAgentId, selectedThreadId]);
+
+  useEffect(() => {
+    void refreshThreadArtifacts();
+  }, [refreshThreadArtifacts]);
+
+  useEffect(() => {
+    const unsub = window.sapbot.onStreamEvent((event) => {
+      if (event.type === "artifact.updated") {
+        const matchesActive =
+          (selectedThreadId && event.artifact.threadId === selectedThreadId) ||
+          (!selectedThreadId && selectedAgentId && event.artifact.agentId === selectedAgentId);
+        if (!matchesActive) return;
+        setThreadArtifacts((prev) => {
+          const exists = prev.some((a) => a.id === event.artifact.id);
+          return exists
+            ? prev.map((a) => (a.id === event.artifact.id ? event.artifact : a))
+            : [event.artifact, ...prev];
+        });
+        setSelectedArtifactId((prev) => prev ?? event.artifact.id);
+        if (event.artifact.version === 1 && event.artifact.createdBy !== "Owner") {
+          setSelectedArtifactId(event.artifact.id);
+          setCanvasOpen(true);
+        }
+      } else if (event.type === "artifact.deleted") {
+        setThreadArtifacts((prev) => prev.filter((a) => a.id !== event.artifactId));
+        setSelectedArtifactId((prev) => (prev === event.artifactId ? null : prev));
+      }
+    });
+    return () => unsub();
+  }, [selectedAgentId, selectedThreadId]);
 
   const onMessageRetry = useCallback((msg: Message) => {
     const list = messagesRef.current;
@@ -3108,6 +3154,9 @@ export function App() {
                     sideQuestionLoading={sideQuestionLoading}
                     inspectorOpen={inspectorOpen}
                     setInspectorOpen={setInspectorOpen}
+                    canvasOpen={canvasOpen}
+                    setCanvasOpen={setCanvasOpen}
+                    artifactsCount={threadArtifacts.length}
                     confirmClearThread={confirmClearThread}
                     setConfirmClearThread={setConfirmClearThread}
                     showScrollToBottom={showScrollToBottom}
@@ -3188,6 +3237,20 @@ export function App() {
                     onRestoreCheckpoint={handleRestoreCheckpoint}
                   />
                 )}
+
+                <ArtifactCanvasPanel
+                  open={activePage === "agents" && !selectedChannel && canvasOpen && selectedAgent !== null}
+                  agentId={selectedAgent?.id ?? null}
+                  threadId={selectedThreadId}
+                  artifacts={threadArtifacts}
+                  selectedArtifactId={selectedArtifactId}
+                  onSelectArtifact={setSelectedArtifactId}
+                  onArtifactsChanged={refreshThreadArtifacts}
+                  onSendPromptToChat={(prompt) => {
+                    void handleSendRef.current(prompt);
+                  }}
+                  onClose={() => setCanvasOpen(false)}
+                />
 
                 <RightInspector
                   activeServerId={activeServerId}

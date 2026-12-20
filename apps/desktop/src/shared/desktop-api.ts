@@ -1,4 +1,5 @@
 import type {
+  AddArtifactCommentInput,
   AddIssueCommentInput,
   Agent,
   AgentDataQueryResult,
@@ -7,6 +8,11 @@ import type {
   AgentMailItem,
   AgentWait,
   AppleAppQueryResult,
+  Artifact,
+  ArtifactComment,
+  ArtifactCommentStatus,
+  ArtifactKind,
+  ArtifactVersion,
   AttachmentRef,
   AuditLogListQuery,
   AuditLogListResult,
@@ -41,6 +47,7 @@ import type {
   ConnectorVaultEntry,
   CreateAgentInput,
   CreateAgentWaitInput,
+  CreateArtifactInput,
   CreateBrowserProxyInput,
   CreateChannelInput,
   CreateEventTriggerInput,
@@ -124,10 +131,12 @@ import type {
   RemoteDesktopStatus,
   RemoteDesktopTarget,
   RemoteDesktopVideoCodec,
+  ResolveArtifactCommentInput,
   ResolveGovernanceDraftInput,
   ResolveInteractionInput,
   ResolveKnowledgeConflictInput,
   ResolveWorkflowApprovalInput,
+  RestoreArtifactVersionInput,
   RestoreCheckpointResult,
   ResumeWorkflowRunInput,
   RevokeMemoryShareInput,
@@ -160,6 +169,7 @@ import type {
   TurnCheckpoint,
   UnlockBitwardenInput,
   UpdateAgentInput,
+  UpdateArtifactInput,
   UpdateChannelInput,
   UpdateCheckResult,
   UpdateEventTriggerInput,
@@ -697,6 +707,25 @@ export interface SapBotDesktopApi {
   deleteIssue(id: string): Promise<boolean>;
   listIssueComments(issueId: string): Promise<ProjectIssueComment[]>;
   addIssueComment(input: AddIssueCommentInput): Promise<ProjectIssueComment>;
+
+  // Wave 17A: Persistent Canvas Artifacts, Versioning & Inline Comments
+  listArtifacts(filter?: {
+    agentId?: string;
+    threadId?: string;
+    channelId?: string;
+    projectId?: string;
+    kind?: ArtifactKind;
+    limit?: number;
+  }): Promise<Artifact[]>;
+  getArtifact(id: string): Promise<Artifact | null>;
+  createArtifact(input: CreateArtifactInput): Promise<Artifact>;
+  updateArtifact(input: UpdateArtifactInput): Promise<Artifact | null>;
+  deleteArtifact(id: string): Promise<boolean>;
+  listArtifactVersions(artifactId: string): Promise<ArtifactVersion[]>;
+  restoreArtifactVersion(input: RestoreArtifactVersionInput): Promise<Artifact | null>;
+  listArtifactComments(artifactId: string, status?: ArtifactCommentStatus): Promise<ArtifactComment[]>;
+  addArtifactComment(input: AddArtifactCommentInput): Promise<ArtifactComment>;
+  resolveArtifactComment(input: ResolveArtifactCommentInput): Promise<ArtifactComment | null>;
   focusMainWindow(agentId?: string): Promise<void>;
 
   listThemes(): Promise<ThemePalette[]>;

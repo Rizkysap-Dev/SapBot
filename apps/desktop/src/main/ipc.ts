@@ -5,8 +5,11 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
+  AddArtifactCommentInputSchema,
   AddIssueCommentInputSchema,
   AnyProviderIdSchema,
+  ArtifactCommentStatusSchema,
+  ArtifactKindSchema,
   type AttachmentRef,
   AuditLogListQuerySchema,
   BrowserActionInputSchema,
@@ -18,6 +21,7 @@ import {
   ComputerUseActionInputSchema,
   CreateAgentInputSchema,
   CreateAgentWaitInputSchema,
+  CreateArtifactInputSchema,
   CreateBrowserProxyInputSchema,
   CreateChannelInputSchema,
   CreateEventTriggerInputSchema,
@@ -51,10 +55,12 @@ import {
   ProviderCredentialInputSchema,
   RemoteDesktopInputSchema,
   RemoteDesktopTargetSchema,
+  ResolveArtifactCommentInputSchema,
   ResolveGovernanceDraftInputSchema,
   ResolveInteractionInputSchema,
   ResolveKnowledgeConflictInputSchema,
   ResolveWorkflowApprovalInputSchema,
+  RestoreArtifactVersionInputSchema,
   ResumeWorkflowRunInputSchema,
   RevokeMemoryShareInputSchema,
   RollbackSkillRevisionInputSchema,
@@ -72,6 +78,7 @@ import {
   TestSkillStudioInputSchema,
   UnlockBitwardenInputSchema,
   UpdateAgentInputSchema,
+  UpdateArtifactInputSchema,
   UpdateChannelInputSchema,
   UpdateEventTriggerInputSchema,
   UpdateKnowledgeSyncConfigInputSchema,
@@ -1920,6 +1927,59 @@ export function registerIpcHandlers(options: RegisterIpcOptions): RegisteredIpcC
   handleTrusted(IPC_CHANNELS.issuesAddComment, (_ev, rawInput: unknown) => {
     const parsed = AddIssueCommentInputSchema.parse(rawInput);
     return orchestrator.addIssueComment(parsed);
+  });
+
+  // Wave 17A: Persistent Canvas Artifacts, Versioning & Inline Comments
+  handleTrusted(IPC_CHANNELS.artifactsList, (_ev, rawFilter?: unknown) => {
+    const filter = z
+      .object({
+        agentId: z.string().optional(),
+        threadId: z.string().optional(),
+        channelId: z.string().optional(),
+        projectId: z.string().optional(),
+        kind: ArtifactKindSchema.optional(),
+        limit: z.number().int().min(1).max(200).optional(),
+      })
+      .optional()
+      .parse(rawFilter);
+    return orchestrator.listArtifacts(filter);
+  });
+  handleTrusted(IPC_CHANNELS.artifactsGet, (_ev, rawId: unknown) => {
+    const id = z.string().min(1).parse(rawId);
+    return orchestrator.getArtifact(id);
+  });
+  handleTrusted(IPC_CHANNELS.artifactsCreate, (_ev, rawInput: unknown) => {
+    const parsed = CreateArtifactInputSchema.parse(rawInput);
+    return orchestrator.createArtifact(parsed);
+  });
+  handleTrusted(IPC_CHANNELS.artifactsUpdate, (_ev, rawInput: unknown) => {
+    const parsed = UpdateArtifactInputSchema.parse(rawInput);
+    return orchestrator.updateArtifact(parsed);
+  });
+  handleTrusted(IPC_CHANNELS.artifactsDelete, (_ev, rawId: unknown) => {
+    const id = z.string().min(1).parse(rawId);
+    return orchestrator.deleteArtifact(id);
+  });
+  handleTrusted(IPC_CHANNELS.artifactsListVersions, (_ev, rawArtifactId: unknown) => {
+    const artifactId = z.string().min(1).parse(rawArtifactId);
+    return orchestrator.listArtifactVersions(artifactId);
+  });
+  handleTrusted(IPC_CHANNELS.artifactsRestoreVersion, (_ev, rawInput: unknown) => {
+    const parsed = RestoreArtifactVersionInputSchema.parse(rawInput);
+    return orchestrator.restoreArtifactVersion(parsed);
+  });
+  handleTrusted(IPC_CHANNELS.artifactsListComments, (_ev, rawArtifactId: unknown, rawStatus?: unknown) => {
+    const artifactId = z.string().min(1).parse(rawArtifactId);
+    const status = rawStatus ? ArtifactCommentStatusSchema.parse(rawStatus) : undefined;
+    return orchestrator.listArtifactComments(artifactId, status);
+  });
+  handleTrusted(IPC_CHANNELS.artifactsAddComment, (_ev, rawInput: unknown) => {
+    const parsed = AddArtifactCommentInputSchema.parse(rawInput);
+    return orchestrator.addArtifactComment(parsed);
+  });
+  handleTrusted(IPC_CHANNELS.artifactsResolveComment, (_ev, rawInput: unknown) => {
+    const parsed = ResolveArtifactCommentInputSchema.parse(rawInput);
+    return orchestrator.resolveArtifactComment(parsed);
   });
 
   handleTrusted(IPC_CHANNELS.appFocusMain, (_ev, rawAgentId: unknown) => {

@@ -1,5 +1,6 @@
 import { type Agent, isTurboModeActive, type McpServer } from "@sapbot/contracts";
 import { coerceToolArgsToSchema, parseAndRepairToolArgsJson } from "../providers/loop-guard.js";
+import { createArtifactTools } from "./builtin-artifact-tools";
 import { createCollabTools } from "./builtin-collab-tools";
 import { createConnectorTools } from "./builtin-connector-tools";
 import { createFsTools } from "./builtin-fs-tools";
@@ -111,6 +112,7 @@ export class SapBotToolEngine {
       ...createConnectorTools(deps),
       ...createMediaTools(deps),
       ...createProjectIssueTools(deps),
+      ...createArtifactTools(deps),
       this.#createToolSearchBuiltin(),
       this.#createCallMcpToolBuiltin(),
       this.#createExecuteCodeBuiltin(),

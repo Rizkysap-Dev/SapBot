@@ -397,6 +397,19 @@ const localApi: SapBotDesktopApi = {
   deleteIssue: (id) => ipcRenderer.invoke(IPC_CHANNELS.issuesDelete, id),
   listIssueComments: (issueId) => ipcRenderer.invoke(IPC_CHANNELS.issuesListComments, issueId),
   addIssueComment: (input) => ipcRenderer.invoke(IPC_CHANNELS.issuesAddComment, input),
+
+  // Wave 17A: Persistent Canvas Artifacts, Versioning & Inline Comments
+  listArtifacts: (filter) => ipcRenderer.invoke(IPC_CHANNELS.artifactsList, filter),
+  getArtifact: (id) => ipcRenderer.invoke(IPC_CHANNELS.artifactsGet, id),
+  createArtifact: (input) => ipcRenderer.invoke(IPC_CHANNELS.artifactsCreate, input),
+  updateArtifact: (input) => ipcRenderer.invoke(IPC_CHANNELS.artifactsUpdate, input),
+  deleteArtifact: (id) => ipcRenderer.invoke(IPC_CHANNELS.artifactsDelete, id),
+  listArtifactVersions: (artifactId) => ipcRenderer.invoke(IPC_CHANNELS.artifactsListVersions, artifactId),
+  restoreArtifactVersion: (input) => ipcRenderer.invoke(IPC_CHANNELS.artifactsRestoreVersion, input),
+  listArtifactComments: (artifactId, status) =>
+    ipcRenderer.invoke(IPC_CHANNELS.artifactsListComments, artifactId, status),
+  addArtifactComment: (input) => ipcRenderer.invoke(IPC_CHANNELS.artifactsAddComment, input),
+  resolveArtifactComment: (input) => ipcRenderer.invoke(IPC_CHANNELS.artifactsResolveComment, input),
   focusMainWindow: (agentId) => ipcRenderer.invoke(IPC_CHANNELS.appFocusMain, agentId),
 
   listThemes: () => ipcRenderer.invoke(IPC_CHANNELS.themesList),

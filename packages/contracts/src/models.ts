@@ -4448,3 +4448,114 @@ export const WatchdogSweepResultSchema = z.object({
   sweptAt: z.string(),
 });
 export type WatchdogSweepResult = z.infer<typeof WatchdogSweepResultSchema>;
+
+// ============================================================================
+// Wave 17A — Persistent Artifacts / Canvas Panel, Versioning & Inline Comments
+// ============================================================================
+
+export const ArtifactKindSchema = z.enum(["markdown", "code", "html", "mermaid", "json", "plan", "diff"]);
+export type ArtifactKind = z.infer<typeof ArtifactKindSchema>;
+
+export const ArtifactCommentStatusSchema = z.enum(["open", "resolved"]);
+export type ArtifactCommentStatus = z.infer<typeof ArtifactCommentStatusSchema>;
+
+export const ArtifactSchema = z.object({
+  id: z.string().min(1),
+  title: z.string().min(1).max(200),
+  kind: ArtifactKindSchema.default("markdown"),
+  language: z.string().max(60).nullable().default(null),
+  content: z.string(),
+  version: z.number().int().min(1).default(1),
+  agentId: z.string().nullable().default(null),
+  threadId: z.string().nullable().default(null),
+  channelId: z.string().nullable().default(null),
+  projectId: z.string().nullable().default(null),
+  pinned: z.boolean().default(false),
+  unresolvedCommentsCount: z.number().int().nonnegative().default(0),
+  createdBy: z.string().default("Owner"),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+});
+export type Artifact = z.infer<typeof ArtifactSchema>;
+
+export const ArtifactVersionSchema = z.object({
+  id: z.string().min(1),
+  artifactId: z.string().min(1),
+  version: z.number().int().min(1),
+  title: z.string().min(1).max(200),
+  content: z.string(),
+  summary: z.string().max(500).default(""),
+  editedBy: z.string().default("Owner"),
+  createdAt: z.string(),
+});
+export type ArtifactVersion = z.infer<typeof ArtifactVersionSchema>;
+
+export const ArtifactCommentSchema = z.object({
+  id: z.string().min(1),
+  artifactId: z.string().min(1),
+  version: z.number().int().min(1).default(1),
+  quote: z.string().max(500).default(""),
+  lineStart: z.number().int().min(1).nullable().default(null),
+  lineEnd: z.number().int().min(1).nullable().default(null),
+  author: z.string().min(1).max(120),
+  authorAgentId: z.string().nullable().default(null),
+  body: z.string().min(1).max(8_000),
+  status: ArtifactCommentStatusSchema.default("open"),
+  resolvedBy: z.string().nullable().default(null),
+  resolvedAt: z.string().nullable().default(null),
+  createdAt: z.string(),
+});
+export type ArtifactComment = z.infer<typeof ArtifactCommentSchema>;
+
+export const CreateArtifactInputSchema = z.object({
+  title: z.string().trim().min(1).max(200),
+  kind: ArtifactKindSchema.default("markdown"),
+  language: z.string().max(60).nullable().optional(),
+  content: z.string().max(500_000).default(""),
+  agentId: z.string().nullable().optional(),
+  threadId: z.string().nullable().optional(),
+  channelId: z.string().nullable().optional(),
+  projectId: z.string().nullable().optional(),
+  pinned: z.boolean().optional(),
+  summary: z.string().max(500).optional(),
+  createdBy: z.string().max(120).optional(),
+});
+export type CreateArtifactInput = z.infer<typeof CreateArtifactInputSchema>;
+
+export const UpdateArtifactInputSchema = z.object({
+  id: z.string().min(1),
+  title: z.string().trim().min(1).max(200).optional(),
+  kind: ArtifactKindSchema.optional(),
+  language: z.string().max(60).nullable().optional(),
+  content: z.string().max(500_000).optional(),
+  pinned: z.boolean().optional(),
+  summary: z.string().max(500).optional(),
+  editedBy: z.string().max(120).optional(),
+});
+export type UpdateArtifactInput = z.infer<typeof UpdateArtifactInputSchema>;
+
+export const RestoreArtifactVersionInputSchema = z.object({
+  artifactId: z.string().min(1),
+  version: z.number().int().min(1),
+  restoredBy: z.string().max(120).optional(),
+});
+export type RestoreArtifactVersionInput = z.infer<typeof RestoreArtifactVersionInputSchema>;
+
+export const AddArtifactCommentInputSchema = z.object({
+  artifactId: z.string().min(1),
+  version: z.number().int().min(1).optional(),
+  quote: z.string().max(500).default(""),
+  lineStart: z.number().int().min(1).nullable().optional(),
+  lineEnd: z.number().int().min(1).nullable().optional(),
+  author: z.string().trim().min(1).max(120).default("Owner"),
+  authorAgentId: z.string().nullable().optional(),
+  body: z.string().trim().min(1).max(8_000),
+});
+export type AddArtifactCommentInput = z.infer<typeof AddArtifactCommentInputSchema>;
+
+export const ResolveArtifactCommentInputSchema = z.object({
+  commentId: z.string().min(1),
+  status: ArtifactCommentStatusSchema,
+  resolvedBy: z.string().max(120).optional(),
+});
+export type ResolveArtifactCommentInput = z.infer<typeof ResolveArtifactCommentInputSchema>;

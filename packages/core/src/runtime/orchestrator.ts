@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type {
+  AddArtifactCommentInput,
   AddIssueCommentInput,
   Agent,
   AgentDataQueryResult,
@@ -14,6 +15,11 @@ import type {
   AgentMailItem,
   AgentWait,
   AppleAppQueryResult,
+  Artifact,
+  ArtifactComment,
+  ArtifactCommentStatus,
+  ArtifactKind,
+  ArtifactVersion,
   AttachmentRef,
   AuditLogListQuery,
   AuditLogListResult,
@@ -43,6 +49,7 @@ import type {
   ConnectorVaultEntry,
   CreateAgentInput,
   CreateAgentWaitInput,
+  CreateArtifactInput,
   CreateBrowserProxyInput,
   CreateChannelInput,
   CreateEventTriggerInput,
@@ -119,9 +126,11 @@ import type {
   RemoteDesktopTarget,
   RemoteDesktopTargetDescriptor,
   RemoteDesktopVideoCodec,
+  ResolveArtifactCommentInput,
   ResolveInteractionInput,
   ResolveKnowledgeConflictInput,
   ResolveWorkflowApprovalInput,
+  RestoreArtifactVersionInput,
   RestoreCheckpointResult,
   RevokeMemoryShareInput,
   RollbackSkillRevisionInput,
@@ -152,6 +161,7 @@ import type {
   TurnCheckpoint,
   UnlockBitwardenInput,
   UpdateAgentInput,
+  UpdateArtifactInput,
   UpdateChannelInput,
   UpdateCheckResult,
   UpdateEventTriggerInput,
@@ -3434,6 +3444,83 @@ export class SapBotOrchestrator {
     const refreshed = this.db.getIssue(input.issueId);
     if (refreshed) {
       this.emit({ type: "issue.updated", issue: refreshed });
+    }
+    return comment;
+  }
+
+  // ---- Persistent Canvas Artifacts, Versioning & Inline Comments (Wave 17A) ----
+
+  listArtifacts(filter?: {
+    agentId?: string;
+    threadId?: string;
+    channelId?: string;
+    projectId?: string;
+    kind?: ArtifactKind;
+    limit?: number;
+  }): Artifact[] {
+    return this.db.listArtifacts(filter);
+  }
+
+  getArtifact(id: string): Artifact | null {
+    return this.db.getArtifact(id);
+  }
+
+  createArtifact(input: CreateArtifactInput): Artifact {
+    const artifact = this.db.createArtifact(input);
+    this.emit({ type: "artifact.updated", artifact });
+    return artifact;
+  }
+
+  updateArtifact(input: UpdateArtifactInput): Artifact | null {
+    const artifact = this.db.updateArtifact(input);
+    if (artifact) {
+      this.emit({ type: "artifact.updated", artifact });
+    }
+    return artifact;
+  }
+
+  deleteArtifact(id: string): boolean {
+    const deleted = this.db.deleteArtifact(id);
+    if (deleted) {
+      this.emit({ type: "artifact.deleted", artifactId: id });
+    }
+    return deleted;
+  }
+
+  listArtifactVersions(artifactId: string): ArtifactVersion[] {
+    return this.db.listArtifactVersions(artifactId);
+  }
+
+  restoreArtifactVersion(input: RestoreArtifactVersionInput): Artifact | null {
+    const artifact = this.db.restoreArtifactVersion(input);
+    if (artifact) {
+      this.emit({ type: "artifact.updated", artifact });
+    }
+    return artifact;
+  }
+
+  listArtifactComments(artifactId: string, status?: ArtifactCommentStatus): ArtifactComment[] {
+    return this.db.listArtifactComments(artifactId, status);
+  }
+
+  addArtifactComment(input: AddArtifactCommentInput): ArtifactComment {
+    const comment = this.db.addArtifactComment(input);
+    this.emit({ type: "artifact.comment.updated", artifactId: input.artifactId, comment });
+    const refreshed = this.db.getArtifact(input.artifactId);
+    if (refreshed) {
+      this.emit({ type: "artifact.updated", artifact: refreshed });
+    }
+    return comment;
+  }
+
+  resolveArtifactComment(input: ResolveArtifactCommentInput): ArtifactComment | null {
+    const comment = this.db.resolveArtifactComment(input);
+    if (comment) {
+      this.emit({ type: "artifact.comment.updated", artifactId: comment.artifactId, comment });
+      const refreshed = this.db.getArtifact(comment.artifactId);
+      if (refreshed) {
+        this.emit({ type: "artifact.updated", artifact: refreshed });
+      }
     }
     return comment;
   }
