@@ -89,6 +89,8 @@ import type {
   RoutineFlowLink,
   RoutineImpactPreview,
   RoutineItem,
+  RunRecordedBrowserSkillResult,
+  SaveRecordedBrowserSkillResult,
   ServerSettings,
   SharedKvItem,
   SignInProviderResult,
@@ -1921,6 +1923,19 @@ export function createRemoteBridgeDesktopApi(transport: RemoteBridgeTransport): 
       (await req<{ detail: SkillStudioDetail }>("POST", "/api/skills/studio/restore", { skillPath })).detail,
     testSkillStudio: async (input) =>
       (await req<{ result: TestSkillStudioResult }>("POST", "/api/skills/studio/test", input)).result,
+    saveRecordedBrowserSkill: async (input) =>
+      (
+        await req<{ result: SaveRecordedBrowserSkillResult }>(
+          "POST",
+          "/api/skills/studio/record-to-skill",
+          input,
+        )
+      ).result,
+    runRecordedBrowserSkill: async (input) =>
+      (await req<{ result: RunRecordedBrowserSkillResult }>("POST", "/api/skills/studio/run-recorded", input))
+        .result,
+    applyRecordedSkillRepair: async (input) =>
+      (await req<{ detail: SkillStudioDetail }>("POST", "/api/skills/studio/apply-repair", input)).detail,
     listTaskLeases: async (options) => {
       const qs = new URLSearchParams();
       if (options?.namespace) qs.set("namespace", options.namespace);

@@ -8,6 +8,7 @@ import {
   AddArtifactCommentInputSchema,
   AddIssueCommentInputSchema,
   AnyProviderIdSchema,
+  ApplyRecordedSkillRepairInputSchema,
   ArtifactCommentStatusSchema,
   ArtifactKindSchema,
   type AttachmentRef,
@@ -64,6 +65,8 @@ import {
   ResumeWorkflowRunInputSchema,
   RevokeMemoryShareInputSchema,
   RollbackSkillRevisionInputSchema,
+  RunRecordedBrowserSkillInputSchema,
+  SaveRecordedBrowserSkillInputSchema,
   SaveSkillStudioInputSchema,
   SendAgentMailInputSchema,
   SendChannelMessageInputSchema,
@@ -1886,6 +1889,18 @@ export function registerIpcHandlers(options: RegisterIpcOptions): RegisteredIpcC
   handleTrusted(IPC_CHANNELS.skillsTestStudio, (_ev, rawInput: unknown) => {
     const parsed = TestSkillStudioInputSchema.parse(rawInput);
     return orchestrator.testSkillInStudio(parsed);
+  });
+  handleTrusted(IPC_CHANNELS.skillsSaveRecordedBrowser, (_ev, rawInput: unknown) => {
+    const parsed = SaveRecordedBrowserSkillInputSchema.parse(rawInput);
+    return orchestrator.saveRecordedBrowserSkill(parsed);
+  });
+  handleTrusted(IPC_CHANNELS.skillsRunRecordedBrowser, (_ev, rawInput: unknown) => {
+    const parsed = RunRecordedBrowserSkillInputSchema.parse(rawInput);
+    return orchestrator.runRecordedBrowserSkill(parsed);
+  });
+  handleTrusted(IPC_CHANNELS.skillsApplyRecordedRepair, (_ev, rawInput: unknown) => {
+    const parsed = ApplyRecordedSkillRepairInputSchema.parse(rawInput);
+    return orchestrator.applyRecordedSkillRepair(parsed);
   });
   handleTrusted(IPC_CHANNELS.taskLeasesList, (_ev, rawOptions?: unknown) => {
     const opts = z

@@ -1,4 +1,10 @@
-import type { Agent, SkillStudioDetail, TestSkillStudioResult } from "@sapbot/contracts";
+import type {
+  Agent,
+  RecordedBrowserPlaybook,
+  RunRecordedBrowserSkillResult,
+  SkillStudioDetail,
+  TestSkillStudioResult,
+} from "@sapbot/contracts";
 import {
   AlertTriangle,
   ArchiveRestore,
@@ -16,9 +22,10 @@ import {
   Save,
   ShieldCheck,
   Sparkles,
+  Wrench,
   X,
 } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useI18n } from "../i18n.js";
 import { isSubmitShortcut, K3StatusBadge } from "./K3Primitives.js";
 import { MarkdownBody } from "./MarkdownBody.js";
@@ -75,6 +82,36 @@ export function SkillStudioModal({
   const [testPrompt, setTestPrompt] = useState("");
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<TestSkillStudioResult | null>(null);
+  const [replayVars, setReplayVars] = useState<Record<string, string>>({});
+  const [replaying, setReplaying] = useState(false);
+  const [replayResult, setReplayResult] = useState<RunRecordedBrowserSkillResult | null>(null);
+  const [applyingReplayPatch, setApplyingReplayPatch] = useState(false);
+
+  const parsedPlaybook = useMemo<RecordedBrowserPlaybook | null>(() => {
+    const match = contentDraft.match(/```json\s+sapbot-browser-playbook\r?\n([\s\S]*?)\r?\n```/);
+    if (!match?.[1]) return null;
+    try {
+      const parsed = JSON.parse(match[1]) as RecordedBrowserPlaybook;
+      if (parsed && Array.isArray(parsed.steps)) return parsed;
+      return null;
+    } catch {
+      return null;
+    }
+  }, [contentDraft]);
+
+  useEffect(() => {
+    if (!parsedPlaybook) {
+      setReplayVars({});
+      return;
+    }
+    setReplayVars((prev) => {
+      const next: Record<string, string> = {};
+      for (const p of parsedPlaybook.parameters ?? []) {
+        next[p.key] = prev[p.key] ?? (p.sensitive ? "" : (p.defaultValue ?? ""));
+      }
+      return next;
+    });
+  }, [parsedPlaybook]);
 
   const loadDetail = useCallback(async (targetPath: string) => {
     setLoading(true);
@@ -97,6 +134,7 @@ export function SkillStudioModal({
     setError(null);
     setStatusMessage(null);
     setTestResult(null);
+    setReplayResult(null);
     setNoteDraft("");
     setConfirmDiscardOpen(false);
     setExpandedRevisionIds(new Set());
@@ -710,6 +748,224 @@ export function SkillStudioModal({
               </div>
             ) : (
               <>
+                {parsedPlaybook ? (
+                  <div className="k3-surface space-y-2.5 rounded-[10px] border border-sky-500/30 p-3.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <div className="text-xs font-semibold text-[var(--k3-text-primary)]">
+                          {t(
+                            "Deterministic Browser Replay (0 LLM Tokens)",
+                            "Replay Browser Deterministik (0 Token LLM)",
+                          )}
+                        </div>
+                        <div className="text-[11px] text-[var(--k3-text-tertiary)]">
+                          {t(
+                            `${parsedPlaybook.steps.length} recorded steps with fallback selectors & 1-step DOM Auto-Repair`,
+                            `${parsedPlaybook.steps.length} langkah terekam dengan selektor cadangan & Auto-Repair DOM 1 langkah`,
+                          )}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={replaying || !(detail?.path ?? skillPath)}
+                        onClick={() => {
+                          const targetPath = detail?.path ?? skillPath;
+                          if (!targetPath) return;
+                          setReplaying(true);
+                          setError(null);
+                          void window.sapbot
+                            .runRecordedBrowserSkill({
+                              skillPath: targetPath,
+                              ...(testAgentId ? { agentId: testAgentId } : {}),
+                              variables: replayVars,
+                              resumeFromStep: 0,
+                              autoRepair: true,
+                              autoApplyRepair: false,
+                            })
+                            .then((res) => setReplayResult(res))
+                            .catch((err) => setError(err instanceof Error ? err.message : String(err)))
+                            .finally(() => setReplaying(false));
+                        }}
+                        className="k3-cta-primary inline-flex items-center gap-1.5 px-3 py-1.5 text-xs disabled:opacity-50"
+                      >
+                        <Play className="h-3.5 w-3.5" />
+                        {replaying
+                          ? t("Replaying...", "Menjalankan...")
+                          : t("Run Deterministic Replay", "Jalankan Replay Deterministik")}
+                      </button>
+                    </div>
+
+                    {(parsedPlaybook.parameters ?? []).length > 0 ? (
+                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                        {parsedPlaybook.parameters.map((param) => (
+                          <div key={param.key}>
+                            <label htmlFor={`replay-param-${param.key}`} className="k3-eyebrow mb-0.5 block">
+                              {param.label} (<span className="font-mono">{param.key}</span>)
+                            </label>
+                            <input
+                              id={`replay-param-${param.key}`}
+                              type={param.sensitive ? "password" : "text"}
+                              value={replayVars[param.key] ?? ""}
+                              onChange={(e) =>
+                                setReplayVars((prev) => ({ ...prev, [param.key]: e.target.value }))
+                              }
+                              placeholder={param.defaultValue || param.key}
+                              className="k3-input w-full px-2.5 py-1 text-xs"
+                            />
+                          </div>
+                        ))}
+                      </div>
+                    ) : null}
+
+                    {replayResult ? (
+                      <div
+                        className={`space-y-2 rounded-lg border p-2.5 text-xs ${
+                          replayResult.ok
+                            ? "border-[#2CE58B]/35 bg-[#2CE58B]/[0.07]"
+                            : "border-amber-500/35 bg-amber-500/[0.08]"
+                        }`}
+                      >
+                        <div className="flex items-center justify-between text-[11px]">
+                          <span className="font-semibold">
+                            {replayResult.ok
+                              ? t(
+                                  `Passed (${replayResult.completedSteps}/${replayResult.totalSteps} steps)`,
+                                  `Berhasil (${replayResult.completedSteps}/${replayResult.totalSteps} langkah)`,
+                                )
+                              : t(
+                                  `Stopped at step ${(replayResult.failedAtStep ?? 0) + 1}`,
+                                  `Berhenti di langkah ${(replayResult.failedAtStep ?? 0) + 1}`,
+                                )}
+                          </span>
+                          <span className="font-mono text-[var(--k3-text-tertiary)]">
+                            {replayResult.durationMs}ms · 0 LLM tokens
+                          </span>
+                        </div>
+                        {replayResult.error ? (
+                          <div className="text-[11px] text-[#E5484D]">{replayResult.error}</div>
+                        ) : null}
+                        <div className="flex flex-wrap gap-1">
+                          {replayResult.stepLogs.map((log) => (
+                            <span
+                              key={`${log.stepIndex}-${log.status}`}
+                              className={`rounded px-1.5 py-0.5 font-mono text-[10px] ${
+                                log.status === "ok"
+                                  ? "bg-emerald-500/20 text-emerald-300"
+                                  : log.status === "repaired"
+                                    ? "bg-sky-500/20 text-sky-300"
+                                    : log.status === "skipped"
+                                      ? "bg-white/10 text-[var(--k3-text-tertiary)]"
+                                      : "bg-rose-500/20 text-rose-300"
+                              }`}
+                            >
+                              #{log.stepIndex + 1} {log.kind}: {log.status}
+                            </span>
+                          ))}
+                        </div>
+                        {replayResult.failedAtStep !== null ? (
+                          <button
+                            type="button"
+                            disabled={replaying || !(detail?.path ?? skillPath)}
+                            onClick={() => {
+                              const targetPath = detail?.path ?? skillPath;
+                              if (!targetPath) return;
+                              setReplaying(true);
+                              setError(null);
+                              void window.sapbot
+                                .runRecordedBrowserSkill({
+                                  skillPath: targetPath,
+                                  ...(testAgentId ? { agentId: testAgentId } : {}),
+                                  variables: replayVars,
+                                  resumeFromStep: replayResult.failedAtStep ?? 0,
+                                  autoRepair: true,
+                                  autoApplyRepair: false,
+                                })
+                                .then((res) => setReplayResult(res))
+                                .catch((err) => setError(err instanceof Error ? err.message : String(err)))
+                                .finally(() => setReplaying(false));
+                            }}
+                            className="k3-cta-secondary inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold"
+                          >
+                            <Play className="h-3 w-3" />
+                            {t(
+                              `Resume from step ${replayResult.failedAtStep + 1}`,
+                              `Lanjutkan dari langkah ${replayResult.failedAtStep + 1}`,
+                            )}
+                          </button>
+                        ) : null}
+                        {replayResult.repairedPatches.length > 0 ? (
+                          <div className="space-y-1.5 border-t border-white/10 pt-2">
+                            <div className="flex items-center gap-1.5 text-[11px] font-semibold text-sky-300">
+                              <Wrench className="h-3.5 w-3.5" />
+                              {t(
+                                `Auto-Repair detected ${replayResult.repairedPatches.length} drifted selector(s)`,
+                                `Auto-Repair mendeteksi ${replayResult.repairedPatches.length} selektor berubah`,
+                              )}
+                            </div>
+                            {replayResult.repairedPatches.map((p) => (
+                              <div
+                                key={`${p.stepIndex}-${p.newSelector}`}
+                                className="font-mono text-[10px] text-[var(--k3-text-secondary)]"
+                              >
+                                Step #{p.stepIndex + 1} ({p.strategy}): {p.oldSelector} → {p.newSelector}
+                              </div>
+                            ))}
+                            {replayResult.patchApplied ? (
+                              <div className="inline-flex items-center gap-1 text-[11px] text-[#2CE58B]">
+                                <Check className="h-3.5 w-3.5" />
+                                {t(
+                                  "Auto-repair patch saved to SKILL.md",
+                                  "Patch perbaikan disimpan ke SKILL.md",
+                                )}
+                              </div>
+                            ) : (
+                              <button
+                                type="button"
+                                disabled={applyingReplayPatch || !(detail?.path ?? skillPath)}
+                                onClick={() => {
+                                  const targetPath = detail?.path ?? skillPath;
+                                  if (!targetPath) return;
+                                  setApplyingReplayPatch(true);
+                                  setError(null);
+                                  void window.sapbot
+                                    .applyRecordedSkillRepair({
+                                      skillPath: targetPath,
+                                      patches: replayResult.repairedPatches,
+                                    })
+                                    .then((updated) => {
+                                      setDetail(updated);
+                                      setContentDraft(updated.content);
+                                      setReplayResult((prev) =>
+                                        prev ? { ...prev, patchApplied: true } : prev,
+                                      );
+                                      onSaved?.(updated);
+                                      setStatusMessage(
+                                        t(
+                                          "Auto-repair patch applied to SKILL.md!",
+                                          "Patch perbaikan otomatis diterapkan ke SKILL.md!",
+                                        ),
+                                      );
+                                    })
+                                    .catch((err) =>
+                                      setError(err instanceof Error ? err.message : String(err)),
+                                    )
+                                    .finally(() => setApplyingReplayPatch(false));
+                                }}
+                                className="k3-cta-primary inline-flex items-center gap-1.5 px-3 py-1 text-[11px] disabled:opacity-50"
+                              >
+                                <Wrench className="h-3 w-3" />
+                                {applyingReplayPatch
+                                  ? t("Applying...", "Menerapkan...")
+                                  : t("Apply Auto-Repair Patch to SKILL.md", "Terapkan Patch ke SKILL.md")}
+                              </button>
+                            )}
+                          </div>
+                        ) : null}
+                      </div>
+                    ) : null}
+                  </div>
+                ) : null}
+
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                   <div>
                     <label htmlFor="skill-studio-test-agent" className="k3-eyebrow mb-1 block">

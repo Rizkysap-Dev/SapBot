@@ -199,6 +199,17 @@ export {
   buildCapabilityCatalogSummary,
   buildReadinessDiagnostics,
 } from "./services/readiness-service.js";
+export {
+  applyPatchesToRecordedSkillMarkdown,
+  applyRecordedSkillRepairPatch,
+  buildParameterizedPlaywrightScript,
+  buildPlaybookFromRecordedActions,
+  findBestAutoRepairCandidate,
+  parseRecordedBrowserPlaybook,
+  renderRecordedBrowserSkillMarkdown,
+  runRecordedBrowserSkill,
+  saveRecordedBrowserSkill,
+} from "./services/recorded-skill-service.js";
 export { RemoteDesktopService, readJpegDimensions } from "./services/remote-desktop.js";
 export {
   captureMacInteractiveAreaToFile,

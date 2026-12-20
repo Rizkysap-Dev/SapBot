@@ -1,6 +1,7 @@
 import {
   type Agent,
   type AgentGovernanceDraft,
+  type ApplyRecordedSkillRepairInput,
   type Artifact,
   type ArtifactComment,
   type ArtifactCommentStatus,
@@ -83,7 +84,12 @@ import {
   type RoutineFlowLink,
   type RoutineImpactPreview,
   type RoutineItem,
+  type RunRecordedBrowserSkillInput,
+  type RunRecordedBrowserSkillResult,
+  type SaveRecordedBrowserSkillInput,
+  type SaveRecordedBrowserSkillResult,
   type ServerSettings,
+  type SkillStudioDetail,
   type StartConnectorOAuthInput,
   type StartMcpOAuthInput,
   type SubagentWorktreeDiffResult,
@@ -2565,5 +2571,53 @@ export class SapBotMobileClient {
       },
     );
     return res.comment;
+  }
+
+  async saveRecordedBrowserSkill(
+    input: SaveRecordedBrowserSkillInput,
+    adminPin?: string,
+  ): Promise<SaveRecordedBrowserSkillResult> {
+    const headers: Record<string, string> = {};
+    if (adminPin?.trim()) headers["X-SapBot-Admin-Pin"] = adminPin.trim();
+    const res = await this.request<{ result: SaveRecordedBrowserSkillResult }>(
+      "/api/skills/studio/record-to-skill",
+      {
+        method: "POST",
+        headers,
+        body: JSON.stringify(input),
+      },
+    );
+    return res.result;
+  }
+
+  async runRecordedBrowserSkill(
+    input: RunRecordedBrowserSkillInput,
+    adminPin?: string,
+  ): Promise<RunRecordedBrowserSkillResult> {
+    const headers: Record<string, string> = {};
+    if (adminPin?.trim()) headers["X-SapBot-Admin-Pin"] = adminPin.trim();
+    const res = await this.request<{ result: RunRecordedBrowserSkillResult }>(
+      "/api/skills/studio/run-recorded",
+      {
+        method: "POST",
+        headers,
+        body: JSON.stringify(input),
+      },
+    );
+    return res.result;
+  }
+
+  async applyRecordedSkillRepair(
+    input: ApplyRecordedSkillRepairInput,
+    adminPin?: string,
+  ): Promise<SkillStudioDetail> {
+    const headers: Record<string, string> = {};
+    if (adminPin?.trim()) headers["X-SapBot-Admin-Pin"] = adminPin.trim();
+    const res = await this.request<{ detail: SkillStudioDetail }>("/api/skills/studio/apply-repair", {
+      method: "POST",
+      headers,
+      body: JSON.stringify(input),
+    });
+    return res.detail;
   }
 }

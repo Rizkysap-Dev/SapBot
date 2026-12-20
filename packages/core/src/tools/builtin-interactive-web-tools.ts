@@ -7,6 +7,10 @@ import {
   isAutonomousPermissionMode,
   type WebSearchProvider,
 } from "@sapbot/contracts";
+import {
+  applyRecordedSkillRepairPatch,
+  runRecordedBrowserSkill,
+} from "../services/recorded-skill-service.js";
 import { executeWebSearch, runDeepResearch } from "../services/web-search-service.js";
 import type { BuiltinTool, BuiltinToolDeps, ToolExecutionContext } from "./builtin-types";
 import { stripUnsafeInvisibleUnicode } from "./external-content-guard";
@@ -782,6 +786,152 @@ export function createInteractiveAndWebTools(deps: BuiltinToolDeps): BuiltinTool
         };
         const res = await withBrowserProfileLock(payloadProfileId, () => handler(payload, ctx.agent.id));
         return JSON.stringify(res, null, 2);
+      },
+    },
+    {
+      name: "run_recorded_browser_skill",
+      description:
+        "Deterministically replay a recorded browser SKILL.md (with 0 LLM tokens per click/type), supporting parameter substitution, per-step checkpoints (resumeFromStep), fallback selectors, and 1-step DOM Auto-Repair.",
+      risk: "external",
+      parameters: {
+        type: "object",
+        properties: {
+          skillPath: {
+            type: "string",
+            description: "Absolute path to the recorded browser SKILL.md file.",
+          },
+          variables: {
+            type: "object",
+            description: "Optional key/value runtime parameter overrides for {{placeholders}}.",
+            additionalProperties: { type: "string" },
+          },
+          resumeFromStep: {
+            type: "number",
+            description: "Optional 0-based checkpoint step index to resume from after a partial failure.",
+          },
+          tabId: { type: "string" },
+          profileId: { type: "string" },
+          autoRepair: {
+            type: "boolean",
+            description:
+              "Attempt fallback selectors and 1-step DOM Auto-Repair on drifted selectors (default true).",
+          },
+          autoApplyRepair: {
+            type: "boolean",
+            description: "Automatically patch SKILL.md when Auto-Repair recovers cleanly (default false).",
+          },
+        },
+        required: ["skillPath"],
+      },
+      execute: async (args, ctx) => {
+        const handler = deps.getBrowserHandler();
+        if (!handler) throw new Error("Embedded browser handler is not active.");
+        const skillPath = String(args.skillPath ?? "").trim();
+        if (!skillPath) throw new Error("skillPath is required.");
+        const requestedProfileId =
+          typeof args.profileId === "string" && args.profileId.trim() ? args.profileId.trim() : undefined;
+        const { effectiveProfileId } = resolveChannelBrowserPolicy(deps, ctx, requestedProfileId);
+        const variables: Record<string, string> = {};
+        if (args.variables && typeof args.variables === "object" && !Array.isArray(args.variables)) {
+          for (const [k, v] of Object.entries(args.variables as Record<string, unknown>)) {
+            variables[k] = String(v ?? "");
+          }
+        }
+        const res = await withBrowserProfileLock(effectiveProfileId, () =>
+          runRecordedBrowserSkill({
+            input: {
+              skillPath,
+              agentId: ctx.agent.id,
+              ...(typeof args.tabId === "string" && args.tabId.trim() ? { tabId: args.tabId.trim() } : {}),
+              ...(effectiveProfileId ? { profileId: effectiveProfileId } : {}),
+              variables,
+              resumeFromStep:
+                typeof args.resumeFromStep === "number" && Number.isFinite(args.resumeFromStep)
+                  ? Math.max(0, Math.floor(args.resumeFromStep))
+                  : 0,
+              autoRepair: args.autoRepair !== false,
+              autoApplyRepair: Boolean(args.autoApplyRepair),
+            },
+            workspaceManager: deps.workspaceManager,
+            agentWorkspaceById: (agentId) => deps.db.getAgent(agentId)?.workspacePath ?? null,
+            allAgentWorkspaces: deps.db.listAgents().map((a) => a.workspacePath),
+            executeBrowserAction: (actionInput, agentId) => handler(actionInput, agentId ?? ctx.agent.id),
+          }),
+        );
+        return JSON.stringify(res, null, 2);
+      },
+    },
+    {
+      name: "patch_recorded_browser_skill",
+      description:
+        "Apply Auto-Repair selector patches returned by run_recorded_browser_skill directly to the SKILL.md file (with an atomic Skill Studio rollback snapshot).",
+      risk: "write",
+      parameters: {
+        type: "object",
+        properties: {
+          skillPath: { type: "string" },
+          patches: {
+            type: "array",
+            items: {
+              type: "object",
+              properties: {
+                stepIndex: { type: "number" },
+                oldSelector: { type: "string" },
+                newSelector: { type: "string" },
+                matchedLabel: { type: "string" },
+                strategy: { type: "string", enum: ["fallback_selector", "dom_heuristic", "llm_repair"] },
+                confidence: { type: "number" },
+              },
+              required: ["stepIndex", "oldSelector", "newSelector"],
+            },
+          },
+          note: { type: "string" },
+        },
+        required: ["skillPath", "patches"],
+      },
+      execute: async (args) => {
+        const skillPath = String(args.skillPath ?? "").trim();
+        const rawPatches = Array.isArray(args.patches) ? args.patches : [];
+        if (!skillPath || rawPatches.length === 0) {
+          throw new Error("skillPath and at least one repair patch are required.");
+        }
+        const patches = rawPatches.map((p) => {
+          const item = (p && typeof p === "object" ? p : {}) as Record<string, unknown>;
+          const strategy: "fallback_selector" | "dom_heuristic" | "llm_repair" =
+            item.strategy === "fallback_selector"
+              ? "fallback_selector"
+              : item.strategy === "llm_repair"
+                ? "llm_repair"
+                : "dom_heuristic";
+          return {
+            stepIndex: Math.max(0, Math.floor(Number(item.stepIndex ?? 0))),
+            oldSelector: String(item.oldSelector ?? ""),
+            newSelector: String(item.newSelector ?? ""),
+            matchedLabel: typeof item.matchedLabel === "string" ? item.matchedLabel : null,
+            strategy,
+            confidence: Math.min(1, Math.max(0, Number(item.confidence ?? 0.8))),
+          };
+        });
+        const detail = applyRecordedSkillRepairPatch({
+          input: {
+            skillPath,
+            patches,
+            ...(typeof args.note === "string" && args.note.trim() ? { note: args.note.trim() } : {}),
+          },
+          workspaceManager: deps.workspaceManager,
+          agentWorkspaceById: (agentId) => deps.db.getAgent(agentId)?.workspacePath ?? null,
+          allAgentWorkspaces: deps.db.listAgents().map((a) => a.workspacePath),
+        });
+        return JSON.stringify(
+          {
+            ok: true,
+            slug: detail.slug,
+            path: detail.path,
+            appliedPatches: patches.length,
+          },
+          null,
+          2,
+        );
       },
     },
     {

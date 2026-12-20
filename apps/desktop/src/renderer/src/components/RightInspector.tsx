@@ -1160,6 +1160,9 @@ export const RightInspector = memo(function RightInspector({
             externalBrowserSlotRef={externalBrowserSlotRef}
             onNewBrowserTab={handleNewBrowserTab}
             onFlashSave={flashSave}
+            activeAgentId={agent?.id ?? null}
+            activeAgentName={agent?.name ?? null}
+            agents={allAgents}
           />
         ) : null}
       </div>
