@@ -89,6 +89,7 @@ import {
   suppressThemeTransitions,
   useOpenDialogCount,
 } from "./components/MotionPrimitives.js";
+import { NotificationCenterInboxPanel } from "./components/NotificationCenterInboxPanel.js";
 import { PairPhoneModal } from "./components/PairPhoneModal.js";
 import { ProvidersModal } from "./components/ProvidersModal.js";
 import { RightInspector } from "./components/RightInspector.js";
@@ -2819,6 +2820,21 @@ export function App() {
                         ))}
                       </div>
                     )}
+
+                    <NotificationCenterInboxPanel
+                      onSelectTarget={(target) => {
+                        if (target.channelId) {
+                          setSelectedChannelId(target.channelId);
+                          setActivePage("agents");
+                        } else if (target.agentId) {
+                          setSelectedChannelId(null);
+                          setSelectedAgentId(target.agentId);
+                          if (target.threadId) setSelectedThreadId(target.threadId);
+                          setActivePage("agents");
+                        }
+                        setNotificationsOpen(false);
+                      }}
+                    />
 
                     <div className="mt-2.5 border-t border-[color:var(--k3-border-subtle)] pt-2.5">
                       <button

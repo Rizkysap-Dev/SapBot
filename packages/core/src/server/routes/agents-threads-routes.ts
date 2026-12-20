@@ -10,6 +10,8 @@ import {
   isAutonomousPermissionMode,
   MemoryGraphQuerySchema,
   MemoryScopeSchema,
+  NotificationCategorySchema,
+  RegisterPushTokenInputSchema,
   ResolveGovernanceDraftInputSchema,
   ResolveInteractionInputSchema,
   ResolveKnowledgeConflictInputSchema,
@@ -26,6 +28,7 @@ import {
   TestSkillStudioInputSchema,
   UpdateAgentInputSchema,
   UpdateKnowledgeSyncConfigInputSchema,
+  UpdateNotificationPreferencesInputSchema,
   UpdatePromptTemplateInputSchema,
 } from "@sapbot/contracts";
 import { z } from "zod";
@@ -702,6 +705,63 @@ export async function handleAgentsThreadsRoutes(ctx: RouteContext): Promise<bool
     const autoIndex = url.searchParams.get("autoIndex") !== "false";
     const hits = await orchestrator.searchKnowledgeBase(q, { limit, sourceKind, autoIndex });
     writeJson(res, 200, { hits });
+    return true;
+  }
+
+  if (pathname === "/api/notifications" && method === "GET") {
+    const limitRaw = Number(url.searchParams.get("limit") ?? 50);
+    const limit = Number.isFinite(limitRaw) && limitRaw > 0 ? Math.min(200, Math.floor(limitRaw)) : 50;
+    const unreadOnly = url.searchParams.get("unreadOnly") === "true";
+    const rawCategory = url.searchParams.get("category")?.trim();
+    const category = rawCategory ? NotificationCategorySchema.parse(rawCategory) : undefined;
+    const summary = orchestrator.listNotifications({ limit, unreadOnly, category });
+    writeJson(res, 200, summary);
+    return true;
+  }
+
+  if (pathname === "/api/notifications/read-all" && method === "POST") {
+    const updated = orchestrator.markAllNotificationsRead();
+    writeJson(res, 200, { updated });
+    return true;
+  }
+
+  const notifReadMatch = pathname.match(/^\/api\/notifications\/([^/]+)\/read$/);
+  if (notifReadMatch && method === "POST") {
+    const id = decodeRouteParam(notifReadMatch[1], "notificationId");
+    const item = orchestrator.markNotificationRead(id);
+    writeJson(res, item ? 200 : 404, { item });
+    return true;
+  }
+
+  if (pathname === "/api/notifications/preferences" && method === "GET") {
+    writeJson(res, 200, { preferences: orchestrator.getNotificationPreferences() });
+    return true;
+  }
+
+  if (pathname === "/api/notifications/preferences" && method === "PUT") {
+    const parsed = UpdateNotificationPreferencesInputSchema.parse(await readJsonBody(req));
+    const preferences = orchestrator.updateNotificationPreferences(parsed);
+    writeJson(res, 200, { preferences });
+    return true;
+  }
+
+  if (pathname === "/api/notifications/push-tokens" && method === "POST") {
+    const parsed = RegisterPushTokenInputSchema.parse(await readJsonBody(req));
+    const device = orchestrator.registerPushToken(parsed);
+    writeJson(res, 201, { device });
+    return true;
+  }
+
+  if (pathname === "/api/notifications/push-tokens" && method === "DELETE") {
+    const body = z.object({ expoPushToken: z.string().min(1) }).parse(await readJsonBody(req));
+    const deleted = orchestrator.unregisterPushToken(body.expoPushToken);
+    writeJson(res, 200, { deleted });
+    return true;
+  }
+
+  if (pathname === "/api/notifications/escalate-check" && method === "POST") {
+    const result = await orchestrator.checkApprovalEscalations();
+    writeJson(res, 200, result);
     return true;
   }
 

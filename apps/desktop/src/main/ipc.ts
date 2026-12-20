@@ -49,11 +49,13 @@ import {
   MacAutomationTargetSchema,
   MacNodeConfigPatchSchema,
   MemoryGraphQuerySchema,
+  NotificationCategorySchema,
   type PersonalSettings,
   PersonalSettingsPatchSchema,
   PreviewRoutineImpactDraftInputSchema,
   ProjectStatusSchema,
   ProviderCredentialInputSchema,
+  RegisterPushTokenInputSchema,
   RemoteDesktopInputSchema,
   RemoteDesktopTargetSchema,
   ResolveArtifactCommentInputSchema,
@@ -86,6 +88,7 @@ import {
   UpdateEventTriggerInputSchema,
   UpdateKnowledgeSyncConfigInputSchema,
   UpdateMcpServerInputSchema,
+  UpdateNotificationPreferencesInputSchema,
   UpdateProjectInputSchema,
   UpdateProjectIssueInputSchema,
   UpdatePromptTemplateInputSchema,
@@ -1105,6 +1108,34 @@ export function registerIpcHandlers(options: RegisterIpcOptions): RegisteredIpcC
       .optional()
       .parse(rawOptions);
     return orchestrator.searchKnowledgeBase(query, opts);
+  });
+  handleTrusted(IPC_CHANNELS.notificationsList, (_ev, rawOptions?: unknown) => {
+    const opts = z
+      .object({
+        limit: z.number().int().min(1).max(200).optional(),
+        unreadOnly: z.boolean().optional(),
+        category: NotificationCategorySchema.optional(),
+      })
+      .optional()
+      .parse(rawOptions);
+    return orchestrator.listNotifications(opts);
+  });
+  handleTrusted(IPC_CHANNELS.notificationsMarkRead, (_ev, rawId: unknown) => {
+    const id = z.string().min(1).parse(rawId);
+    return orchestrator.markNotificationRead(id);
+  });
+  handleTrusted(IPC_CHANNELS.notificationsMarkAllRead, () => orchestrator.markAllNotificationsRead());
+  handleTrusted(IPC_CHANNELS.notificationsUpdatePreferences, (_ev, rawPatch: unknown) => {
+    const patch = UpdateNotificationPreferencesInputSchema.parse(rawPatch);
+    return orchestrator.updateNotificationPreferences(patch);
+  });
+  handleTrusted(IPC_CHANNELS.notificationsRegisterPushToken, (_ev, rawInput: unknown) => {
+    const parsed = RegisterPushTokenInputSchema.parse(rawInput);
+    return orchestrator.registerPushToken(parsed);
+  });
+  handleTrusted(IPC_CHANNELS.notificationsUnregisterPushToken, (_ev, rawToken: unknown) => {
+    const token = z.string().min(1).parse(rawToken);
+    return orchestrator.unregisterPushToken(token);
   });
 
   handleTrusted(IPC_CHANNELS.routinesList, (_ev, rawAgentId: unknown) => {

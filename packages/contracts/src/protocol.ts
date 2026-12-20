@@ -17,6 +17,7 @@ import {
   MessageBlockSchema,
   MessageSchema,
   MessagingBridgeSchema,
+  NotificationInboxItemSchema,
   ProjectIssueSchema,
   ProjectSchema,
   ProviderAuthFlowStateSchema,
@@ -407,6 +408,10 @@ export const WsServerEventSchema = z
     z.object({
       type: z.literal("artifact.updated"),
       artifact: ArtifactSchema,
+    }),
+    z.object({
+      type: z.literal("notification.created"),
+      notification: NotificationInboxItemSchema,
     }),
     z.object({
       type: z.literal("artifact.deleted"),

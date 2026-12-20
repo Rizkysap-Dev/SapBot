@@ -637,7 +637,7 @@ describe("SapBotDatabase", () => {
     }
   });
 
-  it("upgrades a v0.1.0 (schema v17) database cleanly to v37 without losing agents, messages, memories, or settings", async () => {
+  it("upgrades a v0.1.0 (schema v17) database cleanly to v38 without losing agents, messages, memories, or settings", async () => {
     const dir = await mkdtemp(path.join(os.tmpdir(), "sapbot-v010-upgrade-"));
     try {
       const dbPath = path.join(dir, "sapbot.db");
@@ -722,7 +722,7 @@ describe("SapBotDatabase", () => {
           v: number;
         };
         postRaw.close();
-        assert.equal(postVersionRow.v, 37);
+        assert.equal(postVersionRow.v, 38);
 
         const loadedAgent = upgraded.getAgent(agent.id);
         assert.equal(loadedAgent?.name, "Release Tester");

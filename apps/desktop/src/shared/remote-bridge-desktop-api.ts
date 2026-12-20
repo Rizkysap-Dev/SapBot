@@ -66,6 +66,9 @@ import type {
   Message,
   MessageSearchHit,
   MessagingBridge,
+  NotificationInboxItem,
+  NotificationInboxSummary,
+  NotificationPreferences,
   OnePasswordConnectorStatus,
   OutboundDeliverySummary,
   PersonalSettings,
@@ -80,6 +83,7 @@ import type {
   ProviderAvailability,
   ProviderConnectionTestResult,
   ProviderCredentialSummary,
+  PushDeviceToken,
   QueueItem,
   ReadinessDiagnosticsSummary,
   RemoteDesktopFrame,
@@ -1106,6 +1110,27 @@ export function createRemoteBridgeDesktopApi(transport: RemoteBridgeTransport): 
         await req<{ hits: KnowledgeSearchHit[] }>("GET", `/api/knowledge/index/search?${qs.toString()}`)
       ).hits;
     },
+    listNotifications: async (options) => {
+      const qs = new URLSearchParams();
+      if (options?.limit !== undefined) qs.set("limit", String(options.limit));
+      if (options?.unreadOnly) qs.set("unreadOnly", "true");
+      if (options?.category) qs.set("category", options.category);
+      const query = qs.toString();
+      return req<NotificationInboxSummary>("GET", `/api/notifications${query ? `?${query}` : ""}`);
+    },
+    markNotificationRead: async (id) =>
+      (await req<{ item: NotificationInboxItem | null }>("POST", `/api/notifications/${enc(id)}/read`, {}))
+        .item,
+    markAllNotificationsRead: async () =>
+      (await req<{ updated: number }>("POST", "/api/notifications/read-all", {})).updated,
+    updateNotificationPreferences: async (patch) =>
+      (await req<{ preferences: NotificationPreferences }>("PUT", "/api/notifications/preferences", patch))
+        .preferences,
+    registerPushToken: async (input) =>
+      (await req<{ device: PushDeviceToken }>("POST", "/api/notifications/push-tokens", input)).device,
+    unregisterPushToken: async (expoPushToken) =>
+      (await req<{ deleted: boolean }>("DELETE", "/api/notifications/push-tokens", { expoPushToken }))
+        .deleted,
 
     listRoutines: async (agentId) =>
       (await req<{ routines: RoutineItem[] }>("GET", `/api/agents/${enc(agentId)}/routines`)).routines,

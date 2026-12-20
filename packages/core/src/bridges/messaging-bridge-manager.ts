@@ -1,6 +1,6 @@
-import { createHmac, createPublicKey, timingSafeEqual, verify } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
-import { readFile, rm, stat } from "node:fs/promises";
+import { createHmac, createPublicKey, randomUUID, timingSafeEqual, verify } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { readFile, rm, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import type { MessagingBridge } from "@sapbot/contracts";
@@ -22,11 +22,28 @@ export interface WhatsAppSessionLike {
 
 export { splitBridgeMessageChunks } from "./chunking.js";
 
+export interface IncomingBridgeAttachment {
+  filePath: string;
+  fileName: string;
+  mimeType: string;
+  isVoiceNote?: boolean;
+}
+
 export interface IncomingBridgeMessage {
   bridge: MessagingBridge;
   senderName: string;
   chatId: string;
   text: string;
+  attachments?: IncomingBridgeAttachment[];
+  callbackData?: string;
+}
+
+export interface BridgeInteractivePrompt {
+  interactionId: string;
+  title: string;
+  summary: string;
+  approveLabel?: string;
+  denyLabel?: string;
 }
 
 interface DiscordGatewayState {
@@ -1687,7 +1704,7 @@ export class MessagingBridgeManager {
       }
       if (this.stopped) return;
       const res = await fetch(
-        `https://api.telegram.org/bot${botToken}/getUpdates?offset=${offset}&timeout=${BRIDGE_TELEGRAM_LONG_POLL_TIMEOUT_SEC}&limit=10`,
+        `https://api.telegram.org/bot${botToken}/getUpdates?offset=${offset}&timeout=${BRIDGE_TELEGRAM_LONG_POLL_TIMEOUT_SEC}&limit=10&allowed_updates=${encodeURIComponent(JSON.stringify(["message", "callback_query"]))}`,
         { signal: AbortSignal.timeout(BRIDGE_TELEGRAM_LONG_POLL_ABORT_MS) },
       );
       if (this.stopped) return;
@@ -1703,13 +1720,21 @@ export class MessagingBridgeManager {
         ok?: boolean;
         result?: Array<{
           update_id: number;
+          callback_query?: {
+            id?: string;
+            data?: string;
+            from?: { id?: number | string; first_name?: string; username?: string };
+            message?: { chat?: { id?: number | string } };
+          };
           message?: {
             chat?: { id?: number | string };
             from?: { id?: number | string; first_name?: string; username?: string };
             text?: string;
             caption?: string;
             photo?: Array<{ file_id?: string }>;
-            document?: { file_name?: string };
+            document?: { file_id?: string; file_name?: string; mime_type?: string };
+            voice?: { file_id?: string; mime_type?: string };
+            audio?: { file_id?: string; file_name?: string; mime_type?: string };
           };
         }>;
       };
@@ -1732,15 +1757,59 @@ export class MessagingBridgeManager {
         if (update.update_id > highestUpdateId) {
           highestUpdateId = update.update_id;
         }
+
+        // Handle Telegram inline keyboard callback button presses (e.g. Approve / Deny)
+        if (update.callback_query?.data) {
+          const cb = update.callback_query;
+          const cbChatId = cb.message?.chat?.id !== undefined ? String(cb.message.chat.id) : "";
+          const cbSenderId = cb.from?.id !== undefined ? String(cb.from.id).trim() : "";
+          const cbUsername = cb.from?.username?.trim() ?? "";
+          if (
+            cbChatId &&
+            (!bridge.allowedChatId || bridge.allowedChatId.trim() === cbChatId) &&
+            matchesAllowedSender(bridge.allowedSenders, cbSenderId, cbUsername)
+          ) {
+            const cbSenderName = cb.from?.first_name || cb.from?.username || "Telegram User";
+            const cbReply = await this.onIncomingMessage({
+              bridge,
+              senderName: cbSenderName,
+              chatId: cbChatId,
+              text: cb.data ?? "",
+              callbackData: cb.data ?? "",
+            }).catch(() => null);
+            if (cb.id) {
+              await fetch(`https://api.telegram.org/bot${botToken}/answerCallbackQuery`, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                  callback_query_id: cb.id,
+                  text: (cbReply ?? "Processed").slice(0, 180),
+                }),
+                signal: AbortSignal.timeout(BRIDGE_HTTP_TIMEOUT_MS),
+              }).catch(() => {});
+            }
+            if (cbReply && !this.stopped) {
+              await this.sendOutbound(bridge, botToken, cbReply, cbChatId).catch(() => {});
+            }
+          }
+          updateStates.set(update.update_id, "done");
+          this.flushTelegramPersistedOffset(bridge.id);
+          continue;
+        }
+
         const msg = update.message;
         const text =
           msg?.text?.trim() ||
           msg?.caption?.trim() ||
-          (msg?.document
-            ? `[Telegram File: ${msg.document.file_name ?? "document"}]`
-            : msg?.photo
-              ? "[Telegram Image]"
-              : "");
+          (msg?.voice
+            ? "[Telegram Voice Note]"
+            : msg?.audio
+              ? `[Telegram Audio: ${msg.audio.file_name ?? "audio"}]`
+              : msg?.document
+                ? `[Telegram File: ${msg.document.file_name ?? "document"}]`
+                : msg?.photo
+                  ? "[Telegram Image]"
+                  : "");
         const chatId = msg?.chat?.id !== undefined ? String(msg.chat.id) : "";
         if (!text || !chatId) {
           updateStates.set(update.update_id, "done");
@@ -1768,11 +1837,60 @@ export class MessagingBridgeManager {
           .then(async () => {
             if (this.stopped) return;
             try {
+              // Send typing indicator immediately while downloading media / generating reply
+              void this.sendTypingIndicator(bridge, botToken, chatId).catch(() => {});
+
+              const attachments: IncomingBridgeAttachment[] = [];
+              if (bridge.mediaEnabled !== false && msg) {
+                const largestPhoto = Array.isArray(msg.photo) ? msg.photo[msg.photo.length - 1] : undefined;
+                if (largestPhoto?.file_id) {
+                  const downloaded = await this.downloadTelegramInboundFile(
+                    botToken,
+                    largestPhoto.file_id,
+                    `tg-photo-${updateId}.jpg`,
+                    "image/jpeg",
+                    false,
+                  );
+                  if (downloaded) attachments.push(downloaded);
+                }
+                if (msg.document?.file_id) {
+                  const downloaded = await this.downloadTelegramInboundFile(
+                    botToken,
+                    msg.document.file_id,
+                    msg.document.file_name ?? `tg-doc-${updateId}`,
+                    msg.document.mime_type ?? "application/octet-stream",
+                    false,
+                  );
+                  if (downloaded) attachments.push(downloaded);
+                }
+                if (msg.voice?.file_id) {
+                  const downloaded = await this.downloadTelegramInboundFile(
+                    botToken,
+                    msg.voice.file_id,
+                    `tg-voice-${updateId}.ogg`,
+                    msg.voice.mime_type ?? "audio/ogg",
+                    true,
+                  );
+                  if (downloaded) attachments.push(downloaded);
+                }
+                if (msg.audio?.file_id) {
+                  const downloaded = await this.downloadTelegramInboundFile(
+                    botToken,
+                    msg.audio.file_id,
+                    msg.audio.file_name ?? `tg-audio-${updateId}.mp3`,
+                    msg.audio.mime_type ?? "audio/mpeg",
+                    true,
+                  );
+                  if (downloaded) attachments.push(downloaded);
+                }
+              }
+
               const reply = await this.onIncomingMessage({
                 bridge,
                 senderName,
                 chatId,
                 text,
+                ...(attachments.length > 0 ? { attachments } : {}),
               });
               if (this.stopped) return;
               if (reply) {
@@ -2131,6 +2249,30 @@ export class MessagingBridgeManager {
       if (parsedBody.type === 1) {
         return { status: 200, body: { type: 1 } };
       }
+      // Discord interactive button click (MESSAGE_COMPONENT, type 3)
+      if (parsedBody.type === 3 && parsedBody.data && typeof parsedBody.data === "object") {
+        const compData = parsedBody.data as { custom_id?: string };
+        const customId = typeof compData.custom_id === "string" ? compData.custom_id.trim() : "";
+        const chatId =
+          typeof parsedBody.channel_id === "string"
+            ? parsedBody.channel_id
+            : (bridge.allowedChatId ?? "discord-webhook");
+        const memberUser = (parsedBody.member as { user?: { id?: string; username?: string } } | undefined)
+          ?.user;
+        const directUser = parsedBody.user as { id?: string; username?: string } | undefined;
+        const senderName = memberUser?.username || directUser?.username || "Discord User";
+        const senderId = memberUser?.id || directUser?.id || senderName;
+        if (customId) {
+          dispatchAsync(chatId, senderName, customId, senderId, senderName);
+          return {
+            status: 200,
+            body: {
+              type: 4,
+              data: { content: "Decision received by SapBot.", flags: 64 },
+            },
+          };
+        }
+      }
       const chatId =
         typeof parsedBody.channelId === "string"
           ? parsedBody.channelId
@@ -2154,5 +2296,220 @@ export class MessagingBridgeManager {
     }
 
     return { status: 400, body: { ok: false, message: "Unsupported bridge platform" } };
+  }
+
+  /** Sends a lightweight typing indicator on supported platforms (Telegram / Discord). */
+  async sendTypingIndicator(
+    bridge: MessagingBridge,
+    botToken: string | null,
+    overrideChatId?: string,
+  ): Promise<void> {
+    const primaryToken =
+      botToken
+        ?.split(/[|,\s;]+/)
+        .map((s) => s.trim())
+        .filter(Boolean)[0] ?? null;
+    const chatId = (overrideChatId ?? bridge.allowedChatId)?.trim();
+    if (!primaryToken || !chatId) return;
+
+    if (bridge.platform === "telegram") {
+      await fetch(`https://api.telegram.org/bot${primaryToken}/sendChatAction`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ chat_id: chatId, action: "typing" }),
+        signal: AbortSignal.timeout(5_000),
+      }).catch(() => {});
+    } else if (bridge.platform === "discord" && !/[/\\?#\s]/.test(chatId)) {
+      await fetch(`https://discord.com/api/v10/channels/${encodeURIComponent(chatId)}/typing`, {
+        method: "POST",
+        headers: { Authorization: `Bot ${primaryToken}` },
+        signal: AbortSignal.timeout(5_000),
+      }).catch(() => {});
+    }
+  }
+
+  /**
+   * Sends an interactive Approve / Deny prompt using native inline buttons on Telegram,
+   * Discord Action Row buttons, Slack Block Kit actions, or WhatsApp numbered reply prompt.
+   */
+  async sendInteractivePrompt(
+    bridge: MessagingBridge,
+    botToken: string | null,
+    overrideChatId: string | undefined,
+    prompt: BridgeInteractivePrompt,
+  ): Promise<{ ok: boolean; error: string | null }> {
+    const approveLabel = prompt.approveLabel?.trim() || "Setujui";
+    const denyLabel = prompt.denyLabel?.trim() || "Tolak";
+    const approveData = `sapbot:approve:${prompt.interactionId}`;
+    const denyData = `sapbot:deny:${prompt.interactionId}`;
+    const primaryToken =
+      botToken
+        ?.split(/[|,\s;]+/)
+        .map((s) => s.trim())
+        .filter(Boolean)[0] ?? null;
+    const chatId = (overrideChatId ?? bridge.allowedChatId)?.trim();
+
+    try {
+      if (bridge.platform === "telegram" && primaryToken && chatId) {
+        const res = await fetch(`https://api.telegram.org/bot${primaryToken}/sendMessage`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            chat_id: chatId,
+            text: `🔔 ${prompt.title}\n\n${prompt.summary}\n\n(Atau balas: /approve ${prompt.interactionId.slice(0, 8)} / /deny ${prompt.interactionId.slice(0, 8)})`,
+            reply_markup: {
+              inline_keyboard: [
+                [
+                  { text: `✅ ${approveLabel}`, callback_data: approveData },
+                  { text: `❌ ${denyLabel}`, callback_data: denyData },
+                ],
+              ],
+            },
+          }),
+          signal: AbortSignal.timeout(BRIDGE_HTTP_TIMEOUT_MS),
+        });
+        if (!res.ok) {
+          return { ok: false, error: redactBridgeSecrets(`Telegram interactive HTTP ${res.status}`) };
+        }
+        return { ok: true, error: null };
+      }
+
+      if (bridge.platform === "discord" && primaryToken && chatId && !/[/\\?#\s]/.test(chatId)) {
+        const res = await fetch(
+          `https://discord.com/api/v10/channels/${encodeURIComponent(chatId)}/messages`,
+          {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              Authorization: `Bot ${primaryToken}`,
+            },
+            body: JSON.stringify({
+              content: `🔔 **${prompt.title}**\n${prompt.summary}`,
+              components: [
+                {
+                  type: 1,
+                  components: [
+                    { type: 2, style: 3, label: approveLabel, custom_id: approveData },
+                    { type: 2, style: 4, label: denyLabel, custom_id: denyData },
+                  ],
+                },
+              ],
+            }),
+            signal: AbortSignal.timeout(BRIDGE_HTTP_TIMEOUT_MS),
+          },
+        );
+        if (!res.ok) {
+          return { ok: false, error: redactBridgeSecrets(`Discord interactive HTTP ${res.status}`) };
+        }
+        return { ok: true, error: null };
+      }
+
+      if (bridge.platform === "slack") {
+        const { botToken: slackBotToken } = this.splitSlackTokens(botToken, bridge.webhookUrl);
+        if (slackBotToken && chatId) {
+          const res = await fetch("https://slack.com/api/chat.postMessage", {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              Authorization: `Bearer ${slackBotToken}`,
+            },
+            body: JSON.stringify({
+              channel: chatId,
+              text: `${prompt.title}: ${prompt.summary}`,
+              blocks: [
+                {
+                  type: "section",
+                  text: { type: "mrkdwn", text: `*🔔 ${prompt.title}*\n${prompt.summary}` },
+                },
+                {
+                  type: "actions",
+                  elements: [
+                    {
+                      type: "button",
+                      style: "primary",
+                      text: { type: "plain_text", text: approveLabel },
+                      action_id: approveData,
+                      value: approveData,
+                    },
+                    {
+                      type: "button",
+                      style: "danger",
+                      text: { type: "plain_text", text: denyLabel },
+                      action_id: denyData,
+                      value: denyData,
+                    },
+                  ],
+                },
+              ],
+            }),
+            signal: AbortSignal.timeout(BRIDGE_HTTP_TIMEOUT_MS),
+          });
+          if (!res.ok) {
+            return { ok: false, error: `Slack interactive HTTP ${res.status}` };
+          }
+          return { ok: true, error: null };
+        }
+      }
+
+      // WhatsApp & fallback: clear numbered reply instructions
+      const fallbackText = [
+        `🔔 *${prompt.title}*`,
+        prompt.summary,
+        "",
+        `Balas *1* untuk *${approveLabel}* atau *2* untuk *${denyLabel}*`,
+        `(ID: \`${prompt.interactionId.slice(0, 8)}\`)`,
+      ].join("\n");
+      return this.sendOutbound(bridge, botToken, fallbackText, overrideChatId);
+    } catch (err) {
+      return {
+        ok: false,
+        error: redactBridgeSecrets(err instanceof Error ? err.message : "Interactive bridge prompt failed"),
+      };
+    }
+  }
+
+  private async downloadTelegramInboundFile(
+    botToken: string,
+    fileId: string,
+    fallbackName: string,
+    mimeType: string,
+    isVoiceNote: boolean,
+  ): Promise<IncomingBridgeAttachment | null> {
+    try {
+      const infoRes = await fetch(
+        `https://api.telegram.org/bot${botToken}/getFile?file_id=${encodeURIComponent(fileId)}`,
+        { signal: AbortSignal.timeout(BRIDGE_HTTP_TIMEOUT_MS) },
+      );
+      if (!infoRes.ok) return null;
+      const info = (await infoRes.json()) as {
+        ok?: boolean;
+        result?: { file_path?: string; file_size?: number };
+      };
+      const remotePath = info.result?.file_path?.trim();
+      if (!info.ok || !remotePath) return null;
+      if (typeof info.result?.file_size === "number" && info.result.file_size > 15 * 1024 * 1024) {
+        return null;
+      }
+      const dlRes = await fetch(`https://api.telegram.org/file/bot${botToken}/${remotePath}`, {
+        signal: AbortSignal.timeout(BRIDGE_MEDIA_TIMEOUT_MS),
+      });
+      if (!dlRes.ok) return null;
+      const bytes = new Uint8Array(await dlRes.arrayBuffer());
+      if (bytes.byteLength === 0 || bytes.byteLength > 15 * 1024 * 1024) return null;
+
+      const mediaDir = path.join(os.tmpdir(), "sapbot-bridge-media");
+      mkdirSync(mediaDir, { recursive: true });
+      const safeName = fallbackName.replace(/[^a-zA-Z0-9._-]+/g, "_").slice(0, 80) || "media.bin";
+      const filePath = path.join(mediaDir, `${randomUUID().slice(0, 8)}-${safeName}`);
+      await writeFile(filePath, bytes);
+      return {
+        filePath,
+        fileName: safeName,
+        mimeType,
+        isVoiceNote,
+      };
+    } catch {
+      return null;
+    }
   }
 }

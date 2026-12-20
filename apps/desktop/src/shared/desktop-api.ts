@@ -111,6 +111,10 @@ import type {
   Message,
   MessageSearchHit,
   MessagingBridge,
+  NotificationCategory,
+  NotificationInboxItem,
+  NotificationInboxSummary,
+  NotificationPreferences,
   OnePasswordConnectorStatus,
   OutboundDeliverySummary,
   PersonalSettings,
@@ -128,8 +132,10 @@ import type {
   ProviderCredentialInput,
   ProviderCredentialSummary,
   PullBackupResult,
+  PushDeviceToken,
   QueueItem,
   ReadinessDiagnosticsSummary,
+  RegisterPushTokenInput,
   RemoteDesktopFrame,
   RemoteDesktopInput,
   RemoteDesktopInputResult,
@@ -188,6 +194,7 @@ import type {
   UpdateEventTriggerInput,
   UpdateKnowledgeSyncConfigInput,
   UpdateMcpServerInput,
+  UpdateNotificationPreferencesInput,
   UpdateProjectInput,
   UpdateProjectIssueInput,
   UpdatePromptTemplateInput,
@@ -469,6 +476,16 @@ export interface SapBotDesktopApi {
     query: string,
     options?: { limit?: number; sourceKind?: KnowledgeSourceKind; autoIndex?: boolean },
   ): Promise<KnowledgeSearchHit[]>;
+  listNotifications(options?: {
+    limit?: number;
+    unreadOnly?: boolean;
+    category?: NotificationCategory;
+  }): Promise<NotificationInboxSummary>;
+  markNotificationRead(id: string): Promise<NotificationInboxItem | null>;
+  markAllNotificationsRead(): Promise<number>;
+  updateNotificationPreferences(patch: UpdateNotificationPreferencesInput): Promise<NotificationPreferences>;
+  registerPushToken(input: RegisterPushTokenInput): Promise<PushDeviceToken>;
+  unregisterPushToken(expoPushToken: string): Promise<boolean>;
 
   listRoutines(agentId: string): Promise<RoutineItem[]>;
   createRoutine(input: CreateRoutineInput): Promise<RoutineItem>;

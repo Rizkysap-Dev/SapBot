@@ -4219,6 +4219,80 @@ export const ApplyRecordedSkillRepairInputSchema = z.object({
 });
 export type ApplyRecordedSkillRepairInput = z.infer<typeof ApplyRecordedSkillRepairInputSchema>;
 
+// ---- Wave 18C: Notification Center Inbox, DND, Escalation & Mobile Push ----
+
+export const NotificationCategorySchema = z.enum([
+  "approval",
+  "watchdog",
+  "task_done",
+  "budget",
+  "bridge",
+  "system",
+]);
+export type NotificationCategory = z.infer<typeof NotificationCategorySchema>;
+
+export const NotificationSeveritySchema = z.enum(["info", "warning", "critical"]);
+export type NotificationSeverity = z.infer<typeof NotificationSeveritySchema>;
+
+export const NotificationInboxItemSchema = z.object({
+  id: z.string(),
+  category: NotificationCategorySchema,
+  severity: NotificationSeveritySchema,
+  title: z.string(),
+  body: z.string(),
+  agentId: z.string().nullable().default(null),
+  threadId: z.string().nullable().default(null),
+  channelId: z.string().nullable().default(null),
+  interactionId: z.string().nullable().default(null),
+  readAt: z.string().nullable().default(null),
+  escalatedAt: z.string().nullable().default(null),
+  createdAt: z.string(),
+});
+export type NotificationInboxItem = z.infer<typeof NotificationInboxItemSchema>;
+
+export const NotificationPreferencesSchema = z.object({
+  dndEnabled: z.boolean().default(false),
+  dndStartHour: z.number().int().min(0).max(23).default(22),
+  dndEndHour: z.number().int().min(0).max(23).default(7),
+  pushEnabled: z.boolean().default(true),
+  escalateApprovalMinutes: z.number().int().min(0).max(1440).default(5),
+  escalateBridgeId: z.string().nullable().default(null),
+});
+export type NotificationPreferences = z.infer<typeof NotificationPreferencesSchema>;
+
+export const UpdateNotificationPreferencesInputSchema = NotificationPreferencesSchema.partial();
+export type UpdateNotificationPreferencesInput = z.infer<typeof UpdateNotificationPreferencesInputSchema>;
+
+export const PushDevicePlatformSchema = z.enum(["ios", "android", "web"]);
+export type PushDevicePlatform = z.infer<typeof PushDevicePlatformSchema>;
+
+export const PushDeviceTokenSchema = z.object({
+  id: z.string(),
+  expoPushToken: z.string(),
+  platform: PushDevicePlatformSchema,
+  deviceName: z.string().default(""),
+  enabled: z.boolean().default(true),
+  lastSentAt: z.string().nullable().default(null),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+});
+export type PushDeviceToken = z.infer<typeof PushDeviceTokenSchema>;
+
+export const RegisterPushTokenInputSchema = z.object({
+  expoPushToken: z.string().trim().min(10).max(300),
+  platform: PushDevicePlatformSchema.default("ios"),
+  deviceName: z.string().trim().max(120).optional(),
+});
+export type RegisterPushTokenInput = z.infer<typeof RegisterPushTokenInputSchema>;
+
+export const NotificationInboxSummarySchema = z.object({
+  items: z.array(NotificationInboxItemSchema),
+  unreadCount: z.number().int().nonnegative(),
+  preferences: NotificationPreferencesSchema,
+  registeredDevices: z.number().int().nonnegative(),
+});
+export type NotificationInboxSummary = z.infer<typeof NotificationInboxSummarySchema>;
+
 // ---- Wave 3C: Atomic Task Leases & Multi-Agent Coordination ----
 
 export const TaskLeaseStatusSchema = z.enum(["claimed", "completed", "failed", "released"]);

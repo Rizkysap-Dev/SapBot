@@ -105,6 +105,10 @@ import type {
   MemoryItem,
   Message,
   MessagingBridge,
+  NotificationCategory,
+  NotificationInboxItem,
+  NotificationInboxSummary,
+  NotificationPreferences,
   OnePasswordConnectorStatus,
   PersonalSettings,
   PreviewRoutineImpactDraftInput,
@@ -121,8 +125,10 @@ import type {
   ProviderCredentialInput,
   ProviderCredentialSummary,
   PullBackupResult,
+  PushDeviceToken,
   QueueItem,
   ReadinessDiagnosticsSummary,
+  RegisterPushTokenInput,
   RemoteDesktopFrame,
   RemoteDesktopInput,
   RemoteDesktopInputResult,
@@ -180,6 +186,7 @@ import type {
   UpdateEventTriggerInput,
   UpdateKnowledgeSyncConfigInput,
   UpdateMcpServerInput,
+  UpdateNotificationPreferencesInput,
   UpdateProjectInput,
   UpdateProjectIssueInput,
   UpdatePromptTemplateInput,
@@ -212,7 +219,10 @@ import {
   isAutonomousPermissionMode,
   redactMcpServerSecrets,
 } from "@sapbot/contracts";
-import { MessagingBridgeManager } from "../bridges/messaging-bridge-manager.js";
+import {
+  type IncomingBridgeAttachment,
+  MessagingBridgeManager,
+} from "../bridges/messaging-bridge-manager.js";
 import { McpManager } from "../mcp/mcp-manager.js";
 import { McpOAuthManager } from "../mcp/mcp-oauth.js";
 import {
@@ -278,6 +288,7 @@ import { requestMacAutomationAccess } from "../services/mac-automation.js";
 import { MacNodeHub, type MacNodeTriggerOrigin } from "../services/mac-node-hub.js";
 import { MeetingNotesService } from "../services/meeting-notes.js";
 import { buildCommandCenterOverview, buildMemoryGraph } from "../services/memory-graph.js";
+import { NotificationService } from "../services/notification-service.js";
 import { buildCapabilityCatalogSummary, buildReadinessDiagnostics } from "../services/readiness-service.js";
 import {
   applyRecordedSkillRepairPatch,
@@ -386,6 +397,7 @@ export class SapBotOrchestrator {
   readonly skillCurator: SkillCurator;
   readonly meetingNotes: MeetingNotesService;
   readonly heartbeats: HeartbeatWatchdogService;
+  readonly notificationService: NotificationService;
 
   private readonly pendingProfileLabels = new Map<string, string>();
   private readonly listeners = new Set<(event: WsServerEvent) => void>();
@@ -679,6 +691,15 @@ export class SapBotOrchestrator {
       emit: (event) => this.emit(event),
       isDisposed: () => this.disposed,
       isEstopEngaged: () => this.estop.isEngaged(),
+      listPendingInteractions: () => this.interactions.listPending(),
+      resolveInteraction: (input) => Boolean(this.resolveInteraction(input)),
+      cancelAgentRuns: (agentId) => {
+        this.abortAgent(agentId);
+      },
+      transcribeVoiceAudio: async (audioBase64, mimeType) => {
+        const res = await this.transcribeAudio({ audioBase64, mimeType, language: "auto" });
+        return res.transcript;
+      },
       runQuickPrompt: (agentId, prompt, history, overrides) =>
         this.runQuickPrompt(agentId, prompt, history, overrides),
       runWorkflow: (workflowId, initialInput, triggeredBy) =>
@@ -688,12 +709,20 @@ export class SapBotOrchestrator {
         this.sendChannelMessageAndCollectReplies(input, channelOptions),
     });
 
+    this.notificationService = new NotificationService({
+      db: this.db,
+      bridgeManager: this.bridgeManager,
+      emit: (event) => this.emit(event),
+      listPendingInteractions: () => this.interactions.listPending(),
+    });
+
     const pollMs = options.routinePollMs ?? 30_000;
     if (pollMs > 0) {
       void this.turnRunner.pruneTempAttachments();
       this.routineTimer = setInterval(() => {
         void this.routineWorkflows.tickRoutines();
         void this.heartbeats.runWatchdogSweep();
+        void this.notificationService.checkPendingApprovalEscalations().catch(() => {});
         this.#runPeriodicMaintenance();
       }, pollMs);
       this.routineTimer.unref();
@@ -873,6 +902,47 @@ export class SapBotOrchestrator {
       } catch {
         // Isolate subscriber errors so one broken socket does not drop other listeners.
       }
+    }
+    if (this.disposed) return;
+    if (event.type === "interaction.requested") {
+      const req = event.interaction;
+      void this.bridgeIngress?.forwardInteractionToOriginBridge(req).catch(() => {});
+      const notifTitle =
+        req.kind === "permission"
+          ? `Izin Diperlukan: ${req.toolName}`
+          : req.kind === "request_api_key"
+            ? `Kunci Diperlukan: ${req.keyName}`
+            : req.title || "Konfirmasi Agen Diperlukan";
+      const notifBody =
+        req.kind === "permission"
+          ? req.actionSummary
+          : req.kind === "acknowledge_request"
+            ? req.summary
+            : req.kind === "request_api_key"
+              ? req.description
+              : "Agen menunggu respons Anda.";
+      void this.notificationService
+        ?.notify({
+          category: "approval",
+          severity: "warning",
+          title: notifTitle,
+          body: notifBody,
+          agentId: req.agentId,
+          threadId: req.threadId,
+          channelId: req.channelId ?? null,
+          interactionId: req.id,
+        })
+        .catch(() => {});
+    } else if (event.type === "watchdog.alert") {
+      void this.notificationService
+        ?.notify({
+          category: "watchdog",
+          severity: event.alert.severity === "critical" ? "critical" : "warning",
+          title: event.alert.title,
+          body: event.alert.detail,
+          agentId: event.alert.agentId ?? null,
+        })
+        .catch(() => {});
     }
   }
 
@@ -2967,8 +3037,53 @@ export class SapBotOrchestrator {
     senderName: string;
     chatId: string;
     text: string;
+    attachments?: IncomingBridgeAttachment[];
+    callbackData?: string;
   }): Promise<string | null> {
     return this.bridgeIngress.handleIncomingBridgeMessage(incoming);
+  }
+
+  // ---- Notification Center Inbox, DND, Escalation & Mobile Push ----
+
+  listNotifications(options?: {
+    limit?: number;
+    unreadOnly?: boolean;
+    category?: NotificationCategory;
+  }): NotificationInboxSummary {
+    return {
+      items: this.db.notifications.listNotifications(options),
+      unreadCount: this.db.notifications.countUnread(),
+      preferences: this.db.notifications.getPreferences(),
+      registeredDevices: this.db.notifications.listPushTokens(true).length,
+    };
+  }
+
+  markNotificationRead(id: string): NotificationInboxItem | null {
+    return this.db.notifications.markRead(id);
+  }
+
+  markAllNotificationsRead(): number {
+    return this.db.notifications.markAllRead();
+  }
+
+  getNotificationPreferences(): NotificationPreferences {
+    return this.db.notifications.getPreferences();
+  }
+
+  updateNotificationPreferences(patch: UpdateNotificationPreferencesInput): NotificationPreferences {
+    return this.db.notifications.updatePreferences(patch);
+  }
+
+  registerPushToken(input: RegisterPushTokenInput): PushDeviceToken {
+    return this.db.notifications.registerPushToken(input);
+  }
+
+  unregisterPushToken(expoPushToken: string): boolean {
+    return this.db.notifications.unregisterPushToken(expoPushToken);
+  }
+
+  checkApprovalEscalations(now?: Date): Promise<{ escalatedCount: number }> {
+    return this.notificationService.checkPendingApprovalEscalations(now);
   }
 
   listMessagingBridges(): MessagingBridge[] {
