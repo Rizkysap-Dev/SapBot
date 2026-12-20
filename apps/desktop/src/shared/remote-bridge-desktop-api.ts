@@ -35,6 +35,7 @@ import type {
   EnvironmentDescriptor,
   EstopStatus,
   EventTrigger,
+  ExternalAgent,
   GitHubConnectorStatus,
   GitHubDeviceFlowState,
   GitHubIssueOrPr,
@@ -45,6 +46,7 @@ import type {
   HostedSite,
   InitOwnerAccountInput,
   InteractionRequest,
+  InvokeExternalAgentResult,
   KnowledgeArchitectureSummary,
   KnowledgeRagIndexResult,
   KnowledgeRagStatus,
@@ -56,6 +58,10 @@ import type {
   LocalServerProbeResult,
   MacAutomationResult,
   McpOAuthFlowState,
+  McpPromptDescriptor,
+  McpPromptGetResult,
+  McpResourceDescriptor,
+  McpResourceReadResult,
   McpServer,
   MeetingNoteRecord,
   MemoryAccessPreview,
@@ -106,6 +112,9 @@ import type {
   SubagentWorktreeDiffResult,
   SubagentWorktreeMergeResult,
   SubagentWorktreeSummary,
+  SwarmBoardMessage,
+  SwarmSession,
+  SwarmSessionDetail,
   SystemMetrics,
   TaskLease,
   TestSkillStudioResult,
@@ -1131,6 +1140,65 @@ export function createRemoteBridgeDesktopApi(transport: RemoteBridgeTransport): 
     unregisterPushToken: async (expoPushToken) =>
       (await req<{ deleted: boolean }>("DELETE", "/api/notifications/push-tokens", { expoPushToken }))
         .deleted,
+    listSwarmSessions: async (limit) => {
+      const qs = limit !== undefined ? `?limit=${limit}` : "";
+      return (await req<{ swarms: SwarmSession[] }>("GET", `/api/swarms${qs}`)).swarms;
+    },
+    getSwarmDetail: async (swarmId) =>
+      (await req<{ swarm: SwarmSessionDetail | null }>("GET", `/api/swarms/${enc(swarmId)}`)).swarm,
+    launchSwarm: async (input, awaitCompletion) =>
+      (
+        await req<{ swarm: SwarmSessionDetail }>("POST", "/api/swarms", {
+          ...input,
+          ...(awaitCompletion ? { awaitCompletion: true } : {}),
+        })
+      ).swarm,
+    postSwarmBoardMessage: async (swarmId, author, content) =>
+      (
+        await req<{ message: SwarmBoardMessage }>("POST", `/api/swarms/${enc(swarmId)}/board`, {
+          author,
+          content,
+        })
+      ).message,
+    cancelSwarm: async (swarmId) =>
+      (await req<{ swarm: SwarmSession | null }>("POST", `/api/swarms/${enc(swarmId)}/cancel`, {})).swarm,
+    listMcpResources: async (serverId) =>
+      (
+        await req<{ resources: McpResourceDescriptor[] }>(
+          "GET",
+          `/api/mcp-servers/${enc(serverId)}/resources`,
+        )
+      ).resources,
+    readMcpResource: async (serverId, uri) =>
+      (
+        await req<{ contents: McpResourceReadResult[] }>(
+          "POST",
+          `/api/mcp-servers/${enc(serverId)}/resources/read`,
+          { uri },
+        )
+      ).contents,
+    listMcpPrompts: async (serverId) =>
+      (await req<{ prompts: McpPromptDescriptor[] }>("GET", `/api/mcp-servers/${enc(serverId)}/prompts`))
+        .prompts,
+    getMcpPrompt: async (serverId, name, args) =>
+      (
+        await req<{ prompt: McpPromptGetResult }>("POST", `/api/mcp-servers/${enc(serverId)}/prompts/get`, {
+          name,
+          ...(args ? { arguments: args } : {}),
+        })
+      ).prompt,
+    listExternalAgents: async () =>
+      (await req<{ agents: ExternalAgent[] }>("GET", "/api/external-agents")).agents,
+    createExternalAgent: async (input) =>
+      (await req<{ agent: ExternalAgent }>("POST", "/api/external-agents", input)).agent,
+    deleteExternalAgent: async (id) =>
+      (await req<{ deleted: boolean }>("DELETE", `/api/external-agents/${enc(id)}`)).deleted,
+    invokeExternalAgent: async (id, prompt) =>
+      (
+        await req<{ result: InvokeExternalAgentResult }>("POST", `/api/external-agents/${enc(id)}/invoke`, {
+          prompt,
+        })
+      ).result,
 
     listRoutines: async (agentId) =>
       (await req<{ routines: RoutineItem[] }>("GET", `/api/agents/${enc(agentId)}/routines`)).routines,

@@ -26,6 +26,7 @@ import {
   CreateBrowserProxyInputSchema,
   CreateChannelInputSchema,
   CreateEventTriggerInputSchema,
+  CreateExternalAgentInputSchema,
   CreateHostedSiteInputSchema,
   CreateMcpServerInputSchema,
   CreateMemoryInputSchema,
@@ -45,6 +46,7 @@ import {
   InstallMarketplaceSkillInputSchema,
   IPC_CHANNELS,
   IssueStatusSchema,
+  LaunchSwarmInputSchema,
   LinkedInConfigInputSchema,
   MacAutomationTargetSchema,
   MacNodeConfigPatchSchema,
@@ -1136,6 +1138,68 @@ export function registerIpcHandlers(options: RegisterIpcOptions): RegisteredIpcC
   handleTrusted(IPC_CHANNELS.notificationsUnregisterPushToken, (_ev, rawToken: unknown) => {
     const token = z.string().min(1).parse(rawToken);
     return orchestrator.unregisterPushToken(token);
+  });
+  handleTrusted(IPC_CHANNELS.swarmsList, (_ev, rawLimit?: unknown) => {
+    const limit = z.number().int().min(1).max(100).optional().parse(rawLimit);
+    return orchestrator.listSwarmSessions(limit);
+  });
+  handleTrusted(IPC_CHANNELS.swarmsGet, (_ev, rawSwarmId: unknown) => {
+    const swarmId = z.string().min(1).parse(rawSwarmId);
+    return orchestrator.getSwarmDetail(swarmId);
+  });
+  handleTrusted(IPC_CHANNELS.swarmsLaunch, (_ev, rawInput: unknown, rawAwait?: unknown) => {
+    const parsed = LaunchSwarmInputSchema.parse(rawInput);
+    const awaitCompletion = z.boolean().optional().parse(rawAwait) ?? false;
+    return orchestrator.launchSwarm(parsed, { awaitCompletion });
+  });
+  handleTrusted(
+    IPC_CHANNELS.swarmsPostBoard,
+    (_ev, rawSwarmId: unknown, rawAuthor: unknown, rawContent: unknown) => {
+      const swarmId = z.string().min(1).parse(rawSwarmId);
+      const author = z.string().trim().min(1).max(80).parse(rawAuthor);
+      const content = z.string().trim().min(1).max(8000).parse(rawContent);
+      return orchestrator.postSwarmBoardMessage(swarmId, author, content);
+    },
+  );
+  handleTrusted(IPC_CHANNELS.swarmsCancel, (_ev, rawSwarmId: unknown) => {
+    const swarmId = z.string().min(1).parse(rawSwarmId);
+    return orchestrator.cancelSwarm(swarmId);
+  });
+  handleTrusted(IPC_CHANNELS.mcpListResources, (_ev, rawServerId: unknown) => {
+    const serverId = z.string().min(1).parse(rawServerId);
+    return orchestrator.listMcpResources(serverId);
+  });
+  handleTrusted(IPC_CHANNELS.mcpReadResource, (_ev, rawServerId: unknown, rawUri: unknown) => {
+    const serverId = z.string().min(1).parse(rawServerId);
+    const uri = z.string().min(1).parse(rawUri);
+    return orchestrator.readMcpResource(serverId, uri);
+  });
+  handleTrusted(IPC_CHANNELS.mcpListPrompts, (_ev, rawServerId: unknown) => {
+    const serverId = z.string().min(1).parse(rawServerId);
+    return orchestrator.listMcpPrompts(serverId);
+  });
+  handleTrusted(
+    IPC_CHANNELS.mcpGetPrompt,
+    (_ev, rawServerId: unknown, rawName: unknown, rawArgs?: unknown) => {
+      const serverId = z.string().min(1).parse(rawServerId);
+      const name = z.string().min(1).parse(rawName);
+      const args = z.record(z.string(), z.string()).optional().parse(rawArgs);
+      return orchestrator.getMcpPrompt(serverId, name, args);
+    },
+  );
+  handleTrusted(IPC_CHANNELS.externalAgentsList, () => orchestrator.listExternalAgents());
+  handleTrusted(IPC_CHANNELS.externalAgentsCreate, (_ev, rawInput: unknown) => {
+    const parsed = CreateExternalAgentInputSchema.parse(rawInput);
+    return orchestrator.createExternalAgent(parsed);
+  });
+  handleTrusted(IPC_CHANNELS.externalAgentsDelete, (_ev, rawId: unknown) => {
+    const id = z.string().min(1).parse(rawId);
+    return orchestrator.deleteExternalAgent(id);
+  });
+  handleTrusted(IPC_CHANNELS.externalAgentsInvoke, (_ev, rawId: unknown, rawPrompt: unknown) => {
+    const id = z.string().min(1).parse(rawId);
+    const prompt = z.string().min(1).max(32_000).parse(rawPrompt);
+    return orchestrator.invokeExternalAgent(id, prompt);
   });
 
   handleTrusted(IPC_CHANNELS.routinesList, (_ev, rawAgentId: unknown) => {

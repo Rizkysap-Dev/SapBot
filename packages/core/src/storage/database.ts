@@ -194,6 +194,7 @@ import {
   resolveMemoryOriginMetadata,
   type SharedKvRow,
 } from "./row-mappers.js";
+import { SwarmAndByoaStore } from "./swarm-store.js";
 import { TaskLeaseStore } from "./task-lease-store.js";
 import {
   computeTotpCode,
@@ -278,6 +279,7 @@ export class SapBotDatabase {
   #checkpointStore!: CheckpointStore;
   #knowledgeRagStore!: KnowledgeRagStore;
   #notificationStore!: NotificationStore;
+  #swarmStore!: SwarmAndByoaStore;
   #readPool: DatabaseSync[] = [];
   readonly #maxReadPoolSize = 3;
   #isClosing = false;
@@ -377,6 +379,7 @@ export class SapBotDatabase {
       getSetting: (key) => this.getSetting(key),
       setSetting: (key, value) => this.setSetting(key, value),
     });
+    this.#swarmStore = new SwarmAndByoaStore(this.#db, withTx, this.#vaultStore);
     this.#projectIssueStore = new ProjectIssueStore(this.#db, withTx);
     this.#heartbeatStore = new HeartbeatStore(this.#db);
     this.#artifactStore = new ArtifactStore(this.#db, withTx);
@@ -2661,6 +2664,10 @@ export class SapBotDatabase {
 
   get notifications(): NotificationStore {
     return this.#notificationStore;
+  }
+
+  get swarms(): SwarmAndByoaStore {
+    return this.#swarmStore;
   }
 
   getKnowledgeSyncConfig(): KnowledgeSyncConfig {

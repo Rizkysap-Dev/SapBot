@@ -55,6 +55,7 @@ import type {
   CreateBrowserProxyInput,
   CreateChannelInput,
   CreateEventTriggerInput,
+  CreateExternalAgentInput,
   CreateHostedSiteInput,
   CreateMcpServerInput,
   CreateMemoryInput,
@@ -71,6 +72,7 @@ import type {
   EnvironmentDescriptor,
   EstopStatus,
   EventTrigger,
+  ExternalAgent,
   GitHubConnectorStatus,
   GitHubDeviceFlowState,
   GitHubIssueOrPr,
@@ -83,6 +85,7 @@ import type {
   InstallMarketplaceSkillInput,
   InstanceBundle,
   InteractionRequest,
+  InvokeExternalAgentResult,
   KnowledgeArchitectureSummary,
   KnowledgeRagIndexResult,
   KnowledgeRagStatus,
@@ -91,6 +94,7 @@ import type {
   KnowledgeSyncConfig,
   KnowledgeSyncConflict,
   KnowledgeSyncScanResult,
+  LaunchSwarmInput,
   LinkedInConfigInput,
   LinkedInConnectorStatus,
   LocalServerProbeResult,
@@ -98,6 +102,10 @@ import type {
   MacAutomationTarget,
   MacNodeStatus,
   McpOAuthFlowState,
+  McpPromptDescriptor,
+  McpPromptGetResult,
+  McpResourceDescriptor,
+  McpResourceReadResult,
   McpServer,
   MemoryAccessPreview,
   MemoryGraphQuery,
@@ -170,6 +178,9 @@ import type {
   SubagentWorktreeDiffResult,
   SubagentWorktreeMergeResult,
   SubagentWorktreeSummary,
+  SwarmBoardMessage,
+  SwarmSession,
+  SwarmSessionDetail,
   SystemMetrics,
   TaskLease,
   TaskLeaseStatus,
@@ -247,6 +258,7 @@ import { ProviderAuthFlowManager } from "../providers/provider-auth-flow.js";
 import { probeProviderAuthStatus } from "../providers/provider-status-probe.js";
 import { ProviderRegistry } from "../providers/registry.js";
 import { refreshAccountsUsageLimits } from "../providers/usage-limits.js";
+import { invokeExternalByoaAgent } from "../services/byoa-agui-adapter.js";
 import {
   importExternalCliSessions,
   installOrUpdateCliProvider,
@@ -289,6 +301,7 @@ import { MacNodeHub, type MacNodeTriggerOrigin } from "../services/mac-node-hub.
 import { MeetingNotesService } from "../services/meeting-notes.js";
 import { buildCommandCenterOverview, buildMemoryGraph } from "../services/memory-graph.js";
 import { NotificationService } from "../services/notification-service.js";
+import { LifecycleHookRegistry } from "../services/plugin-hooks.js";
 import { buildCapabilityCatalogSummary, buildReadinessDiagnostics } from "../services/readiness-service.js";
 import {
   applyRecordedSkillRepairPatch,
@@ -306,6 +319,7 @@ import {
   saveSkillStudioContent,
   setSkillStudioPinned,
 } from "../services/skill-studio.js";
+import { SwarmService } from "../services/swarm-service.js";
 import { ThemeManager } from "../services/theme-manager.js";
 import { checkGitHubReleasesUpdate } from "../services/updater-service.js";
 import { VoiceService } from "../services/voice-service.js";
@@ -398,6 +412,8 @@ export class SapBotOrchestrator {
   readonly meetingNotes: MeetingNotesService;
   readonly heartbeats: HeartbeatWatchdogService;
   readonly notificationService: NotificationService;
+  readonly swarmService: SwarmService;
+  readonly hooks: LifecycleHookRegistry;
 
   private readonly pendingProfileLabels = new Map<string, string>();
   private readonly listeners = new Set<(event: WsServerEvent) => void>();
@@ -430,6 +446,56 @@ export class SapBotOrchestrator {
       },
     });
     this.mcpManager.setOAuthTokenResolver(this.mcpOAuth);
+    this.hooks = new LifecycleHookRegistry();
+    this.mcpManager.setServerRequestHandler(async (_serverId, method, params) => {
+      if (method === "sampling/createMessage") {
+        const primaryAgent = this.db.listAgents()[0];
+        if (!primaryAgent) throw new Error("No agent available to fulfill MCP sampling/createMessage.");
+        const messages = Array.isArray(params.messages) ? params.messages : [];
+        const promptText = messages
+          .map((m) => {
+            const item = (m && typeof m === "object" ? m : {}) as Record<string, unknown>;
+            const c = item.content as Record<string, unknown> | string | undefined;
+            const txt =
+              typeof c === "string"
+                ? c
+                : c && typeof c === "object" && typeof c.text === "string"
+                  ? c.text
+                  : JSON.stringify(c ?? "");
+            return `[${String(item.role ?? "user")}]: ${txt}`;
+          })
+          .join("\n");
+        const reply = await this.runQuickPrompt(primaryAgent.id, promptText || "Respond concisely.", [], {
+          nonInteractive: true,
+          disableTools: true,
+          minimalContext: true,
+        });
+        return {
+          role: "assistant",
+          model: primaryAgent.model || primaryAgent.providerId,
+          content: { type: "text", text: reply },
+        };
+      }
+      if (method === "elicitation/create") {
+        const primaryAgent = this.db.listAgents()[0];
+        if (!primaryAgent) throw new Error("No agent available to fulfill MCP elicitation/create.");
+        const message = typeof params.message === "string" ? params.message : "MCP server requests input";
+        const res = await this.interactions.askUser({
+          agentId: primaryAgent.id,
+          threadId: "mcp-elicitation",
+          messageId: `mcp-elicit-${Date.now()}`,
+          title: "MCP Elicitation Request",
+          questions: [
+            { id: "response", question: message, multiSelect: false, allowOther: true, options: [] },
+          ],
+        });
+        return {
+          action: res.cancelled ? "decline" : "accept",
+          content: res.answers,
+        };
+      }
+      throw new Error(`Unsupported MCP server request method: ${method}`);
+    });
     this.providerAuthFlows = new ProviderAuthFlowManager();
     const estopDataDir = this.db.path && this.db.path !== ":memory:" ? path.dirname(this.db.path) : null;
     this.estop = new EstopManager(estopDataDir);
@@ -498,6 +564,7 @@ export class SapBotOrchestrator {
       workspaceManager: this.workspaceManager,
       mcpManager: this.mcpManager,
       interactions: this.interactions,
+      hooks: this.hooks,
       computerUse: this.computerUse,
       macNodeHub: this.macNodeHub,
       checkpoints: this.checkpoints,
@@ -587,6 +654,7 @@ export class SapBotOrchestrator {
       toolEngine: this.toolEngine,
       mcpBridge: this.mcpBridge,
       checkpoints: this.checkpoints,
+      hooks: this.hooks,
       emit: (event) => this.emit(event),
       isDisposed: () => this.disposed,
       isEstopEngaged: () => this.estop.isEngaged(),
@@ -714,6 +782,12 @@ export class SapBotOrchestrator {
       bridgeManager: this.bridgeManager,
       emit: (event) => this.emit(event),
       listPendingInteractions: () => this.interactions.listPending(),
+    });
+
+    this.swarmService = new SwarmService({
+      db: this.db,
+      runQuickPrompt: (agentId, prompt, history, overrides) =>
+        this.runQuickPrompt(agentId, prompt, history, overrides),
     });
 
     const pollMs = options.routinePollMs ?? 30_000;
@@ -959,6 +1033,7 @@ export class SapBotOrchestrator {
     this.turnRunner.dispose();
     this.routineWorkflows.dispose();
     this.bridgeIngress.dispose();
+    this.swarmService.dispose();
     this.compactionAndReview.dispose();
     this.remoteDesktopSessionTargets.clear();
     this.pendingProfileLabels.clear();
@@ -3084,6 +3159,95 @@ export class SapBotOrchestrator {
 
   checkApprovalEscalations(now?: Date): Promise<{ escalatedCount: number }> {
     return this.notificationService.checkPendingApprovalEscalations(now);
+  }
+
+  // ---- Swarm Mode (/swarm) ----
+
+  listSwarmSessions(limit = 30): SwarmSession[] {
+    return this.db.swarms.listSwarmSessions(limit);
+  }
+
+  getSwarmDetail(swarmId: string): SwarmSessionDetail | null {
+    return this.db.swarms.getSwarmDetail(swarmId);
+  }
+
+  launchSwarm(input: LaunchSwarmInput, options?: { awaitCompletion?: boolean }): Promise<SwarmSessionDetail> {
+    return this.swarmService.launchSwarm(input, options);
+  }
+
+  postSwarmBoardMessage(swarmId: string, author: string, content: string): SwarmBoardMessage {
+    return this.db.swarms.postBoardMessage(swarmId, author, content);
+  }
+
+  cancelSwarm(swarmId: string): SwarmSessionDetail | null {
+    return this.swarmService.cancelSwarm(swarmId);
+  }
+
+  // ---- Full MCP Protocol (Resources & Prompts) ----
+
+  async listMcpResources(serverId: string): Promise<McpResourceDescriptor[]> {
+    const server = this.db.listMcpServers().find((s) => s.id === serverId);
+    if (!server) throw new Error(`MCP server "${serverId}" not found.`);
+    return this.mcpManager.listResources(server);
+  }
+
+  async readMcpResource(serverId: string, uri: string): Promise<McpResourceReadResult[]> {
+    const server = this.db.listMcpServers().find((s) => s.id === serverId);
+    if (!server) throw new Error(`MCP server "${serverId}" not found.`);
+    return this.mcpManager.readResource(server, uri);
+  }
+
+  async listMcpPrompts(serverId: string): Promise<McpPromptDescriptor[]> {
+    const server = this.db.listMcpServers().find((s) => s.id === serverId);
+    if (!server) throw new Error(`MCP server "${serverId}" not found.`);
+    return this.mcpManager.listPrompts(server);
+  }
+
+  async getMcpPrompt(
+    serverId: string,
+    name: string,
+    args?: Record<string, string>,
+  ): Promise<McpPromptGetResult> {
+    const server = this.db.listMcpServers().find((s) => s.id === serverId);
+    if (!server) throw new Error(`MCP server "${serverId}" not found.`);
+    return this.mcpManager.getPrompt(server, name, args);
+  }
+
+  // ---- External BYOA / AG-UI Agents ----
+
+  listExternalAgents(): ExternalAgent[] {
+    return this.db.swarms.listExternalAgents();
+  }
+
+  createExternalAgent(input: CreateExternalAgentInput): ExternalAgent {
+    return this.db.swarms.createExternalAgent(input);
+  }
+
+  deleteExternalAgent(id: string): boolean {
+    return this.db.swarms.deleteExternalAgent(id);
+  }
+
+  async invokeExternalAgent(
+    id: string,
+    prompt: string,
+    options?: { threadId?: string; state?: Record<string, unknown>; fetchImpl?: typeof fetch },
+  ): Promise<InvokeExternalAgentResult> {
+    const found = this.db.swarms.getExternalAgentWithToken(id);
+    if (!found) {
+      throw new Error(`External agent "${id}" not found.`);
+    }
+    if (!found.agent.enabled) {
+      throw new Error(`External agent "${found.agent.name}" is disabled.`);
+    }
+    this.db.swarms.updateExternalAgentStatus(id, "running", null);
+    const result = await invokeExternalByoaAgent(found.agent, found.authToken, {
+      prompt,
+      threadId: options?.threadId,
+      state: options?.state,
+      fetchImpl: options?.fetchImpl,
+    });
+    this.db.swarms.updateExternalAgentStatus(id, result.ok ? "idle" : "error", result.error);
+    return result;
   }
 
   listMessagingBridges(): MessagingBridge[] {

@@ -7,7 +7,14 @@ import https from "node:https";
 import { isIP } from "node:net";
 import { Readable } from "node:stream";
 import { StringDecoder } from "node:string_decoder";
-import type { McpServer, McpToolDescriptor } from "@sapbot/contracts";
+import type {
+  McpPromptDescriptor,
+  McpPromptGetResult,
+  McpResourceDescriptor,
+  McpResourceReadResult,
+  McpServer,
+  McpToolDescriptor,
+} from "@sapbot/contracts";
 import { buildAugmentedEnv, resolveExecutable } from "../providers/cli-discovery.js";
 import {
   isDisallowedIpAddress,
@@ -21,9 +28,17 @@ const MAX_MCP_PAYLOAD_BYTES = 8 * 1024 * 1024;
 const STDIO_POOL_IDLE_TTL_MS = 60_000;
 const MAX_STDIO_POOL_SIZE = 12;
 
+export type McpServerRequestHandler = (
+  serverId: string,
+  method: string,
+  params: Record<string, unknown>,
+) => Promise<Record<string, unknown>>;
+
 interface JsonRpcResponse {
   jsonrpc: string;
   id?: number | string;
+  method?: string;
+  params?: Record<string, unknown>;
   result?: Record<string, unknown>;
   error?: { code?: number; message?: string };
 }
@@ -525,6 +540,10 @@ class PooledStdioConnection {
     env: NodeJS.ProcessEnv,
     cwd: string | undefined,
     private readonly onEvict: () => void,
+    private readonly onServerRequest?: (
+      method: string,
+      params: Record<string, unknown>,
+    ) => Promise<Record<string, unknown>>,
   ) {
     this.configHash = configHash;
     this.child = spawn(resolved, allArgs, {
@@ -589,8 +608,8 @@ class PooledStdioConnection {
             "initialize",
             {
               protocolVersion: "2024-11-05",
-              capabilities: {},
-              clientInfo: { name: "SapBot", version: "0.2.0" },
+              capabilities: { sampling: {}, elicitation: {} },
+              clientInfo: { name: "SapBot", version: "0.9.5" },
             },
             12_000,
             signal,
@@ -732,6 +751,32 @@ class PooledStdioConnection {
   private handleJsonMessage(rawJson: string): void {
     try {
       const msg = JSON.parse(rawJson) as JsonRpcResponse;
+      // Server-initiated JSON-RPC request (e.g. sampling/createMessage, elicitation/create)
+      if (msg.method && msg.id !== undefined) {
+        const reqId = msg.id;
+        const method = msg.method;
+        const params = msg.params && typeof msg.params === "object" ? msg.params : {};
+        if (!this.onServerRequest) {
+          safeWriteJsonLine(this.child, {
+            jsonrpc: "2.0",
+            id: reqId,
+            error: { code: -32601, message: `Server request method "${method}" not handled.` },
+          });
+          return;
+        }
+        void this.onServerRequest(method, params)
+          .then((result) => {
+            safeWriteJsonLine(this.child, { jsonrpc: "2.0", id: reqId, result });
+          })
+          .catch((err) => {
+            safeWriteJsonLine(this.child, {
+              jsonrpc: "2.0",
+              id: reqId,
+              error: { code: -32000, message: err instanceof Error ? err.message : String(err) },
+            });
+          });
+        return;
+      }
       if (typeof msg.id === "number") {
         const waiter = this.pending.get(msg.id);
         if (waiter) {
@@ -815,8 +860,14 @@ export class McpManager {
     this.oauthTokenResolver = resolver;
   }
 
+  private serverRequestHandler: McpServerRequestHandler | null = null;
+
   setConnectorEnvResolver(resolver: McpConnectorEnvResolver | undefined): void {
     this.connectorEnvResolver = resolver;
+  }
+
+  setServerRequestHandler(handler: McpServerRequestHandler | null): void {
+    this.serverRequestHandler = handler;
   }
 
   private async resolveHttpHeaders(
@@ -917,6 +968,111 @@ export class McpManager {
     return this.callStdioTool(server, toolName, parsedArgs, signal);
   }
 
+  /** Lists MCP resources (`resources/list`) across HTTP or Stdio servers. */
+  async listResources(server: McpServer, signal?: AbortSignal): Promise<McpResourceDescriptor[]> {
+    const result = await this.invokeMcpMethod(server, "resources/list", {}, signal);
+    const raw = Array.isArray(result?.resources) ? result.resources : [];
+    return raw
+      .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === "object"))
+      .map((item) => ({
+        uri: String(item.uri ?? ""),
+        name: String(item.name ?? item.uri ?? "resource"),
+        ...(typeof item.description === "string" ? { description: item.description } : {}),
+        ...(typeof item.mimeType === "string" ? { mimeType: item.mimeType } : {}),
+      }))
+      .filter((r) => r.uri.length > 0);
+  }
+
+  /** Reads an MCP resource (`resources/read`) by URI across HTTP or Stdio servers. */
+  async readResource(server: McpServer, uri: string, signal?: AbortSignal): Promise<McpResourceReadResult[]> {
+    const result = await this.invokeMcpMethod(server, "resources/read", { uri }, signal);
+    const raw = Array.isArray(result?.contents) ? result.contents : [];
+    return raw
+      .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === "object"))
+      .map((item) => ({
+        uri: String(item.uri ?? uri),
+        ...(typeof item.mimeType === "string" ? { mimeType: item.mimeType } : {}),
+        ...(typeof item.text === "string" ? { text: item.text } : {}),
+        ...(typeof item.blob === "string" ? { blobBase64: item.blob } : {}),
+      }));
+  }
+
+  /** Lists MCP prompt templates (`prompts/list`) across HTTP or Stdio servers. */
+  async listPrompts(server: McpServer, signal?: AbortSignal): Promise<McpPromptDescriptor[]> {
+    const result = await this.invokeMcpMethod(server, "prompts/list", {}, signal);
+    const raw = Array.isArray(result?.prompts) ? result.prompts : [];
+    return raw
+      .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === "object"))
+      .map((item) => ({
+        name: String(item.name ?? ""),
+        ...(typeof item.description === "string" ? { description: item.description } : {}),
+        arguments: Array.isArray(item.arguments)
+          ? item.arguments
+              .filter((a): a is Record<string, unknown> => Boolean(a && typeof a === "object"))
+              .map((a) => ({
+                name: String(a.name ?? ""),
+                ...(typeof a.description === "string" ? { description: a.description } : {}),
+                ...(typeof a.required === "boolean" ? { required: a.required } : {}),
+              }))
+              .filter((a) => a.name.length > 0)
+          : [],
+      }))
+      .filter((p) => p.name.length > 0);
+  }
+
+  /** Resolves an MCP prompt (`prompts/get`) with optional template arguments. */
+  async getPrompt(
+    server: McpServer,
+    name: string,
+    args?: Record<string, string>,
+    signal?: AbortSignal,
+  ): Promise<McpPromptGetResult> {
+    const result = await this.invokeMcpMethod(
+      server,
+      "prompts/get",
+      { name, ...(args ? { arguments: args } : {}) },
+      signal,
+    );
+    const rawMsgs = Array.isArray(result?.messages) ? result.messages : [];
+    const messages = rawMsgs
+      .filter((m): m is Record<string, unknown> => Boolean(m && typeof m === "object"))
+      .map((m) => {
+        const role = String(m.role ?? "user");
+        const contentObj = m.content as Record<string, unknown> | string | undefined;
+        const content =
+          typeof contentObj === "string"
+            ? contentObj
+            : contentObj && typeof contentObj === "object" && typeof contentObj.text === "string"
+              ? contentObj.text
+              : JSON.stringify(contentObj ?? "");
+        return { role, content };
+      });
+    return {
+      ...(typeof result?.description === "string" ? { description: result.description } : {}),
+      messages,
+    };
+  }
+
+  private async invokeMcpMethod(
+    server: McpServer,
+    method: string,
+    params: Record<string, unknown>,
+    signal?: AbortSignal,
+  ): Promise<Record<string, unknown> | undefined> {
+    if (server.transport === "http" || (server.transport as string) === "sse") {
+      const data = await this.runHttpRpc(
+        server,
+        { jsonrpc: "2.0", id: 10, method, params },
+        combineSignals(signal, 20_000),
+      );
+      if (data.error) {
+        throw new Error(data.error.message ?? `MCP ${method} error`);
+      }
+      return data.result;
+    }
+    return this.runStdioSession(server, { jsonrpc: "2.0", id: 10, method, params }, signal);
+  }
+
   private async ensureHttpSession(
     server: McpServer,
     signal: AbortSignal,
@@ -943,8 +1099,8 @@ export class McpManager {
         method: "initialize",
         params: {
           protocolVersion: "2024-11-05",
-          capabilities: {},
-          clientInfo: { name: "SapBot", version: "0.7.3" },
+          capabilities: { sampling: {}, elicitation: {} },
+          clientInfo: { name: "SapBot", version: "0.9.5" },
         },
       },
       signal,
@@ -1184,6 +1340,15 @@ export class McpManager {
             this.stdioPool.delete(server.id);
           }
         },
+        this.serverRequestHandler
+          ? (method, params) => {
+              const handler = this.serverRequestHandler;
+              if (!handler) {
+                return Promise.reject(new Error(`Server request "${method}" not handled.`));
+              }
+              return handler(server.id, method, params);
+            }
+          : undefined,
       );
       this.stdioPool.set(server.id, created);
       conn = created;

@@ -27,6 +27,7 @@ import {
   type CreateArtifactInput,
   type CreateChannelInput,
   type CreateEventTriggerInput,
+  type CreateExternalAgentInput,
   type CreateMcpServerInput,
   type CreateMessagingBridgeInput,
   type CreateRoutineFlowLinkInput,
@@ -39,6 +40,7 @@ import {
   type EnvironmentDescriptor,
   type EstopStatus,
   type EventTrigger,
+  type ExternalAgent,
   type GitHubConnectorStatus,
   type GitHubDeviceFlowState,
   type GoogleWorkspaceConfigInput,
@@ -46,16 +48,22 @@ import {
   type HeartbeatEvent,
   type HeartbeatEventType,
   type InteractionRequest,
+  type InvokeExternalAgentResult,
   isRemoteDesktopBinaryFrame,
   isRemoteDesktopVideoFrame,
   type KnowledgeRagIndexResult,
   type KnowledgeRagStatus,
   type KnowledgeSearchHit,
   type KnowledgeSourceKind,
+  type LaunchSwarmInput,
   type LinkedInConfigInput,
   type LinkedInConnectorStatus,
   type MacNodeStatus,
   type McpOAuthFlowState,
+  type McpPromptDescriptor,
+  type McpPromptGetResult,
+  type McpResourceDescriptor,
+  type McpResourceReadResult,
   type McpServer,
   type MeetingNoteRecord,
   type Message,
@@ -106,6 +114,9 @@ import {
   type SubagentWorktreeMergeResult,
   type SubagentWorktreeSummary,
   type SummarizeMeetingInput,
+  type SwarmBoardMessage,
+  type SwarmSession,
+  type SwarmSessionDetail,
   type SystemMetrics,
   type Thread,
   type TurnCheckpoint,
@@ -2729,5 +2740,116 @@ export class SapBotMobileClient {
       body: JSON.stringify({ expoPushToken }),
     });
     return res.deleted;
+  }
+
+  async listSwarmSessions(limit?: number): Promise<SwarmSession[]> {
+    const qs = limit !== undefined ? `?limit=${limit}` : "";
+    const res = await this.request<{ swarms: SwarmSession[] }>(`/api/swarms${qs}`);
+    return res.swarms;
+  }
+
+  async getSwarmDetail(swarmId: string): Promise<SwarmSessionDetail | null> {
+    const res = await this.request<{ swarm: SwarmSessionDetail | null }>(
+      `/api/swarms/${encodeURIComponent(swarmId)}`,
+    );
+    return res.swarm;
+  }
+
+  async launchSwarm(input: LaunchSwarmInput, awaitCompletion?: boolean): Promise<SwarmSessionDetail> {
+    const res = await this.request<{ swarm: SwarmSessionDetail }>("/api/swarms", {
+      method: "POST",
+      body: JSON.stringify({ ...input, ...(awaitCompletion ? { awaitCompletion: true } : {}) }),
+    });
+    return res.swarm;
+  }
+
+  async postSwarmBoardMessage(swarmId: string, author: string, content: string): Promise<SwarmBoardMessage> {
+    const res = await this.request<{ message: SwarmBoardMessage }>(
+      `/api/swarms/${encodeURIComponent(swarmId)}/board`,
+      {
+        method: "POST",
+        body: JSON.stringify({ author, content }),
+      },
+    );
+    return res.message;
+  }
+
+  async cancelSwarm(swarmId: string): Promise<SwarmSession | null> {
+    const res = await this.request<{ swarm: SwarmSession | null }>(
+      `/api/swarms/${encodeURIComponent(swarmId)}/cancel`,
+      { method: "POST", body: JSON.stringify({}) },
+    );
+    return res.swarm;
+  }
+
+  async listMcpResources(serverId: string): Promise<McpResourceDescriptor[]> {
+    const res = await this.request<{ resources: McpResourceDescriptor[] }>(
+      `/api/mcp-servers/${encodeURIComponent(serverId)}/resources`,
+    );
+    return res.resources;
+  }
+
+  async readMcpResource(serverId: string, uri: string): Promise<McpResourceReadResult[]> {
+    const res = await this.request<{ contents: McpResourceReadResult[] }>(
+      `/api/mcp-servers/${encodeURIComponent(serverId)}/resources/read`,
+      {
+        method: "POST",
+        body: JSON.stringify({ uri }),
+      },
+    );
+    return res.contents;
+  }
+
+  async listMcpPrompts(serverId: string): Promise<McpPromptDescriptor[]> {
+    const res = await this.request<{ prompts: McpPromptDescriptor[] }>(
+      `/api/mcp-servers/${encodeURIComponent(serverId)}/prompts`,
+    );
+    return res.prompts;
+  }
+
+  async getMcpPrompt(
+    serverId: string,
+    name: string,
+    args?: Record<string, string>,
+  ): Promise<McpPromptGetResult> {
+    const res = await this.request<{ prompt: McpPromptGetResult }>(
+      `/api/mcp-servers/${encodeURIComponent(serverId)}/prompts/get`,
+      {
+        method: "POST",
+        body: JSON.stringify({ name, ...(args ? { arguments: args } : {}) }),
+      },
+    );
+    return res.prompt;
+  }
+
+  async listExternalAgents(): Promise<ExternalAgent[]> {
+    const res = await this.request<{ agents: ExternalAgent[] }>("/api/external-agents");
+    return res.agents;
+  }
+
+  async createExternalAgent(input: CreateExternalAgentInput): Promise<ExternalAgent> {
+    const res = await this.request<{ agent: ExternalAgent }>("/api/external-agents", {
+      method: "POST",
+      body: JSON.stringify(input),
+    });
+    return res.agent;
+  }
+
+  async deleteExternalAgent(id: string): Promise<boolean> {
+    const res = await this.request<{ deleted: boolean }>(`/api/external-agents/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    });
+    return res.deleted;
+  }
+
+  async invokeExternalAgent(id: string, prompt: string): Promise<InvokeExternalAgentResult> {
+    const res = await this.request<{ result: InvokeExternalAgentResult }>(
+      `/api/external-agents/${encodeURIComponent(id)}/invoke`,
+      {
+        method: "POST",
+        body: JSON.stringify({ prompt }),
+      },
+    );
+    return res.result;
   }
 }

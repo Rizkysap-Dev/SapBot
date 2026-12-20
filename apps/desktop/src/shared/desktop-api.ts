@@ -53,6 +53,7 @@ import type {
   CreateBrowserProxyInput,
   CreateChannelInput,
   CreateEventTriggerInput,
+  CreateExternalAgentInput,
   CreateHostedSiteInput,
   CreateMcpServerInput,
   CreateMemoryInput,
@@ -70,6 +71,7 @@ import type {
   EnvironmentDescriptor,
   EstopStatus,
   EventTrigger,
+  ExternalAgent,
   GitHubConnectorStatus,
   GitHubDeviceFlowState,
   GitHubIssueOrPr,
@@ -83,6 +85,7 @@ import type {
   InitOwnerAccountInput,
   InstallMarketplaceSkillInput,
   InteractionRequest,
+  InvokeExternalAgentResult,
   IssueStatus,
   KnowledgeArchitectureSummary,
   KnowledgeRagIndexResult,
@@ -92,6 +95,7 @@ import type {
   KnowledgeSyncConfig,
   KnowledgeSyncConflict,
   KnowledgeSyncScanResult,
+  LaunchSwarmInput,
   LinkedInConfigInput,
   LinkedInConnectorStatus,
   LocalServerProbeResult,
@@ -101,6 +105,10 @@ import type {
   MacNodeConfigPatch,
   MacNodeStatus,
   McpOAuthFlowState,
+  McpPromptDescriptor,
+  McpPromptGetResult,
+  McpResourceDescriptor,
+  McpResourceReadResult,
   McpServer,
   MeetingNoteRecord,
   MemoryAccessPreview,
@@ -179,6 +187,9 @@ import type {
   SubagentWorktreeMergeResult,
   SubagentWorktreeSummary,
   SummarizeMeetingInput,
+  SwarmBoardMessage,
+  SwarmSession,
+  SwarmSessionDetail,
   SystemMetrics,
   TaskLease,
   TestSkillStudioInput,
@@ -486,6 +497,19 @@ export interface SapBotDesktopApi {
   updateNotificationPreferences(patch: UpdateNotificationPreferencesInput): Promise<NotificationPreferences>;
   registerPushToken(input: RegisterPushTokenInput): Promise<PushDeviceToken>;
   unregisterPushToken(expoPushToken: string): Promise<boolean>;
+  listSwarmSessions(limit?: number): Promise<SwarmSession[]>;
+  getSwarmDetail(swarmId: string): Promise<SwarmSessionDetail | null>;
+  launchSwarm(input: LaunchSwarmInput, awaitCompletion?: boolean): Promise<SwarmSessionDetail>;
+  postSwarmBoardMessage(swarmId: string, author: string, content: string): Promise<SwarmBoardMessage>;
+  cancelSwarm(swarmId: string): Promise<SwarmSession | null>;
+  listMcpResources(serverId: string): Promise<McpResourceDescriptor[]>;
+  readMcpResource(serverId: string, uri: string): Promise<McpResourceReadResult[]>;
+  listMcpPrompts(serverId: string): Promise<McpPromptDescriptor[]>;
+  getMcpPrompt(serverId: string, name: string, args?: Record<string, string>): Promise<McpPromptGetResult>;
+  listExternalAgents(): Promise<ExternalAgent[]>;
+  createExternalAgent(input: CreateExternalAgentInput): Promise<ExternalAgent>;
+  deleteExternalAgent(id: string): Promise<boolean>;
+  invokeExternalAgent(id: string, prompt: string): Promise<InvokeExternalAgentResult>;
 
   listRoutines(agentId: string): Promise<RoutineItem[]>;
   createRoutine(input: CreateRoutineInput): Promise<RoutineItem>;
