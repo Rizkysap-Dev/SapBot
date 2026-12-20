@@ -225,6 +225,12 @@ export {
 } from "./services/meeting-notes.js";
 export { buildCommandCenterOverview, buildMemoryGraph } from "./services/memory-graph.js";
 export {
+  type ExpoPushPayload,
+  isWithinDndWindow,
+  NotificationService,
+  sendExpoPushNotifications,
+} from "./services/notification-service.js";
+export {
   buildCapabilityCatalogSummary,
   buildReadinessDiagnostics,
 } from "./services/readiness-service.js";

@@ -61,6 +61,10 @@ import {
   type Message,
   type MessageSearchHit,
   type MessagingBridge,
+  type NotificationCategory,
+  type NotificationInboxItem,
+  type NotificationInboxSummary,
+  type NotificationPreferences,
   type OnePasswordConnectorStatus,
   type PersonalSettings,
   type PreviewRoutineImpactDraftInput,
@@ -71,8 +75,10 @@ import {
   type ProtonPassConnectorStatus,
   type ProviderAccount,
   type ProviderAvailability,
+  type PushDeviceToken,
   type QueueItem,
   type ReasoningEffort,
+  type RegisterPushTokenInput,
   type RemoteDesktopFrame,
   type RemoteDesktopInput,
   type RemoteDesktopInputResult,
@@ -109,6 +115,7 @@ import {
   type UpdateChannelInput,
   type UpdateEventTriggerInput,
   type UpdateMcpServerInput,
+  type UpdateNotificationPreferencesInput,
   type UpdateRoutineInput,
   type UpdateWorkflowInput,
   type UsageExportFormat,
@@ -2657,5 +2664,70 @@ export class SapBotMobileClient {
       `/api/knowledge/index/search?${qs.toString()}`,
     );
     return res.hits ?? [];
+  }
+
+  async listNotifications(options?: {
+    limit?: number;
+    unreadOnly?: boolean;
+    category?: NotificationCategory;
+  }): Promise<NotificationInboxSummary> {
+    const qs = new URLSearchParams();
+    if (options?.limit !== undefined) qs.set("limit", String(options.limit));
+    if (options?.unreadOnly) qs.set("unreadOnly", "true");
+    if (options?.category) qs.set("category", options.category);
+    const query = qs.toString();
+    return this.request<NotificationInboxSummary>(`/api/notifications${query ? `?${query}` : ""}`);
+  }
+
+  async markNotificationRead(id: string): Promise<NotificationInboxItem | null> {
+    const res = await this.request<{ item: NotificationInboxItem | null }>(
+      `/api/notifications/${encodeURIComponent(id)}/read`,
+      { method: "POST", body: JSON.stringify({}) },
+    );
+    return res.item;
+  }
+
+  async markAllNotificationsRead(): Promise<number> {
+    const res = await this.request<{ updated: number }>("/api/notifications/read-all", {
+      method: "POST",
+      body: JSON.stringify({}),
+    });
+    return res.updated;
+  }
+
+  async getNotificationPreferences(): Promise<NotificationPreferences> {
+    const res = await this.request<{ preferences: NotificationPreferences }>(
+      "/api/notifications/preferences",
+    );
+    return res.preferences;
+  }
+
+  async updateNotificationPreferences(
+    patch: UpdateNotificationPreferencesInput,
+  ): Promise<NotificationPreferences> {
+    const res = await this.request<{ preferences: NotificationPreferences }>(
+      "/api/notifications/preferences",
+      {
+        method: "PUT",
+        body: JSON.stringify(patch),
+      },
+    );
+    return res.preferences;
+  }
+
+  async registerPushToken(input: RegisterPushTokenInput): Promise<PushDeviceToken> {
+    const res = await this.request<{ device: PushDeviceToken }>("/api/notifications/push-tokens", {
+      method: "POST",
+      body: JSON.stringify(input),
+    });
+    return res.device;
+  }
+
+  async unregisterPushToken(expoPushToken: string): Promise<boolean> {
+    const res = await this.request<{ deleted: boolean }>("/api/notifications/push-tokens", {
+      method: "DELETE",
+      body: JSON.stringify({ expoPushToken }),
+    });
+    return res.deleted;
   }
 }

@@ -1304,4 +1304,41 @@ export const MIGRATIONS: readonly Migration[] = [
       END;
     `,
   },
+  {
+    version: 38,
+    name: "wave18c_notification_center_and_push_tokens",
+    sql: `
+      CREATE TABLE IF NOT EXISTS notification_inbox (
+        id TEXT PRIMARY KEY,
+        category TEXT NOT NULL,
+        severity TEXT NOT NULL DEFAULT 'info',
+        title TEXT NOT NULL,
+        body TEXT NOT NULL,
+        agent_id TEXT,
+        thread_id TEXT,
+        channel_id TEXT,
+        interaction_id TEXT,
+        read_at TEXT,
+        escalated_at TEXT,
+        created_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_notification_inbox_created
+        ON notification_inbox(created_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_notification_inbox_unread
+        ON notification_inbox(read_at, created_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_notification_inbox_interaction
+        ON notification_inbox(interaction_id);
+
+      CREATE TABLE IF NOT EXISTS push_device_tokens (
+        id TEXT PRIMARY KEY,
+        expo_push_token TEXT NOT NULL UNIQUE,
+        platform TEXT NOT NULL DEFAULT 'ios',
+        device_name TEXT NOT NULL DEFAULT '',
+        enabled INTEGER NOT NULL DEFAULT 1,
+        last_sent_at TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+    `,
+  },
 ];

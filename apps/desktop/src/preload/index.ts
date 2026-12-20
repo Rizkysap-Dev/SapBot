@@ -175,6 +175,14 @@ const localApi: SapBotDesktopApi = {
   reindexKnowledgeBase: (options) => ipcRenderer.invoke(IPC_CHANNELS.knowledgeRagReindex, options),
   searchKnowledgeBase: (query, options) =>
     ipcRenderer.invoke(IPC_CHANNELS.knowledgeRagSearch, query, options),
+  listNotifications: (options) => ipcRenderer.invoke(IPC_CHANNELS.notificationsList, options),
+  markNotificationRead: (id) => ipcRenderer.invoke(IPC_CHANNELS.notificationsMarkRead, id),
+  markAllNotificationsRead: () => ipcRenderer.invoke(IPC_CHANNELS.notificationsMarkAllRead),
+  updateNotificationPreferences: (patch) =>
+    ipcRenderer.invoke(IPC_CHANNELS.notificationsUpdatePreferences, patch),
+  registerPushToken: (input) => ipcRenderer.invoke(IPC_CHANNELS.notificationsRegisterPushToken, input),
+  unregisterPushToken: (expoPushToken) =>
+    ipcRenderer.invoke(IPC_CHANNELS.notificationsUnregisterPushToken, expoPushToken),
 
   listRoutines: (agentId) => ipcRenderer.invoke(IPC_CHANNELS.routinesList, agentId),
   createRoutine: (input) => ipcRenderer.invoke(IPC_CHANNELS.routinesCreate, input),

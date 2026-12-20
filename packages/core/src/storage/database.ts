@@ -170,6 +170,7 @@ import { HeartbeatStore } from "./heartbeat-store.js";
 import { KnowledgeRagStore } from "./knowledge-rag-store.js";
 import { MessagingStore } from "./messaging-store.js";
 import { MIGRATIONS } from "./migrations.js";
+import { NotificationStore } from "./notification-store.js";
 import { type ListIssuesFilter, ProjectIssueStore } from "./project-issue-store.js";
 import {
   type AgentMetadata,
@@ -276,6 +277,7 @@ export class SapBotDatabase {
   #artifactStore!: ArtifactStore;
   #checkpointStore!: CheckpointStore;
   #knowledgeRagStore!: KnowledgeRagStore;
+  #notificationStore!: NotificationStore;
   #readPool: DatabaseSync[] = [];
   readonly #maxReadPoolSize = 3;
   #isClosing = false;
@@ -371,6 +373,10 @@ export class SapBotDatabase {
     this.#governanceDraftStore = new GovernanceDraftStore(this.#db, withTx);
     this.#taskLeaseStore = new TaskLeaseStore(this.#db, withTx);
     this.#knowledgeRagStore = new KnowledgeRagStore(this.#db, withTx);
+    this.#notificationStore = new NotificationStore(this.#db, {
+      getSetting: (key) => this.getSetting(key),
+      setSetting: (key, value) => this.setSetting(key, value),
+    });
     this.#projectIssueStore = new ProjectIssueStore(this.#db, withTx);
     this.#heartbeatStore = new HeartbeatStore(this.#db);
     this.#artifactStore = new ArtifactStore(this.#db, withTx);
@@ -2651,6 +2657,10 @@ export class SapBotDatabase {
 
   get knowledgeRag(): KnowledgeRagStore {
     return this.#knowledgeRagStore;
+  }
+
+  get notifications(): NotificationStore {
+    return this.#notificationStore;
   }
 
   getKnowledgeSyncConfig(): KnowledgeSyncConfig {
