@@ -118,6 +118,18 @@ export {
 } from "./services/computer-use.js";
 export { ConnectorsManager } from "./services/connectors-manager.js";
 export {
+  computeLocalSemanticVector,
+  cosineSimilarity,
+  type EmbeddingProviderConfig,
+  type EmbeddingVectorResult,
+  generateEmbeddingVector,
+  LOCAL_EMBEDDING_DIMS,
+  LOCAL_EMBEDDING_MODEL,
+  LOCAL_EMBEDDING_PROVIDER,
+  reciprocalRankFusion,
+  sha256Text,
+} from "./services/embedding-service.js";
+export {
   type EvalSuiteCaseResult,
   type EvalSuiteReport,
   evalCompactionRetention,
@@ -133,6 +145,16 @@ export {
   HeartbeatWatchdogService,
 } from "./services/heartbeat-watchdog-service.js";
 export { HostedSitesManager } from "./services/hosted-sites.js";
+export {
+  ensureMemoryEmbedding,
+  extractDeclarativeFact,
+  findSupersededMemoryCandidate,
+  type HybridMemorySearchOptions,
+  inferMemoryType,
+  isMemoryActive,
+  isMemoryExpired,
+  searchMemoriesHybrid,
+} from "./services/hybrid-memory-service.js";
 export {
   type ApplyFullBackupParams,
   type ApplyFullBackupResult,

@@ -242,6 +242,7 @@ import { ComputerUseController } from "../services/computer-use.js";
 import { ConnectorsManager } from "../services/connectors-manager.js";
 import { HeartbeatWatchdogService } from "../services/heartbeat-watchdog-service.js";
 import { HostedSitesManager } from "../services/hosted-sites.js";
+import { ensureMemoryEmbedding, type HybridMemorySearchOptions } from "../services/hybrid-memory-service.js";
 import {
   applyFullPortableBackupZip,
   buildInstanceBundle,
@@ -2045,9 +2046,23 @@ export class SapBotOrchestrator {
   searchMemoriesFts(
     agentId: string,
     query: string,
-    options?: { limit?: number; channelId?: string; threadId?: string },
+    options?: {
+      limit?: number;
+      channelId?: string;
+      threadId?: string;
+      memoryType?: MemoryItem["memoryType"];
+      includeExpired?: boolean;
+      includeSuperseded?: boolean;
+    },
   ) {
     return this.db.searchMemoriesFts(agentId, query, options);
+  }
+
+  searchMemoriesHybrid(agentId: string, query: string, options?: HybridMemorySearchOptions) {
+    return this.db.searchMemoriesHybrid(agentId, query, {
+      embeddingConfig: this.db.resolveEmbeddingProviderConfig(),
+      ...options,
+    });
   }
 
   listRecentOutboundDeliveries(limit = 30) {
@@ -2404,6 +2419,11 @@ export class SapBotOrchestrator {
   createMemory(input: CreateMemoryInput): MemoryItem {
     const item = this.db.createMemory(input);
     this.emit({ type: "memory.updated", agentId: item.agentId });
+    // Opportunistically upgrade to a remote provider embedding in the background if configured
+    const embConfig = this.db.resolveEmbeddingProviderConfig();
+    if (embConfig.openaiApiKey || embConfig.geminiApiKey || embConfig.ollamaBaseUrl) {
+      void ensureMemoryEmbedding(this.db, item, embConfig).catch(() => {});
+    }
     return item;
   }
 

@@ -1201,4 +1201,47 @@ export const MIGRATIONS: readonly Migration[] = [
       CREATE INDEX IF NOT EXISTS idx_artifact_comments_artifact ON artifact_comments(artifact_id, status, created_at ASC);
     `,
   },
+  {
+    version: 36,
+    name: "wave18a_hybrid_semantic_memory_and_lifecycle",
+    sql: "",
+    run(db) {
+      for (const [column, definition] of [
+        ["memory_type", "TEXT NOT NULL DEFAULT 'semantic'"],
+        ["confidence", "REAL NOT NULL DEFAULT 0.85"],
+        ["valid_until", "TEXT"],
+        ["supersedes_id", "TEXT"],
+        ["superseded_by_id", "TEXT"],
+        ["source_ref", "TEXT"],
+      ] as const) {
+        if (!db.prepare("SELECT 1 FROM pragma_table_info('memories') WHERE name=?").get(column)) {
+          db.exec(`ALTER TABLE memories ADD COLUMN ${column} ${definition}`);
+        }
+      }
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS memory_embeddings (
+          memory_id TEXT PRIMARY KEY REFERENCES memories(id) ON DELETE CASCADE,
+          provider TEXT NOT NULL,
+          model TEXT NOT NULL,
+          dimensions INTEGER NOT NULL,
+          vector_json TEXT NOT NULL,
+          content_sha256 TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_memory_embeddings_provider
+          ON memory_embeddings(provider, model);
+        CREATE INDEX IF NOT EXISTS idx_memories_agent_type
+          ON memories(agent_id, memory_type, updated_at DESC);
+        CREATE INDEX IF NOT EXISTS idx_memories_superseded_by
+          ON memories(superseded_by_id);
+      `);
+      // Backfill existing user-profile memories so typed queries work immediately after upgrade
+      db.exec(`
+        UPDATE memories
+        SET memory_type = 'user_profile'
+        WHERE memory_type = 'semantic'
+          AND (LOWER(tags_json) LIKE '%"user-profile"%' OR LOWER(tags_json) LIKE '%"user-preference"%');
+      `);
+    },
+  },
 ];

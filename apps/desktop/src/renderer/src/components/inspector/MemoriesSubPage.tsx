@@ -160,6 +160,13 @@ export function MemoriesSubPage({
     return t("Private", "Pribadi");
   };
 
+  const memoryTypeBadgeLabel = (mem: MemoryItem) => {
+    if (mem.memoryType === "user_profile") return t("Profile", "Profil");
+    if (mem.memoryType === "procedural") return t("Procedural", "Prosedural");
+    if (mem.memoryType === "episodic") return t("Episodic", "Episodik");
+    return t("Semantic", "Semantik");
+  };
+
   return (
     <div className="flex flex-1 flex-col gap-3">
       <form onSubmit={onAddMemory} className="space-y-2">
@@ -190,7 +197,7 @@ export function MemoriesSubPage({
         value={memorySearchQuery}
         onChange={(e) => onChangeMemorySearchQuery(e.target.value)}
         aria-label={t("Search memories", "Cari memori")}
-        placeholder={t("Search memories (FTS5)...", "Cari memori (FTS5)...")}
+        placeholder={t("Search memories (Hybrid Vector + FTS5)...", "Cari memori (Hibrida Vektor + FTS5)...")}
         className="k3-input w-full rounded-xl px-3 py-1.5 text-xs"
       />
 
@@ -198,13 +205,28 @@ export function MemoriesSubPage({
         {(memorySearchHits ?? memories).map((mem) => (
           <div
             key={mem.id}
-            className="k3-surface group space-y-2 rounded-xl p-3 text-xs text-[var(--k3-text-primary)]"
+            className={`k3-surface group space-y-2 rounded-xl p-3 text-xs text-[var(--k3-text-primary)] ${
+              mem.supersededById ? "opacity-60" : ""
+            }`}
           >
             <div className="flex items-start justify-between gap-2">
               <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1">
                 <span className="k3-elevated rounded-md px-1.5 py-0.5 text-[9.5px] font-medium text-[var(--k3-text-secondary)]">
                   {scopeBadgeLabel(mem)}
                 </span>
+                <span className="rounded-md border border-sky-500/30 bg-sky-500/10 px-1.5 py-0.5 text-[9.5px] font-medium text-sky-300">
+                  {memoryTypeBadgeLabel(mem)}
+                </span>
+                {typeof mem.confidence === "number" ? (
+                  <span className="k3-elevated rounded-md px-1.5 py-0.5 font-mono text-[9px] text-[var(--k3-text-tertiary)]">
+                    {Math.round(mem.confidence * 100)}%
+                  </span>
+                ) : null}
+                {mem.supersededById ? (
+                  <span className="rounded-md border border-rose-500/30 bg-rose-500/10 px-1.5 py-0.5 text-[9.5px] font-medium text-rose-300">
+                    {t("Superseded", "Digantikan")}
+                  </span>
+                ) : null}
                 {mem.needsReview && (
                   <span className="inline-flex items-center gap-1 rounded-md border border-amber-500/40 bg-amber-500/15 px-1.5 py-0.5 text-[9.5px] font-semibold text-amber-200">
                     <ShieldAlert className="h-2.5 w-2.5" />

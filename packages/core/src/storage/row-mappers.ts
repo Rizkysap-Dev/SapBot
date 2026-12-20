@@ -265,6 +265,12 @@ export interface MemoryRow {
   shared_channels_json?: string | null;
   shared_agents_json?: string | null;
   needs_review?: number | null;
+  memory_type?: string | null;
+  confidence?: number | null;
+  valid_until?: string | null;
+  supersedes_id?: string | null;
+  superseded_by_id?: string | null;
+  source_ref?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -786,6 +792,21 @@ export function isMemoryVisibleInScope(
   return true;
 }
 
+function normalizeMemoryType(
+  raw: string | null | undefined,
+  tags: readonly string[],
+): MemoryItem["memoryType"] {
+  if (raw === "user_profile" || raw === "episodic" || raw === "semantic" || raw === "procedural") {
+    return raw;
+  }
+  const lower = tags.map((t) => t.toLowerCase());
+  if (lower.includes("user-profile") || lower.includes("user-preference")) return "user_profile";
+  if (lower.includes("procedural") || lower.includes("runbook") || lower.includes("workflow"))
+    return "procedural";
+  if (lower.includes("episodic") || lower.includes("meeting") || lower.includes("session")) return "episodic";
+  return "semantic";
+}
+
 export function mapMemoryRow(row: MemoryRow): MemoryItem {
   const tags = parseJsonArray<string>(row.tags_json);
   const resolved = resolveMemoryOriginMetadata({
@@ -794,6 +815,10 @@ export function mapMemoryRow(row: MemoryRow): MemoryItem {
     channelId: row.channel_id,
     threadId: row.thread_id,
   });
+  const confidence =
+    typeof row.confidence === "number" && Number.isFinite(row.confidence)
+      ? Math.min(1, Math.max(0, row.confidence))
+      : 0.85;
   return {
     id: row.id,
     agentId: row.agent_id,
@@ -805,6 +830,12 @@ export function mapMemoryRow(row: MemoryRow): MemoryItem {
     sharedWithChannels: parseJsonArray<string>(row.shared_channels_json),
     sharedWithAgents: parseJsonArray<string>(row.shared_agents_json),
     needsReview: row.needs_review === 1,
+    memoryType: normalizeMemoryType(row.memory_type, tags),
+    confidence,
+    validUntil: row.valid_until ?? null,
+    supersedesId: row.supersedes_id ?? null,
+    supersededById: row.superseded_by_id ?? null,
+    sourceRef: row.source_ref ?? null,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };

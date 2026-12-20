@@ -1052,7 +1052,7 @@ export function registerIpcHandlers(options: RegisterIpcOptions): RegisteredIpcC
         })
         .optional()
         .parse(rawOptions);
-      return orchestrator.searchMemoriesFts(agentId, query, opts);
+      return orchestrator.searchMemoriesHybrid(agentId, query, opts);
     },
   );
   handleTrusted(IPC_CHANNELS.memoriesCreate, (_ev, rawInput: unknown) => {
