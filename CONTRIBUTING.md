@@ -33,6 +33,7 @@ Start only the components needed for the assigned task. Keep local configuration
 | `apps/server` | Server and deployment stack |
 | `apps/mobile` | Mobile companion |
 | `bin` | Command-line utilities |
+| `evals` | Deterministic & live evaluation benchmarks |
 | `docs` | Architecture and technical documentation |
 
 Keep platform-neutral logic in shared packages where appropriate. Coordinate contract, persistence and protocol changes across affected clients.
@@ -70,6 +71,7 @@ bun run typecheck
 bun run build
 bun run server:build
 SAPBOT_REQUIRE_PRELOAD=1 bun run test
+bun run eval
 ```
 
 Run affected platform checks as applicable, including `bun run test:desktop` and `bun run test:mobile`. Test cross-client compatibility when changing shared contracts. For database changes, verify migration from supported prior versions and recovery or rollback using disposable data. For documentation-only changes, review links, formatting and accuracy; record non-applicable build checks as such.
