@@ -25,6 +25,17 @@ cp .env.example .env
 docker compose up -d --build
 ```
 
+### Upgrading an Existing VPS Deployment Safely
+
+Back up the database and vault key before applying forward-only SQLite migrations (currently `v39`), then rebuild and restart only the `sapbot` container without touching Caddy:
+
+```bash
+cd apps/server
+./scripts/backup-pull.sh
+git fetch origin main && git checkout main && git pull --ff-only origin main
+docker compose build sapbot && docker compose up -d --no-deps sapbot
+```
+
 > **Transport Security Note (`SAPBOT_DOMAIN` & HTTPS):**
 > The default `SAPBOT_DOMAIN=:80` serves plain HTTP and is intended **only** for local loopback (`127.0.0.1`), private LAN testing, or traffic already wrapped inside a trusted encrypted overlay/reverse tunnel (such as WireGuard, Tailscale, Cloudflare Tunnel, or SSH port forwarding).
 > Whenever the server is reachable over the public internet, you **must** configure HTTPS (for example by setting `SAPBOT_DOMAIN=bot.example.com` and `SAPBOT_PUBLIC_URL=https://bot.example.com` so Caddy provisions TLS certificates automatically, or by terminating TLS at your own reverse proxy). SapBot Desktop and Mobile refuse to send credentials, bearer tokens, or Admin PINs over unencrypted `http://` to public addresses.
@@ -41,24 +52,27 @@ docker compose exec sapbot node apps/server/dist/index.mjs --print-pairing
 
 ## Environment Variables
 
-| Variable                                 | Default                                       | Description                                                                                      |
-| :--------------------------------------- | :-------------------------------------------- | :----------------------------------------------------------------------------------------------- |
-| `SAPBOT_DATA_DIR`                        | `~/.sapbot-server` (`/data/sapbot` in Docker) | Single portable data directory (`sapbot.db`, `.vault-key`, `SapBot/`).                           |
-| `SAPBOT_DB_PATH`                         | `$SAPBOT_DATA_DIR/sapbot.db`                  | Override SQLite database path.                                                                   |
-| `SAPBOT_VAULT_KEY_PATH`                  | `$SAPBOT_DATA_DIR/.vault-key`                 | Override Vault key file path.                                                                    |
-| `SAPBOT_WORKSPACE_DIR`                   | `$SAPBOT_DATA_DIR/SapBot`                     | Override `SapBot/` root workspace folder (Agents & Shared).                                      |
-| `SAPBOT_BIND_HOST`                       | `127.0.0.1`                                   | Interface for published Caddy ports on the Docker host.                                          |
-| `SAPBOT_BRIDGE_HOST`                     | `0.0.0.0`                                     | HTTP/WebSocket bind host.                                                                        |
-| `SAPBOT_BRIDGE_PORT`                     | `4820`                                        | HTTP/WebSocket bind port.                                                                        |
-| `SAPBOT_PUBLIC_URL`                      | _(empty)_                                     | Public HTTPS domain (e.g. `https://bot.yourdomain.com`) for QR pairing & CORS.                   |
-| `SAPBOT_TRUST_PROXY`                     | `true` when `SAPBOT_PUBLIC_URL` is set        | Trust `X-Forwarded-For` / `X-Real-IP` only from private/loopback peers (Caddy).                  |
-| `SAPBOT_COMPUTER_NAME`                   | _(optional)_                                  | Override computer host name shown in the server descriptor.                                      |
-| `SAPBOT_DOCKER_TARGET`                   | `runner-desktop`                              | Docker target: `runner-desktop` (Xvfb + Openbox virtual X11 desktop) or `runner` (headless).     |
-| `SAPBOT_XVFB_RESOLUTION`                 | `1280x800x24`                                 | Xvfb virtual display resolution when `SAPBOT_DOCKER_TARGET=runner-desktop`.                      |
-| `SAPBOT_REMOTE_DESKTOP_ENABLED`          | `true` in `runner-desktop`, else unchanged    | Override whether Remote Desktop screen streaming is enabled on the VPS host.                     |
-| `SAPBOT_REMOTE_CONTROL_REQUIRE_APPROVAL` | `false` in `runner-desktop`, else DB (`true`) | Override interactive host approval on headless VPS (still protected by Bearer auth + Admin PIN). |
-| `SAPBOT_BROWSER_NO_SANDBOX`              | _(unset / `0`)_                               | Set `1` to pass `--no-sandbox` only when container runtime blocks Chromium userns/seccomp.       |
-| `SAPBOT_INSTALL_DOCKER_CLI`              | `0`                                           | Optional build arg (`1` + `/var/run/docker.sock` gives root-equivalent host Docker access).      |
+| Variable                                 | Default                                       | Description                                                                                       |
+| :--------------------------------------- | :-------------------------------------------- | :------------------------------------------------------------------------------------------------ |
+| `SAPBOT_IMAGE_TAG`                       | `0.8.0`                                       | Container image tag built and launched by `docker-compose.yml`.                                   |
+| `SAPBOT_DATA_DIR`                        | `~/.sapbot-server` (`/data/sapbot` in Docker) | Single portable data directory (`sapbot.db`, `.vault-key`, `SapBot/`).                            |
+| `SAPBOT_DB_PATH`                         | `$SAPBOT_DATA_DIR/sapbot.db`                  | Override SQLite database path.                                                                    |
+| `SAPBOT_VAULT_KEY_PATH`                  | `$SAPBOT_DATA_DIR/.vault-key`                 | Override Vault key file path.                                                                     |
+| `SAPBOT_WORKSPACE_DIR`                   | `$SAPBOT_DATA_DIR/SapBot`                     | Override `SapBot/` root workspace folder (Agents & Shared).                                       |
+| `SAPBOT_BIND_HOST`                       | `127.0.0.1`                                   | Interface for published Caddy ports on the Docker host.                                           |
+| `SAPBOT_BRIDGE_HOST`                     | `0.0.0.0`                                     | HTTP/WebSocket bind host.                                                                         |
+| `SAPBOT_BRIDGE_PORT`                     | `4820`                                        | HTTP/WebSocket bind port.                                                                         |
+| `SAPBOT_PUBLIC_URL`                      | _(empty)_                                     | Public HTTPS domain (e.g. `https://bot.yourdomain.com`) for QR pairing & CORS.                    |
+| `SAPBOT_TRUST_PROXY`                     | `true` when `SAPBOT_PUBLIC_URL` is set        | Trust `X-Forwarded-For` / `X-Real-IP` only from private/loopback peers (Caddy).                   |
+| `SAPBOT_COMPUTER_NAME`                   | _(optional)_                                  | Override computer host name shown in the server descriptor.                                       |
+| `SAPBOT_DOCKER_TARGET`                   | `runner-desktop`                              | Docker target: `runner-desktop` (Xvfb + Openbox virtual X11 desktop) or `runner` (headless).      |
+| `SAPBOT_XVFB_RESOLUTION`                 | `1280x800x24`                                 | Xvfb virtual display resolution when `SAPBOT_DOCKER_TARGET=runner-desktop`.                       |
+| `SAPBOT_REMOTE_DESKTOP_ENABLED`          | `true` in `runner-desktop`, else unchanged    | Override whether Remote Desktop screen streaming is enabled on the VPS host.                      |
+| `SAPBOT_REMOTE_CONTROL_REQUIRE_APPROVAL` | `false` in `runner-desktop`, else DB (`true`) | Override interactive host approval on headless VPS (still protected by Bearer auth + Admin PIN).  |
+| `SAPBOT_BROWSER_NO_SANDBOX`              | _(unset / `0`)_                               | Set `1` to pass `--no-sandbox` only when container runtime blocks Chromium userns/seccomp.        |
+| `SAPBOT_INSTALL_DOCKER_CLI`              | `0`                                           | Optional build arg (`1` + `/var/run/docker.sock` gives root-equivalent host Docker access).       |
+| `SAPBOT_PIPER_BIN`                       | _(auto-detected)_                             | Optional path to Linux `piper` neural TTS binary when using `piper-local` speech synthesis.       |
+| `SAPBOT_PIPER_MODEL`                     | _(empty)_                                     | Optional `.onnx` voice model path for `piper-local` TTS (also configurable in Personal Settings). |
 
 ## Data Portability (`Mac ↔ VPS`)
 
