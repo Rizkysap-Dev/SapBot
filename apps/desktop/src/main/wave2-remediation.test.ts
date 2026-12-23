@@ -2500,7 +2500,7 @@ describe("Wave 2 — Desktop main, HUD, IPC, embedded browser & remote parity", 
       const user = db.createAuthUser({ username: "owner", password: "OwnerPassword123!" });
       const createdDev = db.createAuthDeviceSession({
         userId: user.id,
-        deviceName: "Rizky iPhone",
+        deviceName: "Owner iPhone",
         platform: "ios",
         lastIp: "192.168.1.25",
         status: "pending",

@@ -1,11 +1,15 @@
 # Contributors
 
-SapBot recognizes the people who contribute to its development, documentation, testing, design and maintenance.
+SapBot recognizes everyone who contributes to its development, documentation, testing, design, and maintenance.
 
-## Contributor acknowledgments
+## Maintainer
 
-Contributors may be listed here with their consent after an accepted contribution, using an approved display name or repository handle. Entries should be factual and may include areas of contribution. No personal contact information is required.
+- **Rizky Saputra** ([@Rizkysap-Dev](https://github.com/Rizkysap-Dev)) — Creator & Lead Maintainer
 
-## Recognition policy
+## Community Contributors
 
-Acknowledgment is not a grant of ownership, equity, employment status, compensation or authority to act on behalf of SapBot. Intellectual property and commercial rights are governed by the applicable written agreements and [LICENSE](LICENSE).
+Community contributors may be listed here with their consent after an accepted contribution using their GitHub handle or preferred display name.
+
+## Recognition Policy
+
+Listing as a contributor acknowledges your contribution to the open-source project and does not grant trademark rights or alter the licensing terms defined in [LICENSE](LICENSE), [COMMERCIAL_LICENSE.md](COMMERCIAL_LICENSE.md), [NOTICE](NOTICE), and [CLA.md](CLA.md).

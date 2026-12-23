@@ -1,1 +1,8 @@
-blank_issues_enabled: true
+blank_issues_enabled: false
+contact_links:
+  - name: Security Vulnerability (Private Report)
+    url: https://github.com/Rizkysap-Dev/SapBot/security/advisories/new
+    about: Please report security issues privately using GitHub Security Advisories.
+  - name: Commercial / Enterprise Licensing
+    url: https://github.com/Rizkysap-Dev/SapBot/blob/main/COMMERCIAL_LICENSE.md
+    about: Information about closed-source, SaaS, OEM, and white-label Commercial Licenses.

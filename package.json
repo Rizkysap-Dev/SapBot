@@ -2,6 +2,13 @@
   "name": "sapbot",
   "version": "0.8.0",
   "private": true,
+  "license": "AGPL-3.0-only",
+  "author": "Rizky Saputra (https://github.com/Rizkysap-Dev)",
+  "homepage": "https://github.com/Rizkysap-Dev/SapBot",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Rizkysap-Dev/SapBot.git"
+  },
   "type": "module",
   "description": "SapBot — Local-first personal multi-agent workspace across macOS, Windows, Linux, iOS, and Android.",
   "packageManager": "bun@1.4.4",
@@ -80,6 +87,8 @@
   },
   "overrides": {
     "cross-spawn": "^7.1.2",
+    "domutils": "^4.1.2",
+    "plist": "^5.2.2",
     "tar": "^8.0.5",
     "terser": "^5.51.3"
   }

@@ -1,69 +1,66 @@
 # Contributing to SapBot
 
-Thank you for helping improve SapBot. This guide defines the development and review process for authorized contributors to this private, proprietary project.
+Thank you for your interest in contributing to **SapBot**! SapBot is an open-source, self-owned multi-agent AI workspace licensed under **[GNU AGPL-3.0](LICENSE)** with an optional **[Commercial License](COMMERCIAL_LICENSE.md)**.
 
-## Access and contribution rights
+## Contributor License Agreement (CLA)
 
-Participation is by invitation only. Repository access authorizes only the activities approved by the project owner; it does not transfer ownership or grant redistribution rights. The [LICENSE](LICENSE) and any applicable written contributor agreement govern the use of proprietary material. Complete the required contributor and confidentiality agreements before receiving access or submitting work. Do not submit material you lack permission to contribute. Disclose third-party code, assets, dependencies and applicable license obligations before integration. Contribution credit does not imply equity, compensation or a transfer of intellectual property; those matters are governed by separate agreements.
+Because SapBot is dual-licensed under **AGPL-3.0** and a **Commercial License**, all accepted contributions are subject to [CLA.md](CLA.md). You keep copyright ownership of your work while granting the maintainer permission to distribute it under both licenses. Please confirm the CLA checkbox in the pull request template when opening a PR.
 
-## Development setup
+## Development Setup
 
-Use a dedicated development environment, synthetic test data and separate test credentials. Never connect an unreviewed build to a production instance or use production backups for routine testing.
+Use a dedicated development environment, synthetic test data, and separate test credentials. Never connect an unreviewed build to a production host or commit personal credentials.
 
-Install Bun 1.4.4, as pinned in the root package configuration and CI. Use macOS for desktop-specific development, Linux with Node.js 22 and Docker for server deployment testing, and the appropriate Expo/mobile development environment for mobile work. See [README.md](README.md), [architecture documentation](docs/ARCHITECTURE.md) and [server documentation](apps/server/README.md) for platform-specific instructions.
+Install **Bun `1.4.4`** (pinned in `package.json` and CI) and **Node.js 22 LTS** (for `@sapbot/server`).
 
 From the repository root:
 
 ```bash
 bun install --frozen-lockfile
-bun run dev             # Desktop development
-bun run server          # Local server development (separate terminal)
-bun run mobile          # Mobile development (separate terminal)
+bun run dev             # Desktop development (Electron + Vite)
+bun run server          # Local headless server development (separate terminal)
+bun run mobile          # Mobile companion development (Expo, separate terminal)
 ```
 
-Start only the components needed for the assigned task. Keep local configuration and credentials outside version control.
+See [README.md](README.md), [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), and [apps/server/README.md](apps/server/README.md) for platform-specific details.
 
-## Repository structure
+## Repository Structure
 
 | Path | Responsibility |
 | --- | --- |
-| `packages/contracts` | Shared schemas and protocol contracts |
-| `packages/core` | Runtime, persistence and shared services |
-| `apps/desktop` | Desktop application |
-| `apps/server` | Server and deployment stack |
-| `apps/mobile` | Mobile companion |
-| `bin` | Command-line utilities |
+| `packages/contracts` | Platform-neutral Zod schemas, provider registry, IPC & WS protocol contracts |
+| `packages/core` | Runtime, SQLite WAL persistence (`v1`–`v39`), Swarm, Memory/RAG, MCP, Bridges & Host Bridge |
+| `apps/desktop` | Electron 45 + React 19 desktop application (macOS / Windows) |
+| `apps/server` | Standalone Node 22 / Docker Compose + Caddy + Playwright/Xvfb VPS server |
+| `apps/mobile` | Expo SDK 58 / React Native companion app (iOS / Android) |
+| `bin` | Authenticated `sapbot-cli` command-line utility |
 | `evals` | Deterministic & live evaluation benchmarks |
-| `docs` | Architecture and technical documentation |
+| `docs` | Architecture, release checklist, and technical documentation |
 
-Keep platform-neutral logic in shared packages where appropriate. Coordinate contract, persistence and protocol changes across affected clients.
+Keep platform-neutral logic in shared packages and respect the import boundaries enforced by `biome.json`.
 
-## Workflow
+## Pull Request Workflow
 
-1. Discuss substantial changes in an issue before implementation. Small fixes may proceed directly to a pull request if their scope is clear.
-2. Create a focused branch from the latest `main`. Use `feature/<short-name>`, `fix/<short-name>`, `docs/<short-name>` or `refactor/<short-name>`.
-3. Implement the agreed scope, add or update tests, and update relevant documentation. Obtain approval before major architectural changes, new dependencies with material licensing implications, changes to authentication or permissions, destructive migrations, or changes to release infrastructure.
-4. Run the applicable checks below and document their actual results.
-5. Open a pull request against `main` using the repository template. Link the relevant issue when available.
-6. Address review feedback and resolve outstanding concerns. The project owner authorizes merges and production releases. Do not push directly to `main`, force-push shared branches, or bypass review.
+1. For large features or architectural changes, open an issue first to align on design and scope. Small bug fixes and documentation improvements can go straight to a PR.
+2. Fork the repository or create a focused branch from the latest `main`:
+   ```bash
+   git switch main
+   git pull --ff-only origin main
+   git switch -c feat/my-improvement
+   ```
+3. Implement your change cleanly, add/update tests covering both success and failure cases, and update relevant docs.
+4. Keep database migrations in `packages/core/src/storage/migrations.ts` strictly **forward-only** (and update `docs/ARCHITECTURE.md`, `docs/release-checklist.md`, and `packages/core/src/database.test.ts` when adding a new schema version).
+5. Run the verification suite below and record actual results in the PR description.
+6. Open a Pull Request against `main` using `.github/PULL_REQUEST_TEMPLATE.md`.
 
-Example branch setup:
+## Code & Commit Standards
 
-```bash
-git switch main
-git pull --ff-only origin main
-git switch -c feature/example
-```
-
-## Code and commit standards
-
-Follow the existing TypeScript conventions and Biome configuration. Prefer focused changes, explicit contracts, meaningful error handling and tests covering failures as well as successful behavior. Avoid unrelated formatting or refactoring. Preserve backward compatibility where feasible and document breaking changes, migration requirements and rollback procedures.
-
-Use Conventional Commits, such as `feat(core): add workflow validation`, `fix(mobile): handle reconnect state` or `docs: clarify setup instructions`. Do not include credentials or confidential operational details in commit messages.
+- Follow the TypeScript and Biome formatting/linting rules (`bun run lint` / `bun run lint:fix`).
+- Use [Conventional Commits](https://www.conventionalcommits.org/), e.g. `feat(core): add workflow validation`, `fix(mobile): handle reconnect state`, or `docs: clarify VPS setup`.
+- Disclose any newly added third-party dependencies and ensure their licenses are compatible with AGPL-3.0 (and note any copyleft dependencies clearly).
 
 ## Verification
 
-For source changes, run the relevant repository checks. The standard CI verification sequence is:
+Run the standard CI checks before opening or updating a PR:
 
 ```bash
 bun run lint
@@ -74,26 +71,16 @@ SAPBOT_REQUIRE_PRELOAD=1 bun run test
 bun run eval
 ```
 
-Run affected platform checks as applicable, including `bun run test:desktop` and `bun run test:mobile`. Test cross-client compatibility when changing shared contracts. For database changes, verify migration from supported prior versions and recovery or rollback using disposable data. For documentation-only changes, review links, formatting and accuracy; record non-applicable build checks as such.
-
-If a check cannot run, report the reason and alternative evidence. Do not claim a check passed unless it actually ran successfully. A CI infrastructure failure is not proof that the change passed; the owner must review substitute verification before merging.
-
-### Local release verification
-
-When preparing a release candidate or substituting for hosted CI runs, execute the repeatable local release gate from a clean checkout:
+For full release verification (including Gitleaks history secret scan and high/critical dependency audit):
 
 ```bash
 bun run verify:release
 ```
 
-This runs `bun install --frozen-lockfile`, `bun run lint`, `bun run typecheck`, `bun run build`, `bun run server:build`, `SAPBOT_REQUIRE_PRELOAD=1 bun run test`, `bun run audit:secrets` (redacted Git history secret scan), and dependency auditing (`bun audit --audit-level=high`), reporting the active branch and commit SHA.
+Do not claim a check passed unless you ran it and verified the output.
 
-## Security and confidentiality
+## Security & Code of Conduct
 
-Follow [SECURITY.md](SECURITY.md). Never commit secrets, `.env` files, tokens, private keys, database snapshots, vault keys, production logs or confidential user data. Review staged changes and attachments before pushing. Keep proprietary source and internal discussions within approved systems; do not upload or disclose them to external parties or services without authorization. Use least-privilege credentials and report accidental exposure promptly. Report vulnerabilities privately to the project owner or designated security contact; do not include sensitive exploit details in ordinary issues or public channels.
-
-## Review and release
-
-A pull request must have documented verification, resolved review findings, and owner approval before merge. Where available, repository protection should enforce these requirements; otherwise they remain mandatory team policy. The owner determines release scope and version according to Semantic Versioning and the project's pre-1.0 status. Update `CHANGELOG.md` when the change warrants a release note. Only authorized release maintainers may create release tags, publish artifacts or deploy production builds, with owner approval.
-
-See [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) for professional conduct expectations.
+- Never commit secrets, `.env` files, tokens, private keys, database snapshots, or vault keys.
+- Report security vulnerabilities privately via [SECURITY.md](SECURITY.md) rather than opening a public issue.
+- All participants are expected to follow [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md).

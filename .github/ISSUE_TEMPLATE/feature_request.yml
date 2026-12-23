@@ -1,48 +1,24 @@
-name: Feature request
-description: Propose a new capability or improvement to SapBot.
+name: Feature Request
+description: Propose a new feature, provider integration, or workflow improvement
 title: "[Feature]: "
+labels: ["enhancement"]
 body:
   - type: textarea
     id: problem
     attributes:
-      label: Problem or opportunity
-      description: Explain the need and intended users without including private data.
+      label: Problem / Use Case
+      description: What workflow or problem does this feature solve?
     validations:
       required: true
   - type: textarea
     id: proposal
     attributes:
-      label: Proposed solution
+      label: Proposed Solution
+      description: Describe the desired UX, CLI, or API behavior.
     validations:
       required: true
   - type: textarea
     id: alternatives
     attributes:
-      label: Alternatives considered
-  - type: dropdown
-    id: component
-    attributes:
-      label: Affected component
-      multiple: true
-      options:
-        - Desktop
-        - Server
-        - Mobile
-        - Core
-        - Contracts
-        - CLI
-        - Cross-platform or other
-    validations:
-      required: true
-  - type: textarea
-    id: impact
-    attributes:
-      label: Impact and dependencies
-      description: Consider security, privacy, compatibility, performance and licensing.
-  - type: textarea
-    id: acceptance
-    attributes:
-      label: Proposed acceptance criteria
-      description: Describe measurable outcomes for review.
-    validations:
-      required: true
+      label: Alternatives Considered
+      description: Optional workarounds or alternative approaches.

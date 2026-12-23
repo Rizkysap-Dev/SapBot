@@ -4634,7 +4634,7 @@ export const MemoryGraphResultSchema = z.object({
 export type MemoryGraphResult = z.infer<typeof MemoryGraphResultSchema>;
 
 // ============================================================================
-// Wave 16A — Projects & Issue Kanban Board (Paperclip-Style Work Coordination)
+// Wave 16A — Projects & Issue Kanban Board (Structured Work Coordination)
 // ============================================================================
 
 export const ProjectStatusSchema = z.enum(["active", "paused", "completed", "archived"]);

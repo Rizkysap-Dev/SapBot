@@ -34,7 +34,7 @@ describe("Wave 7B: Desktop Biometric / Mac Password Admin PIN Store", () => {
     try {
       const store = new BiometricAdminPinStore(tmpDir, {
         platform: "darwin",
-        username: "rizkysap",
+        username: "demo_owner",
         isSafeStorageAvailable: () => true,
         encryptString: xorSeal,
         decryptString: xorUnseal,

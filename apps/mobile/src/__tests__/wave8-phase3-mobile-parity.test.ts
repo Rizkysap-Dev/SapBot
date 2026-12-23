@@ -6,28 +6,28 @@ import { isLoopbackHttpUrl, resolveMobileOAuthRedirectUri } from "../utils/oauth
 describe("Wave 8 Phase 3 — Mobile iOS Parity & VPS OAuth Redirect", () => {
   it("translates empty or loopback redirect URIs to the paired VPS public callback URL", () => {
     expect(isLoopbackHttpUrl("http://127.0.0.1:43820/oauth/callback")).toBe(true);
-    expect(isLoopbackHttpUrl("https://sapbot-aws.example.com")).toBe(false);
+    expect(isLoopbackHttpUrl("https://vps.example.com")).toBe(false);
 
     expect(
       resolveMobileOAuthRedirectUri({
         providedRedirectUri: "http://127.0.0.1:43820/oauth/callback",
-        serverBaseUrl: "https://sapbot-aws.example.com/",
+        serverBaseUrl: "https://vps.example.com/",
         callbackPath: "/api/connectors/oauth/callback",
       }),
-    ).toBe("https://sapbot-aws.example.com/api/connectors/oauth/callback");
+    ).toBe("https://vps.example.com/api/connectors/oauth/callback");
 
     expect(
       resolveMobileOAuthRedirectUri({
         providedRedirectUri: undefined,
-        serverBaseUrl: "https://sapbot-aws.example.com",
+        serverBaseUrl: "https://vps.example.com",
         callbackPath: "/api/mcp/oauth/callback",
       }),
-    ).toBe("https://sapbot-aws.example.com/api/mcp/oauth/callback");
+    ).toBe("https://vps.example.com/api/mcp/oauth/callback");
 
     expect(
       resolveMobileOAuthRedirectUri({
         providedRedirectUri: "https://custom-redirect.example.com/cb",
-        serverBaseUrl: "https://sapbot-aws.example.com",
+        serverBaseUrl: "https://vps.example.com",
         callbackPath: "/api/connectors/oauth/callback",
       }),
     ).toBe("https://custom-redirect.example.com/cb");

@@ -1754,7 +1754,7 @@ describe("Mobile pairing, storage, crypto lock, client & color helpers", () => {
           device: {
             id: "dev-1",
             userId: "usr-1",
-            deviceName: "Rizky iPhone",
+            deviceName: "Owner iPhone",
             platform: "ios",
             status: "active",
             lastIp: "100.64.0.10",
@@ -1772,7 +1772,7 @@ describe("Mobile pairing, storage, crypto lock, client & color helpers", () => {
       const res = await SapBotMobileClient.authSetup("https://vps.example.com", {
         username: "owner",
         password: "StrongPassword123!",
-        deviceName: "Rizky iPhone",
+        deviceName: "Owner iPhone",
         platform: "ios",
         pairingToken: "bootstrap-secret-token",
       });
@@ -1782,7 +1782,7 @@ describe("Mobile pairing, storage, crypto lock, client & color helpers", () => {
       expect(JSON.parse(calls[0]?.body ?? "{}")).toEqual({
         username: "owner",
         password: "StrongPassword123!",
-        deviceName: "Rizky iPhone",
+        deviceName: "Owner iPhone",
         platform: "ios",
         pairingToken: "bootstrap-secret-token",
       });
