@@ -1,67 +1,48 @@
-name: Bug report
-description: Report a reproducible non-sensitive defect in SapBot.
+name: Bug Report
+description: Report a bug or unexpected behavior in SapBot
 title: "[Bug]: "
+labels: ["bug"]
 body:
-  - type: markdown
+  - type: dropdown
+    id: surface
     attributes:
-      value: |
-        Do not include credentials, confidential user data or vulnerability details. Report security concerns privately following SECURITY.md.
+      label: Affected Surface
+      options:
+        - Desktop (macOS)
+        - Desktop (Windows)
+        - Headless / VPS Server (@sapbot/server)
+        - Mobile (iOS)
+        - Mobile (Android)
+        - CLI (sapbot-cli)
+        - Core / Providers / Bridges
+    validations:
+      required: true
   - type: input
     id: version
     attributes:
-      label: SapBot version or commit
-      placeholder: v0.1.0 or commit SHA
-    validations:
-      required: true
-  - type: dropdown
-    id: component
-    attributes:
-      label: Affected component
-      multiple: true
-      options:
-        - Desktop
-        - Server
-        - Mobile
-        - Core
-        - Contracts
-        - CLI
-        - Other or unknown
+      label: SapBot Version
+      placeholder: "e.g. v0.8.0"
     validations:
       required: true
   - type: textarea
-    id: environment
+    id: description
     attributes:
-      label: Environment
-      description: Operating system, runtime version and relevant non-sensitive configuration.
+      label: What happened?
+      description: Clear description of the bug and expected behavior.
     validations:
       required: true
   - type: textarea
     id: steps
     attributes:
-      label: Steps to reproduce
+      label: Steps to Reproduce
+      placeholder: |
+        1. Open ...
+        2. Run ...
+        3. Observe ...
     validations:
       required: true
   - type: textarea
-    id: expected
+    id: logs
     attributes:
-      label: Expected behavior
-    validations:
-      required: true
-  - type: textarea
-    id: actual
-    attributes:
-      label: Actual behavior
-    validations:
-      required: true
-  - type: textarea
-    id: evidence
-    attributes:
-      label: Sanitized logs or screenshots
-      description: Remove sensitive information before attaching evidence.
-  - type: checkboxes
-    id: confirmation
-    attributes:
-      label: Confirmation
-      options:
-        - label: I have removed sensitive information from this report.
-          required: true
+      label: Redacted Logs or Screenshots
+      description: Remove all API keys, tokens, private IPs, and personal credentials before posting.

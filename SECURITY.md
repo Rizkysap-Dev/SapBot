@@ -1,5 +1,9 @@
 # Security Policy
 
+## Supported Versions
+
+Security fixes are released on the latest `main` branch and the current minor release line (`v0.8.x`).
+
 ## Architecture & Threat Model
 
 **SapBot** is designed as a **single-owner, self-hosted** AI workspace with zero mandatory third-party relay servers:
@@ -16,9 +20,21 @@
 
 ## Reporting a Vulnerability
 
-This is a private repository. If you discover a security issue or credential exposure while operating or extending SapBot:
+**Please do not report security vulnerabilities through public GitHub issues or pull requests.**
 
-1. Avoid committing plaintext secrets, `.env` files, database snapshots, backup archives, vault-key files, or signing credentials into Git. `.gitignore` and `.dockerignore` exclude common local forms by default; review staged files and the Docker build context before sharing them. Ignore rules do not protect a file that was already committed.
-2. Protect every backup in transit and at rest. With a passphrase, the full portable ZIP encrypts the database, vault key and included workspace files. Its manifest remains readable. The CLI passphrase only protects the separate vault key. The SQLite file and workspace archive require separate protection. See [backup formats](apps/server/README.md#data-portability-mac--vps).
+Instead, report vulnerabilities privately using **GitHub Private Vulnerability Reporting**:
+
+- **Report Privately:** [Create a Private Security Advisory](https://github.com/Rizkysap-Dev/SapBot/security/advisories/new)
+
+Please include:
+1. A clear description of the vulnerability and affected component/version.
+2. Minimal reproduction steps or proof-of-concept.
+3. Estimated impact and any suggested remediation.
+
+We aim to acknowledge reports within 72 hours and coordinate a fix before public disclosure.
+
+## Operator Best Practices
+
+1. Never commit plaintext secrets, `.env` files, database snapshots, backup archives, vault-key files, or signing credentials into Git.
+2. Protect every backup in transit and at rest. With a passphrase, the full portable ZIP encrypts the database, vault key, and included workspace files (the manifest remains readable). The CLI passphrase only protects the separate vault key — see [backup formats](apps/server/README.md#data-portability-mac--vps).
 3. Rotate any affected pairing tokens, device sessions, or provider API keys immediately from **Settings → Security / Devices / Vault**.
-4. Open a private issue or document remediation steps directly in the repository before deploying a new build.

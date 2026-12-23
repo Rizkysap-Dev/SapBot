@@ -1,0 +1,44 @@
+SapBot
+Copyright © 2026 Rizky Saputra (SapDev)
+
+This product includes software developed by Rizky Saputra
+(https://github.com/Rizkysap-Dev/SapBot).
+
+===============================================================================
+DUAL LICENSING NOTICE
+===============================================================================
+
+SapBot is available under a dual-licensing model:
+  1. GNU Affero General Public License v3.0 (AGPL-3.0) — see LICENSE.
+  2. SapBot Commercial License — see COMMERCIAL_LICENSE.md.
+
+Unless you have entered into a separate written Commercial License Agreement
+with Rizky Saputra, your use, modification, distribution, or network hosting
+of SapBot is governed by the GNU AGPL-3.0.
+
+===============================================================================
+TRADEMARK & BRANDING POLICY
+===============================================================================
+
+"SapBot", the SapBot logo/mark, and "SapDev" are trademarks/brand identifiers
+of Rizky Saputra. The AGPL-3.0 license grants rights to the source code only
+and does not grant any trademark or branding rights.
+
+If you publish a fork, modified build, or hosted derivative of SapBot:
+  - You must retain required copyright and AGPL-3.0 license notices.
+  - You must clearly distinguish your derivative from official SapBot releases
+    and must not use the SapBot name, app icon, or SapDev brand in a way that
+    implies official endorsement or origin without prior written permission.
+
+===============================================================================
+THIRD-PARTY SOFTWARE NOTICES
+===============================================================================
+
+SapBot depends on open-source third-party packages, each governed by its own
+license (including Electron, React, Expo, Playwright, QuickJS-Emscripten,
+Zod, Tailwind CSS, Lucide, Mermaid, KaTeX, and others).
+
+Optional WhatsApp Web Bridge Notice:
+  The optional WhatsApp Web integration uses `baileys` (MIT) which transitively
+  depends on `libsignal` (GPL-3.0). Third-party components remain subject to
+  their respective upstream licenses.

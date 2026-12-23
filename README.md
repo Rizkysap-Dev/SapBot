@@ -12,6 +12,7 @@
 
   <p>
     <img src="https://img.shields.io/badge/Release-v0.8.0-0D241C?style=flat-square&color=2CE58B" alt="Release v0.8.0" />
+    <img src="https://img.shields.io/badge/License-AGPL--3.0%20%2B%20Commercial-14161D?style=flat-square&color=3B9EFF" alt="AGPL-3.0 + Commercial License" />
     <img src="https://img.shields.io/badge/Desktop-Electron%2045%20(macOS%20%2F%20Win)-0D0E12?style=flat-square&logo=apple&logoColor=white" alt="Electron 45" />
     <img src="https://img.shields.io/badge/Mobile-Expo%20SDK%2058%20(iOS%20%2F%20Android)-0D0E12?style=flat-square&logo=expo&logoColor=white" alt="Expo SDK 58" />
     <img src="https://img.shields.io/badge/VPS-Node%2022%20%2B%20Docker%20Xvfb-0D241C?style=flat-square&logo=docker&logoColor=2CE58B" alt="Docker Server" />
@@ -197,6 +198,13 @@ bun run mobile:android:release
 
 ---
 
-## License & Ownership
+## Licensing (Dual-License)
 
-Written from scratch for personal and commercial ownership. See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md), [`apps/server/README.md`](apps/server/README.md), [`evals/README.md`](evals/README.md), [`SECURITY.md`](SECURITY.md), and [`CHANGELOG.md`](CHANGELOG.md) for deep technical details.
+SapBot is dual-licensed by **Rizky Saputra**:
+
+- **Open-Source Edition — [GNU Affero General Public License v3.0 (`AGPL-3.0`)](LICENSE):** Free for personal, academic, and open-source self-hosted use. Under AGPL-3.0, distributing modified versions or operating a modified version as a network/SaaS service requires releasing the complete corresponding source code under AGPL-3.0.
+- **Commercial License — [`COMMERCIAL_LICENSE.md`](COMMERCIAL_LICENSE.md):** Required for closed-source embedding, commercial SaaS/managed hosting without AGPL-3.0 source disclosure, OEM/white-label branding, or commercial SLA/support. Reach out via [@Rizkysap-Dev](https://github.com/Rizkysap-Dev).
+- **Trademarks & Third-Party Notices:** See [`NOTICE`](NOTICE) for SapBot/SapDev brand rules and third-party notices (including the optional `baileys`/`libsignal` `GPL-3.0` WhatsApp adapter).
+- **Contributing:** Contributions are welcome! See [`CONTRIBUTING.md`](CONTRIBUTING.md) and [`CLA.md`](CLA.md).
+
+See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md), [`apps/server/README.md`](apps/server/README.md), [`evals/README.md`](evals/README.md), [`SECURITY.md`](SECURITY.md), and [`CHANGELOG.md`](CHANGELOG.md) for deep technical details.

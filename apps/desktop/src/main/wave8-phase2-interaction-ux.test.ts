@@ -33,21 +33,21 @@ describe("Wave 8 Phase 2 — Desktop Interaction UX & Remote VPS OAuth", () => {
   it("rewrites default loopback OAuth redirectUri to VPS public callback URL when remote", () => {
     assert.equal(isLoopbackHttpUrl("http://127.0.0.1:43820/oauth/callback"), true);
     assert.equal(isLoopbackHttpUrl("http://localhost:43821/oauth/callback"), true);
-    assert.equal(isLoopbackHttpUrl("https://sapbot-aws.example.com"), false);
+    assert.equal(isLoopbackHttpUrl("https://vps.example.com"), false);
 
     assert.equal(
       resolveRemoteOAuthRedirectUri({
         providedRedirectUri: "http://127.0.0.1:43820/oauth/callback",
-        remoteServerUrl: "https://sapbot-aws.example.com/",
+        remoteServerUrl: "https://vps.example.com/",
         callbackPath: "/api/connectors/oauth/callback",
       }),
-      "https://sapbot-aws.example.com/api/connectors/oauth/callback",
+      "https://vps.example.com/api/connectors/oauth/callback",
     );
 
     assert.equal(
       resolveRemoteOAuthRedirectUri({
         providedRedirectUri: "https://custom.oauth.example.com/callback",
-        remoteServerUrl: "https://sapbot-aws.example.com",
+        remoteServerUrl: "https://vps.example.com",
         callbackPath: "/api/connectors/oauth/callback",
       }),
       "https://custom.oauth.example.com/callback",

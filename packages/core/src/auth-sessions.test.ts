@@ -478,7 +478,7 @@ describe("Built-in Auth, Device Sessions, Rate Limit & WS Tickets", () => {
         body: JSON.stringify({
           username: "owner",
           password: "StrongPassword123!",
-          deviceName: "Rizky iPhone",
+          deviceName: "Owner iPhone",
           platform: "ios",
         }),
       });

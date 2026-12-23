@@ -1,22 +1,24 @@
 # Code of Conduct
 
-SapBot is committed to a respectful, constructive and professional development environment.
+SapBot is committed to providing a welcoming, respectful, constructive, and harassment-free open-source community for everyone.
 
-## Expected conduct
+## Expected Behavior
 
-- Communicate respectfully and discuss technical disagreements on their merits.
-- Give actionable feedback, acknowledge contributions fairly and respect agreed responsibilities.
-- Protect confidential information and respect privacy and intellectual property.
-- Disclose conflicts of interest or errors that could materially affect the project.
+- Communicate respectfully and evaluate technical ideas on their merits.
+- Give constructive, actionable feedback and acknowledge contributions fairly.
+- Respect privacy, security boundaries, and intellectual property.
+- Report security issues responsibly through [SECURITY.md](SECURITY.md) rather than public channels.
 
-## Unacceptable conduct
+## Unacceptable Behavior
 
-Harassment, discrimination, threats, retaliation, deliberate misrepresentation, unauthorized disclosure of confidential information, and intentional interference with project systems or work are unacceptable.
+Harassment, discrimination, personal attacks, threats, doxxing, publishing private credentials or personal information without permission, trolling, and intentional disruption of community discussions or infrastructure are unacceptable.
 
-## Scope and reporting
+## Scope & Reporting
 
-This policy applies to project-related repositories, communication channels, meetings and collaboration activities. Report concerns privately to the project owner or an authorized contact. If the concern involves that person, use another mutually agreed contact or independent channel. Reports should be handled discreetly, fairly and without retaliation, subject to applicable law and necessary investigation.
+This Code of Conduct applies to all SapBot repositories, issues, pull requests, discussions, and project spaces.
+
+If you experience or witness unacceptable behavior, please report it privately to the project maintainer ([@Rizkysap-Dev](https://github.com/Rizkysap-Dev)). All reports will be reviewed fairly and handled discreetly.
 
 ## Enforcement
 
-The project owner may take proportionate action, including a warning, removal from collaboration activities or revocation of access, consistent with applicable agreements and law. Where practicable, affected participants should have an opportunity to respond. This policy does not replace contractual or statutory rights.
+Project maintainers may remove offending comments, lock discussions, or restrict participation in the repository to protect community health.

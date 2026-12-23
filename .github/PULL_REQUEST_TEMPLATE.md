@@ -2,11 +2,11 @@
 
 <!-- Explain the change and why it is needed. -->
 
-## Related issue
+## Related Issue
 
-<!-- Link the issue, or state why none is needed. -->
+<!-- Closes #123, or state N/A. -->
 
-## Change type
+## Change Type
 
 - [ ] Feature
 - [ ] Bug fix
@@ -15,25 +15,18 @@
 - [ ] Security or infrastructure
 - [ ] Other
 
-## Scope and impact
+## Scope & Impact
 
-<!-- Affected components, compatibility, permissions, data migrations, dependencies and risks. State N/A where appropriate. -->
+<!-- Affected packages/apps, schema migrations, new dependencies, or breaking changes. State N/A where appropriate. -->
 
 ## Verification
 
-<!-- Record actual commands, outcomes, manual checks and any checks not run with reasons. -->
-
-## Migration and rollback
-
-<!-- Describe required steps or state N/A. -->
+<!-- Record actual commands run and their outcomes (e.g., bun run lint, bun run typecheck, SAPBOT_REQUIRE_PRELOAD=1 bun run test). -->
 
 ## Checklist
 
-- [ ] The change is focused and follows repository conventions.
+- [ ] My changes are focused and follow repository conventions (`bun run lint` & `bun run typecheck`).
 - [ ] Applicable tests and documentation have been updated.
-- [ ] Verification results and any limitations are reported above.
-- [ ] No credentials, private data or unauthorized third-party material are included.
-- [ ] Required security, licensing and architecture approvals have been obtained, or are not applicable.
-- [ ] Breaking changes and release-note requirements are documented, or are not applicable.
-
-<!-- Do not merge before required review and owner approval. -->
+- [ ] No credentials, private data, or unauthorized third-party material are included.
+- [ ] Any new third-party dependencies and their licenses are disclosed above.
+- [ ] **CLA:** I have read and agree to the [Contributor License Agreement (CLA.md)](CLA.md) for dual-licensing under AGPL-3.0 and Commercial License.

@@ -36,7 +36,7 @@ afterEach(() => {
   }
 });
 
-describe("Wave 6 — Hermes-Grade Self-Learning Upgrade", () => {
+describe("Wave 6 — Self-Learning Engine v2 Upgrade", () => {
   it("evaluates dual review cadence for memory turns and tool iteration thresholds", () => {
     const firstDaily = resolveReviewCadence({
       frequency: "daily",

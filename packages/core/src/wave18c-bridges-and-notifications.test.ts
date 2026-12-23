@@ -229,7 +229,7 @@ describe("Wave 18C — Interactive 2-Way Bridges, Slash Commands, Media/Voice & 
       db.notifications.registerPushToken({
         expoPushToken: "ExponentPushToken[test-device-12345]",
         platform: "ios",
-        deviceName: "Rizky iPhone",
+        deviceName: "Owner iPhone",
       });
       db.notifications.updatePreferences({
         dndEnabled: true,
