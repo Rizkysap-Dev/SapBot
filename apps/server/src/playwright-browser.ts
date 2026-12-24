@@ -1556,6 +1556,21 @@ export class PlaywrightBrowserManager {
           return { ...state, ok: true, action: "wait", waitedMs: ms, url: page.url() };
         }
 
+        case "keypress": {
+          const key = (input.text?.trim() || "Enter").slice(0, 64);
+          if (input.selector?.trim()) {
+            await page
+              .locator(input.selector.trim())
+              .first()
+              .focus({ timeout: 5_000 })
+              .catch(() => {});
+          }
+          await page.keyboard.press(key);
+          await page.waitForTimeout(80);
+          const state = await this.buildStateSnapshot(tab);
+          return { ...state, ok: true, action: "keypress", key, url: page.url() };
+        }
+
         case "autofill_vault": {
           if (!input.vaultItemId || !this.#options.lookupVaultSecret) {
             return {

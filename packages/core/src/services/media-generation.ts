@@ -32,7 +32,8 @@ export interface GenerateVoiceoverResult {
 }
 
 export interface MediaGenerationRuntimeDeps {
-  db?: Pick<SapBotDatabase, "listVaultItems" | "getVaultSecret" | "getProviderCredential">;
+  db?: Pick<SapBotDatabase, "listVaultItems" | "getVaultSecret" | "getProviderCredential"> &
+    Partial<Pick<SapBotDatabase, "pickAvailableAccount">>;
   serverSettings?: Partial<
     Pick<
       ServerSettings,
@@ -57,6 +58,37 @@ const DEFAULT_OPENAI_IMAGE_MODEL = "gpt-image-1";
 const DEFAULT_OPENAI_COMPAT_IMAGE_MODEL = "black-forest-labs/FLUX.1-schnell";
 const DEFAULT_ELEVENLABS_MODEL = "eleven_flash_v2_5";
 const DEFAULT_ELEVENLABS_VOICE_ID = "21m00Tcm4TlvDq8ikWAM";
+
+/** Wraps raw 16-bit signed little-endian mono PCM bytes (e.g. ElevenLabs `pcm_44100`) in a valid RIFF/WAVE header. */
+export function wrapPcm16MonoToWav(pcmBytes: Buffer, sampleRate = 44_100): Buffer {
+  // Already a valid RIFF/WAVE file
+  if (
+    pcmBytes.length >= 12 &&
+    pcmBytes.toString("ascii", 0, 4) === "RIFF" &&
+    pcmBytes.toString("ascii", 8, 12) === "WAVE"
+  ) {
+    return pcmBytes;
+  }
+  const numChannels = 1;
+  const bitsPerSample = 16;
+  const byteRate = (sampleRate * numChannels * bitsPerSample) / 8;
+  const blockAlign = (numChannels * bitsPerSample) / 8;
+  const header = Buffer.alloc(44);
+  header.write("RIFF", 0, 4, "ascii");
+  header.writeUInt32LE(36 + pcmBytes.length, 4);
+  header.write("WAVE", 8, 4, "ascii");
+  header.write("fmt ", 12, 4, "ascii");
+  header.writeUInt32LE(16, 16); // PCM subchunk size
+  header.writeUInt16LE(1, 20); // PCM format
+  header.writeUInt16LE(numChannels, 22);
+  header.writeUInt32LE(sampleRate, 24);
+  header.writeUInt32LE(byteRate, 28);
+  header.writeUInt16LE(blockAlign, 32);
+  header.writeUInt16LE(bitsPerSample, 34);
+  header.write("data", 36, 4, "ascii");
+  header.writeUInt32LE(pcmBytes.length, 40);
+  return Buffer.concat([header, pcmBytes]);
+}
 const DEFAULT_OPENAI_TTS_MODEL = "gpt-4o-mini-tts";
 const DEFAULT_OPENAI_TTS_VOICE = "nova";
 
@@ -167,6 +199,11 @@ function resolveImageApiKey(
     }
 
     if (provider === "gemini" || provider === "openai") {
+      const acct = deps.db.pickAvailableAccount?.(provider);
+      if (acct?.apiKey?.trim()) {
+        registerRuntimeSecretValues([acct.apiKey]);
+        return acct.apiKey.trim();
+      }
       const cred = deps.db.getProviderCredential(provider);
       if (cred?.apiKey?.trim()) {
         registerRuntimeSecretValues([cred.apiKey]);
@@ -227,6 +264,11 @@ function resolveVoiceApiKey(
     }
 
     if (provider === "openai") {
+      const acct = deps.db.pickAvailableAccount?.("openai");
+      if (acct?.apiKey?.trim()) {
+        registerRuntimeSecretValues([acct.apiKey]);
+        return acct.apiKey.trim();
+      }
       const cred = deps.db.getProviderCredential("openai");
       if (cred?.apiKey?.trim()) {
         registerRuntimeSecretValues([cred.apiKey]);
@@ -428,13 +470,18 @@ async function generateWithOpenAiEndpoint(params: {
   if (params.apiKey) {
     headers.Authorization = `Bearer ${params.apiKey}`;
   }
-  const body = JSON.stringify({
+  const isGptImageModel = /^gpt-image-/i.test(params.model.trim());
+  const payload: Record<string, unknown> = {
     model: params.model,
     prompt: params.prompt,
     n: params.count,
     size: mapAspectRatioToOpenAiSize(params.aspectRatio),
-    response_format: "b64_json",
-  });
+  };
+  // OpenAI gpt-image-1* always returns base64 natively and rejects `response_format` with HTTP 400
+  if (!isGptImageModel) {
+    payload.response_format = "b64_json";
+  }
+  const body = JSON.stringify(payload);
 
   let res: Response;
   if (isTrustedLoopbackUrl(parsed)) {
@@ -810,7 +857,8 @@ export async function generateVoiceoverMedia(
         if (!res.ok) {
           throw new Error(`ElevenLabs HTTP ${res.status}: ${(await res.text()).slice(0, 300)}`);
         }
-        const bytes = await readBinaryCapped(res);
+        const rawBytes = await readBinaryCapped(res);
+        const bytes = format === "wav" ? wrapPcm16MonoToWav(rawBytes, 44_100) : rawBytes;
         const mimeType = format === "wav" ? "audio/wav" : "audio/mpeg";
         const file = writeIndexedMediaFile(params.outputPath, 0, 1, bytes, mimeType);
         return { providerUsed: "elevenlabs", modelUsed: model, voiceUsed: voiceId, file };

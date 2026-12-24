@@ -248,9 +248,67 @@ export class AnthropicApiDriver implements ProviderDriver {
     const usePromptCache = isOfficialAnthropic && cacheTtl !== "off";
     const toolLoopDetector = new ToolCallLoopDetector();
 
+    const MID_TURN_TOOL_KEEP_RECENT = 6;
+
+    function pruneOlderAnthropicToolResults(
+      messages: AnthropicMessage[],
+      contextWindowTokens?: number,
+    ): number {
+      const maxChars = Math.min(
+        360_000,
+        Math.max(80_000, Math.floor((contextWindowTokens ?? 128_000) * 2.2)),
+      );
+      let totalChars = 0;
+      const toolResultIndices: number[] = [];
+      for (let i = 0; i < messages.length; i += 1) {
+        const msg = messages[i];
+        if (!msg) continue;
+        if (typeof msg.content === "string") {
+          totalChars += msg.content.length;
+        } else if (Array.isArray(msg.content)) {
+          let hasToolResult = false;
+          for (const blk of msg.content) {
+            if (blk.type === "tool_result") {
+              hasToolResult = true;
+              totalChars += blk.content.length;
+            } else if (blk.type === "text") {
+              totalChars += blk.text.length;
+            } else if (blk.type === "thinking") {
+              totalChars += blk.thinking.length;
+            } else if (blk.type === "tool_use") {
+              totalChars += JSON.stringify(blk.input ?? {}).length;
+            }
+          }
+          if (hasToolResult) toolResultIndices.push(i);
+        }
+      }
+      if (totalChars <= maxChars || toolResultIndices.length <= MID_TURN_TOOL_KEEP_RECENT) {
+        return 0;
+      }
+      let prunedBlocks = 0;
+      const pruneUntil = toolResultIndices.length - MID_TURN_TOOL_KEEP_RECENT;
+      for (let k = 0; k < pruneUntil && totalChars > maxChars * 0.78; k += 1) {
+        const msgIdx = toolResultIndices[k];
+        const msg = msgIdx !== undefined ? messages[msgIdx] : undefined;
+        if (!msg || !Array.isArray(msg.content)) continue;
+        for (const blk of msg.content) {
+          if (blk.type === "tool_result" && blk.content.length > 360) {
+            const before = blk.content.length;
+            blk.content = `${blk.content.slice(0, 240)}\n...[pruned ${before - 240} chars mid-turn to preserve context window]`;
+            totalChars -= before - blk.content.length;
+            prunedBlocks += 1;
+          }
+        }
+      }
+      return prunedBlocks;
+    }
+
     for (let turn = 0; turn < maxTurns; turn += 1) {
       if (input.signal.aborted) {
         return;
+      }
+      if (turn >= MID_TURN_TOOL_KEEP_RECENT) {
+        pruneOlderAnthropicToolResults(messages, input.contextWindowTokens);
       }
 
       const cacheControl: AnthropicCacheControl | undefined = usePromptCache

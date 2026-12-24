@@ -253,12 +253,14 @@ export class SwarmAndByoaStore {
       completedAt?: string | null;
     },
   ): void {
+    const hasWorktreeBranch = "worktreeBranch" in patch;
+    const hasWorktreePath = "worktreePath" in patch;
     this.#db
       .prepare(
         `UPDATE swarm_workers
          SET status = COALESCE(?, status),
-             worktree_branch = COALESCE(?, worktree_branch),
-             worktree_path = COALESCE(?, worktree_path),
+             worktree_branch = CASE WHEN ? = 1 THEN ? ELSE worktree_branch END,
+             worktree_path = CASE WHEN ? = 1 THEN ? ELSE worktree_path END,
              output = COALESCE(?, output),
              error = COALESCE(?, error),
              started_at = COALESCE(?, started_at),
@@ -267,7 +269,9 @@ export class SwarmAndByoaStore {
       )
       .run(
         patch.status ?? null,
+        hasWorktreeBranch ? 1 : 0,
         patch.worktreeBranch ?? null,
+        hasWorktreePath ? 1 : 0,
         patch.worktreePath ?? null,
         patch.output ?? null,
         patch.error ?? null,

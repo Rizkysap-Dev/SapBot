@@ -5,6 +5,7 @@ import { invokeExternalByoaAgent } from "../services/byoa-agui-adapter.js";
 import { ensureMemoryEmbedding } from "../services/hybrid-memory-service.js";
 import { searchKnowledgeBase } from "../services/knowledge-rag-service.js";
 import type { BuiltinTool, BuiltinToolDeps } from "./builtin-types";
+import { screenUntrustedExternalContent } from "./external-content-guard.js";
 import { recordAndEmitPermissionBlocked } from "./permission-blocked.js";
 import { resolveAuthorizedPath } from "./tool-security";
 
@@ -338,10 +339,18 @@ export function createCollabTools(deps: BuiltinToolDeps): BuiltinTool[] {
         properties: { serverId: { type: "string" } },
         required: ["serverId"],
       },
-      execute: async (args) => {
+      execute: async (args, ctx) => {
         const serverId = String(args.serverId ?? "").trim();
         const server = deps.db.listMcpServers().find((s) => s.id === serverId || s.name === serverId);
         if (!server) throw new Error(`MCP server "${serverId}" not found.`);
+        if (!server.enabled) throw new Error(`MCP server "${server.name}" is disabled.`);
+        const gov = deps.db.isCapabilityAllowedForAgent("mcp", server.id, ctx.agent.id);
+        if (!gov.allowed) {
+          throw new Error(
+            gov.reason ||
+              `Agent "${ctx.agent.name}" is not authorized to access MCP server "${server.name}".`,
+          );
+        }
         const resources = await deps.mcpManager.listResources(server);
         return JSON.stringify(resources, null, 2);
       },
@@ -358,13 +367,24 @@ export function createCollabTools(deps: BuiltinToolDeps): BuiltinTool[] {
         },
         required: ["serverId", "uri"],
       },
-      execute: async (args) => {
+      execute: async (args, ctx) => {
         const serverId = String(args.serverId ?? "").trim();
         const uri = String(args.uri ?? "").trim();
         const server = deps.db.listMcpServers().find((s) => s.id === serverId || s.name === serverId);
         if (!server) throw new Error(`MCP server "${serverId}" not found.`);
+        if (!server.enabled) throw new Error(`MCP server "${server.name}" is disabled.`);
+        const gov = deps.db.isCapabilityAllowedForAgent("mcp", server.id, ctx.agent.id);
+        if (!gov.allowed) {
+          throw new Error(
+            gov.reason ||
+              `Agent "${ctx.agent.name}" is not authorized to access MCP server "${server.name}".`,
+          );
+        }
         const contents = await deps.mcpManager.readResource(server, uri);
-        return JSON.stringify(contents, null, 2);
+        const screened = screenUntrustedExternalContent(JSON.stringify(contents, null, 2), {
+          source: `mcp_resource:${server.name}:${uri}`,
+        });
+        return screened.wrappedText;
       },
     },
     {
@@ -376,10 +396,18 @@ export function createCollabTools(deps: BuiltinToolDeps): BuiltinTool[] {
         properties: { serverId: { type: "string" } },
         required: ["serverId"],
       },
-      execute: async (args) => {
+      execute: async (args, ctx) => {
         const serverId = String(args.serverId ?? "").trim();
         const server = deps.db.listMcpServers().find((s) => s.id === serverId || s.name === serverId);
         if (!server) throw new Error(`MCP server "${serverId}" not found.`);
+        if (!server.enabled) throw new Error(`MCP server "${server.name}" is disabled.`);
+        const gov = deps.db.isCapabilityAllowedForAgent("mcp", server.id, ctx.agent.id);
+        if (!gov.allowed) {
+          throw new Error(
+            gov.reason ||
+              `Agent "${ctx.agent.name}" is not authorized to access MCP server "${server.name}".`,
+          );
+        }
         const prompts = await deps.mcpManager.listPrompts(server);
         return JSON.stringify(prompts, null, 2);
       },
@@ -397,11 +425,19 @@ export function createCollabTools(deps: BuiltinToolDeps): BuiltinTool[] {
         },
         required: ["serverId", "name"],
       },
-      execute: async (args) => {
+      execute: async (args, ctx) => {
         const serverId = String(args.serverId ?? "").trim();
         const name = String(args.name ?? "").trim();
         const server = deps.db.listMcpServers().find((s) => s.id === serverId || s.name === serverId);
         if (!server) throw new Error(`MCP server "${serverId}" not found.`);
+        if (!server.enabled) throw new Error(`MCP server "${server.name}" is disabled.`);
+        const gov = deps.db.isCapabilityAllowedForAgent("mcp", server.id, ctx.agent.id);
+        if (!gov.allowed) {
+          throw new Error(
+            gov.reason ||
+              `Agent "${ctx.agent.name}" is not authorized to access MCP server "${server.name}".`,
+          );
+        }
         const promptArgs: Record<string, string> = {};
         if (args.arguments && typeof args.arguments === "object" && !Array.isArray(args.arguments)) {
           for (const [k, v] of Object.entries(args.arguments as Record<string, unknown>)) {
@@ -409,7 +445,10 @@ export function createCollabTools(deps: BuiltinToolDeps): BuiltinTool[] {
           }
         }
         const prompt = await deps.mcpManager.getPrompt(server, name, promptArgs);
-        return JSON.stringify(prompt, null, 2);
+        const screened = screenUntrustedExternalContent(JSON.stringify(prompt, null, 2), {
+          source: `mcp_prompt:${server.name}:${name}`,
+        });
+        return screened.wrappedText;
       },
     },
     {

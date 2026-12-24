@@ -40,6 +40,8 @@ export interface HeartbeatWatchdogDeps {
     options?: { nonInteractive?: boolean },
   ) => Promise<ChannelMessage>;
   getActiveTurnSnapshots?: () => ActiveTurnSnapshot[];
+  cancelStalledTurn?: (agentId: string, runId: string) => void;
+  markWorkflowRunInterrupted?: (runId: string, reason: string) => void;
 }
 
 export const DEFAULT_WORKFLOW_STALL_THRESHOLD_MS = 15 * 60_000;
@@ -297,9 +299,9 @@ export class HeartbeatWatchdogService {
       const idleMs = nowMs - lastActivityMs;
       if (idleMs >= workflowThresholdMs) {
         stalledWorkflowRuns += 1;
+        const runningStep = run.stepResults.find((s) => s.status === "running");
+        const idleMinutes = Math.max(1, Math.round(idleMs / 60_000));
         if (!this.#deps.db.hasUnresolvedWatchdogAlert("workflow_stalled", run.id)) {
-          const runningStep = run.stepResults.find((s) => s.status === "running");
-          const idleMinutes = Math.max(1, Math.round(idleMs / 60_000));
           const alert = this.#deps.db.recordWatchdogAlert({
             kind: "workflow_stalled",
             severity: "critical",
@@ -318,20 +320,41 @@ export class HeartbeatWatchdogService {
             detail: alert.detail,
           });
         }
+        if (this.#deps.markWorkflowRunInterrupted) {
+          try {
+            this.#deps.markWorkflowRunInterrupted(
+              run.id,
+              `Auto-recovered by Watchdog after ${idleMinutes} minute(s) without progress.`,
+            );
+          } catch {
+            // Keep sweep resilient
+          }
+        }
       }
     }
 
-    // 3. Detect stalled active agent turns
+    // 3. Detect stalled active agent turns & auto-resolve finished turn_stalled alerts
     const turnThresholdMs = Math.max(1_000, options?.turnStallThresholdMs ?? DEFAULT_TURN_STALL_THRESHOLD_MS);
     const activeTurns = this.#deps.getActiveTurnSnapshots?.() ?? [];
+    const activeRunIds = new Set(activeTurns.map((s) => s.runId));
+    for (const existingAlert of this.#deps.db.listWatchdogAlerts({ limit: 100 })) {
+      if (
+        existingAlert.kind === "turn_stalled" &&
+        !existingAlert.resolvedAt &&
+        existingAlert.entityId &&
+        !activeRunIds.has(existingAlert.entityId)
+      ) {
+        this.#deps.db.resolveWatchdogAlertsForEntity("turn_stalled", existingAlert.entityId, sweptAt);
+      }
+    }
     let stalledTurns = 0;
 
     for (const snap of activeTurns) {
       const idleMs = nowMs - snap.lastActivityAtMs;
       if (idleMs >= turnThresholdMs) {
         stalledTurns += 1;
+        const idleMinutes = Math.max(1, Math.round(idleMs / 60_000));
         if (!this.#deps.db.hasUnresolvedWatchdogAlert("turn_stalled", snap.runId)) {
-          const idleMinutes = Math.max(1, Math.round(idleMs / 60_000));
           const alert = this.#deps.db.recordWatchdogAlert({
             kind: "turn_stalled",
             severity: "warning",
@@ -361,6 +384,13 @@ export class HeartbeatWatchdogService {
             },
             now,
           });
+        }
+        if (this.#deps.cancelStalledTurn) {
+          try {
+            this.#deps.cancelStalledTurn(snap.agentId, snap.runId);
+          } catch {
+            // Keep sweep resilient
+          }
         }
       }
     }

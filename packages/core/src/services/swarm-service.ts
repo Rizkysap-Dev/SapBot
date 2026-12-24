@@ -1,9 +1,17 @@
 import type { LaunchSwarmInput, SwarmSessionDetail, SwarmWorkerRecord } from "@sapbot/contracts";
 import type { SapBotDatabase } from "../storage/database.js";
-import { prepareSubagentWorktree } from "../tools/subagent-worktree.js";
+import {
+  finalizeSubagentWorktree,
+  prepareSubagentWorktree,
+  type SubagentWorktreeHandle,
+} from "../tools/subagent-worktree.js";
+
+const DEFAULT_SWARM_WORKER_TIMEOUT_MS = 10 * 60_000;
 
 export interface SwarmServiceDeps {
   db: SapBotDatabase;
+  isEstopEngaged?: () => boolean;
+  workerTimeoutMs?: number;
   runQuickPrompt: (
     agentId: string,
     prompt: string,
@@ -29,10 +37,35 @@ export class SwarmService {
   }
 
   dispose(): void {
-    for (const ac of this.#activeControllers.values()) {
-      ac.abort();
+    this.cancelAllActiveSwarms("Swarm service disposed.");
+  }
+
+  cancelAllActiveSwarms(reason = "Cancelled by Emergency Stop (ESTOP)."): number {
+    const activeIds = Array.from(this.#activeControllers.keys());
+    for (const id of activeIds) {
+      const controller = this.#activeControllers.get(id);
+      if (controller) {
+        controller.abort();
+        this.#activeControllers.delete(id);
+      }
+      const existing = this.#deps.db.swarms.getSwarmDetail(id);
+      if (!existing) continue;
+      for (const w of existing.workers) {
+        if (w.status === "queued" || w.status === "running") {
+          this.#deps.db.swarms.updateSwarmWorker(w.id, {
+            status: "cancelled",
+            error: reason,
+            completedAt: new Date().toISOString(),
+          });
+        }
+      }
+      this.#deps.db.swarms.postBoardMessage(id, "coordinator", reason);
+      this.#deps.db.swarms.updateSwarmSession(id, {
+        status: "cancelled",
+        summary: existing.summary || reason,
+      });
     }
-    this.#activeControllers.clear();
+    return activeIds.length;
   }
 
   cancelSwarm(swarmId: string): SwarmSessionDetail | null {
@@ -67,6 +100,9 @@ export class SwarmService {
     input: LaunchSwarmInput,
     options?: { awaitCompletion?: boolean },
   ): Promise<SwarmSessionDetail> {
+    if (this.#deps.isEstopEngaged?.()) {
+      throw new Error("Emergency Stop (ESTOP) is active. Release ESTOP before launching a Swarm.");
+    }
     const detail = this.#deps.db.swarms.createSwarmSession(input);
     const controller = new AbortController();
     this.#activeControllers.set(detail.id, controller);
@@ -107,12 +143,14 @@ export class SwarmService {
       }
 
       let workspaceOverride: string | undefined;
+      let worktreeHandle: SubagentWorktreeHandle | null = null;
       let worktreeBranch: string | null = null;
       let worktreePath: string | null = null;
 
       if (worker.workspaceMode === "worktree" && agent.workspacePath) {
         const wt = prepareSubagentWorktree(agent.workspacePath, `swarm-${worker.name}`);
         if (wt) {
+          worktreeHandle = wt;
           workspaceOverride = wt.worktreePath;
           worktreeBranch = wt.branchName;
           worktreePath = wt.worktreePath;
@@ -143,9 +181,12 @@ export class SwarmService {
         .filter(Boolean)
         .join("\n");
 
+      const workerTimeoutMs = Math.max(5_000, this.#deps.workerTimeoutMs ?? DEFAULT_SWARM_WORKER_TIMEOUT_MS);
+      const workerSignal = AbortSignal.any([signal, AbortSignal.timeout(workerTimeoutMs)]);
+
       try {
         const output = await this.#deps.runQuickPrompt(worker.agentId, workerPrompt, [], {
-          signal,
+          signal: workerSignal,
           nonInteractive: true,
           workspacePathOverride: workspaceOverride,
         });
@@ -164,6 +205,16 @@ export class SwarmService {
           completedAt: new Date().toISOString(),
         });
         this.#deps.db.swarms.postBoardMessage(detail.id, worker.name, `${status.toUpperCase()}: ${msg}`);
+      } finally {
+        if (worktreeHandle) {
+          const finalized = finalizeSubagentWorktree(worktreeHandle);
+          if (!finalized.kept) {
+            this.#deps.db.swarms.updateSwarmWorker(worker.id, {
+              worktreeBranch: null,
+              worktreePath: null,
+            });
+          }
+        }
       }
     };
 
