@@ -37,6 +37,8 @@ import {
   type CreateWebhookInput,
   type CreateWorkflowInput,
   createStreamCursor,
+  type DailyBriefConfig,
+  type DailyBriefRecord,
   decodeRemoteDesktopBinaryFrame,
   decodeRemoteDesktopVideoFrame,
   type EnvironmentDescriptor,
@@ -44,6 +46,7 @@ import {
   type EvalSuiteReport,
   type EventTrigger,
   type ExternalAgent,
+  type GenerateDailyBriefInput,
   type GitHubConnectorStatus,
   type GitHubDeviceFlowState,
   type GoogleWorkspaceConfigInput,
@@ -133,6 +136,7 @@ import {
   type UpdateAgentInput,
   type UpdateArtifactInput,
   type UpdateChannelInput,
+  type UpdateDailyBriefConfigInput,
   type UpdateEventTriggerInput,
   type UpdateMcpServerInput,
   type UpdateNotificationPreferencesInput,
@@ -2734,6 +2738,33 @@ export class SapBotMobileClient {
       },
     );
     return res.preferences;
+  }
+
+  async getDailyBriefConfig(): Promise<DailyBriefConfig> {
+    const res = await this.request<{ config: DailyBriefConfig }>("/api/briefs/config");
+    return res.config;
+  }
+
+  async updateDailyBriefConfig(patch: UpdateDailyBriefConfigInput): Promise<DailyBriefConfig> {
+    const res = await this.request<{ config: DailyBriefConfig }>("/api/briefs/config", {
+      method: "PUT",
+      body: JSON.stringify(patch),
+    });
+    return res.config;
+  }
+
+  async listDailyBriefs(limit = 20): Promise<{ briefs: DailyBriefRecord[]; config: DailyBriefConfig }> {
+    return this.request<{ briefs: DailyBriefRecord[]; config: DailyBriefConfig }>(
+      `/api/briefs?limit=${encodeURIComponent(String(limit))}`,
+    );
+  }
+
+  async generateDailyBrief(input?: Partial<GenerateDailyBriefInput>): Promise<DailyBriefRecord> {
+    const res = await this.request<{ brief: DailyBriefRecord }>("/api/briefs/generate", {
+      method: "POST",
+      body: JSON.stringify(input ?? {}),
+    });
+    return res.brief;
   }
 
   async registerPushToken(input: RegisterPushTokenInput): Promise<PushDeviceToken> {

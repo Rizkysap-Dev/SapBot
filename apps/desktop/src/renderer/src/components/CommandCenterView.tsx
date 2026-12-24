@@ -9,12 +9,14 @@ import {
   RefreshCw,
   ShieldAlert,
   ShieldCheck,
+  Sun,
   Unlock,
   Users,
 } from "lucide-react";
 import type React from "react";
 import { useCallback, useEffect, useState } from "react";
 import { useI18n } from "../i18n";
+import { DailyBriefPanel } from "./DailyBriefPanel";
 import { EvalSuitePanel } from "./EvalSuitePanel";
 import { K3Checkbox } from "./K3Primitives.js";
 import { MemoryGraphPanel } from "./MemoryGraphPanel";
@@ -34,9 +36,9 @@ export function CommandCenterView({
   onFlash,
 }: CommandCenterViewProps): React.JSX.Element {
   const { t } = useI18n();
-  const [activeTab, setActiveTab] = useState<"overview" | "multi-host" | "swarm" | "evals" | "memory-graph">(
-    "overview",
-  );
+  const [activeTab, setActiveTab] = useState<
+    "overview" | "brief" | "multi-host" | "swarm" | "evals" | "memory-graph"
+  >("overview");
   const [overview, setOverview] = useState<CommandCenterOverview | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -125,7 +127,7 @@ export function CommandCenterView({
     <div className="space-y-5">
       {/* Sub-navigation Tabs & Global Cockpit Controls */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <K3SegmentControl<"overview" | "multi-host" | "swarm" | "evals" | "memory-graph">
+        <K3SegmentControl<"overview" | "brief" | "multi-host" | "swarm" | "evals" | "memory-graph">
           value={activeTab}
           onChange={setActiveTab}
           options={[
@@ -133,6 +135,11 @@ export function CommandCenterView({
               id: "overview",
               label: t("Live Cockpit", "Kokpit Live"),
               icon: <Activity className="h-3.5 w-3.5" />,
+            },
+            {
+              id: "brief",
+              label: t("Daily Brief", "Daily Brief"),
+              icon: <Sun className="h-3.5 w-3.5" />,
             },
             {
               id: "multi-host",
@@ -222,7 +229,9 @@ export function CommandCenterView({
         ) : null}
       </div>
 
-      {activeTab === "multi-host" ? (
+      {activeTab === "brief" ? (
+        <DailyBriefPanel onFlash={onFlash} />
+      ) : activeTab === "multi-host" ? (
         <MultiHostCockpitPanel onFlash={onFlash} />
       ) : activeTab === "swarm" ? (
         <SwarmMissionControlPanel agents={agents} onFlash={onFlash} />

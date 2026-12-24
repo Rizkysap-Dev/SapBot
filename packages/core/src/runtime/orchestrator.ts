@@ -69,11 +69,14 @@ import type {
   CreateVaultItemInput,
   CreateWebhookInput,
   CreateWorkflowInput,
+  DailyBriefConfig,
+  DailyBriefRecord,
   EnvironmentDescriptor,
   EstopStatus,
   EvalSuiteReport,
   EventTrigger,
   ExternalAgent,
+  GenerateDailyBriefInput,
   GitHubConnectorStatus,
   GitHubDeviceFlowState,
   GitHubIssueOrPr,
@@ -197,6 +200,7 @@ import type {
   UpdateArtifactInput,
   UpdateChannelInput,
   UpdateCheckResult,
+  UpdateDailyBriefConfigInput,
   UpdateEventTriggerInput,
   UpdateKnowledgeSyncConfigInput,
   UpdateMcpServerInput,
@@ -269,6 +273,7 @@ import {
 } from "../services/cli-importer.js";
 import { ComputerUseController } from "../services/computer-use.js";
 import { ConnectorsManager } from "../services/connectors-manager.js";
+import { DailyBriefService } from "../services/daily-brief-service.js";
 import { runOfflineEvalSuite as executeOfflineEvalSuite } from "../services/eval-suite.js";
 import { HeartbeatWatchdogService } from "../services/heartbeat-watchdog-service.js";
 import { HostedSitesManager } from "../services/hosted-sites.js";
@@ -416,6 +421,7 @@ export class SapBotOrchestrator {
   readonly meetingNotes: MeetingNotesService;
   readonly heartbeats: HeartbeatWatchdogService;
   readonly notificationService: NotificationService;
+  readonly dailyBriefService: DailyBriefService;
   readonly swarmService: SwarmService;
   readonly hooks: LifecycleHookRegistry;
 
@@ -802,6 +808,15 @@ export class SapBotOrchestrator {
       listPendingInteractions: () => this.interactions.listPending(),
     });
 
+    this.dailyBriefService = new DailyBriefService({
+      db: this.db,
+      bridgeManager: this.bridgeManager,
+      notificationService: this.notificationService,
+      emit: (event) => this.emit(event),
+      listPendingInteractions: () => this.interactions.listPending(),
+      isEstopEngaged: () => this.estop.isEngaged(),
+    });
+
     this.swarmService = new SwarmService({
       db: this.db,
       isEstopEngaged: () => this.estop.isEngaged(),
@@ -816,6 +831,7 @@ export class SapBotOrchestrator {
         void this.routineWorkflows.tickRoutines();
         void this.heartbeats.runWatchdogSweep();
         void this.notificationService.checkPendingApprovalEscalations().catch(() => {});
+        void this.dailyBriefService.checkScheduledBrief().catch(() => {});
         this.#runPeriodicMaintenance();
       }, pollMs);
       this.routineTimer.unref();
@@ -3179,6 +3195,36 @@ export class SapBotOrchestrator {
 
   checkApprovalEscalations(now?: Date): Promise<{ escalatedCount: number }> {
     return this.notificationService.checkPendingApprovalEscalations(now);
+  }
+
+  // ---- Proactive Daily Brief / Chief-of-Staff (Wave 23A) ----
+
+  getDailyBriefConfig(): DailyBriefConfig {
+    return this.db.dailyBriefs.getConfig();
+  }
+
+  updateDailyBriefConfig(patch: UpdateDailyBriefConfigInput): DailyBriefConfig {
+    return this.db.dailyBriefs.updateConfig(patch);
+  }
+
+  listDailyBriefs(limit = 20): DailyBriefRecord[] {
+    return this.db.dailyBriefs.listBriefs(limit);
+  }
+
+  getDailyBrief(id: string): DailyBriefRecord | null {
+    return this.db.dailyBriefs.getBrief(id);
+  }
+
+  deleteDailyBrief(id: string): boolean {
+    return this.db.dailyBriefs.deleteBrief(id);
+  }
+
+  generateDailyBrief(input?: Partial<GenerateDailyBriefInput> & { now?: Date }): Promise<DailyBriefRecord> {
+    return this.dailyBriefService.generateBrief(input);
+  }
+
+  checkScheduledDailyBrief(now?: Date): Promise<DailyBriefRecord | null> {
+    return this.dailyBriefService.checkScheduledBrief(now);
   }
 
   // ---- Swarm Mode (/swarm) ----

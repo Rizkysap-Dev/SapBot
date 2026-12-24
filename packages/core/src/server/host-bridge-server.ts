@@ -27,6 +27,7 @@ import {
   handlePublicWebhookRoutes,
 } from "./routes/channels-workflows-routes.js";
 import { handleConnectorsMacNodeRoutes } from "./routes/connectors-macnode-routes.js";
+import { handleDailyBriefRoutes } from "./routes/daily-brief-routes.js";
 import { handleProjectsIssuesRoutes } from "./routes/projects-issues-routes.js";
 import { handleProvidersVaultRoutes } from "./routes/providers-vault-routes.js";
 import { handlePublicSiteProxyRoutes, handleRemoteDesktopRoutes } from "./routes/remote-desktop-routes.js";
@@ -393,6 +394,7 @@ export class HostBridgeServer {
         handleConnectorsMacNodeRoutes,
         handleProjectsIssuesRoutes,
         handleArtifactRoutes,
+        handleDailyBriefRoutes,
       ];
       for (const handler of handlers) {
         if (await handler(ctx)) {

@@ -145,6 +145,7 @@ function extractPrimaryRows(payload) {
       "issues",
       "swarms",
       "notifications",
+      "briefs",
       "items",
       "artifacts",
       "channels",
@@ -1351,6 +1352,9 @@ function printUsage() {
       "  sapbot-cli knowledge search <query...> [--limit <n>] [--source <obsidian|shared|workspace>]",
       "  sapbot-cli notifications list [--unread] [--limit <n>] [--category <cat>]",
       "  sapbot-cli notifications read <id|all>",
+      "  sapbot-cli briefs list [--limit <n>]",
+      "  sapbot-cli briefs generate [--kind <morning|evening|manual>] [--no-deliver]",
+      "  sapbot-cli briefs config [--enable|--disable] [--hour <0-23>] [--minute <0-59>] [--timezone <tz>]",
       "  sapbot-cli projects list",
       "  sapbot-cli projects create <name...> [--description <text>]",
       "  sapbot-cli issues list [projectId]",
@@ -2174,6 +2178,52 @@ async function main() {
       return;
     }
     throw new Error("Usage: notifications <list|read>");
+  }
+  if (group === "briefs") {
+    if (sub === "list" || !sub) {
+      let limit = "";
+      for (let i = 0; i < rest.length; i++) {
+        const a = rest[i];
+        if (a === "--limit" && rest[i + 1]) limit = rest[++i];
+        else if (a.startsWith("--limit=")) limit = a.slice("--limit=".length);
+      }
+      const qs = limit ? `?limit=${encodeURIComponent(limit)}` : "";
+      emit(await api("GET", `/api/briefs${qs}`, undefined, apiOptions));
+      return;
+    }
+    if (sub === "generate") {
+      let kind = "manual";
+      let deliver = true;
+      for (let i = 0; i < rest.length; i++) {
+        const a = rest[i];
+        if (a === "--kind" && rest[i + 1]) kind = rest[++i];
+        else if (a.startsWith("--kind=")) kind = a.slice("--kind=".length);
+        else if (a === "--no-deliver") deliver = false;
+      }
+      emit(await api("POST", "/api/briefs/generate", { kind, deliver }, apiOptions));
+      return;
+    }
+    if (sub === "config") {
+      const patch = {};
+      for (let i = 0; i < rest.length; i++) {
+        const a = rest[i];
+        if (a === "--enable") patch.enabled = true;
+        else if (a === "--disable") patch.enabled = false;
+        else if (a === "--hour" && rest[i + 1]) patch.hour = Number(rest[++i]);
+        else if (a.startsWith("--hour=")) patch.hour = Number(a.slice("--hour=".length));
+        else if (a === "--minute" && rest[i + 1]) patch.minute = Number(rest[++i]);
+        else if (a.startsWith("--minute=")) patch.minute = Number(a.slice("--minute=".length));
+        else if (a === "--timezone" && rest[i + 1]) patch.timezone = rest[++i];
+        else if (a.startsWith("--timezone=")) patch.timezone = a.slice("--timezone=".length);
+      }
+      if (Object.keys(patch).length === 0) {
+        emit(await api("GET", "/api/briefs/config", undefined, apiOptions));
+      } else {
+        emit(await api("PUT", "/api/briefs/config", patch, apiOptions));
+      }
+      return;
+    }
+    throw new Error("Usage: briefs <list|generate|config>");
   }
   if (group === "artifacts") {
     if (sub === "list") {

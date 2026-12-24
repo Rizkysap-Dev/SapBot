@@ -161,6 +161,7 @@ import {
   type OutboundDeliverySummary,
 } from "./automation-store.js";
 import { CheckpointStore } from "./checkpoint-store.js";
+import { DailyBriefStore } from "./daily-brief-store.js";
 import {
   computeAgentGovernanceProfileFingerprint,
   GovernanceDraftStore,
@@ -279,6 +280,7 @@ export class SapBotDatabase {
   #checkpointStore!: CheckpointStore;
   #knowledgeRagStore!: KnowledgeRagStore;
   #notificationStore!: NotificationStore;
+  #dailyBriefStore!: DailyBriefStore;
   #swarmStore!: SwarmAndByoaStore;
   #readPool: DatabaseSync[] = [];
   readonly #maxReadPoolSize = 3;
@@ -376,6 +378,10 @@ export class SapBotDatabase {
     this.#taskLeaseStore = new TaskLeaseStore(this.#db, withTx);
     this.#knowledgeRagStore = new KnowledgeRagStore(this.#db, withTx);
     this.#notificationStore = new NotificationStore(this.#db, {
+      getSetting: (key) => this.getSetting(key),
+      setSetting: (key, value) => this.setSetting(key, value),
+    });
+    this.#dailyBriefStore = new DailyBriefStore(this.#db, {
       getSetting: (key) => this.getSetting(key),
       setSetting: (key, value) => this.setSetting(key, value),
     });
@@ -2717,6 +2723,10 @@ export class SapBotDatabase {
 
   get notifications(): NotificationStore {
     return this.#notificationStore;
+  }
+
+  get dailyBriefs(): DailyBriefStore {
+    return this.#dailyBriefStore;
   }
 
   get swarms(): SwarmAndByoaStore {

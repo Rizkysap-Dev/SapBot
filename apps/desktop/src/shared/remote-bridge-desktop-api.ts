@@ -31,6 +31,8 @@ import type {
   ConfigImportBatchSummary,
   ConnectorOAuthFlowStatus,
   ConnectorVaultEntry,
+  DailyBriefConfig,
+  DailyBriefRecord,
   DesktopServerProfile,
   EnvironmentDescriptor,
   EstopStatus,
@@ -1142,6 +1144,18 @@ export function createRemoteBridgeDesktopApi(transport: RemoteBridgeTransport): 
     unregisterPushToken: async (expoPushToken) =>
       (await req<{ deleted: boolean }>("DELETE", "/api/notifications/push-tokens", { expoPushToken }))
         .deleted,
+    getDailyBriefConfig: async () =>
+      (await req<{ config: DailyBriefConfig }>("GET", "/api/briefs/config")).config,
+    updateDailyBriefConfig: async (patch) =>
+      (await req<{ config: DailyBriefConfig }>("PUT", "/api/briefs/config", patch)).config,
+    listDailyBriefs: async (limit) => {
+      const qs = limit !== undefined ? `?limit=${limit}` : "";
+      return (await req<{ briefs: DailyBriefRecord[] }>("GET", `/api/briefs${qs}`)).briefs;
+    },
+    generateDailyBrief: async (input) =>
+      (await req<{ brief: DailyBriefRecord }>("POST", "/api/briefs/generate", input ?? {})).brief,
+    deleteDailyBrief: async (id) =>
+      (await req<{ deleted: boolean }>("DELETE", `/api/briefs/${enc(id)}`)).deleted,
     listSwarmSessions: async (limit) => {
       const qs = limit !== undefined ? `?limit=${limit}` : "";
       return (await req<{ swarms: SwarmSession[] }>("GET", `/api/swarms${qs}`)).swarms;
