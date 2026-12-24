@@ -69,6 +69,7 @@ export function SwarmMissionControlPanel({
   // Board composer state
   const [boardInput, setBoardInput] = useState("");
   const [postingBoard, setPostingBoard] = useState(false);
+  const [confirmCancelSwarmId, setConfirmCancelSwarmId] = useState<string | null>(null);
 
   // External BYOA / AG-UI state
   const [externalAgents, setExternalAgents] = useState<ExternalAgent[]>([]);
@@ -588,16 +589,38 @@ export function SwarmMissionControlPanel({
                       <p className="text-xs text-[var(--k3-text-secondary)]">{selectedDetail.goal}</p>
                     </div>
 
-                    {selectedDetail.status === "running" && (
-                      <button
-                        type="button"
-                        onClick={() => void handleCancelSwarm(selectedDetail.id)}
-                        className="k3-cta-danger inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold"
-                      >
-                        <Square className="h-3 w-3" />
-                        <span>{t("Cancel Swarm", "Batalkan")}</span>
-                      </button>
-                    )}
+                    {selectedDetail.status === "running" &&
+                      (confirmCancelSwarmId === selectedDetail.id ? (
+                        <div className="inline-flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setConfirmCancelSwarmId(null);
+                              void handleCancelSwarm(selectedDetail.id);
+                            }}
+                            className="k3-cta-danger inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold"
+                          >
+                            <Square className="h-3 w-3" />
+                            <span>{t("Confirm Cancel", "Konfirmasi Batal")}</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmCancelSwarmId(null)}
+                            className="k3-cta-secondary px-2.5 py-1.5 text-xs"
+                          >
+                            {t("Keep", "Lanjut")}
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmCancelSwarmId(selectedDetail.id)}
+                          className="k3-cta-danger inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold"
+                        >
+                          <Square className="h-3 w-3" />
+                          <span>{t("Cancel Swarm", "Batalkan")}</span>
+                        </button>
+                      ))}
                   </div>
 
                   <div className="space-y-2">

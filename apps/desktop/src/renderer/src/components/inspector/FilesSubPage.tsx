@@ -68,6 +68,7 @@ export function FilesSubPage({
   const { t } = useI18n();
   const [worktrees, setWorktrees] = useState<SubagentWorktreeSummary[]>([]);
   const [worktreeBusyBranch, setWorktreeBusyBranch] = useState<string | null>(null);
+  const [confirmDiscardBranch, setConfirmDiscardBranch] = useState<string | null>(null);
   const [worktreeDiffModal, setWorktreeDiffModal] = useState<{
     open: boolean;
     branchName: string;
@@ -191,27 +192,48 @@ export function FilesSubPage({
                       <GitMerge className="h-3 w-3" />
                       {t("Merge", "Gabungkan")}
                     </button>
-                    <button
-                      type="button"
-                      disabled={isBusy}
-                      onClick={async () => {
-                        setWorktreeBusyBranch(wt.branchName);
-                        onSetFilesError(null);
-                        try {
-                          await window.sapbot.discardAgentWorktree(agent.id, wt.branchName);
-                          onFlashSave(t("Discarded subagent worktree", "Worktree subagen dibuang"));
-                          await refreshWorktrees();
-                        } catch (err) {
-                          onSetFilesError(err instanceof Error ? err.message : "Discard failed");
-                        } finally {
-                          setWorktreeBusyBranch(null);
-                        }
-                      }}
-                      className="inline-flex items-center gap-1 rounded border border-rose-500/35 bg-rose-500/10 px-2 py-0.5 text-[10.5px] text-rose-300 hover:bg-rose-500/20 disabled:opacity-50"
-                    >
-                      <Trash2 className="h-3 w-3" />
-                      {t("Discard", "Buang")}
-                    </button>
+                    {confirmDiscardBranch === wt.branchName ? (
+                      <div className="inline-flex items-center gap-1">
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={async () => {
+                            setConfirmDiscardBranch(null);
+                            setWorktreeBusyBranch(wt.branchName);
+                            onSetFilesError(null);
+                            try {
+                              await window.sapbot.discardAgentWorktree(agent.id, wt.branchName);
+                              onFlashSave(t("Discarded subagent worktree", "Worktree subagen dibuang"));
+                              await refreshWorktrees();
+                            } catch (err) {
+                              onSetFilesError(err instanceof Error ? err.message : "Discard failed");
+                            } finally {
+                              setWorktreeBusyBranch(null);
+                            }
+                          }}
+                          className="inline-flex items-center gap-1 rounded border border-rose-500/50 bg-rose-500/25 px-2 py-0.5 text-[10.5px] font-semibold text-rose-200 hover:bg-rose-500/35 disabled:opacity-50"
+                        >
+                          {t("Confirm Discard", "Konfirmasi Buang")}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDiscardBranch(null)}
+                          className="k3-cta-secondary rounded px-1.5 py-0.5 text-[10px]"
+                        >
+                          {t("Cancel", "Batal")}
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => setConfirmDiscardBranch(wt.branchName)}
+                        className="inline-flex items-center gap-1 rounded border border-rose-500/35 bg-rose-500/10 px-2 py-0.5 text-[10.5px] text-rose-300 hover:bg-rose-500/20 disabled:opacity-50"
+                      >
+                        <Trash2 className="h-3 w-3" />
+                        {t("Discard", "Buang")}
+                      </button>
+                    )}
                   </div>
                 </div>
               );

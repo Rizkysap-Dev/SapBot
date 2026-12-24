@@ -8,12 +8,15 @@ import type {
 } from "@sapbot/contracts";
 import {
   FolderPlus,
+  GripVertical,
   KanbanSquare,
   List,
   MessageSquare,
+  Pencil,
   Play,
   Plus,
   RefreshCw,
+  Save,
   Send,
   Trash2,
   X,
@@ -77,12 +80,19 @@ export function ProjectKanbanBoard({
   const [newIssuePriority, setNewIssuePriority] = useState<IssuePriority>("medium");
   const [newIssueAssignee, setNewIssueAssignee] = useState<string>("");
 
-  // Active Issue Detail Modal
+  // Active Issue Detail Modal + Drag-and-Drop
   const [activeIssueId, setActiveIssueId] = useState<string | null>(null);
   const [comments, setComments] = useState<ProjectIssueComment[]>([]);
   const [commentDraft, setCommentDraft] = useState("");
   const [confirmDeleteIssueId, setConfirmDeleteIssueId] = useState<string | null>(null);
   const [dispatchBusyId, setDispatchBusyId] = useState<string | null>(null);
+  const [draggingIssueId, setDraggingIssueId] = useState<string | null>(null);
+  const [dragOverStatus, setDragOverStatus] = useState<IssueStatus | null>(null);
+  const [editingIssue, setEditingIssue] = useState(false);
+  const [editTitle, setEditTitle] = useState("");
+  const [editDesc, setEditDesc] = useState("");
+  const [editCriteria, setEditCriteria] = useState("");
+  const [savingIssueEdit, setSavingIssueEdit] = useState(false);
 
   const agentById = useMemo(() => new Map(agents.map((a) => [a.id, a])), [agents]);
 
@@ -209,7 +219,14 @@ export function ProjectKanbanBoard({
 
   const handleUpdateIssue = async (
     issueId: string,
-    patch: { status?: IssueStatus; priority?: IssuePriority; assigneeAgentId?: string | null },
+    patch: {
+      title?: string;
+      description?: string;
+      acceptanceCriteria?: string;
+      status?: IssueStatus;
+      priority?: IssuePriority;
+      assigneeAgentId?: string | null;
+    },
   ): Promise<void> => {
     try {
       const updated = await window.sapbot.updateIssue({ id: issueId, ...patch });
@@ -218,6 +235,29 @@ export function ProjectKanbanBoard({
       }
     } catch (err) {
       onFlash(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleStartEditIssue = (issue: ProjectIssue): void => {
+    setEditTitle(issue.title);
+    setEditDesc(issue.description ?? "");
+    setEditCriteria(issue.acceptanceCriteria ?? "");
+    setEditingIssue(true);
+  };
+
+  const handleSaveIssueEdit = async (): Promise<void> => {
+    if (!activeIssue || !editTitle.trim()) return;
+    setSavingIssueEdit(true);
+    try {
+      await handleUpdateIssue(activeIssue.id, {
+        title: editTitle.trim(),
+        description: editDesc.trim(),
+        acceptanceCriteria: editCriteria.trim(),
+      });
+      setEditingIssue(false);
+      onFlash(t("Issue updated.", "Tiket diperbarui."));
+    } finally {
+      setSavingIssueEdit(false);
     }
   };
 
@@ -531,8 +571,36 @@ export function ProjectKanbanBoard({
         <div className="grid grid-cols-1 gap-3 md:grid-cols-3 xl:grid-cols-5">
           {COLUMNS.map((col) => {
             const colIssues = filteredIssues.filter((i) => i.status === col.status);
+            const isDropTarget = dragOverStatus === col.status;
             return (
-              <div key={col.status} className="k3-pane flex min-h-[320px] flex-col rounded-2xl p-3">
+              <section
+                key={col.status}
+                aria-label={t(`${col.labelEn} column`, `Kolom ${col.labelId}`)}
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  e.dataTransfer.dropEffect = "move";
+                  if (dragOverStatus !== col.status) setDragOverStatus(col.status);
+                }}
+                onDragLeave={(e) => {
+                  if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                    setDragOverStatus((curr) => (curr === col.status ? null : curr));
+                  }
+                }}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  const droppedId = e.dataTransfer.getData("text/plain") || draggingIssueId;
+                  setDragOverStatus(null);
+                  setDraggingIssueId(null);
+                  if (!droppedId) return;
+                  const existing = issues.find((i) => i.id === droppedId);
+                  if (existing && existing.status !== col.status) {
+                    void handleUpdateIssue(droppedId, { status: col.status });
+                  }
+                }}
+                className={`k3-pane flex min-h-[320px] flex-col rounded-2xl p-3 transition ${
+                  isDropTarget ? "ring-2 ring-sky-400/70 bg-sky-500/5" : ""
+                }`}
+              >
                 <div className="mb-2.5 flex items-center justify-between px-1">
                   <span className={`text-xs font-semibold ${col.accentClass}`}>
                     {t(col.labelEn, col.labelId)}
@@ -543,25 +611,50 @@ export function ProjectKanbanBoard({
                 </div>
                 <div className="flex-1 space-y-2 overflow-y-auto">
                   {colIssues.length === 0 ? (
-                    <div className="rounded-xl border border-dashed border-[var(--k3-border-subtle)] p-3 text-center text-[11px] text-[var(--k3-text-tertiary)]">
-                      {t("Empty", "Kosong")}
+                    <div
+                      className={`rounded-xl border border-dashed p-3 text-center text-[11px] ${
+                        isDropTarget
+                          ? "border-sky-400/70 text-sky-300"
+                          : "border-[var(--k3-border-subtle)] text-[var(--k3-text-tertiary)]"
+                      }`}
+                    >
+                      {isDropTarget ? t("Drop issue here", "Lepas tiket di sini") : t("Empty", "Kosong")}
                     </div>
                   ) : (
                     colIssues.map((issue) => {
                       const assignee = issue.assigneeAgentId ? agentById.get(issue.assigneeAgentId) : null;
+                      const isDragging = draggingIssueId === issue.id;
                       return (
-                        <div
+                        <article
                           key={issue.id}
-                          className="k3-surface space-y-2 rounded-xl border border-[var(--k3-border-subtle)] p-3 transition hover:border-[var(--k3-border-strong)]"
+                          draggable
+                          onDragStart={(e) => {
+                            e.dataTransfer.setData("text/plain", issue.id);
+                            e.dataTransfer.effectAllowed = "move";
+                            setDraggingIssueId(issue.id);
+                          }}
+                          onDragEnd={() => {
+                            setDraggingIssueId(null);
+                            setDragOverStatus(null);
+                          }}
+                          className={`k3-surface cursor-grab space-y-2 rounded-xl border border-[var(--k3-border-subtle)] p-3 transition hover:border-[var(--k3-border-strong)] active:cursor-grabbing ${
+                            isDragging ? "opacity-50 ring-1 ring-sky-400/50" : ""
+                          }`}
                         >
                           <div className="flex items-start justify-between gap-2">
-                            <button
-                              type="button"
-                              onClick={() => setActiveIssueId(issue.id)}
-                              className="line-clamp-2 text-left text-xs font-semibold text-[var(--k3-text-primary)] hover:underline"
-                            >
-                              {issue.title}
-                            </button>
+                            <div className="flex min-w-0 items-start gap-1">
+                              <GripVertical className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--k3-text-tertiary)] opacity-60" />
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditingIssue(false);
+                                  setActiveIssueId(issue.id);
+                                }}
+                                className="line-clamp-2 text-left text-xs font-semibold text-[var(--k3-text-primary)] hover:underline"
+                              >
+                                {issue.title}
+                              </button>
+                            </div>
                             <span
                               className={`shrink-0 rounded border px-1.5 py-0.5 font-mono text-[9.5px] uppercase ${PRIORITY_BADGE[issue.priority]}`}
                             >
@@ -612,12 +705,12 @@ export function ProjectKanbanBoard({
                               </button>
                             )}
                           </div>
-                        </div>
+                        </article>
                       );
                     })
                   )}
                 </div>
-              </div>
+              </section>
             );
           })}
         </div>
@@ -677,6 +770,7 @@ export function ProjectKanbanBoard({
         open={Boolean(activeIssue)}
         onClose={() => {
           setActiveIssueId(null);
+          setEditingIssue(false);
           setConfirmDeleteIssueId(null);
         }}
         panelClassName="w-full max-w-2xl"
@@ -689,13 +783,61 @@ export function ProjectKanbanBoard({
                 <div className="font-mono text-[10px] text-[var(--k3-text-tertiary)]">
                   ID: {activeIssue.id} · {t("Created by", "Dibuat oleh")} {activeIssue.createdBy}
                 </div>
-                <h2 className="mt-0.5 text-base font-bold text-[var(--k3-text-primary)]">
-                  {activeIssue.title}
-                </h2>
+                {editingIssue ? (
+                  <input
+                    type="text"
+                    value={editTitle}
+                    onChange={(e) => setEditTitle(e.target.value)}
+                    aria-label={t("Edit issue title", "Ubah judul tiket")}
+                    className="k3-input mt-1 w-full px-2.5 py-1.5 text-sm font-semibold"
+                  />
+                ) : (
+                  <h2 className="mt-0.5 text-base font-bold text-[var(--k3-text-primary)]">
+                    {activeIssue.title}
+                  </h2>
+                )}
               </div>
-              <button type="button" onClick={() => setActiveIssueId(null)} className="k3-cta-secondary p-1.5">
-                <X className="h-4 w-4" />
-              </button>
+              <div className="flex shrink-0 items-center gap-1.5">
+                {!editingIssue ? (
+                  <button
+                    type="button"
+                    onClick={() => handleStartEditIssue(activeIssue)}
+                    className="k3-cta-secondary inline-flex items-center gap-1 px-2.5 py-1.5 text-xs"
+                  >
+                    <Pencil className="h-3.5 w-3.5" />
+                    <span>{t("Edit", "Edit")}</span>
+                  </button>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      disabled={savingIssueEdit || !editTitle.trim()}
+                      onClick={() => void handleSaveIssueEdit()}
+                      className="k3-cta-primary inline-flex items-center gap-1 px-2.5 py-1.5 text-xs disabled:opacity-50"
+                    >
+                      <Save className="h-3.5 w-3.5" />
+                      <span>{savingIssueEdit ? t("Saving...", "Menyimpan...") : t("Save", "Simpan")}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setEditingIssue(false)}
+                      className="k3-cta-secondary px-2 py-1.5 text-xs"
+                    >
+                      {t("Cancel", "Batal")}
+                    </button>
+                  </>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditingIssue(false);
+                    setActiveIssueId(null);
+                  }}
+                  className="k3-cta-secondary p-1.5"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
             </div>
 
             <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-3">
@@ -757,26 +899,57 @@ export function ProjectKanbanBoard({
               </label>
             </div>
 
-            {activeIssue.description && (
-              <div className="mt-4 space-y-1">
-                <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--k3-text-tertiary)]">
-                  {t("Description", "Deskripsi")}
-                </div>
-                <div className="whitespace-pre-wrap rounded-xl border border-[var(--k3-border-subtle)] bg-[var(--k3-surface-1)] p-3 text-xs text-[var(--k3-text-primary)]">
-                  {activeIssue.description}
-                </div>
+            {editingIssue ? (
+              <div className="mt-4 space-y-3">
+                <label className="block space-y-1 text-xs">
+                  <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--k3-text-tertiary)]">
+                    {t("Description", "Deskripsi")}
+                  </span>
+                  <textarea
+                    rows={4}
+                    value={editDesc}
+                    onChange={(e) => setEditDesc(e.target.value)}
+                    placeholder={t("Issue description...", "Deskripsi tiket...")}
+                    className="k3-input w-full rounded-xl p-2.5 text-xs"
+                  />
+                </label>
+                <label className="block space-y-1 text-xs">
+                  <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--k3-text-tertiary)]">
+                    {t("Acceptance Criteria", "Kriteria Selesai")}
+                  </span>
+                  <textarea
+                    rows={3}
+                    value={editCriteria}
+                    onChange={(e) => setEditCriteria(e.target.value)}
+                    placeholder={t("Acceptance criteria...", "Kriteria selesai...")}
+                    className="k3-input w-full rounded-xl p-2.5 text-xs"
+                  />
+                </label>
               </div>
-            )}
+            ) : (
+              <>
+                {activeIssue.description && (
+                  <div className="mt-4 space-y-1">
+                    <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--k3-text-tertiary)]">
+                      {t("Description", "Deskripsi")}
+                    </div>
+                    <div className="whitespace-pre-wrap rounded-xl border border-[var(--k3-border-subtle)] bg-[var(--k3-surface-1)] p-3 text-xs text-[var(--k3-text-primary)]">
+                      {activeIssue.description}
+                    </div>
+                  </div>
+                )}
 
-            {activeIssue.acceptanceCriteria && (
-              <div className="mt-3 space-y-1">
-                <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--k3-text-tertiary)]">
-                  {t("Acceptance Criteria", "Kriteria Selesai")}
-                </div>
-                <div className="whitespace-pre-wrap rounded-xl border border-[var(--k3-border-subtle)] bg-[var(--k3-surface-1)] p-3 text-xs text-[var(--k3-text-secondary)]">
-                  {activeIssue.acceptanceCriteria}
-                </div>
-              </div>
+                {activeIssue.acceptanceCriteria && (
+                  <div className="mt-3 space-y-1">
+                    <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--k3-text-tertiary)]">
+                      {t("Acceptance Criteria", "Kriteria Selesai")}
+                    </div>
+                    <div className="whitespace-pre-wrap rounded-xl border border-[var(--k3-border-subtle)] bg-[var(--k3-surface-1)] p-3 text-xs text-[var(--k3-text-secondary)]">
+                      {activeIssue.acceptanceCriteria}
+                    </div>
+                  </div>
+                )}
+              </>
             )}
 
             {activeSubtasks.length > 0 && (

@@ -20,13 +20,14 @@ import {
 import type React from "react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useI18n } from "../i18n.js";
-import { useActiveIsLight } from "./MarkdownCodeBlock.js";
+import { MermaidDiagramBlock, useActiveIsLight } from "./MarkdownCodeBlock.js";
 import { RichTextFilePreview } from "./RichTextFilePreview.js";
 
 export interface ArtifactCanvasPanelProps {
   open: boolean;
   agentId: string | null;
   threadId: string | null;
+  channelId?: string | null;
   artifacts: Artifact[];
   selectedArtifactId: string | null;
   onSelectArtifact: (id: string | null) => void;
@@ -62,6 +63,7 @@ export function ArtifactCanvasPanel({
   open,
   agentId,
   threadId,
+  channelId = null,
   artifacts,
   selectedArtifactId,
   onSelectArtifact,
@@ -74,6 +76,16 @@ export function ArtifactCanvasPanel({
 
   const [mode, setMode] = useState<CanvasMode>("preview");
   const [maximized, setMaximized] = useState(false);
+  const [canvasWidth, setCanvasWidth] = useState<number>(() => {
+    try {
+      const saved = Number(window.localStorage.getItem("sapbot.canvas.width") || "500");
+      return Number.isFinite(saved) ? Math.max(360, Math.min(920, saved)) : 500;
+    } catch {
+      return 500;
+    }
+  });
+  const [resizingCanvas, setResizingCanvas] = useState(false);
+  const [confirmDeleteArtifact, setConfirmDeleteArtifact] = useState(false);
   const [busy, setBusy] = useState(false);
   const [copied, setCopied] = useState(false);
   const [creatingNew, setCreatingNew] = useState(false);
@@ -138,6 +150,30 @@ export function ArtifactCanvasPanel({
     loadVersionsAndComments,
   ]);
 
+  useEffect(() => {
+    setConfirmDeleteArtifact(false);
+  }, [activeArtifact?.id, mode]);
+
+  useEffect(() => {
+    if (!resizingCanvas) return;
+    const onPointerMove = (e: PointerEvent) => {
+      const next = Math.max(360, Math.min(920, Math.round(window.innerWidth - e.clientX)));
+      setCanvasWidth(next);
+      try {
+        window.localStorage.setItem("sapbot.canvas.width", String(next));
+      } catch {
+        // Ignore storage errors
+      }
+    };
+    const onPointerUp = () => setResizingCanvas(false);
+    window.addEventListener("pointermove", onPointerMove);
+    window.addEventListener("pointerup", onPointerUp);
+    return () => {
+      window.removeEventListener("pointermove", onPointerMove);
+      window.removeEventListener("pointerup", onPointerUp);
+    };
+  }, [resizingCanvas]);
+
   if (!open) return null;
 
   const openComments = comments.filter((c) => c.status === "open");
@@ -170,6 +206,7 @@ export function ArtifactCanvasPanel({
           content: draftContent,
           agentId,
           threadId,
+          channelId,
           summary: draftSummary.trim() || "Initial version",
           createdBy: "Owner",
         });
@@ -312,12 +349,31 @@ export function ArtifactCanvasPanel({
 
   const containerClasses = maximized
     ? "fixed inset-4 z-50 flex flex-col overflow-hidden rounded-2xl border border-[var(--k3-border-strong)] bg-[var(--k3-bg-surface)] shadow-2xl"
-    : "flex h-full w-[440px] shrink-0 flex-col border-l border-[var(--k3-border-subtle)] bg-[var(--k3-bg-surface)] xl:w-[520px]";
+    : "relative flex h-full shrink-0 flex-col border-l border-[var(--k3-border-subtle)] bg-[var(--k3-bg-surface)]";
 
   const contentLines = (activeArtifact?.content ?? "").split("\n");
 
   return (
-    <aside aria-label={t("Artifact Canvas Panel", "Panel Kanvas Artifak")} className={containerClasses}>
+    <aside
+      aria-label={t("Artifact Canvas Panel", "Panel Kanvas Artifak")}
+      style={maximized ? undefined : { width: `${canvasWidth}px` }}
+      className={containerClasses}
+    >
+      {!maximized ? (
+        <hr
+          aria-orientation="vertical"
+          aria-label={t("Resize Canvas panel", "Ubah lebar panel Kanvas")}
+          onPointerDown={(e) => {
+            e.preventDefault();
+            setResizingCanvas(true);
+          }}
+          className={`absolute inset-y-0 -left-1 z-20 m-0 h-full w-2 cursor-col-resize border-0 transition ${
+            resizingCanvas
+              ? "bg-[var(--sapbot-accent)]/50"
+              : "bg-transparent hover:bg-[var(--sapbot-accent)]/30"
+          }`}
+        />
+      ) : null}
       {/* Top Bar */}
       <div className="flex items-center justify-between gap-2 border-b border-[var(--k3-border-subtle)] bg-[var(--k3-bg-elevated)] px-3 py-2">
         <div className="flex min-w-0 flex-1 items-center gap-1.5">
@@ -525,15 +581,38 @@ export function ArtifactCanvasPanel({
                     {t("Cancel", "Batal")}
                   </button>
                 ) : activeArtifact ? (
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={() => void handleDeleteArtifact()}
-                    title={t("Delete Artifact", "Hapus Artifak")}
-                    className="k3-cta-secondary rounded-lg p-1.5 text-rose-400 hover:border-rose-500/40"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                  </button>
+                  confirmDeleteArtifact ? (
+                    <div className="inline-flex items-center gap-1">
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => {
+                          setConfirmDeleteArtifact(false);
+                          void handleDeleteArtifact();
+                        }}
+                        className="k3-cta-danger rounded-lg px-2 py-1 text-[11px] font-semibold"
+                      >
+                        {t("Confirm Delete", "Konfirmasi Hapus")}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteArtifact(false)}
+                        className="k3-cta-secondary rounded-lg px-2 py-1 text-[11px]"
+                      >
+                        {t("Cancel", "Batal")}
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => setConfirmDeleteArtifact(true)}
+                      title={t("Delete Artifact", "Hapus Artifak")}
+                      className="k3-cta-secondary rounded-lg p-1.5 text-rose-400 hover:border-rose-500/40"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  )
                 ) : null}
                 <button
                   type="button"
@@ -732,6 +811,16 @@ export function ArtifactCanvasPanel({
               srcDoc={buildSandboxedHtmlDoc(activeArtifact.content, isLight)}
               className="h-full min-h-[420px] w-full rounded-xl border border-[var(--k3-border-subtle)] bg-[var(--k3-bg-elevated)]"
             />
+          ) : activeArtifact.kind === "mermaid" ? (
+            <div className="space-y-3">
+              <div className="flex items-center justify-between text-[11px] text-[var(--k3-text-tertiary)]">
+                <span>
+                  {activeArtifact.createdBy} · v{activeArtifact.version}
+                </span>
+                <span className="font-mono uppercase">mermaid</span>
+              </div>
+              <MermaidDiagramBlock code={activeArtifact.content} />
+            </div>
           ) : activeArtifact.kind === "markdown" || activeArtifact.kind === "plan" ? (
             <div className="space-y-2">
               <div className="flex items-center justify-between text-[11px] text-[var(--k3-text-tertiary)]">
@@ -747,11 +836,23 @@ export function ArtifactCanvasPanel({
               {contentLines.map((line, idx) => {
                 const lineNum = idx + 1;
                 const hasOpenComment = openComments.some((c) => c.lineStart === lineNum);
+                const isDiff = activeArtifact.kind === "diff";
+                const diffClass = isDiff
+                  ? line.startsWith("+++") || line.startsWith("---") || line.startsWith("diff ")
+                    ? "bg-white/5 font-semibold text-[var(--k3-text-secondary)]"
+                    : line.startsWith("@@")
+                      ? "bg-sky-500/15 text-sky-300"
+                      : line.startsWith("+")
+                        ? "bg-emerald-500/15 text-emerald-300"
+                        : line.startsWith("-")
+                          ? "bg-rose-500/15 text-rose-300"
+                          : ""
+                  : "";
                 return (
                   <div
                     key={`${activeArtifact.id}-L${lineNum}`}
                     className={`group flex items-start gap-2 px-2.5 py-0.5 hover:bg-[var(--k3-bg-surface)] ${
-                      hasOpenComment ? "bg-amber-500/10" : ""
+                      hasOpenComment ? "bg-amber-500/10" : diffClass
                     }`}
                   >
                     <button

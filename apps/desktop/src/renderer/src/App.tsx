@@ -206,6 +206,7 @@ export function App() {
   const [providersModalOpen, setProvidersModalOpen] = useState(false);
   const [pairModalOpen, setPairModalOpen] = useState(false);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
+  const [unreadNotificationCount, setUnreadNotificationCount] = useState(0);
   const notificationsPopoverRef = useRef<HTMLDivElement | null>(null);
   const [turboPopoverOpen, setTurboPopoverOpen] = useState(false);
   const [turboWarningModalOpen, setTurboWarningModalOpen] = useState(false);
@@ -1584,6 +1585,13 @@ export function App() {
   handleSendRef.current = handleSend;
 
   const refreshThreadArtifacts = useCallback(async () => {
+    if (selectedChannelId) {
+      const items = await window.sapbot
+        .listArtifacts({ channelId: selectedChannelId })
+        .catch(() => [] as Artifact[]);
+      setThreadArtifacts(items);
+      return;
+    }
     if (!selectedAgentId) {
       setThreadArtifacts([]);
       return;
@@ -1592,18 +1600,34 @@ export function App() {
       .listArtifacts(selectedThreadId ? { threadId: selectedThreadId } : { agentId: selectedAgentId })
       .catch(() => [] as Artifact[]);
     setThreadArtifacts(items);
-  }, [selectedAgentId, selectedThreadId]);
+  }, [selectedAgentId, selectedThreadId, selectedChannelId]);
 
   useEffect(() => {
     void refreshThreadArtifacts();
   }, [refreshThreadArtifacts]);
 
   useEffect(() => {
+    let cancelled = false;
+    void window.sapbot
+      .listNotifications({ limit: 1 })
+      .then((res) => {
+        if (!cancelled) setUnreadNotificationCount(res.unreadCount);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [activeServerId]);
+
+  useEffect(() => {
     const unsub = window.sapbot.onStreamEvent((event) => {
-      if (event.type === "artifact.updated") {
-        const matchesActive =
-          (selectedThreadId && event.artifact.threadId === selectedThreadId) ||
-          (!selectedThreadId && selectedAgentId && event.artifact.agentId === selectedAgentId);
+      if (event.type === "notification.created") {
+        setUnreadNotificationCount((prev) => prev + 1);
+      } else if (event.type === "artifact.updated") {
+        const matchesActive = selectedChannelId
+          ? event.artifact.channelId === selectedChannelId
+          : (selectedThreadId && event.artifact.threadId === selectedThreadId) ||
+            (!selectedThreadId && selectedAgentId && event.artifact.agentId === selectedAgentId);
         if (!matchesActive) return;
         setThreadArtifacts((prev) => {
           const exists = prev.some((a) => a.id === event.artifact.id);
@@ -1622,7 +1646,7 @@ export function App() {
       }
     });
     return () => unsub();
-  }, [selectedAgentId, selectedThreadId]);
+  }, [selectedAgentId, selectedThreadId, selectedChannelId]);
 
   const onMessageRetry = useCallback((msg: Message) => {
     const list = messagesRef.current;
@@ -2665,8 +2689,24 @@ export function App() {
                   className="k3-cta-secondary relative flex h-8 w-8 items-center justify-center rounded-full transition"
                 >
                   <Bell className="h-3.5 w-3.5" />
-                  {pendingInteractions.length + blockedPermissionNotices.length > 0 && (
-                    <span className="absolute -right-0.5 -top-0.5 h-2 w-2 rounded-full bg-[#FF4D8D]" />
+                  {pendingInteractions.length + blockedPermissionNotices.length + unreadNotificationCount >
+                    0 && (
+                    <span
+                      title={t(
+                        `${pendingInteractions.length + blockedPermissionNotices.length + unreadNotificationCount} unread notifications`,
+                        `${pendingInteractions.length + blockedPermissionNotices.length + unreadNotificationCount} notifikasi belum dibaca`,
+                      )}
+                      className="absolute -right-1 -top-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[#FF4D8D] px-1 font-mono text-[9.5px] font-bold text-white shadow-sm"
+                    >
+                      {pendingInteractions.length +
+                        blockedPermissionNotices.length +
+                        unreadNotificationCount >
+                      99
+                        ? "99+"
+                        : pendingInteractions.length +
+                          blockedPermissionNotices.length +
+                          unreadNotificationCount}
+                    </span>
                   )}
                 </button>
 
@@ -2820,6 +2860,7 @@ export function App() {
                     )}
 
                     <NotificationCenterInboxPanel
+                      onUnreadCountChange={setUnreadNotificationCount}
                       onSelectTarget={(target) => {
                         if (target.channelId) {
                           setSelectedChannelId(target.channelId);
@@ -3078,6 +3119,9 @@ export function App() {
                       onResolveInteraction={(interactionId) =>
                         setPendingInteractions((prev) => prev.filter((item) => item.id !== interactionId))
                       }
+                      canvasOpen={canvasOpen}
+                      canvasArtifactCount={threadArtifacts.length}
+                      onToggleCanvas={() => setCanvasOpen((v) => !v)}
                     />
                   </div>
                 ) : (
@@ -3253,15 +3297,35 @@ export function App() {
                 )}
 
                 <ArtifactCanvasPanel
-                  open={activePage === "agents" && !selectedChannel && canvasOpen && selectedAgent !== null}
-                  agentId={selectedAgent?.id ?? null}
-                  threadId={selectedThreadId}
+                  open={
+                    activePage === "agents" &&
+                    canvasOpen &&
+                    (selectedAgent !== null || selectedChannel !== null)
+                  }
+                  agentId={
+                    selectedChannel
+                      ? (selectedChannel.ownerAgentId ?? selectedAgent?.id ?? null)
+                      : (selectedAgent?.id ?? null)
+                  }
+                  threadId={selectedChannel ? null : selectedThreadId}
+                  channelId={selectedChannel?.id ?? null}
                   artifacts={threadArtifacts}
                   selectedArtifactId={selectedArtifactId}
                   onSelectArtifact={setSelectedArtifactId}
                   onArtifactsChanged={refreshThreadArtifacts}
                   onSendPromptToChat={(prompt) => {
-                    void handleSendRef.current(prompt);
+                    if (selectedChannel) {
+                      void window.sapbot.sendChannelMessage({
+                        channelId: selectedChannel.id,
+                        content: prompt,
+                        senderType: "user",
+                        senderId: "owner",
+                        senderName: personalSettings.profileDisplayName?.trim() || "Owner",
+                        attachmentPaths: [],
+                      });
+                    } else {
+                      void handleSendRef.current(prompt);
+                    }
                   }}
                   onClose={() => setCanvasOpen(false)}
                 />
@@ -3918,33 +3982,61 @@ export function App() {
                     {
                       id: "action-new-agent",
                       label: t("+ Create New Agent", "+ Buat Agen Baru"),
+                      keywords: "agent bot new create agen baru",
                       run: () => {
                         setEditingAgent(null);
                         setAgentModalOpen(true);
                       },
                     },
                     {
+                      id: "action-kanban",
+                      label: t("Open Projects & Kanban Board", "Buka Papan Proyek & Kanban"),
+                      keywords: "kanban projects issues tasks board tiket proyek",
+                      run: () => setActivePage("tasks"),
+                    },
+                    {
+                      id: "action-command-center",
+                      label: t(
+                        "Open Command Center (Swarm · Eval · Multi-Host)",
+                        "Buka Pusat Komando (Swarm · Eval · Multi-Host)",
+                      ),
+                      keywords: "command center swarm eval multi-host cockpit estop memory graph",
+                      run: () => setActivePage("command-center"),
+                    },
+                    {
                       id: "action-meetings",
-                      label: t("Open Meeting Notes Archive", "Buka Arsip Catatan Rapat"),
+                      label: t("Open Meeting Notes & Recorder", "Buka Catatan & Perekam Rapat"),
+                      keywords: "meetings audio record transcript rapat rekaman",
                       run: () => setActivePage("meetings"),
                     },
                     {
                       id: "action-knowledge-sync",
-                      label: t("Configure Obsidian Knowledge Sync", "Atur Sinkronisasi Obsidian"),
+                      label: t(
+                        "Knowledge Base RAG & Obsidian Sync",
+                        "Knowledge Base RAG & Sinkronisasi Obsidian",
+                      ),
+                      keywords: "knowledge rag obsidian embeddings vector index memory memori",
                       run: () => {
                         setSettingsInitialServerSection("memory");
                         setActivePage("server-settings");
                       },
                     },
                     {
+                      id: "action-notifications",
+                      label: t("Notifications Inbox & Quiet Hours", "Kotak Notifikasi & Jam Tenang"),
+                      keywords: "notifications alerts dnd quiet hours bell notifikasi jam tenang",
+                      run: () => setNotificationsOpen(true),
+                    },
+                    {
                       id: "action-server-switcher",
                       label: t("Switch Host (Local Mac / VPS)", "Ganti Host (Mac Lokal / VPS)"),
+                      keywords: "host server vps multi-host switcher remote",
                       run: () => setServerSwitcherOpen(true),
                     },
                   ]
                     .filter((act) => {
                       const q = globalSearchQuery.trim().toLowerCase();
-                      return !q || act.label.toLowerCase().includes(q);
+                      return !q || act.label.toLowerCase().includes(q) || act.keywords.includes(q);
                     })
                     .map((act) => (
                       <button

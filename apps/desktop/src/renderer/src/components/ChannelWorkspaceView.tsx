@@ -26,10 +26,13 @@ import {
   Eraser,
   FileText,
   Folder,
+  GitCompare,
   Globe,
+  Layers,
   ListChecks,
   Loader2,
   Maximize2,
+  Mic,
   Paperclip,
   Pause,
   Pencil,
@@ -83,6 +86,7 @@ import {
 } from "../../../shared/composer-perf.js";
 import type { EmbeddedBrowserState } from "../../../shared/desktop-api.js";
 import { useI18n } from "../i18n.js";
+import { type ActiveMeetingRecorderHandle, startMeetingAudioRecording } from "../lib/meeting-recorder.js";
 import {
   buildPreviewAttachmentFromFilePreview,
   formatAttachmentSize,
@@ -111,6 +115,7 @@ import {
   type InspectorPlusMenuItem,
   ResizableInspectorFrame,
 } from "./ResizableInspectorFrame";
+import { VisualDiffViewerModal } from "./VisualDiffViewerModal.js";
 
 interface ChannelWorkspaceViewProps {
   serverId: string;
@@ -131,6 +136,9 @@ interface ChannelWorkspaceViewProps {
   onDeleteChannel?: (channelId: string) => Promise<void>;
   pendingInteractions?: InteractionRequest[];
   onResolveInteraction?: (interactionId: string) => void;
+  canvasOpen?: boolean;
+  canvasArtifactCount?: number;
+  onToggleCanvas?: () => void;
 }
 
 interface ChannelReplyTarget {
@@ -630,6 +638,9 @@ export function ChannelWorkspaceView({
   onDeleteChannel,
   pendingInteractions = [],
   onResolveInteraction,
+  canvasOpen = false,
+  canvasArtifactCount = 0,
+  onToggleCanvas,
 }: ChannelWorkspaceViewProps): React.ReactElement {
   const { t } = useI18n();
   const [messages, setMessages] = useState<ChannelMessage[]>([]);
@@ -638,6 +649,100 @@ export function ChannelWorkspaceView({
   const [composerCursor, setComposerCursor] = useState(0);
   const composerTextRef = useRef(composerText);
   composerTextRef.current = composerText;
+  const [voiceRecording, setVoiceRecording] = useState(false);
+  const [voiceTranscribing, setVoiceTranscribing] = useState(false);
+  const voiceRecorderRef = useRef<ActiveMeetingRecorderHandle | null>(null);
+  const [channelDiffModal, setChannelDiffModal] = useState<{
+    open: boolean;
+    title: string;
+    diffText: string;
+    loading: boolean;
+    error: string | null;
+  }>({ open: false, title: "", diffText: "", loading: false, error: null });
+
+  const handleToggleChannelVoice = useCallback(async () => {
+    if (voiceRecording) {
+      const active = voiceRecorderRef.current;
+      voiceRecorderRef.current = null;
+      setVoiceRecording(false);
+      if (!active) return;
+      setVoiceTranscribing(true);
+      try {
+        const audio = await active.stop();
+        const res = await window.sapbot.voiceTranscribe({
+          audioBase64: audio.audioBase64,
+          mimeType: audio.mimeType,
+          language: "auto",
+        });
+        const spoken = res.transcript?.trim();
+        if (spoken) {
+          setComposerText((prev) => (prev.trim() ? `${prev.trimEnd()} ${spoken}` : spoken));
+          requestAnimationFrame(() => composerInputRef.current?.focus());
+        }
+      } catch (err) {
+        setSendError(
+          err instanceof Error ? err.message : t("Voice transcription failed.", "Transkripsi suara gagal."),
+        );
+      } finally {
+        setVoiceTranscribing(false);
+      }
+      return;
+    }
+    try {
+      const handle = await startMeetingAudioRecording({ includeSystemAudio: false });
+      voiceRecorderRef.current = handle;
+      setVoiceRecording(true);
+    } catch (err) {
+      setSendError(
+        err instanceof Error ? err.message : t("Microphone unavailable.", "Mikrofon tidak tersedia."),
+      );
+    }
+  }, [voiceRecording, t]);
+
+  const handleOpenChannelDiff = useCallback(async () => {
+    const targetAgent =
+      agents.find((a) => a.id === channel.ownerAgentId) ??
+      agents.find((a) => channel.memberAgentIds.includes(a.id)) ??
+      agents[0];
+    if (!targetAgent) return;
+    setChannelDiffModal({
+      open: true,
+      title: t(`Worktree Diff · #${channel.name}`, `Diff Worktree · #${channel.name}`),
+      diffText: "",
+      loading: true,
+      error: null,
+    });
+    try {
+      const worktrees = await window.sapbot.listAgentWorktrees(targetAgent.id);
+      if (worktrees.length === 0) {
+        setChannelDiffModal((prev) => ({
+          ...prev,
+          loading: false,
+          error: t(
+            `No active Git worktree diffs found for ${targetAgent.name}.`,
+            `Belum ada diff Git worktree aktif untuk ${targetAgent.name}.`,
+          ),
+        }));
+        return;
+      }
+      const first = worktrees[0];
+      if (!first) return;
+      const diffRes = await window.sapbot.getAgentWorktreeDiff(targetAgent.id, first.branchName);
+      setChannelDiffModal({
+        open: true,
+        title: `${targetAgent.name} · ${first.branchName}`,
+        diffText: diffRes.diff,
+        loading: false,
+        error: diffRes.diff.trim() ? null : t("No uncommitted diff lines.", "Tidak ada perubahan diff."),
+      });
+    } catch (err) {
+      setChannelDiffModal((prev) => ({
+        ...prev,
+        loading: false,
+        error: err instanceof Error ? err.message : t("Failed to load worktree diff.", "Gagal memuat diff."),
+      }));
+    }
+  }, [agents, channel.memberAgentIds, channel.name, channel.ownerAgentId, t]);
   const draftStorageKey = `sapbot.channel.draft.${serverId}.${channel.id}`;
   const draftStorageKeyRef = useRef(draftStorageKey);
   draftStorageKeyRef.current = draftStorageKey;
@@ -2251,6 +2356,34 @@ export function ChannelWorkspaceView({
           )}
 
           <div className="app-no-drag flex shrink-0 items-center justify-end gap-1.5">
+            {onToggleCanvas ? (
+              <button
+                type="button"
+                onClick={onToggleCanvas}
+                aria-pressed={canvasOpen}
+                title={t("Channel Canvas Artifacts", "Kanvas Artifak Kanal")}
+                aria-label={t("Channel Canvas Artifacts", "Kanvas Artifak Kanal")}
+                className={`relative rounded-full border p-1.5 transition ${
+                  canvasOpen ? "sapbot-active-chip" : "k3-cta-secondary"
+                }`}
+              >
+                <Layers className="h-3.5 w-3.5" />
+                {canvasArtifactCount > 0 ? (
+                  <span className="absolute -right-1 -top-1 flex h-3.5 min-w-[14px] items-center justify-center rounded-full bg-[var(--sapbot-accent)] px-0.5 font-mono text-[9px] font-bold text-white">
+                    {canvasArtifactCount}
+                  </span>
+                ) : null}
+              </button>
+            ) : null}
+            <button
+              type="button"
+              onClick={() => void handleOpenChannelDiff()}
+              title={t("Inspect Worktree Visual Diff", "Lihat Visual Diff Worktree")}
+              aria-label={t("Inspect Worktree Visual Diff", "Lihat Visual Diff Worktree")}
+              className="k3-cta-secondary rounded-full p-1.5"
+            >
+              <GitCompare className="h-3.5 w-3.5" />
+            </button>
             <button
               type="button"
               onClick={() => {
@@ -2997,6 +3130,36 @@ export function ChannelWorkspaceView({
                 className="k3-cta-secondary flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition disabled:opacity-40"
               >
                 <Paperclip className="h-4 w-4" />
+              </button>
+
+              <button
+                type="button"
+                disabled={channel.status !== "active" || voiceTranscribing}
+                onClick={() => void handleToggleChannelVoice()}
+                aria-pressed={voiceRecording}
+                aria-label={
+                  voiceRecording
+                    ? t("Stop voice dictation", "Hentikan dikte suara")
+                    : t("Voice dictation", "Dikte suara")
+                }
+                title={
+                  voiceRecording
+                    ? t("Stop & transcribe voice", "Hentikan & transkripsi suara")
+                    : t("Voice dictation", "Dikte suara")
+                }
+                className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full border transition disabled:opacity-40 ${
+                  voiceRecording
+                    ? "border-rose-500/60 bg-rose-500/20 text-rose-300 animate-pulse"
+                    : "k3-cta-secondary"
+                }`}
+              >
+                {voiceTranscribing ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : voiceRecording ? (
+                  <Square className="h-3.5 w-3.5" />
+                ) : (
+                  <Mic className="h-4 w-4" />
+                )}
               </button>
 
               <div className="relative min-w-0 flex-1">
@@ -4356,6 +4519,14 @@ export function ChannelWorkspaceView({
               }
             : undefined
         }
+      />
+      <VisualDiffViewerModal
+        open={channelDiffModal.open}
+        title={channelDiffModal.title}
+        diffText={channelDiffModal.diffText}
+        loading={channelDiffModal.loading}
+        error={channelDiffModal.error}
+        onClose={() => setChannelDiffModal((prev) => ({ ...prev, open: false }))}
       />
     </div>
   );

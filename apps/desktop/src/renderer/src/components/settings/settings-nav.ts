@@ -312,7 +312,8 @@ export const SEARCH_INDEX: readonly SettingsSearchRow[] = [
     titleId: "Notifikasi desktop & Suara selesai",
     description: "Configure macOS notifications, message previews, and sound themes",
     descriptionId: "Atur notifikasi macOS, pratinjau pesan, dan tema suara",
-    keywords: "notifications sound alert mute notifikasi pemberitahuan suara",
+    keywords:
+      "notifications sound alert mute dnd quiet hours escalation push notifikasi pemberitahuan suara jam tenang",
   },
   {
     mode: "personal",
@@ -430,7 +431,7 @@ export const SEARCH_INDEX: readonly SettingsSearchRow[] = [
     titleId: "Memori Host & Pembelajaran Skill Otomatis",
     description: "Per-agent memory cap and automatic workflow/skill distillation",
     descriptionId: "Batas memori per agen dan ekstraksi skill otomatis",
-    keywords: "memory cap skill learning auto memori",
+    keywords: "memory cap skill learning auto rag embeddings knowledge base obsidian vector memori",
   },
   {
     mode: "server",
@@ -511,7 +512,16 @@ export const SEARCH_INDEX: readonly SettingsSearchRow[] = [
     titleId: "Log Audit Keamanan & Eksekusi",
     description: "Inspect security events, PIN verification, and tool audit records",
     descriptionId: "Periksa catatan keamanan, verifikasi PIN, dan jejak audit alat",
-    keywords: "audit log security events history clear log audit keamanan",
+    keywords: "audit log security events history clear kanban swarm eval multi-host estop log audit keamanan",
+  },
+  {
+    mode: "server",
+    tab: "agents",
+    title: "Swarm Mission Control, Eval Suite & Projects Kanban",
+    titleId: "Swarm Mission Control, Eval Suite & Kanban Proyek",
+    description: "Configure default limits, parallel execution, and agent orchestration behavior",
+    descriptionId: "Atur batas default, eksekusi paralel, dan perilaku orkestrasi agen",
+    keywords: "swarm kanban projects issues eval benchmark multi-host cockpit parallel",
   },
 ];
 
