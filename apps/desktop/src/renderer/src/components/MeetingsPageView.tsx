@@ -6,16 +6,20 @@ import {
   ChevronRight,
   Copy,
   FileText,
+  Loader2,
+  Mic,
   NotebookText,
   Plus,
   RefreshCw,
   Search,
   Send,
+  Square,
   Trash2,
 } from "lucide-react";
 import type React from "react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useI18n } from "../i18n.js";
+import { type ActiveMeetingRecorderHandle, startMeetingAudioRecording } from "../lib/meeting-recorder.js";
 
 export interface MeetingsPageViewProps {
   agents: Agent[];
@@ -47,11 +51,71 @@ export function MeetingsPageView({
   const [dispatchAgentId, setDispatchAgentId] = useState<string>(() => agents[0]?.id ?? "");
   const [dispatchBusy, setDispatchBusy] = useState(false);
 
-  // Quick manual transcript summarization panel
+  // Quick manual transcript summarization & direct live audio recording
   const [composerOpen, setComposerOpen] = useState(false);
   const [draftTitle, setDraftTitle] = useState("");
   const [draftTranscript, setDraftTranscript] = useState("");
   const [summarizing, setSummarizing] = useState(false);
+  const [recordingLive, setRecordingLive] = useState(false);
+  const [recordingSeconds, setRecordingSeconds] = useState(0);
+  const recorderRef = useRef<ActiveMeetingRecorderHandle | null>(null);
+
+  useEffect(() => {
+    if (!recordingLive) return;
+    const timer = window.setInterval(() => setRecordingSeconds((s) => s + 1), 1000);
+    return () => window.clearInterval(timer);
+  }, [recordingLive]);
+
+  const handleToggleDirectRecording = async (): Promise<void> => {
+    if (recordingLive) {
+      const handle = recorderRef.current;
+      recorderRef.current = null;
+      setRecordingLive(false);
+      if (!handle) return;
+      setSummarizing(true);
+      try {
+        const audio = await handle.stop();
+        const created = await window.sapbot.summarizeMeetingAudio({
+          agentId: dispatchAgentId || agents[0]?.id,
+          title: draftTitle.trim() || undefined,
+          durationSeconds: audio.durationSeconds,
+          audioBase64: audio.audioBase64,
+          mimeType: audio.mimeType,
+          audioSources: audio.audioSources,
+          postToThread: false,
+          saveToMemory: true,
+        });
+        setNotes((prev) => [created, ...prev]);
+        setSelectedId(created.id);
+        setDraftTitle("");
+        setRecordingSeconds(0);
+        onFlash(t("Live meeting recorded & summarized!", "Rapat langsung direkam & diringkas!"));
+      } catch (err) {
+        onFlash(
+          err instanceof Error
+            ? err.message
+            : t("Failed to summarize recording.", "Gagal meringkas rekaman."),
+        );
+      } finally {
+        setSummarizing(false);
+      }
+      return;
+    }
+
+    try {
+      setRecordingSeconds(0);
+      const handle = await startMeetingAudioRecording({ includeSystemAudio: true });
+      recorderRef.current = handle;
+      setRecordingLive(true);
+      onFlash(t("Recording meeting audio...", "Merekam audio rapat..."));
+    } catch (err) {
+      onFlash(
+        err instanceof Error
+          ? err.message
+          : t("Failed to start microphone recording.", "Gagal mulai merekam."),
+      );
+    }
+  };
 
   useEffect(() => {
     if (!dispatchAgentId && agents[0]?.id) {
@@ -212,8 +276,32 @@ export function MeetingsPageView({
         <div className="flex items-center gap-2">
           <button
             type="button"
+            disabled={summarizing}
+            onClick={() => void handleToggleDirectRecording()}
+            className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold transition disabled:opacity-50 ${
+              recordingLive ? "k3-cta-danger animate-pulse" : "k3-cta-primary"
+            }`}
+          >
+            {summarizing ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : recordingLive ? (
+              <Square className="h-3.5 w-3.5" />
+            ) : (
+              <Mic className="h-3.5 w-3.5" />
+            )}
+            <span>
+              {recordingLive
+                ? t(
+                    `Stop & Summarize (${formatDuration(recordingSeconds)})`,
+                    `Stop & Ringkas (${formatDuration(recordingSeconds)})`,
+                  )
+                : t("Record Meeting", "Rekam Rapat")}
+            </span>
+          </button>
+          <button
+            type="button"
             onClick={() => setComposerOpen((prev) => !prev)}
-            className="k3-cta-primary inline-flex items-center gap-1.5 px-3 py-1.5 text-xs"
+            className="k3-cta-secondary inline-flex items-center gap-1.5 px-3 py-1.5 text-xs"
           >
             <Plus className="h-3.5 w-3.5" />
             <span>{t("Summarize Transcript", "Ringkas Transkrip")}</span>

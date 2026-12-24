@@ -1,5 +1,5 @@
 import type { NotificationInboxSummary } from "@sapbot/contracts";
-import { CheckCheck, MoonStar } from "lucide-react";
+import { CheckCheck, MoonStar, SlidersHorizontal } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { useI18n } from "../i18n.js";
 
@@ -9,21 +9,33 @@ export interface NotificationCenterInboxPanelProps {
     threadId?: string | null;
     channelId?: string | null;
   }) => void;
+  onUnreadCountChange?: (count: number) => void;
 }
 
-export function NotificationCenterInboxPanel({ onSelectTarget }: NotificationCenterInboxPanelProps) {
+export function NotificationCenterInboxPanel({
+  onSelectTarget,
+  onUnreadCountChange,
+}: NotificationCenterInboxPanelProps) {
   const { t } = useI18n();
   const [summary, setSummary] = useState<NotificationInboxSummary | null>(null);
   const [busy, setBusy] = useState(false);
+  const [quietHoursOpen, setQuietHoursOpen] = useState(false);
+  const [startHourDraft, setStartHourDraft] = useState(22);
+  const [endHourDraft, setEndHourDraft] = useState(7);
+  const [escalateMinsDraft, setEscalateMinsDraft] = useState(5);
 
   const load = useCallback(async () => {
     try {
       const res = await window.sapbot.listNotifications({ limit: 15 });
       setSummary(res);
+      setStartHourDraft(res.preferences.dndStartHour);
+      setEndHourDraft(res.preferences.dndEndHour);
+      setEscalateMinsDraft(res.preferences.escalateApprovalMinutes);
+      onUnreadCountChange?.(res.unreadCount);
     } catch {
       // Ignore if host session is not ready
     }
-  }, []);
+  }, [onUnreadCountChange]);
 
   useEffect(() => {
     void load();
@@ -37,7 +49,7 @@ export function NotificationCenterInboxPanel({ onSelectTarget }: NotificationCen
         <span className="text-[10.5px] font-semibold uppercase tracking-wide text-[color:var(--k3-text-tertiary)]">
           {t("Inbox History", "Riwayat Notifikasi")} ({summary.unreadCount})
         </span>
-        <div className="flex items-center gap-1.5">
+        <div className="flex items-center gap-1">
           <button
             type="button"
             disabled={busy}
@@ -65,6 +77,20 @@ export function NotificationCenterInboxPanel({ onSelectTarget }: NotificationCen
             <MoonStar className="h-2.5 w-2.5" />
             <span>DND</span>
           </button>
+          <button
+            type="button"
+            onClick={() => setQuietHoursOpen((v) => !v)}
+            aria-expanded={quietHoursOpen}
+            title={t("Configure Quiet Hours & Escalation", "Atur Jam Tenang & Eskalasi")}
+            aria-label={t("Configure Quiet Hours & Escalation", "Atur Jam Tenang & Eskalasi")}
+            className={`inline-flex items-center rounded-md p-1 text-[10px] transition ${
+              quietHoursOpen
+                ? "bg-sky-500/20 text-sky-300"
+                : "text-[color:var(--k3-text-tertiary)] hover:bg-white/5"
+            }`}
+          >
+            <SlidersHorizontal className="h-2.5 w-2.5" />
+          </button>
           {summary.unreadCount > 0 ? (
             <button
               type="button"
@@ -86,6 +112,81 @@ export function NotificationCenterInboxPanel({ onSelectTarget }: NotificationCen
           ) : null}
         </div>
       </div>
+
+      {quietHoursOpen ? (
+        <div className="k3-surface mb-2 space-y-2 rounded-xl p-2.5 text-[10.5px]">
+          <div className="font-semibold text-[color:var(--k3-text-primary)]">
+            {t("Quiet Hours & Approval Escalation", "Jam Tenang & Eskalasi Persetujuan")}
+          </div>
+          <div className="grid grid-cols-3 gap-1.5">
+            <label className="space-y-0.5">
+              <span className="text-[9.5px] text-[color:var(--k3-text-tertiary)]">
+                {t("Start (h)", "Mulai")}
+              </span>
+              <input
+                type="number"
+                min={0}
+                max={23}
+                value={startHourDraft}
+                onChange={(e) => setStartHourDraft(Math.max(0, Math.min(23, Number(e.target.value) || 0)))}
+                className="k3-input w-full px-1.5 py-1 text-[11px]"
+              />
+            </label>
+            <label className="space-y-0.5">
+              <span className="text-[9.5px] text-[color:var(--k3-text-tertiary)]">
+                {t("End (h)", "Selesai")}
+              </span>
+              <input
+                type="number"
+                min={0}
+                max={23}
+                value={endHourDraft}
+                onChange={(e) => setEndHourDraft(Math.max(0, Math.min(23, Number(e.target.value) || 0)))}
+                className="k3-input w-full px-1.5 py-1 text-[11px]"
+              />
+            </label>
+            <label className="space-y-0.5">
+              <span className="text-[9.5px] text-[color:var(--k3-text-tertiary)]">
+                {t("Escalate (m)", "Eskalasi (m)")}
+              </span>
+              <input
+                type="number"
+                min={0}
+                max={1440}
+                value={escalateMinsDraft}
+                onChange={(e) =>
+                  setEscalateMinsDraft(Math.max(0, Math.min(1440, Number(e.target.value) || 0)))
+                }
+                className="k3-input w-full px-1.5 py-1 text-[11px]"
+              />
+            </label>
+          </div>
+          <div className="flex justify-end">
+            <button
+              type="button"
+              disabled={busy}
+              onClick={async () => {
+                setBusy(true);
+                try {
+                  await window.sapbot.updateNotificationPreferences({
+                    dndEnabled: true,
+                    dndStartHour: startHourDraft,
+                    dndEndHour: endHourDraft,
+                    escalateApprovalMinutes: escalateMinsDraft,
+                  });
+                  await load();
+                  setQuietHoursOpen(false);
+                } finally {
+                  setBusy(false);
+                }
+              }}
+              className="k3-cta-primary rounded-lg px-2.5 py-1 text-[10px] font-semibold disabled:opacity-50"
+            >
+              {t("Save Quiet Hours", "Simpan Jam Tenang")}
+            </button>
+          </div>
+        </div>
+      ) : null}
 
       {summary.items.length === 0 ? (
         <div className="text-[10.5px] text-[color:var(--k3-text-tertiary)]">
