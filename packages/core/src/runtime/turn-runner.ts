@@ -1123,6 +1123,8 @@ export class TurnRunner {
     model: string;
     inputTokens: number;
     outputTokens: number;
+    cacheReadTokens?: number;
+    cacheCreationTokens?: number;
     durationMs: number;
     queueMs?: number;
     llmMs?: number;
@@ -1550,6 +1552,8 @@ export class TurnRunner {
     let dirtySinceFlush = false;
     let totalInputTokens = 0;
     let totalOutputTokens = 0;
+    let totalCacheReadTokens = 0;
+    let totalCacheCreationTokens = 0;
     let usedProviderId = agent.providerId;
     let usedAccountId: string | null = null;
     let usedModel = agent.model;
@@ -1689,6 +1693,8 @@ export class TurnRunner {
           usedModel = candidate.model || pickedAccount.defaultModel || agent.model;
           let attemptInputTokens = 0;
           let attemptOutputTokens = 0;
+          let attemptCacheReadTokens = 0;
+          let attemptCacheCreationTokens = 0;
 
           if (pickedAccount.allAccountsLimited) {
             const resetSuffix = pickedAccount.nextResetAt
@@ -1886,6 +1892,11 @@ export class TurnRunner {
                 } else if (event.type === "usage") {
                   if (typeof event.inputTokens === "number") attemptInputTokens += event.inputTokens;
                   if (typeof event.outputTokens === "number") attemptOutputTokens += event.outputTokens;
+                  if (typeof event.cacheReadTokens === "number")
+                    attemptCacheReadTokens += event.cacheReadTokens;
+                  if (typeof event.cacheCreationTokens === "number") {
+                    attemptCacheCreationTokens += event.cacheCreationTokens;
+                  }
                   if (typeof event.model === "string" && event.model.trim()) usedModel = event.model;
                   const inFlightCostUsd = estimateModelCostUsd(
                     usedProviderId,
@@ -1893,6 +1904,12 @@ export class TurnRunner {
                     attemptInputTokens,
                     attemptOutputTokens,
                     null,
+                    attemptCacheReadTokens || attemptCacheCreationTokens
+                      ? {
+                          cacheReadTokens: attemptCacheReadTokens,
+                          cacheCreationTokens: attemptCacheCreationTokens,
+                        }
+                      : null,
                   );
                   if (inFlightCostUsd > 0) {
                     const liveBudget = this.#evaluateAgentBudget(agent, {
@@ -1973,6 +1990,8 @@ export class TurnRunner {
           if (!turnError) {
             totalInputTokens = attemptInputTokens;
             totalOutputTokens = attemptOutputTokens;
+            totalCacheReadTokens = attemptCacheReadTokens;
+            totalCacheCreationTokens = attemptCacheCreationTokens;
             if (pickedAccount.accountId) {
               this.deps.db.markProviderAccountUsed(pickedAccount.accountId);
               if (acctAttempt > 0 && poolStrategy !== "round-robin") {
@@ -1995,6 +2014,8 @@ export class TurnRunner {
                 model: usedModel,
                 inputTokens: attemptInputTokens,
                 outputTokens: attemptOutputTokens,
+                cacheReadTokens: attemptCacheReadTokens,
+                cacheCreationTokens: attemptCacheCreationTokens,
                 durationMs,
                 queueMs: turnQueueMs,
                 llmMs,
@@ -2008,6 +2029,8 @@ export class TurnRunner {
             // and the final post-loop usage recorder records this attempt once.
             totalInputTokens = attemptInputTokens;
             totalOutputTokens = attemptOutputTokens;
+            totalCacheReadTokens = attemptCacheReadTokens;
+            totalCacheCreationTokens = attemptCacheCreationTokens;
             const sideEffectNotice =
               "\n[Automatic failover paused: non-read action(s) already ran during this attempt. Review before retrying to avoid duplicate effects.]\n";
             reasoningContent += sideEffectNotice;
@@ -2096,9 +2119,13 @@ export class TurnRunner {
             recordIntermediateAttemptUsage();
             totalInputTokens = 0;
             totalOutputTokens = 0;
+            totalCacheReadTokens = 0;
+            totalCacheCreationTokens = 0;
           } else {
             totalInputTokens = attemptInputTokens;
             totalOutputTokens = attemptOutputTokens;
+            totalCacheReadTokens = attemptCacheReadTokens;
+            totalCacheCreationTokens = attemptCacheCreationTokens;
           }
           break;
         }
@@ -2207,6 +2234,8 @@ export class TurnRunner {
         model: usedModel,
         inputTokens: controller.signal.aborted ? totalInputTokens : recordedInput,
         outputTokens: controller.signal.aborted ? totalOutputTokens : recordedOutput,
+        cacheReadTokens: totalCacheReadTokens,
+        cacheCreationTokens: totalCacheCreationTokens,
         durationMs,
         queueMs: turnQueueMs,
         llmMs,
@@ -2459,6 +2488,8 @@ export class TurnRunner {
     let errText = "";
     let inputTokens = 0;
     let outputTokens = 0;
+    let cacheReadTokens = 0;
+    let cacheCreationTokens = 0;
     let usedProviderId = primaryProviderId;
     let usedAccountId: string | null = null;
     let usedModel = primaryModel;
@@ -2519,6 +2550,8 @@ export class TurnRunner {
           errText = "";
           inputTokens = 0;
           outputTokens = 0;
+          cacheReadTokens = 0;
+          cacheCreationTokens = 0;
           usedProviderId = candidate.providerId;
           usedAccountId = pickedAccount.accountId;
           usedModel = candidate.model || pickedAccount.defaultModel || agent.model;
@@ -2679,6 +2712,10 @@ export class TurnRunner {
               } else if (event.type === "usage") {
                 if (typeof event.inputTokens === "number") inputTokens += event.inputTokens;
                 if (typeof event.outputTokens === "number") outputTokens += event.outputTokens;
+                if (typeof event.cacheReadTokens === "number") cacheReadTokens += event.cacheReadTokens;
+                if (typeof event.cacheCreationTokens === "number") {
+                  cacheCreationTokens += event.cacheCreationTokens;
+                }
                 if (typeof event.model === "string" && event.model.trim()) usedModel = event.model;
                 const liveQuickCost = estimateModelCostUsd(
                   usedProviderId,
@@ -2686,6 +2723,7 @@ export class TurnRunner {
                   inputTokens,
                   outputTokens,
                   null,
+                  cacheReadTokens || cacheCreationTokens ? { cacheReadTokens, cacheCreationTokens } : null,
                 );
                 if (liveQuickCost > 0) {
                   const liveEval = this.#evaluateAgentBudget(baseAgent, {
@@ -2734,6 +2772,8 @@ export class TurnRunner {
                 model: usedModel,
                 inputTokens,
                 outputTokens,
+                cacheReadTokens,
+                cacheCreationTokens,
                 durationMs,
                 queueMs: quickQueueMs,
                 llmMs,
@@ -2805,6 +2845,8 @@ export class TurnRunner {
         model: usedModel,
         inputTokens: inputTokens || Math.ceil((effectiveSystemPrompt.length + prompt.length) / 4),
         outputTokens: outputTokens || Math.ceil(output.length / 4),
+        cacheReadTokens,
+        cacheCreationTokens,
         durationMs,
         queueMs: quickQueueMs,
         llmMs,

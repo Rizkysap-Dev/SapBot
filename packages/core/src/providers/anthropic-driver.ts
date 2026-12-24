@@ -387,6 +387,8 @@ export class AnthropicApiDriver implements ProviderDriver {
       let buffer = "";
       let turnText = "";
       let inputTokens = 0;
+      let cacheCreationTokens = 0;
+      let cacheReadTokens = 0;
       let reportedInputTokens = false;
       let outputTokens = 0;
       let sawStreamError = false;
@@ -446,6 +448,8 @@ export class AnthropicApiDriver implements ProviderDriver {
               typeof usage.cache_creation_input_tokens === "number" ? usage.cache_creation_input_tokens : 0;
             const cacheRead =
               typeof usage.cache_read_input_tokens === "number" ? usage.cache_read_input_tokens : 0;
+            cacheCreationTokens = cacheCreate;
+            cacheReadTokens = cacheRead;
             inputTokens = baseIn + cacheCreate + cacheRead;
           }
           return;
@@ -549,11 +553,16 @@ export class AnthropicApiDriver implements ProviderDriver {
           const outputDelta = nextOutputTokens - outputTokens;
           outputTokens = nextOutputTokens;
           const inTok = !reportedInputTokens && inputTokens > 0 ? inputTokens : undefined;
+          const cacheCreateTok =
+            !reportedInputTokens && cacheCreationTokens > 0 ? cacheCreationTokens : undefined;
+          const cacheReadTok = !reportedInputTokens && cacheReadTokens > 0 ? cacheReadTokens : undefined;
           reportedInputTokens = true;
           yield {
             type: "usage",
             inputTokens: inTok,
             outputTokens: outputDelta > 0 ? outputDelta : undefined,
+            cacheCreationTokens: cacheCreateTok,
+            cacheReadTokens: cacheReadTok,
             model,
           };
         }

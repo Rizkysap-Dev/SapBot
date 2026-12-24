@@ -18,6 +18,7 @@ import type {
 } from "../bridges/messaging-bridge-manager.js";
 import type { TurnHistoryEntry } from "../providers/driver.js";
 import { BotLoopGuard } from "../providers/loop-guard.js";
+import type { MacNodeTriggerOrigin } from "../services/mac-node-hub.js";
 import type { SapBotDatabase } from "../storage/database.js";
 import { safePublicFetch } from "../tools/network-security.js";
 
@@ -37,6 +38,7 @@ export interface BridgeIngressServiceDeps {
     history?: TurnHistoryEntry[],
     overrides?: {
       nonInteractive?: boolean;
+      triggerOrigin?: MacNodeTriggerOrigin;
       threadId?: string;
       overrideModel?: string | null;
       attachments?: AttachmentRef[];
@@ -70,6 +72,7 @@ export class BridgeIngressService {
   private readonly chatModelOverrides = new Map<string, string>();
   private readonly chatThreadOverrides = new Map<string, string>();
   private readonly activeBridgeChatsByThread = new Map<string, { bridgeId: string; chatId: string }>();
+  private readonly forwardedInteractionsByChat = new Map<string, Set<string>>();
 
   constructor(deps: BridgeIngressServiceDeps) {
     this.deps = deps;
@@ -82,6 +85,7 @@ export class BridgeIngressService {
     this.chatModelOverrides.clear();
     this.chatThreadOverrides.clear();
     this.activeBridgeChatsByThread.clear();
+    this.forwardedInteractionsByChat.clear();
   }
 
   /**
@@ -121,6 +125,16 @@ export class BridgeIngressService {
         summary,
       },
     );
+    if (res.ok) {
+      const chatKey = `${binding.bridgeId}:${binding.chatId}`;
+      const forwarded = this.forwardedInteractionsByChat.get(chatKey) ?? new Set<string>();
+      forwarded.add(request.id);
+      if (forwarded.size > 64) {
+        const oldest = forwarded.values().next().value;
+        if (oldest) forwarded.delete(oldest);
+      }
+      this.forwardedInteractionsByChat.set(chatKey, forwarded);
+    }
     return res.ok;
   }
 
@@ -297,7 +311,11 @@ export class BridgeIngressService {
     const chatKey = `${incoming.bridge.id}:${incoming.chatId}`;
 
     // 0. Interactive Approval Resolution (Telegram/Discord/Slack inline button callbacks, /approve, /deny, or WhatsApp 1/2)
-    const approvalResult = this.#tryResolvePendingBridgeApproval(rawTrimmed);
+    const approvalResult = this.#tryResolvePendingBridgeApproval(
+      incoming.bridge,
+      incoming.chatId,
+      rawTrimmed,
+    );
     if (approvalResult !== null) {
       return approvalResult;
     }
@@ -472,6 +490,7 @@ export class BridgeIngressService {
     const overrideModel = this.chatModelOverrides.get(chatKey) ?? null;
     const reply = await this.deps.runQuickPrompt(agent.id, formattedUserPrompt, history, {
       nonInteractive: false,
+      triggerOrigin: "bridge",
       threadId: thread.id,
       ...(overrideModel ? { overrideModel } : {}),
       ...(stagedAttachmentRefs.length > 0 ? { attachments: stagedAttachmentRefs } : {}),
@@ -564,17 +583,50 @@ export class BridgeIngressService {
     );
   }
 
-  #tryResolvePendingBridgeApproval(rawInput: string): string | null {
+  #isInteractionAuthorizedForBridgeChat(
+    bridge: MessagingBridge,
+    chatId: string,
+    interaction: InteractionRequest,
+    allowPinnedOwnerFallback: boolean,
+  ): boolean {
+    const binding = this.activeBridgeChatsByThread.get(interaction.threadId);
+    if (binding && binding.bridgeId === bridge.id && binding.chatId === chatId) {
+      return true;
+    }
+    const chatKey = `${bridge.id}:${chatId}`;
+    if (this.forwardedInteractionsByChat.get(chatKey)?.has(interaction.id)) {
+      return true;
+    }
+    if (allowPinnedOwnerFallback && bridge.allowedChatId && bridge.allowedChatId.trim() === chatId.trim()) {
+      return true;
+    }
+    return false;
+  }
+
+  #tryResolvePendingBridgeApproval(bridge: MessagingBridge, chatId: string, rawInput: string): string | null {
     if (!this.deps.listPendingInteractions || !this.deps.resolveInteraction) return null;
+    const chatKey = `${bridge.id}:${chatId}`;
 
     // 1. Explicit button callback payload: sapbot:approve:<id> or sapbot:deny:<id>
     const cbMatch = rawInput.match(/^sapbot:(approve|deny):([a-zA-Z0-9-]+)$/i);
     if (cbMatch?.[1] && cbMatch[2]) {
       const approved = cbMatch[1].toLowerCase() === "approve";
+      const interactionId = cbMatch[2];
+      const pending = this.deps.listPendingInteractions();
+      const target = pending.find((p) => p.id === interactionId);
+      if (!target) {
+        return "Permintaan persetujuan sudah kedaluwarsa atau telah diproses.";
+      }
+      if (!this.#isInteractionAuthorizedForBridgeChat(bridge, chatId, target, true)) {
+        return "Permintaan persetujuan ini tidak berasal dari percakapan ini dan tidak dapat diproses dari sini.";
+      }
       const ok = this.deps.resolveInteraction({
-        interactionId: cbMatch[2],
+        interactionId: target.id,
         approved,
       });
+      if (ok) {
+        this.forwardedInteractionsByChat.get(chatKey)?.delete(target.id);
+      }
       return ok
         ? approved
           ? "✅ Permintaan disetujui."
@@ -588,12 +640,19 @@ export class BridgeIngressService {
       const verb = slashDecision[1].toLowerCase();
       const approved = verb === "approve" || verb === "setuju";
       const prefix = slashDecision[2]?.trim();
-      const pending = this.deps.listPendingInteractions();
-      const target = prefix ? pending.find((p) => p.id === prefix || p.id.startsWith(prefix)) : pending[0];
+      const scopedPending = this.deps
+        .listPendingInteractions()
+        .filter((p) => this.#isInteractionAuthorizedForBridgeChat(bridge, chatId, p, true));
+      const target = prefix
+        ? scopedPending.find((p) => p.id === prefix || p.id.startsWith(prefix))
+        : scopedPending[0];
       if (!target) {
-        return "Tidak ada permintaan persetujuan yang sedang menunggu.";
+        return "Tidak ada permintaan persetujuan yang sedang menunggu untuk percakapan ini.";
       }
       const ok = this.deps.resolveInteraction({ interactionId: target.id, approved });
+      if (ok) {
+        this.forwardedInteractionsByChat.get(chatKey)?.delete(target.id);
+      }
       return ok
         ? approved
           ? `✅ Disetujui (${target.id.slice(0, 8)}).`
@@ -601,13 +660,18 @@ export class BridgeIngressService {
         : "Permintaan sudah diproses sebelumnya.";
     }
 
-    // 3. WhatsApp / chat quick numeric reply ("1" = approve, "2" = deny) ONLY when a pending approval exists
+    // 3. WhatsApp / chat quick numeric reply ("1" = approve, "2" = deny) ONLY for interactions bound/forwarded to THIS chat
     if (rawInput === "1" || rawInput === "2") {
-      const pending = this.deps.listPendingInteractions();
-      const target = pending[0];
+      const strictPending = this.deps
+        .listPendingInteractions()
+        .filter((p) => this.#isInteractionAuthorizedForBridgeChat(bridge, chatId, p, false));
+      const target = strictPending[0];
       if (!target) return null;
       const approved = rawInput === "1";
       const ok = this.deps.resolveInteraction({ interactionId: target.id, approved });
+      if (ok) {
+        this.forwardedInteractionsByChat.get(chatKey)?.delete(target.id);
+      }
       return ok
         ? approved
           ? `✅ Disetujui (${target.id.slice(0, 8)}).`
@@ -667,6 +731,12 @@ export class BridgeIngressService {
     }
 
     if (cmd === "/agent") {
+      const isTrustedScopedChat =
+        (Boolean(bridge.allowedChatId) && bridge.allowedChatId?.trim() === chatId.trim()) ||
+        (bridge.allowedSenders?.length ?? 0) > 0;
+      if (!isTrustedScopedChat) {
+        return "Perintah `/agent` dinonaktifkan pada bridge terbuka. Atur Allowed Chat ID atau Allowed Senders pada bridge terlebih dahulu.";
+      }
       const agents = this.deps.db.listAgents();
       if (!arg) {
         const list = agents
