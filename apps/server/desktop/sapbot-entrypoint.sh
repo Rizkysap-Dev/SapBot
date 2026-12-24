@@ -67,8 +67,18 @@ if [ -d "${SAPBOT_DATA_DIR:-/data/sapbot}" ] && [ -w "${SAPBOT_DATA_DIR:-/data/s
   fi
 fi
 
+IS_ONE_OFF_CLI="0"
+for arg in "$@"; do
+  case "$arg" in
+    --print-pairing|--export-backup|--import-backup|--help|-h|--version|-v)
+      IS_ONE_OFF_CLI="1"
+      break
+      ;;
+  esac
+done
+
 DESKTOP_MODE_NORM="$(printf '%s' "${SAPBOT_DESKTOP_MODE:-}" | tr '[:upper:]' '[:lower:]')"
-if [ "${DESKTOP_MODE_NORM}" = "1" ] || [ "${DESKTOP_MODE_NORM}" = "true" ] || [ "${DESKTOP_MODE_NORM}" = "xvfb" ]; then
+if [ "${IS_ONE_OFF_CLI}" != "1" ] && { [ "${DESKTOP_MODE_NORM}" = "1" ] || [ "${DESKTOP_MODE_NORM}" = "true" ] || [ "${DESKTOP_MODE_NORM}" = "xvfb" ]; }; then
   if [ -z "${SAPBOT_BROWSER_USE_SHM:-}" ] && [ -d /dev/shm ]; then
     SHM_AVAIL_MB="$(df -Pm /dev/shm 2>/dev/null | awk 'NR==2 {print $4}')"
     case "$SHM_AVAIL_MB" in

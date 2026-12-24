@@ -44,10 +44,16 @@ docker compose build sapbot && docker compose up -d --no-deps sapbot
 > The server container runs Chromium as non-root (`USER sapbot`) with the Chromium OS sandbox **enabled by default**. When deploying with Docker, keep user namespaces or a compatible Chromium seccomp profile enabled (`seccomp:unconfined` only if your host kernel requires it, or opt out explicitly via `SAPBOT_BROWSER_NO_SANDBOX=1` on restricted kernels, which logs a runtime warning).
 > Leave `SAPBOT_INSTALL_DOCKER_CLI=0` and the `/var/run/docker.sock` volume mount **disabled** on standard deployments — mounting the host Docker socket gives any compromised process inside the container root-equivalent control over the host machine.
 
-To print the pairing URL / inspect the environment ID from the VPS:
+To print the pairing URL, top-level pairing token, and scannable terminal QR code from the VPS (pass `--json` to suppress the QR banner for scripts):
 
 ```bash
 docker compose exec sapbot node apps/server/dist/index.mjs --print-pairing
+```
+
+To validate your `.env`, Caddy bind host, Docker container health, `/dev/shm`, disk space, and volume ownership (`10001:10001`):
+
+```bash
+./scripts/vps-doctor.sh
 ```
 
 ## Environment Variables
@@ -86,8 +92,14 @@ For a full portable ZIP, a passphrase encrypts the database, vault key and inclu
   node apps/server/dist/index.mjs --export-backup /data/sapbot/backup-sapbot.db
   ```
 - When moving the database across operating systems (`darwin ↔ linux`), `SapBotOrchestrator.reconcilePortablePaths()` automatically remaps `workspace_path` and attachment paths inside `SapBot/` to the destination OS root without losing chat history or agent memory.
-- **Automated snapshot with retention** (e.g., via host cron):
+- **Automated snapshot with retention** (captures DB, `.vault-key`, `SapBot/`, `.cli-home`, and `browser-profiles`; pass `--encrypt` with `SAPBOT_BACKUP_PASSPHRASE` for AES-256-CBC PBKDF2 full-bundle encryption):
 
   ```bash
   SAPBOT_BACKUP_DIR=/var/backups/sapbot SAPBOT_BACKUP_KEEP=7 ./apps/server/scripts/backup-pull.sh
+  ```
+
+- **1-command verified restore** (verifies SHA-256 manifest, restores DB/vault/workspace + optional `--restore-cli-auth`, `--restore-browser-profiles`, or `--all`, repairs UID `10001:10001` ownership, and verifies `/health`):
+
+  ```bash
+  ./apps/server/scripts/backup-restore.sh /var/backups/sapbot/sapbot-backup-YYYYMMDD-HHMMSSZ.db --all
   ```

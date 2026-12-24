@@ -38,7 +38,6 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     python3 \
     ripgrep \
     tini \
-    chromium \
     fonts-liberation \
     fonts-noto-color-emoji \
     libnss3 \
@@ -63,6 +62,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
   && (apt-get install -y --no-install-recommends "gh=${GH_CLI_VERSION}" || apt-get install -y --no-install-recommends gh) \
   && if [ "$(dpkg --print-architecture)" = "amd64" ]; then \
        apt-get install -y --no-install-recommends google-chrome-stable; \
+     else \
+       apt-get install -y --no-install-recommends chromium; \
      fi \
   && rm -rf /var/lib/apt/lists/* \
   && groupadd --system --gid 10001 sapbot \
