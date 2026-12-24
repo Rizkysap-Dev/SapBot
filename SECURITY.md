@@ -22,9 +22,10 @@ Security fixes are released on the latest `main` branch and the current minor re
 
 **Please do not report security vulnerabilities through public GitHub issues or pull requests.**
 
-Instead, report vulnerabilities privately using **GitHub Private Vulnerability Reporting**:
+Instead, report vulnerabilities privately using **GitHub Private Vulnerability Reporting** or our dedicated security email:
 
-- **Report Privately:** [Create a Private Security Advisory](https://github.com/Rizkysap-Dev/SapBot/security/advisories/new)
+- **GitHub Private Advisory (Preferred):** [Create a Private Security Advisory](https://github.com/Rizkysap-Dev/SapBot/security/advisories/new)
+- **Security Email:** [security@sapdev.dev](mailto:security@sapdev.dev)
 
 Please include:
 1. A clear description of the vulnerability and affected component/version.

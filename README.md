@@ -203,7 +203,7 @@ bun run mobile:android:release
 SapBot is dual-licensed by **Rizky Saputra**:
 
 - **Open-Source Edition — [GNU Affero General Public License v3.0 (`AGPL-3.0`)](LICENSE):** Free for personal, academic, and open-source self-hosted use. Under AGPL-3.0, distributing modified versions or operating a modified version as a network/SaaS service requires releasing the complete corresponding source code under AGPL-3.0.
-- **Commercial License — [`COMMERCIAL_LICENSE.md`](COMMERCIAL_LICENSE.md):** Required for closed-source embedding, commercial SaaS/managed hosting without AGPL-3.0 source disclosure, OEM/white-label branding, or commercial SLA/support. Reach out via [@Rizkysap-Dev](https://github.com/Rizkysap-Dev).
+- **Commercial License — [`COMMERCIAL_LICENSE.md`](COMMERCIAL_LICENSE.md):** Required for closed-source embedding, commercial SaaS/managed hosting without AGPL-3.0 source disclosure, OEM/white-label branding, or commercial SLA/support. Contact [licensing@sapdev.dev](mailto:licensing@sapdev.dev) ([sapdev.dev](https://sapdev.dev)).
 - **Trademarks & Third-Party Notices:** See [`NOTICE`](NOTICE) for SapBot/SapDev brand rules and third-party notices (including the optional `baileys`/`libsignal` `GPL-3.0` WhatsApp adapter).
 - **Contributing:** Contributions are welcome! See [`CONTRIBUTING.md`](CONTRIBUTING.md) and [`CLA.md`](CLA.md).
 

@@ -17,7 +17,7 @@ Harassment, discrimination, personal attacks, threats, doxxing, publishing priva
 
 This Code of Conduct applies to all SapBot repositories, issues, pull requests, discussions, and project spaces.
 
-If you experience or witness unacceptable behavior, please report it privately to the project maintainer ([@Rizkysap-Dev](https://github.com/Rizkysap-Dev)). All reports will be reviewed fairly and handled discreetly.
+If you experience or witness unacceptable behavior, please report it privately to the project maintainer at [hello@sapdev.dev](mailto:hello@sapdev.dev) or via [@Rizkysap-Dev](https://github.com/Rizkysap-Dev). All reports will be reviewed fairly and handled discreetly.
 
 ## Enforcement
 
