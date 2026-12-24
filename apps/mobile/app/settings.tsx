@@ -24,6 +24,7 @@ import {
   AppSecuritySection,
   HostTelemetryPolicySection,
 } from "../src/components/settings/PinSecuritySection";
+import { ProvidersVaultSection } from "../src/components/settings/ProvidersVaultSection";
 import { UsageSummarySection } from "../src/components/settings/UsageSummarySection";
 import { BotStyleConfigSection, VoiceHandsFreeSection } from "../src/components/settings/VoiceModelSection";
 import { useHost } from "../src/context/HostContext";
@@ -279,6 +280,15 @@ export default function SettingsScreen() {
           onUpdatePersonalSettings={updatePersonalSettings}
           onRefreshAgents={refreshAgents}
         />
+
+        {client ? (
+          <ProvidersVaultSection
+            client={client}
+            sessionAdminPin={sessionAdminPin}
+            palette={palette}
+            cardStyle={styles.card}
+          />
+        ) : null}
 
         <McpConnectorsSection
           client={client}

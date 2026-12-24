@@ -33,6 +33,7 @@ import {
   type CreateMessagingBridgeInput,
   type CreateRoutineFlowLinkInput,
   type CreateRoutineInput,
+  type CreateVaultItemInput,
   type CreateWebhookInput,
   type CreateWorkflowInput,
   createStreamCursor,
@@ -88,6 +89,8 @@ import {
   type ProtonPassConnectorStatus,
   type ProviderAccount,
   type ProviderAvailability,
+  type ProviderCredentialInput,
+  type ProviderCredentialSummary,
   type PushDeviceToken,
   type QueueItem,
   type ReasoningEffort,
@@ -138,6 +141,7 @@ import {
   type UsageExportFormat,
   type UsageExportResult,
   type UsageSummary,
+  type VaultItem,
   type VoiceSpeakResult,
   type VoiceSynthesizeResult,
   type VoiceTranscribeResult,
@@ -2906,5 +2910,46 @@ export class SapBotMobileClient {
       `/api/agents/${encodeURIComponent(agentId)}/skills`,
     );
     return res.skills;
+  }
+
+  async listProviderCredentials(): Promise<ProviderCredentialSummary[]> {
+    const res = await this.request<{ credentials: ProviderCredentialSummary[] }>(
+      "/api/providers/credentials",
+    );
+    return res.credentials ?? [];
+  }
+
+  async saveProviderCredential(
+    input: ProviderCredentialInput,
+    adminPin?: string | null,
+  ): Promise<ProviderCredentialSummary> {
+    const res = await this.request<{ credential: ProviderCredentialSummary }>("/api/providers/credentials", {
+      method: "POST",
+      headers: this.adminHeaders(adminPin),
+      body: JSON.stringify(input),
+    });
+    return res.credential;
+  }
+
+  async listVaultItems(): Promise<VaultItem[]> {
+    const res = await this.request<{ items: VaultItem[] }>("/api/vault");
+    return res.items ?? [];
+  }
+
+  async createVaultItem(input: CreateVaultItemInput, adminPin?: string | null): Promise<VaultItem> {
+    const res = await this.request<{ item: VaultItem }>("/api/vault", {
+      method: "POST",
+      headers: this.adminHeaders(adminPin),
+      body: JSON.stringify(input),
+    });
+    return res.item;
+  }
+
+  async deleteVaultItem(vaultId: string, adminPin?: string | null): Promise<boolean> {
+    const res = await this.request<{ deleted: boolean }>(`/api/vault/${encodeURIComponent(vaultId)}`, {
+      method: "DELETE",
+      headers: this.adminHeaders(adminPin),
+    });
+    return Boolean(res.deleted);
   }
 }

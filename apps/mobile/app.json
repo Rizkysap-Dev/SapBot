@@ -32,7 +32,7 @@
         "foregroundImage": "./assets/adaptive-icon.png",
         "backgroundColor": "#08090B"
       },
-      "permissions": ["CAMERA", "USE_BIOMETRIC", "RECORD_AUDIO"]
+      "permissions": ["CAMERA", "USE_BIOMETRIC", "RECORD_AUDIO", "POST_NOTIFICATIONS"]
     },
     "plugins": [
       "expo-router",
@@ -73,6 +73,7 @@
       ],
       "expo-secure-store",
       "expo-video",
+      "expo-notifications",
       [
         "expo-local-authentication",
         {

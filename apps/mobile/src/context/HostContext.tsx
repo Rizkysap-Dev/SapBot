@@ -11,6 +11,7 @@ import {
   type WsServerEvent,
 } from "@sapbot/contracts";
 import * as Linking from "expo-linking";
+import { router } from "expo-router";
 import {
   createContext,
   type PropsWithChildren,
@@ -25,6 +26,13 @@ import { AppState, type AppStateStatus, Platform } from "react-native";
 import { BridgeHttpError, SapBotMobileClient, type WsConnectionState } from "../client";
 import { useI18n } from "../i18n";
 import {
+  enqueueOfflineOutboxItem,
+  flushOfflineOutbox,
+  listOfflineOutbox,
+  type OfflineOutboxItem,
+  removeOfflineOutboxItem,
+} from "../offline/outbox";
+import {
   clearPairedHost,
   dedupeFallbackUrls,
   getPairedHostKey,
@@ -37,6 +45,12 @@ import {
   switchActivePairedHost,
 } from "../pairing";
 import { assertAllowedEndpointTransport, assessHostCompatibility } from "../pairingDiagnostics";
+import {
+  type PushRegistrationOutcome,
+  registerMobileExpoPushToken,
+  subscribePushNotificationTaps,
+  unregisterMobileExpoPushToken,
+} from "../push/expoPush";
 import { type RouteFailoverResult, selectBestServerRoute } from "../routes";
 import {
   clearBiometricRemoteAdminPin,
@@ -129,6 +143,20 @@ interface HostContextValue {
   runRouteFailover: () => Promise<RouteFailoverResult | null>;
   unpair: () => Promise<void>;
   subscribeEvents: (listener: (event: WsServerEvent) => void) => () => void;
+  unreadNotificationCount: number;
+  refreshUnreadNotifications: () => Promise<void>;
+  pushRegistration: PushRegistrationOutcome | null;
+  registerPushNotifications: (requestPermissions?: boolean) => Promise<PushRegistrationOutcome>;
+  outboxItems: OfflineOutboxItem[];
+  enqueueOfflineMessage: (input: {
+    agentId: string;
+    threadId?: string | null;
+    prompt: string;
+    attachmentPaths?: string[];
+    lastError?: string | null;
+  }) => Promise<OfflineOutboxItem | null>;
+  flushOutbox: () => Promise<{ sentIds: string[]; remaining: OfflineOutboxItem[] }>;
+  removeOutboxItem: (id: string) => Promise<void>;
 }
 
 const HostContext = createContext<HostContextValue | null>(null);
@@ -160,6 +188,9 @@ export function HostProvider({ children }: PropsWithChildren) {
   const [blockedPermissionNotices, setBlockedPermissionNotices] = useState<BlockedPermissionNotice[]>([]);
   const [governanceDrafts, setGovernanceDrafts] = useState<AgentGovernanceDraft[]>([]);
   const [pendingDeepLinkPair, setPendingDeepLinkPair] = useState<DeepLinkPairProposal | null>(null);
+  const [unreadNotificationCount, setUnreadNotificationCount] = useState(0);
+  const [pushRegistration, setPushRegistration] = useState<PushRegistrationOutcome | null>(null);
+  const [outboxItems, setOutboxItems] = useState<OfflineOutboxItem[]>([]);
   const [wsReconnectKey, setWsReconnectKey] = useState(0);
   const listenersRef = useRef(new Set<(event: WsServerEvent) => void>());
   const hostRef = useRef<PairedHostConfig | null>(host);
@@ -667,6 +698,8 @@ export function HostProvider({ children }: PropsWithChildren) {
             ]);
           } else if (event.type === "estop.updated") {
             setEstopStatus(event.status);
+          } else if (event.type === "notification.created") {
+            setUnreadNotificationCount((prev) => prev + 1);
           }
 
           for (const listener of listenersRef.current) {
@@ -964,7 +997,122 @@ export function HostProvider({ children }: PropsWithChildren) {
     [language, selectHost, writeHost],
   );
 
+  const refreshUnreadNotifications = useCallback(async () => {
+    const activeClient = clientRef.current;
+    if (!activeClient) {
+      setUnreadNotificationCount(0);
+      return;
+    }
+    try {
+      const summary = await activeClient.listNotifications({ limit: 1 });
+      if (clientRef.current === activeClient) {
+        setUnreadNotificationCount(summary.unreadCount);
+      }
+    } catch {
+      // Ignore while offline
+    }
+  }, []);
+
+  const registerPushNotifications = useCallback(
+    async (requestPermissions = true): Promise<PushRegistrationOutcome> => {
+      const activeClient = clientRef.current;
+      if (!activeClient) {
+        const res: PushRegistrationOutcome = { ok: false, reason: "No paired host connected." };
+        setPushRegistration(res);
+        return res;
+      }
+      const outcome = await registerMobileExpoPushToken(activeClient, { requestPermissions });
+      setPushRegistration(outcome);
+      return outcome;
+    },
+    [],
+  );
+
+  const enqueueOfflineMessage = useCallback(
+    async (input: {
+      agentId: string;
+      threadId?: string | null;
+      prompt: string;
+      attachmentPaths?: string[];
+      lastError?: string | null;
+    }): Promise<OfflineOutboxItem | null> => {
+      const key = hostRef.current ? getPairedHostKey(hostRef.current) : "";
+      if (!key) return null;
+      const item = await enqueueOfflineOutboxItem({ ...input, hostKey: key });
+      setOutboxItems(await listOfflineOutbox(key));
+      return item;
+    },
+    [],
+  );
+
+  const flushOutbox = useCallback(async (): Promise<{
+    sentIds: string[];
+    remaining: OfflineOutboxItem[];
+  }> => {
+    const key = hostRef.current ? getPairedHostKey(hostRef.current) : "";
+    const activeClient = clientRef.current;
+    if (!key || !activeClient) return { sentIds: [], remaining: [] };
+    const result = await flushOfflineOutbox(key, activeClient);
+    if (hostRef.current && getPairedHostKey(hostRef.current) === key) {
+      setOutboxItems(result.remaining);
+    }
+    return result;
+  }, []);
+
+  const removeOutboxItem = useCallback(async (id: string): Promise<void> => {
+    const key = hostRef.current ? getPairedHostKey(hostRef.current) : "";
+    if (!key) return;
+    const next = await removeOfflineOutboxItem(key, id);
+    setOutboxItems(next);
+  }, []);
+
+  useEffect(() => {
+    if (!activeHostKey) {
+      setOutboxItems([]);
+      setUnreadNotificationCount(0);
+      setPushRegistration(null);
+      return;
+    }
+    let active = true;
+    void listOfflineOutbox(activeHostKey).then((items) => {
+      if (active) setOutboxItems(items);
+    });
+    return () => {
+      active = false;
+    };
+  }, [activeHostKey]);
+
+  useEffect(() => {
+    if (connectionState !== "connected" || !client || !activeHostKey) return;
+    void refreshUnreadNotifications();
+    void registerPushNotifications(false);
+    void flushOutbox();
+  }, [
+    connectionState,
+    client,
+    activeHostKey,
+    refreshUnreadNotifications,
+    registerPushNotifications,
+    flushOutbox,
+  ]);
+
+  useEffect(() => {
+    return subscribePushNotificationTaps((payload) => {
+      if (payload.channelId) {
+        router.replace({
+          pathname: "/agents",
+          params: { tab: "channels", channelId: payload.channelId },
+        });
+      } else if (payload.agentId) {
+        router.replace(`/chat/${encodeURIComponent(payload.agentId)}`);
+      }
+    });
+  }, []);
+
   const unpair = useCallback(async () => {
+    if (clientRef.current) {
+      await unregisterMobileExpoPushToken(clientRef.current).catch(() => {});
+    }
     const current = hostRef.current;
     if (!current) return;
     await removeHost(getPairedHostKey(current));
@@ -1033,6 +1181,14 @@ export function HostProvider({ children }: PropsWithChildren) {
       runRouteFailover,
       unpair,
       subscribeEvents,
+      unreadNotificationCount,
+      refreshUnreadNotifications,
+      pushRegistration,
+      registerPushNotifications,
+      outboxItems,
+      enqueueOfflineMessage,
+      flushOutbox,
+      removeOutboxItem,
     }),
     [
       booting,
@@ -1083,6 +1239,14 @@ export function HostProvider({ children }: PropsWithChildren) {
       runRouteFailover,
       unpair,
       subscribeEvents,
+      unreadNotificationCount,
+      refreshUnreadNotifications,
+      pushRegistration,
+      registerPushNotifications,
+      outboxItems,
+      enqueueOfflineMessage,
+      flushOutbox,
+      removeOutboxItem,
     ],
   );
 
