@@ -283,13 +283,7 @@ export async function searchMemoriesHybrid(
     return { id: hit.id, rank: idx + 1 };
   });
 
-  // 2. Vector Cosine list
-  const queryVecResult = await generateEmbeddingVector(rawQuery, options.embeddingConfig);
-  const localQueryVec =
-    queryVecResult.provider === LOCAL_EMBEDDING_PROVIDER
-      ? queryVecResult.vector
-      : computeLocalSemanticVector(rawQuery, LOCAL_EMBEDDING_DIMS);
-
+  // 2. Vector Cosine list (avoid paying remote embedding latency unless candidate memories actually have remote vectors)
   const memoryById = new Map<string, MemoryItem>();
   for (const m of visibleMemories) memoryById.set(m.id, m);
   for (const h of bm25Hits) {
@@ -298,6 +292,22 @@ export async function searchMemoriesHybrid(
 
   const allCandidateIds = Array.from(memoryById.keys());
   const storedMap = store.getMemoryEmbeddings(allCandidateIds);
+  const hasRemoteStored = Array.from(storedMap.values()).some(
+    (s) => s.provider !== LOCAL_EMBEDDING_PROVIDER && s.vector.length > 0,
+  );
+  const queryVecResult =
+    hasRemoteStored && options.embeddingConfig?.preferredProvider !== "local"
+      ? await generateEmbeddingVector(rawQuery, options.embeddingConfig)
+      : {
+          provider: LOCAL_EMBEDDING_PROVIDER,
+          model: LOCAL_EMBEDDING_MODEL,
+          dimensions: LOCAL_EMBEDDING_DIMS,
+          vector: computeLocalSemanticVector(rawQuery, LOCAL_EMBEDDING_DIMS),
+        };
+  const localQueryVec =
+    queryVecResult.provider === LOCAL_EMBEDDING_PROVIDER
+      ? queryVecResult.vector
+      : computeLocalSemanticVector(rawQuery, LOCAL_EMBEDDING_DIMS);
 
   const vectorScored: Array<{ id: string; sim: number }> = [];
   for (const mem of memoryById.values()) {
