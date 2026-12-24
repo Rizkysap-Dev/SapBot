@@ -560,6 +560,10 @@ export async function handleAgentsThreadsRoutes(ctx: RouteContext): Promise<bool
       scope,
       since: url.searchParams.get("since")?.trim() || undefined,
       until: url.searchParams.get("until")?.trim() || undefined,
+      asOf: url.searchParams.get("asOf")?.trim() || undefined,
+      includeSuperseded: url.searchParams.has("includeSuperseded")
+        ? url.searchParams.get("includeSuperseded") !== "false"
+        : undefined,
       limit: Number.isFinite(parsedLimit) ? parsedLimit : undefined,
       includeTagLinks: url.searchParams.has("includeTagLinks")
         ? url.searchParams.get("includeTagLinks") !== "false"

@@ -371,6 +371,9 @@ export function buildMemoryGraph(params: {
       .all() as unknown as MemoryRow[];
     const allMemories = memRows.map(mapMemoryRow);
 
+    const includeSuperseded = query.includeSuperseded ?? true;
+    const asOfIso = query.asOf?.trim() || null;
+
     const filteredMemories = allMemories.filter((mem) => {
       if (query.agentId) {
         const accessible =
@@ -381,6 +384,14 @@ export function buildMemoryGraph(params: {
       }
       if (query.scope && mem.scope !== query.scope) {
         return false;
+      }
+      if (!includeSuperseded && mem.supersededById) {
+        return false;
+      }
+      if (asOfIso) {
+        const validFrom = mem.createdAt;
+        if (validFrom > asOfIso) return false;
+        if (mem.validUntil && mem.validUntil <= asOfIso) return false;
       }
       if (query.since && mem.updatedAt < query.since) {
         return false;
@@ -522,10 +533,14 @@ export function buildMemoryGraph(params: {
         label,
         subtitle: mem.content.slice(0, 220),
         timestamp: mem.updatedAt,
+        validFrom: mem.createdAt,
+        validUntil: mem.validUntil ?? null,
+        supersedesId: mem.supersedesId ?? null,
+        supersededById: mem.supersededById ?? null,
         agentId: mem.agentId,
         scope: mem.scope ?? null,
         tags: cleanTags,
-        weight: mem.scope === "shared-global" ? 1.5 : 1.0,
+        weight: mem.supersededById ? 0.75 : mem.scope === "shared-global" ? 1.5 : 1.0,
       };
       nodeMap.set(memNodeId, memNode);
 
@@ -638,12 +653,74 @@ export function buildMemoryGraph(params: {
         }
       }
 
+      // Emit temporal "supersedes" edges between newer facts and replaced historical facts
+      for (const mem of selectedMemories) {
+        const memNodeId = `memory:${mem.id}`;
+        if (mem.supersedesId) {
+          const prevNodeId = `memory:${mem.supersedesId}`;
+          if (nodeMap.has(prevNodeId)) {
+            addEdge({
+              id: `edge:supersedes:${mem.id}:${mem.supersedesId}`,
+              source: memNodeId,
+              target: prevNodeId,
+              kind: "supersedes",
+              label: "supersedes",
+              timestamp: mem.createdAt,
+            });
+          }
+        }
+        if (mem.supersededById) {
+          const nextNodeId = `memory:${mem.supersededById}`;
+          if (nodeMap.has(nextNodeId)) {
+            addEdge({
+              id: `edge:supersedes:${mem.supersededById}:${mem.id}`,
+              source: nextNodeId,
+              target: memNodeId,
+              kind: "supersedes",
+              label: "supersedes",
+              timestamp: mem.validUntil ?? mem.updatedAt,
+            });
+          }
+        }
+      }
+
       if (includeTagLinks) {
         for (const tag of cleanTags) {
           const key = tag.toLowerCase();
           const bucket = tagBuckets.get(key) ?? [];
           bucket.push(memNode);
           tagBuckets.set(key, bucket);
+        }
+      }
+    }
+
+    // Emit temporal "supersedes" edges between newer facts and replaced historical facts
+    for (const mem of selectedMemories) {
+      const memNodeId = `memory:${mem.id}`;
+      if (mem.supersedesId) {
+        const prevNodeId = `memory:${mem.supersedesId}`;
+        if (nodeMap.has(prevNodeId)) {
+          addEdge({
+            id: `edge:supersedes:${mem.id}:${mem.supersedesId}`,
+            source: memNodeId,
+            target: prevNodeId,
+            kind: "supersedes",
+            label: "supersedes",
+            timestamp: mem.createdAt,
+          });
+        }
+      }
+      if (mem.supersededById) {
+        const nextNodeId = `memory:${mem.supersededById}`;
+        if (nodeMap.has(nextNodeId)) {
+          addEdge({
+            id: `edge:supersedes:${mem.supersededById}:${mem.id}`,
+            source: nextNodeId,
+            target: memNodeId,
+            kind: "supersedes",
+            label: "supersedes",
+            timestamp: mem.validUntil ?? mem.updatedAt,
+          });
         }
       }
     }
@@ -672,12 +749,15 @@ export function buildMemoryGraph(params: {
 
     let agentNodes = 0;
     let memoryNodes = 0;
+    let supersededNodes = 0;
     let channelNodes = 0;
     let skillNodes = 0;
     for (const node of nodes) {
       if (node.kind === "agent") agentNodes += 1;
-      else if (node.kind === "memory") memoryNodes += 1;
-      else if (node.kind === "channel") channelNodes += 1;
+      else if (node.kind === "memory") {
+        memoryNodes += 1;
+        if (node.supersededById) supersededNodes += 1;
+      } else if (node.kind === "channel") channelNodes += 1;
       else if (node.kind === "skill") skillNodes += 1;
     }
 
@@ -689,6 +769,7 @@ export function buildMemoryGraph(params: {
       stats: {
         agentNodes,
         memoryNodes,
+        supersededNodes,
         channelNodes,
         skillNodes,
         totalEdges: edges.length,

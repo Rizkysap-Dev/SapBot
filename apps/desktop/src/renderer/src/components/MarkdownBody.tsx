@@ -27,6 +27,7 @@ import {
 import { tokenizeMentionSegments } from "../../../shared/channel-ux.js";
 import { partitionStreamingMarkdown, stripSpokenTags } from "../../../shared/streaming-markdown.js";
 import { useI18n } from "../i18n.js";
+import { A2UiBlock, type GenerativeUiActionHandler, McpAppUiBlock } from "./GenerativeUiBlock.js";
 import { MarkdownChartBlock } from "./MarkdownChartBlock.js";
 import {
   HighlightedCodeBlock,
@@ -52,6 +53,7 @@ interface MarkdownBodyProps {
   mentionAgents?: ReadonlyArray<{ id: string; name: string }>;
   onOpenWorkspaceFile?: (relativePath: string, fallbackPaths?: string[]) => void;
   onOpenExternalLink?: (url: string) => void;
+  onGenerativeUiAction?: GenerativeUiActionHandler;
 }
 
 function renderMentionNodes(
@@ -128,6 +130,7 @@ export const MarkdownBody = memo(function MarkdownBody({
   mentionAgents,
   onOpenWorkspaceFile,
   onOpenExternalLink,
+  onGenerativeUiAction,
 }: MarkdownBodyProps) {
   const { t } = useI18n();
   const [lightboxImage, setLightboxImage] = useState<{ src: string; alt: string } | null>(null);
@@ -181,6 +184,12 @@ export const MarkdownBody = memo(function MarkdownBody({
         }
         if (lowerLang === "chart") {
           return <MarkdownChartBlock code={raw} />;
+        }
+        if (lowerLang === "a2ui" || lowerLang === "sapbot-ui") {
+          return <A2UiBlock code={raw} onAction={onGenerativeUiAction} />;
+        }
+        if (lowerLang === "mcp-app" || lowerLang === "mcp-ui") {
+          return <McpAppUiBlock code={raw} onAction={onGenerativeUiAction} />;
         }
         return <HighlightedCodeBlock language={language} code={raw} />;
       },
@@ -241,7 +250,7 @@ export const MarkdownBody = memo(function MarkdownBody({
         );
       },
     }),
-    [onOpenWorkspaceFile, onOpenExternalLink, t],
+    [onOpenWorkspaceFile, onOpenExternalLink, onGenerativeUiAction, t],
   );
 
   return (

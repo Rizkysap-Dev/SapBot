@@ -164,6 +164,8 @@ export function MemoryGraphPanel({ agents }: MemoryGraphPanelProps): React.JSX.E
   const [agentFilter, setAgentFilter] = useState<string>("");
   const [scopeFilter, setScopeFilter] = useState<MemoryScope | "">("");
   const [includeTagLinks, setIncludeTagLinks] = useState(true);
+  const [includeSuperseded, setIncludeSuperseded] = useState(true);
+  const [asOfInput, setAsOfInput] = useState<string>("");
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
@@ -175,9 +177,14 @@ export function MemoryGraphPanel({ agents }: MemoryGraphPanelProps): React.JSX.E
     setLoading(true);
     setError(null);
     try {
+      const parsedAsOf = asOfInput ? new Date(asOfInput) : null;
+      const asOfIso =
+        parsedAsOf && Number.isFinite(parsedAsOf.getTime()) ? parsedAsOf.toISOString() : undefined;
       const next = await window.sapbot.getMemoryGraph({
         agentId: agentFilter || undefined,
         scope: scopeFilter || undefined,
+        asOf: asOfIso,
+        includeSuperseded,
         includeTagLinks,
         limit: 220,
       });
@@ -187,7 +194,7 @@ export function MemoryGraphPanel({ agents }: MemoryGraphPanelProps): React.JSX.E
     } finally {
       setLoading(false);
     }
-  }, [agentFilter, scopeFilter, includeTagLinks]);
+  }, [agentFilter, scopeFilter, asOfInput, includeSuperseded, includeTagLinks]);
 
   useEffect(() => {
     void loadGraph();
@@ -291,6 +298,39 @@ export function MemoryGraphPanel({ agents }: MemoryGraphPanelProps): React.JSX.E
               label={t("Tag Cross-Links", "Tautan Tag")}
               className="text-xs text-[var(--k3-text-secondary)]"
             />
+          </div>
+
+          <div className="k3-surface flex items-center px-2.5 py-1.5">
+            <K3Checkbox
+              checked={includeSuperseded}
+              onChange={setIncludeSuperseded}
+              label={t("Superseded History", "Riwayat Digantikan")}
+              className="text-xs text-[var(--k3-text-secondary)]"
+            />
+          </div>
+
+          <div className="k3-surface flex items-center gap-1.5 px-2.5 py-1">
+            <Clock className="h-3.5 w-3.5 text-amber-400" />
+            <input
+              type="datetime-local"
+              value={asOfInput}
+              onChange={(e) => setAsOfInput(e.target.value)}
+              aria-label={t("Time-travel snapshot as of", "Potret memori pada waktu")}
+              title={t(
+                "Time-travel: inspect facts valid at this timestamp",
+                "Time-travel: lihat fakta yang berlaku pada waktu ini",
+              )}
+              className="bg-transparent font-mono text-[11px] text-[var(--k3-text-primary)] focus:outline-none"
+            />
+            {asOfInput ? (
+              <button
+                type="button"
+                onClick={() => setAsOfInput("")}
+                className="text-[10px] text-[var(--k3-text-tertiary)] hover:text-[var(--k3-text-primary)]"
+              >
+                {t("Now", "Kini")}
+              </button>
+            ) : null}
           </div>
         </div>
 
@@ -459,14 +499,26 @@ export function MemoryGraphPanel({ agents }: MemoryGraphPanelProps): React.JSX.E
                         stroke={
                           highlighted
                             ? "#38bdf8"
-                            : edge.kind === "shared_agent" || edge.kind === "shared_channel"
-                              ? "#2dd4bf"
-                              : edge.kind === "tag_link"
-                                ? "#64748b"
-                                : "#334155"
+                            : edge.kind === "supersedes"
+                              ? "#f59e0b"
+                              : edge.kind === "shared_agent" || edge.kind === "shared_channel"
+                                ? "#2dd4bf"
+                                : edge.kind === "tag_link"
+                                  ? "#64748b"
+                                  : "#334155"
                         }
-                        strokeWidth={highlighted ? 2 : edge.kind === "tag_link" ? 1 : 1.2}
-                        strokeDasharray={edge.kind === "tag_link" ? "3 3" : undefined}
+                        strokeWidth={
+                          highlighted
+                            ? 2
+                            : edge.kind === "supersedes"
+                              ? 1.6
+                              : edge.kind === "tag_link"
+                                ? 1
+                                : 1.2
+                        }
+                        strokeDasharray={
+                          edge.kind === "supersedes" ? "5 3" : edge.kind === "tag_link" ? "3 3" : undefined
+                        }
                         strokeOpacity={dimmed ? 0.15 : highlighted ? 0.95 : 0.45}
                       />
                     );
@@ -552,6 +604,25 @@ export function MemoryGraphPanel({ agents }: MemoryGraphPanelProps): React.JSX.E
                     {new Date(selectedNode.timestamp).toLocaleString()}
                   </div>
                 ) : null}
+                {(selectedNode.validFrom || selectedNode.validUntil || selectedNode.supersededById) && (
+                  <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[10px]">
+                    {selectedNode.validFrom ? (
+                      <span className="rounded bg-[var(--k3-bg-elevated)] px-1.5 py-0.5 font-mono text-[var(--k3-text-secondary)]">
+                        {t("From", "Sejak")}: {new Date(selectedNode.validFrom).toLocaleDateString()}
+                      </span>
+                    ) : null}
+                    {selectedNode.validUntil ? (
+                      <span className="rounded bg-amber-500/15 px-1.5 py-0.5 font-mono text-amber-300">
+                        {t("Until", "Hingga")}: {new Date(selectedNode.validUntil).toLocaleDateString()}
+                      </span>
+                    ) : null}
+                    {selectedNode.supersededById ? (
+                      <span className="rounded bg-rose-500/15 px-1.5 py-0.5 font-semibold text-rose-300">
+                        {t("Superseded", "Digantikan")}
+                      </span>
+                    ) : null}
+                  </div>
+                )}
               </div>
 
               {selectedNode.subtitle ? (
