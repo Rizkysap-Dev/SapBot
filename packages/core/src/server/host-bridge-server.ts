@@ -32,6 +32,7 @@ import { handleProjectsIssuesRoutes } from "./routes/projects-issues-routes.js";
 import { handleProvidersVaultRoutes } from "./routes/providers-vault-routes.js";
 import { handlePublicSiteProxyRoutes, handleRemoteDesktopRoutes } from "./routes/remote-desktop-routes.js";
 import type { PreAuthRouteContext, RouteContext, SitePreviewState } from "./routes/route-context.js";
+import { handlePublicWebDashboardRoutes } from "./web-dashboard.js";
 import { BridgeWsHub } from "./ws-hub.js";
 
 /** Render a text payload (pairing URI or standalone VPS server URL) as a crisp QR PNG data URL. */
@@ -348,6 +349,7 @@ export class HostBridgeServer {
     };
 
     try {
+      if (handlePublicWebDashboardRoutes(preAuthCtx)) return;
       if (await handlePublicAuthRoutes(preAuthCtx)) return;
       if (await handlePublicWebhookRoutes(preAuthCtx)) return;
       if (await handlePublicSiteProxyRoutes(preAuthCtx)) return;

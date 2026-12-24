@@ -107,6 +107,13 @@ export {
   parseHttpByteRange,
 } from "./server/http-helpers.js";
 export {
+  handlePublicWebDashboardRoutes,
+  isWebDashboardEnabled,
+  WEB_DASHBOARD_CSS,
+  WEB_DASHBOARD_HTML,
+  WEB_DASHBOARD_JS,
+} from "./server/web-dashboard.js";
+export {
   type InvokeExternalAgentOptions,
   invokeExternalByoaAgent,
   parseAgUiSseBody,
