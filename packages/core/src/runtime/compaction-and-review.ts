@@ -1030,7 +1030,20 @@ export class CompactionAndReviewService {
 
     let spec = parseSynthesizedSkillPayload(raw);
 
-    // Deterministic structured fallback ONLY when truly offline/empty response (never on non-JSON LLM refusals)
+    const isExplicitSkillRefusal = (text: string): boolean => {
+      const cleaned = text.trim();
+      if (!cleaned) return false;
+      return (
+        /^(?:none|no\s+reusable|not\s+(?:a\s+)?reusable|no\s+skill|skip|tidak\s+ada|bukan\s+skill)\b/iu.test(
+          cleaned,
+        ) ||
+        /\b(?:not\s+(?:a\s+)?reusable|one-off\s+(?:chatter|lookup|task)|no\s+reusable\s+(?:skill|workflow|technique))\b/iu.test(
+          cleaned,
+        )
+      );
+    };
+
+    // Deterministic structured fallback ONLY when not explicitly refused by the LLM
     // and capped to prevent draft skill sprawl in the workspace.
     const existingAutoDraftCount = existingSkills.filter((s) => {
       const slug = path.basename(path.dirname(s.path));
@@ -1041,7 +1054,7 @@ export class CompactionAndReviewService {
     }).length;
     if (
       !spec &&
-      raw.trim() === "" &&
+      !isExplicitSkillRefusal(raw) &&
       existingAutoDraftCount < 12 &&
       (params.completedTools.length >= 3 || params.failedTools.length > 0)
     ) {
