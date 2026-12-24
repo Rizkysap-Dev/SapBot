@@ -25,6 +25,7 @@ import {
   SapBotOrchestrator,
   WorkspaceManager,
 } from "@sapbot/core";
+import QRCode from "qrcode";
 import { PlaywrightBrowserManager } from "./playwright-browser.js";
 
 export const SERVER_VERSION = "0.8.0";
@@ -55,6 +56,7 @@ export interface ServerCliAction {
   backupDest?: string;
   backupSource?: string;
   passphrase?: string;
+  jsonOnly?: boolean;
 }
 
 export function getServerCliHelpText(): string {
@@ -65,7 +67,8 @@ export function getServerCliHelpText(): string {
     "  sapbot-server [options]",
     "",
     "Options:",
-    "  --print-pairing              Print bridge descriptor & bootstrap pairing URL, then exit",
+    "  --print-pairing              Print bridge descriptor, pairing token & terminal QR code, then exit",
+    "  --json                       With --print-pairing, emit JSON only (suppress terminal QR banner)",
     "  --export-backup <dest.db>    Export portable database (+ optional passphrase encryption)",
     "  --import-backup <src.db>     Import portable database, vault key & workspace archive",
     "  --passphrase <secret>        Passphrase for encrypted backup export/import",
@@ -77,6 +80,7 @@ export function getServerCliHelpText(): string {
 export function parseServerCliAction(argv: readonly string[]): ServerCliAction {
   let action: ServerCliAction = { kind: "serve" };
   let passphrase: string | undefined;
+  let jsonOnly = false;
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
     if (arg === "--help" || arg === "-h") {
@@ -87,6 +91,10 @@ export function parseServerCliAction(argv: readonly string[]): ServerCliAction {
     }
     if (arg === "--print-pairing") {
       action = { kind: "print-pairing" };
+      continue;
+    }
+    if (arg === "--json") {
+      jsonOnly = true;
       continue;
     }
     if (arg === "--export-backup") {
@@ -130,6 +138,9 @@ export function parseServerCliAction(argv: readonly string[]): ServerCliAction {
   }
   if (passphrase && (action.kind === "export-backup" || action.kind === "import-backup")) {
     return { ...action, passphrase };
+  }
+  if (jsonOnly && action.kind === "print-pairing") {
+    return { ...action, jsonOnly: true };
   }
   return action;
 }
@@ -199,6 +210,7 @@ export function readServerPairingSnapshot(config: ServerRuntimeConfig = resolveS
   mode: "local" | "vps";
   publicUrl: string | null;
   lanUrls: string[];
+  pairingToken: string;
   pairingUrl: string;
 } {
   mkdirSync(config.dataDir, { recursive: true });
@@ -223,11 +235,20 @@ export function readServerPairingSnapshot(config: ServerRuntimeConfig = resolveS
       mode: snapshot.mode,
       publicUrl: snapshot.publicUrl,
       lanUrls: snapshot.lanUrls,
+      pairingToken: snapshot.token,
       pairingUrl: snapshot.pairingUrl,
     };
   } finally {
     db.close();
   }
+}
+
+export async function renderPairingTerminalQr(pairingUrl: string): Promise<string> {
+  return QRCode.toString(pairingUrl, {
+    type: "terminal",
+    small: true,
+    errorCorrectionLevel: "L",
+  });
 }
 
 export interface RunningSapBotServer {

@@ -3,12 +3,235 @@
  * SapBot Local CLI (`sapbot-cli.mjs`)
  * Talks to the running SapBot desktop instance via its authenticated local HTTP/WebSocket bridge.
  */
-import { existsSync, readFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline/promises";
 
+const CLI_VERSION = "0.8.0";
 let cachedCliAdminPin = "";
+let selectedProfileName = "";
+let explicitHostOverride = "";
+let explicitTokenOverride = "";
+
+function getCliConfigPath() {
+  const override = process.env.SAPBOT_CLI_CONFIG?.trim();
+  if (override) return path.resolve(override);
+  return path.join(os.homedir(), ".sapbot", "config.json");
+}
+
+function loadCliConfig() {
+  const cfgPath = getCliConfigPath();
+  if (!existsSync(cfgPath)) {
+    return { activeProfile: "", profiles: {} };
+  }
+  try {
+    const parsed = JSON.parse(readFileSync(cfgPath, "utf8"));
+    const profiles =
+      parsed && typeof parsed.profiles === "object" && parsed.profiles && !Array.isArray(parsed.profiles)
+        ? parsed.profiles
+        : {};
+    const activeProfile = typeof parsed?.activeProfile === "string" ? parsed.activeProfile : "";
+    return { activeProfile, profiles };
+  } catch {
+    return { activeProfile: "", profiles: {} };
+  }
+}
+
+function saveCliConfig(config) {
+  const cfgPath = getCliConfigPath();
+  mkdirSync(path.dirname(cfgPath), { recursive: true, mode: 0o700 });
+  writeFileSync(cfgPath, `${JSON.stringify(config, null, 2)}\n`, { encoding: "utf8", mode: 0o600 });
+  try {
+    chmodSync(cfgPath, 0o600);
+  } catch {
+    // Ignore on filesystems without POSIX mode bits
+  }
+}
+
+function resolveActiveProfile() {
+  const cfg = loadCliConfig();
+  const requested = selectedProfileName || process.env.SAPBOT_PROFILE?.trim() || "";
+  if (requested) {
+    const entry = cfg.profiles[requested];
+    if (!entry) {
+      throw new Error(`Unknown host profile "${requested}". Run: sapbot-cli host list`);
+    }
+    return { name: requested, ...entry };
+  }
+  if (cfg.activeProfile && cfg.profiles[cfg.activeProfile]) {
+    return { name: cfg.activeProfile, ...cfg.profiles[cfg.activeProfile] };
+  }
+  return null;
+}
+
+function parsePairingOrHostUrl(rawInput) {
+  const trimmed = String(rawInput || "").trim();
+  if (!trimmed) throw new Error("Missing server URL or pairing URL.");
+  if (/^sapbot:\/\//i.test(trimmed)) {
+    const parsed = new URL(trimmed);
+    const urlParam = parsed.searchParams.get("url")?.trim();
+    const hashParams = new URLSearchParams(parsed.hash.replace(/^#/, ""));
+    const tokenParam = hashParams.get("token")?.trim() || parsed.searchParams.get("token")?.trim() || "";
+    const nameParam = parsed.searchParams.get("name")?.trim() || "";
+    if (!urlParam) {
+      throw new Error("Pairing URL is missing the 'url' parameter.");
+    }
+    return {
+      url: urlParam.replace(/\/+$/, ""),
+      token: tokenParam,
+      suggestedName: nameParam,
+    };
+  }
+  const parsed = new URL(trimmed);
+  const hashParams = new URLSearchParams(parsed.hash.replace(/^#/, ""));
+  const tokenParam = hashParams.get("token")?.trim() || "";
+  parsed.hash = "";
+  return {
+    url: parsed.toString().replace(/\/+$/, ""),
+    token: tokenParam,
+    suggestedName: parsed.hostname || "default",
+  };
+}
+
+async function readPipedStdin(hasPromptArgs) {
+  if (process.stdin.isTTY) return "";
+  return new Promise((resolve) => {
+    const chunks = [];
+    let settled = false;
+    let idleTimer = null;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      if (idleTimer) clearTimeout(idleTimer);
+      process.stdin.removeListener("data", onData);
+      process.stdin.removeListener("end", onEnd);
+      process.stdin.removeListener("error", onEnd);
+      process.stdin.pause();
+      resolve(Buffer.concat(chunks).toString("utf8").trim());
+    };
+    const onData = (chunk) => {
+      if (idleTimer) {
+        clearTimeout(idleTimer);
+        idleTimer = null;
+      }
+      chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk), "utf8"));
+    };
+    const onEnd = () => finish();
+    process.stdin.on("data", onData);
+    process.stdin.on("end", onEnd);
+    process.stdin.on("error", onEnd);
+    process.stdin.resume();
+    if (hasPromptArgs) {
+      idleTimer = setTimeout(() => {
+        if (chunks.length === 0) finish();
+      }, 40);
+    }
+  });
+}
+
+function formatCellValue(val) {
+  if (val === null || val === undefined) return "";
+  if (typeof val === "object") return JSON.stringify(val);
+  return String(val).replace(/\s+/g, " ").trim();
+}
+
+function extractPrimaryRows(payload) {
+  if (Array.isArray(payload)) return payload;
+  if (payload && typeof payload === "object") {
+    for (const key of [
+      "agents",
+      "projects",
+      "issues",
+      "swarms",
+      "notifications",
+      "items",
+      "artifacts",
+      "channels",
+      "workflows",
+      "routines",
+      "interactions",
+      "memories",
+      "skills",
+      "hits",
+      "profiles",
+      "logs",
+      "auditLogs",
+      "sites",
+      "messages",
+      "checks",
+    ]) {
+      if (Array.isArray(payload[key])) return payload[key];
+    }
+  }
+  return null;
+}
+
+function formatCliOutput(data, format = "json") {
+  if (format === "json") {
+    return JSON.stringify(data, null, 2);
+  }
+  const rows = extractPrimaryRows(data);
+  if (rows) {
+    if (rows.length === 0) return format === "table" ? "(empty)" : "";
+    const preferredCols = [
+      "id",
+      "name",
+      "title",
+      "status",
+      "priority",
+      "kind",
+      "category",
+      "providerId",
+      "model",
+      "url",
+      "active",
+      "read",
+      "createdAt",
+    ];
+    const allKeys = new Set();
+    for (const row of rows) {
+      if (row && typeof row === "object") {
+        for (const k of Object.keys(row)) allKeys.add(k);
+      }
+    }
+    const cols = [
+      ...preferredCols.filter((k) => allKeys.has(k)),
+      ...[...allKeys].filter((k) => !preferredCols.includes(k)),
+    ].slice(0, 8);
+    if (format === "plain") {
+      return rows
+        .map((row) =>
+          cols.map((c) => formatCellValue(row && typeof row === "object" ? row[c] : row)).join("\t"),
+        )
+        .join("\n");
+    }
+    const widths = cols.map((c) =>
+      Math.min(
+        48,
+        Math.max(c.length, ...rows.map((r) => formatCellValue(r && typeof r === "object" ? r[c] : r).length)),
+      ),
+    );
+    const pad = (s, w) => (s.length > w ? `${s.slice(0, Math.max(1, w - 1))}…` : s.padEnd(w, " "));
+    const header = cols.map((c, idx) => pad(c.toUpperCase(), widths[idx])).join("  ");
+    const sep = widths.map((w) => "-".repeat(w)).join("  ");
+    const body = rows.map((r) =>
+      cols
+        .map((c, idx) => pad(formatCellValue(r && typeof r === "object" ? r[c] : r), widths[idx]))
+        .join("  "),
+    );
+    return [header, sep, ...body].join("\n");
+  }
+  if (data && typeof data === "object") {
+    const entries = Object.entries(data);
+    if (format === "plain") {
+      return entries.map(([k, v]) => `${k}\t${formatCellValue(v)}`).join("\n");
+    }
+    const keyWidth = Math.min(32, Math.max(4, ...entries.map(([k]) => k.length)));
+    return entries.map(([k, v]) => `${k.padEnd(keyWidth, " ")}  ${formatCellValue(v)}`).join("\n");
+  }
+  return String(data ?? "");
+}
 
 function getDbCandidates() {
   const dataDir = process.env.SAPBOT_DATA_DIR?.trim();
@@ -31,16 +254,38 @@ function getDbCandidates() {
 }
 
 function resolveBridgeEndpoint() {
+  if (explicitHostOverride) {
+    return {
+      baseUrl: explicitHostOverride.replace(/\/+$/, ""),
+      dbPath: null,
+      profile: null,
+    };
+  }
+  if (selectedProfileName) {
+    const prof = resolveActiveProfile();
+    if (prof?.url) {
+      return { baseUrl: prof.url.replace(/\/+$/, ""), dbPath: null, profile: prof };
+    }
+  }
   if (process.env.SAPBOT_BRIDGE_URL?.trim()) {
     return {
       baseUrl: process.env.SAPBOT_BRIDGE_URL.trim().replace(/\/+$/, ""),
       dbPath: null,
+      profile: null,
+    };
+  }
+  const activeProf = resolveActiveProfile();
+  if (activeProf?.url && !process.env.SAPBOT_BRIDGE_PORT?.trim() && !process.env.SAPBOT_DB_PATH?.trim()) {
+    return {
+      baseUrl: activeProf.url.replace(/\/+$/, ""),
+      dbPath: null,
+      profile: activeProf,
     };
   }
   if (process.env.SAPBOT_BRIDGE_PORT?.trim()) {
     const port = Number(process.env.SAPBOT_BRIDGE_PORT.trim());
     if (Number.isInteger(port) && port > 0 && port <= 65535) {
-      return { baseUrl: `http://127.0.0.1:${port}`, dbPath: null };
+      return { baseUrl: `http://127.0.0.1:${port}`, dbPath: null, profile: null };
     }
   }
   for (const dbPath of getDbCandidates()) {
@@ -49,13 +294,13 @@ function resolveBridgeEndpoint() {
     try {
       const parsed = JSON.parse(readFileSync(runtimeBridgePath, "utf8"));
       if (typeof parsed?.port === "number" && parsed.port > 0 && parsed.port <= 65535) {
-        return { baseUrl: `http://127.0.0.1:${parsed.port}`, dbPath };
+        return { baseUrl: `http://127.0.0.1:${parsed.port}`, dbPath, profile: null };
       }
     } catch {
       // Ignore malformed runtime-bridge.json and continue fallback scan
     }
   }
-  return { baseUrl: "http://127.0.0.1:4820", dbPath: null };
+  return { baseUrl: "http://127.0.0.1:4820", dbPath: null, profile: null };
 }
 
 function resolveWsUrl(baseUrl) {
@@ -64,9 +309,21 @@ function resolveWsUrl(baseUrl) {
   return url.toString();
 }
 
-async function resolveBridgeToken(preferredDbPath = null) {
+async function resolveBridgeToken(preferredDbPath = null, profile = null) {
+  if (explicitTokenOverride) {
+    return explicitTokenOverride;
+  }
+  if (profile?.token) {
+    return String(profile.token).trim();
+  }
   if (process.env.SAPBOT_BRIDGE_TOKEN?.trim()) {
     return process.env.SAPBOT_BRIDGE_TOKEN.trim();
+  }
+  if (!preferredDbPath && !process.env.SAPBOT_DB_PATH?.trim()) {
+    const activeProf = resolveActiveProfile();
+    if (activeProf?.token) {
+      return String(activeProf.token).trim();
+    }
   }
   const candidates = preferredDbPath
     ? [preferredDbPath, ...getDbCandidates().filter((p) => p !== preferredDbPath)]
@@ -89,13 +346,17 @@ async function resolveBridgeToken(preferredDbPath = null) {
       }
     }
   }
-  throw new Error("Missing SAPBOT_BRIDGE_TOKEN and could not read local bridge_auth_token from SapBot DB.");
+  throw new Error(
+    "Missing SAPBOT_BRIDGE_TOKEN and could not read local bridge_auth_token from SapBot DB. Run 'sapbot-cli login <url>' or pass --token.",
+  );
 }
 
 function extractGlobalCliOptions(rawArgs) {
   let adminPin = "";
   let hostUrl = "";
   let bridgeToken = "";
+  let profileName = "";
+  let format = "json";
   const remaining = [];
   let stopParsing = false;
   for (let i = 0; i < rawArgs.length; i++) {
@@ -166,9 +427,47 @@ function extractGlobalCliOptions(rawArgs) {
       bridgeToken = nextVal;
       continue;
     }
+    if (arg === "--profile" || arg === "-p") {
+      if (i + 1 >= rawArgs.length) {
+        throw new Error("--profile requires a profile name.");
+      }
+      const nextVal = rawArgs[++i];
+      if (!nextVal || nextVal.startsWith("-")) {
+        throw new Error("--profile requires a profile name.");
+      }
+      profileName = nextVal.trim();
+      continue;
+    }
+    if (arg.startsWith("--profile=")) {
+      const nextVal = arg.slice("--profile=".length).trim();
+      if (!nextVal) {
+        throw new Error("--profile requires a profile name.");
+      }
+      profileName = nextVal;
+      continue;
+    }
+    if (arg === "--format" || arg === "-f") {
+      if (i + 1 >= rawArgs.length) {
+        throw new Error("--format requires one of: json, table, plain.");
+      }
+      const nextVal = rawArgs[++i].trim().toLowerCase();
+      if (!["json", "table", "plain"].includes(nextVal)) {
+        throw new Error(`Invalid --format "${nextVal}". Expected json, table, or plain.`);
+      }
+      format = nextVal;
+      continue;
+    }
+    if (arg.startsWith("--format=")) {
+      const nextVal = arg.slice("--format=".length).trim().toLowerCase();
+      if (!["json", "table", "plain"].includes(nextVal)) {
+        throw new Error(`Invalid --format "${nextVal}". Expected json, table, or plain.`);
+      }
+      format = nextVal;
+      continue;
+    }
     remaining.push(arg);
   }
-  return { adminPin, hostUrl, bridgeToken, args: remaining };
+  return { adminPin, hostUrl, bridgeToken, profileName, format, args: remaining };
 }
 
 function getEffectiveAdminPin(explicitAdminPin) {
@@ -331,7 +630,7 @@ async function resolveInteractionInteractively(interaction, apiOptions) {
 
 async function api(method, pathname, body, options = {}) {
   const endpoint = resolveBridgeEndpoint();
-  const token = await resolveBridgeToken(endpoint.dbPath);
+  const token = await resolveBridgeToken(endpoint.dbPath, endpoint.profile);
   const timeoutMsRaw = Number(process.env.SAPBOT_CLI_TIMEOUT_MS?.trim() || "30000");
   const timeoutMs = Number.isFinite(timeoutMsRaw) && timeoutMsRaw > 0 ? timeoutMsRaw : 30000;
   const baseUrl = endpoint.baseUrl;
@@ -561,7 +860,7 @@ async function streamAgentSend({
   }
 
   const endpoint = resolveBridgeEndpoint();
-  const token = await resolveBridgeToken(endpoint.dbPath);
+  const token = await resolveBridgeToken(endpoint.dbPath, endpoint.profile);
   const wsUrl = resolveWsUrl(endpoint.baseUrl);
   const ws = new globalThis.WebSocket(wsUrl);
 
@@ -917,21 +1216,126 @@ async function streamAgentSend({
   await streamDone;
 }
 
+async function watchInteractionsLive({ agentId = "", json = false, apiOptions = {} }) {
+  if (typeof globalThis.WebSocket !== "function") {
+    throw new Error("Built-in WebSocket is unavailable; Node.js 22+ is required for live watch.");
+  }
+  const endpoint = resolveBridgeEndpoint();
+  const token = await resolveBridgeToken(endpoint.dbPath, endpoint.profile);
+  const wsUrl = resolveWsUrl(endpoint.baseUrl);
+  const ws = new globalThis.WebSocket(wsUrl);
+  const seenIds = new Set();
+
+  const qs = agentId ? `?agentId=${encodeURIComponent(agentId)}` : "";
+  const initial = await api("GET", `/api/interactions${qs}`, undefined, apiOptions);
+  const initialItems = Array.isArray(initial?.interactions) ? initial.interactions : [];
+  for (const inter of initialItems) {
+    if (!inter?.id) continue;
+    seenIds.add(inter.id);
+    if (json || !process.stdin.isTTY) {
+      process.stdout.write(`${JSON.stringify({ type: "interaction.pending", interaction: inter })}\n`);
+    } else {
+      await resolveInteractionInteractively(inter, apiOptions);
+    }
+  }
+
+  let queue = Promise.resolve();
+  await new Promise((resolve, reject) => {
+    let closed = false;
+    const stop = () => {
+      if (closed) return;
+      closed = true;
+      process.removeListener("SIGINT", stop);
+      process.removeListener("SIGTERM", stop);
+      try {
+        ws.close(1000, "done");
+      } catch {
+        // Ignore close errors
+      }
+      resolve();
+    };
+    process.on("SIGINT", stop);
+    process.on("SIGTERM", stop);
+
+    ws.addEventListener("open", () => {
+      ws.send(JSON.stringify({ type: "auth", token }));
+      if (!json) {
+        process.stderr.write(`Watching live interactions on ${endpoint.baseUrl} (Ctrl+C to exit)...\n`);
+      }
+    });
+
+    ws.addEventListener("message", (msgEvent) => {
+      const raw = typeof msgEvent.data === "string" ? msgEvent.data : String(msgEvent.data ?? "");
+      if (!raw || raw === "pong") return;
+      let parsed;
+      try {
+        parsed = JSON.parse(raw);
+      } catch {
+        return;
+      }
+      if (parsed?.type === "error") {
+        closed = true;
+        reject(new Error(parsed.error || "WebSocket authentication failed."));
+        return;
+      }
+      if (parsed?.type === "interaction.requested" && parsed.interaction) {
+        const inter = parsed.interaction;
+        if (agentId && inter.agentId !== agentId) return;
+        if (inter.id && seenIds.has(inter.id)) return;
+        if (inter.id) seenIds.add(inter.id);
+        if (json || !process.stdin.isTTY) {
+          process.stdout.write(`${JSON.stringify(parsed)}\n`);
+        } else {
+          queue = queue.then(() =>
+            resolveInteractionInteractively(inter, apiOptions).catch((err) => {
+              process.stderr.write(
+                `[Interaction resolve failed] ${err instanceof Error ? err.message : String(err)}\n`,
+              );
+            }),
+          );
+        }
+      }
+    });
+
+    ws.addEventListener("error", () => {
+      if (!closed) {
+        closed = true;
+        reject(new Error(`WebSocket connection error on ${wsUrl}.`));
+      }
+    });
+    ws.addEventListener("close", () => {
+      if (!closed) {
+        closed = true;
+        resolve();
+      }
+    });
+  });
+}
+
 function printUsage() {
   console.log(
     [
-      "SapBot CLI",
+      `SapBot CLI v${CLI_VERSION}`,
       "",
       "Options:",
-      "  --host <url>        Target SapBot bridge URL (overrides SAPBOT_BRIDGE_URL)",
-      "  --token <token>     Bearer token for remote host (overrides SAPBOT_BRIDGE_TOKEN)",
-      "  --admin-pin <pin>   Admin PIN for privileged operations (or set SAPBOT_ADMIN_PIN)",
+      "  --host <url>             Target SapBot bridge URL (overrides SAPBOT_BRIDGE_URL)",
+      "  --token <token>          Bearer token for remote host (overrides SAPBOT_BRIDGE_TOKEN)",
+      "  --profile, -p <name>     Use a named host profile from ~/.sapbot/config.json",
+      "  --format, -f <mode>      Output format: json (default), table, plain",
+      "  --admin-pin <pin>        Admin PIN for privileged operations (or set SAPBOT_ADMIN_PIN)",
+      "  --version, -v            Print CLI version",
       "",
       "Usage:",
+      "  sapbot-cli login <url-or-pairing-url> [--name <profile>] [--token <token>]",
+      "  sapbot-cli host add <name> <url> [--token <token>] [--use]",
+      "  sapbot-cli host use <name>",
+      "  sapbot-cli host list",
+      "  sapbot-cli host remove <name>",
+      "  sapbot-cli doctor",
       "  sapbot-cli status",
       "  sapbot-cli usage [days]",
       "  sapbot-cli agents list",
-      "  sapbot-cli agents send <agentId> [--wait] [--stream] [--json] [--thread <id>] [--attach <path>] [--timeout <sec>] <prompt...>",
+      "  sapbot-cli agents send <agentId> [--wait] [--stream] [--json] [--thread <id>] [--attach <path>] [--timeout <sec>] [prompt...]",
       "  sapbot-cli agents abort <agentId>",
       "  sapbot-cli agents clear-error <agentId>",
       "  sapbot-cli agents queue <agentId>",
@@ -942,14 +1346,25 @@ function printUsage() {
       "  sapbot-cli memories list <agentId>",
       "  sapbot-cli memories search <agentId> <query...>",
       "  sapbot-cli skills list <agentId>",
+      "  sapbot-cli knowledge status",
+      "  sapbot-cli knowledge reindex [--force]",
+      "  sapbot-cli knowledge search <query...> [--limit <n>] [--source <obsidian|shared|workspace>]",
+      "  sapbot-cli notifications list [--unread] [--limit <n>] [--category <cat>]",
+      "  sapbot-cli notifications read <id|all>",
       "  sapbot-cli projects list",
+      "  sapbot-cli projects create <name...> [--description <text>]",
       "  sapbot-cli issues list [projectId]",
       "  sapbot-cli issues create <projectId> <title...>",
+      "  sapbot-cli issues update <issueId> [--status <status>] [--title <title>] [--priority <priority>] [--assignee <agentId>]",
+      "  sapbot-cli artifacts list [--agent <id>] [--thread <id>] [--project <id>] [--kind <kind>] [--limit <n>]",
+      "  sapbot-cli artifacts get <artifactId>",
       "  sapbot-cli swarms list",
       "  sapbot-cli swarms get <swarmId>",
+      "  sapbot-cli swarms launch <coordinatorAgentId> <title> --goal <goal> --worker <agentId>:<taskBrief>",
+      "  sapbot-cli swarms cancel <swarmId>",
       "  sapbot-cli evals run",
       "  sapbot-cli interactions list [agentId]",
-      "  sapbot-cli interactions watch [agentId]",
+      "  sapbot-cli interactions watch [agentId] [--once] [--stream] [--json]",
       "  sapbot-cli interactions approve <id> [--always] [--answer <text>] [--secret <value>]",
       "  sapbot-cli interactions deny <id>",
       "  sapbot-cli audit list [--category <cat>] [--limit <n>]",
@@ -967,35 +1382,277 @@ function printUsage() {
 }
 
 async function main() {
-  const { adminPin, hostUrl, bridgeToken, args } = extractGlobalCliOptions(process.argv.slice(2));
+  const { adminPin, hostUrl, bridgeToken, profileName, format, args } = extractGlobalCliOptions(
+    process.argv.slice(2),
+  );
+  selectedProfileName = profileName;
+  explicitHostOverride = hostUrl;
+  explicitTokenOverride = bridgeToken;
   if (hostUrl) {
     process.env.SAPBOT_BRIDGE_URL = hostUrl;
   }
   if (bridgeToken) {
     process.env.SAPBOT_BRIDGE_TOKEN = bridgeToken;
   }
+  const emit = (payload) => {
+    console.log(formatCliOutput(payload, format));
+  };
   const apiOptions = { adminPin };
   const [group, sub, ...rest] = args;
+
+  if (group === "--version" || group === "-v" || group === "version") {
+    console.log(`sapbot-cli ${CLI_VERSION}`);
+    return;
+  }
 
   if (!group || group === "--help" || group === "-h") {
     printUsage();
     return;
   }
 
+  if (group === "host" || group === "hosts") {
+    const cfg = loadCliConfig();
+    if (sub === "list" || !sub) {
+      const profiles = Object.entries(cfg.profiles).map(([name, entry]) => ({
+        name,
+        url: entry.url,
+        hasToken: Boolean(entry.token),
+        active: cfg.activeProfile === name,
+        updatedAt: entry.updatedAt || "",
+      }));
+      emit({ configPath: getCliConfigPath(), activeProfile: cfg.activeProfile || null, profiles });
+      return;
+    }
+    if (sub === "add") {
+      let name = "";
+      let url = "";
+      let token = bridgeToken || "";
+      let setActive = false;
+      for (let i = 0; i < rest.length; i++) {
+        const a = rest[i];
+        if (a === "--use" || a === "--default") {
+          setActive = true;
+        } else if (a === "--token" && rest[i + 1]) {
+          token = rest[++i].trim();
+        } else if (a.startsWith("--token=")) {
+          token = a.slice("--token=".length).trim();
+        } else if (!name) {
+          name = a.trim();
+        } else if (!url) {
+          url = a.trim();
+        }
+      }
+      if (!name || !url) {
+        throw new Error("Usage: host add <name> <url> [--token <token>] [--use]");
+      }
+      const parsed = parsePairingOrHostUrl(url);
+      const effectiveToken = token || parsed.token;
+      cfg.profiles[name] = {
+        url: parsed.url,
+        ...(effectiveToken ? { token: effectiveToken } : {}),
+        updatedAt: new Date().toISOString(),
+      };
+      if (setActive || !cfg.activeProfile) {
+        cfg.activeProfile = name;
+      }
+      saveCliConfig(cfg);
+      emit({
+        ok: true,
+        profile: name,
+        url: parsed.url,
+        hasToken: Boolean(effectiveToken),
+        active: cfg.activeProfile === name,
+      });
+      return;
+    }
+    if (sub === "use") {
+      const [name] = rest;
+      if (!name) throw new Error("Usage: host use <name>");
+      if (!cfg.profiles[name]) {
+        throw new Error(`Profile "${name}" not found. Run: sapbot-cli host list`);
+      }
+      cfg.activeProfile = name;
+      saveCliConfig(cfg);
+      emit({ ok: true, activeProfile: name, url: cfg.profiles[name].url });
+      return;
+    }
+    if (sub === "remove" || sub === "rm" || sub === "delete") {
+      const [name] = rest;
+      if (!name) throw new Error("Usage: host remove <name>");
+      if (!cfg.profiles[name]) {
+        throw new Error(`Profile "${name}" not found.`);
+      }
+      delete cfg.profiles[name];
+      if (cfg.activeProfile === name) {
+        cfg.activeProfile = Object.keys(cfg.profiles)[0] || "";
+      }
+      saveCliConfig(cfg);
+      emit({ ok: true, removed: name, activeProfile: cfg.activeProfile || null });
+      return;
+    }
+    throw new Error("Usage: host <add|use|list|remove>");
+  }
+
+  if (group === "login") {
+    const loginArgs = [sub, ...rest].filter(Boolean);
+    let rawTarget = "";
+    let customName = "";
+    let loginToken = bridgeToken || "";
+    let skipVerify = false;
+    for (let i = 0; i < loginArgs.length; i++) {
+      const a = loginArgs[i];
+      if (a === "--name" && loginArgs[i + 1]) {
+        customName = loginArgs[++i].trim();
+      } else if (a.startsWith("--name=")) {
+        customName = a.slice("--name=".length).trim();
+      } else if (a === "--token" && loginArgs[i + 1]) {
+        loginToken = loginArgs[++i].trim();
+      } else if (a.startsWith("--token=")) {
+        loginToken = a.slice("--token=".length).trim();
+      } else if (a === "--no-verify") {
+        skipVerify = true;
+      } else if (!rawTarget) {
+        rawTarget = a;
+      }
+    }
+    if (!rawTarget) {
+      throw new Error("Usage: login <url-or-pairing-url> [--name <profile>] [--token <token>]");
+    }
+    const parsed = parsePairingOrHostUrl(rawTarget);
+    let effectiveToken = loginToken || parsed.token;
+    if (!effectiveToken && process.stdin.isTTY) {
+      effectiveToken = await promptMaskedInput("Enter SapBot Bridge Token: ");
+    }
+    if (!effectiveToken) {
+      throw new Error("Missing token. Pass --token <token> or provide a pairing URL containing #token=...");
+    }
+    let serverInfo = null;
+    if (!skipVerify) {
+      const res = await fetch(`${parsed.url}/api/info`, {
+        headers: { Authorization: `Bearer ${effectiveToken}` },
+        signal: AbortSignal.timeout(10000),
+      });
+      if (!res.ok) {
+        throw new Error(`Login verification failed (HTTP ${res.status}): ${await res.text()}`);
+      }
+      serverInfo = await res.json();
+    }
+    const profileKey =
+      (customName || serverInfo?.name || parsed.suggestedName || "default")
+        .toLowerCase()
+        .replace(/[^a-z0-9._-]+/g, "-")
+        .replace(/^-+|-+$/g, "") || "default";
+    const cfg = loadCliConfig();
+    cfg.profiles[profileKey] = {
+      url: parsed.url,
+      token: effectiveToken,
+      updatedAt: new Date().toISOString(),
+    };
+    cfg.activeProfile = profileKey;
+    saveCliConfig(cfg);
+    emit({
+      ok: true,
+      profile: profileKey,
+      url: parsed.url,
+      verified: !skipVerify,
+      server: serverInfo
+        ? { name: serverInfo.name, mode: serverInfo.mode, version: serverInfo.version }
+        : null,
+    });
+    return;
+  }
+
+  if (group === "doctor") {
+    const checks = [];
+    let endpoint;
+    try {
+      endpoint = resolveBridgeEndpoint();
+      checks.push({
+        id: "endpoint",
+        status: "pass",
+        message: `Target endpoint: ${endpoint.baseUrl}${endpoint.profile ? ` (profile: ${endpoint.profile.name})` : ""}`,
+      });
+    } catch (err) {
+      checks.push({
+        id: "endpoint",
+        status: "fail",
+        message: err instanceof Error ? err.message : String(err),
+      });
+      emit({ ok: false, cliVersion: CLI_VERSION, checks });
+      process.exitCode = 1;
+      return;
+    }
+
+    const t0 = Date.now();
+    try {
+      const healthRes = await fetch(`${endpoint.baseUrl}/health`, {
+        signal: AbortSignal.timeout(5000),
+      });
+      const latencyMs = Date.now() - t0;
+      checks.push({
+        id: "health",
+        status: healthRes.ok ? "pass" : "fail",
+        message: `GET /health -> HTTP ${healthRes.status} (${latencyMs}ms)`,
+      });
+    } catch (err) {
+      checks.push({
+        id: "health",
+        status: "fail",
+        message: `Unable to reach ${endpoint.baseUrl}/health: ${err instanceof Error ? err.message : String(err)}`,
+      });
+    }
+
+    try {
+      const info = await api("GET", "/api/info", undefined, apiOptions);
+      checks.push({
+        id: "auth",
+        status: "pass",
+        message: `Authenticated as ${info?.name || "SapBot"} (${info?.mode || "unknown"} v${info?.version || "?"})`,
+      });
+    } catch (err) {
+      checks.push({
+        id: "auth",
+        status: "fail",
+        message: err instanceof Error ? err.message : String(err),
+      });
+    }
+
+    try {
+      const estop = await api("GET", "/api/estop", undefined, apiOptions);
+      checks.push({
+        id: "estop",
+        status: estop?.engaged ? "warn" : "pass",
+        message: estop?.engaged ? `ESTOP is ENGAGED (${estop.reason || "no reason"})` : "ESTOP is disengaged",
+      });
+    } catch {
+      // Ignore if older server lacks /api/estop
+    }
+
+    const ok = checks.every((c) => c.status !== "fail");
+    emit({ ok, cliVersion: CLI_VERSION, endpoint: endpoint.baseUrl, checks });
+    if (!ok) process.exitCode = 1;
+    return;
+  }
+
   if (group === "status") {
-    console.log(JSON.stringify(await api("GET", "/api/info", undefined, apiOptions), null, 2));
+    emit(await api("GET", "/api/info", undefined, apiOptions));
     return;
   }
   if (group === "agents" && sub === "list") {
-    console.log(JSON.stringify(await api("GET", "/api/agents", undefined, apiOptions), null, 2));
+    emit(await api("GET", "/api/agents", undefined, apiOptions));
     return;
   }
   if (group === "agents" && sub === "send") {
-    const { agentId, wait, stream, json, threadId, attachmentPaths, timeoutMs, prompt } =
-      parseAgentSendArgs(rest);
+    const parsedSend = parseAgentSendArgs(rest);
+    const { agentId, wait, stream, json, threadId, attachmentPaths, timeoutMs } = parsedSend;
+    const stdinText = await readPipedStdin(Boolean(parsedSend.prompt));
+    const prompt =
+      parsedSend.prompt && stdinText
+        ? `${parsedSend.prompt}\n\n${stdinText}`
+        : parsedSend.prompt || stdinText;
     if (!agentId || !prompt) {
       throw new Error(
-        "Usage: agents send <agentId> [--wait] [--stream] [--json] [--thread <id>] [--attach <path>] [--timeout <sec>] <prompt>",
+        "Usage: agents send <agentId> [--wait] [--stream] [--json] [--thread <id>] [--attach <path>] [--timeout <sec>] [prompt] (or pipe stdin)",
       );
     }
     if (stream) {
@@ -1028,10 +1685,10 @@ async function main() {
         timeoutMs,
         apiOptions,
       );
-      console.log(JSON.stringify({ ...result, assistantMessage }, null, 2));
+      emit({ ...result, assistantMessage });
       return;
     }
-    console.log(JSON.stringify(result, null, 2));
+    emit(result);
     return;
   }
   if (group === "agents" && sub === "abort") {
@@ -1127,21 +1784,24 @@ async function main() {
     return;
   }
   if (group === "interactions" && sub === "watch") {
-    const [agentId] = rest;
+    let agentId = "";
+    let once = false;
+    let streamLive = false;
+    let jsonOut = false;
+    for (const a of rest) {
+      if (a === "--once") once = true;
+      else if (a === "--stream" || a === "--live") streamLive = true;
+      else if (a === "--json") jsonOut = true;
+      else if (!agentId) agentId = a;
+    }
+    if (!once && (streamLive || process.stdin.isTTY)) {
+      await watchInteractionsLive({ agentId, json: jsonOut, apiOptions });
+      return;
+    }
     const qs = agentId ? `?agentId=${encodeURIComponent(agentId)}` : "";
     const data = await api("GET", `/api/interactions${qs}`, undefined, apiOptions);
     const items = Array.isArray(data?.interactions) ? data.interactions : [];
-    if (items.length === 0) {
-      console.log(JSON.stringify({ interactions: [] }, null, 2));
-      return;
-    }
-    if (!process.stdin.isTTY) {
-      console.log(JSON.stringify({ interactions: items }, null, 2));
-      return;
-    }
-    for (const inter of items) {
-      await resolveInteractionInteractively(inter, apiOptions);
-    }
+    emit({ interactions: items });
     return;
   }
   if (group === "interactions" && sub === "approve") {
@@ -1322,43 +1982,222 @@ async function main() {
     return;
   }
   if (group === "projects" && sub === "list") {
-    console.log(JSON.stringify(await api("GET", "/api/projects", undefined, apiOptions), null, 2));
+    emit(await api("GET", "/api/projects", undefined, apiOptions));
+    return;
+  }
+  if (group === "projects" && sub === "create") {
+    let description = "";
+    const nameParts = [];
+    for (let i = 0; i < rest.length; i++) {
+      const a = rest[i];
+      if ((a === "--description" || a === "-d") && rest[i + 1]) {
+        description = rest[++i];
+      } else if (a.startsWith("--description=")) {
+        description = a.slice("--description=".length);
+      } else {
+        nameParts.push(a);
+      }
+    }
+    const name = nameParts.join(" ").trim();
+    if (!name) throw new Error("Usage: projects create <name...> [--description <text>]");
+    emit(await api("POST", "/api/projects", { name, description }, apiOptions));
     return;
   }
   if (group === "issues" && sub === "list") {
     const [projectId] = rest;
     const qs = projectId ? `?projectId=${encodeURIComponent(projectId)}` : "";
-    console.log(JSON.stringify(await api("GET", `/api/issues${qs}`, undefined, apiOptions), null, 2));
+    emit(await api("GET", `/api/issues${qs}`, undefined, apiOptions));
     return;
   }
   if (group === "issues" && sub === "create") {
     const [projectId, ...titleParts] = rest;
     const title = titleParts.join(" ").trim();
     if (!projectId || !title) throw new Error("Usage: issues create <projectId> <title...>");
-    console.log(
-      JSON.stringify(
-        await api("POST", "/api/issues", { projectId, title, description: "" }, apiOptions),
-        null,
-        2,
-      ),
-    );
+    emit(await api("POST", "/api/issues", { projectId, title, description: "" }, apiOptions));
+    return;
+  }
+  if (group === "issues" && sub === "update") {
+    let issueId = "";
+    const patch = {};
+    for (let i = 0; i < rest.length; i++) {
+      const a = rest[i];
+      if (a === "--status" && rest[i + 1]) patch.status = rest[++i];
+      else if (a.startsWith("--status=")) patch.status = a.slice("--status=".length);
+      else if (a === "--title" && rest[i + 1]) patch.title = rest[++i];
+      else if (a.startsWith("--title=")) patch.title = a.slice("--title=".length);
+      else if (a === "--description" && rest[i + 1]) patch.description = rest[++i];
+      else if (a.startsWith("--description=")) patch.description = a.slice("--description=".length);
+      else if (a === "--priority" && rest[i + 1]) patch.priority = rest[++i];
+      else if (a.startsWith("--priority=")) patch.priority = a.slice("--priority=".length);
+      else if (a === "--assignee" && rest[i + 1]) patch.assigneeAgentId = rest[++i];
+      else if (a.startsWith("--assignee=")) patch.assigneeAgentId = a.slice("--assignee=".length);
+      else if (!issueId) issueId = a;
+    }
+    if (!issueId || Object.keys(patch).length === 0) {
+      throw new Error(
+        "Usage: issues update <issueId> [--status <status>] [--title <title>] [--priority <priority>] [--assignee <agentId>]",
+      );
+    }
+    emit(await api("PATCH", `/api/issues/${encodeURIComponent(issueId)}`, patch, apiOptions));
     return;
   }
   if (group === "swarms" && sub === "list") {
-    console.log(JSON.stringify(await api("GET", "/api/swarms", undefined, apiOptions), null, 2));
+    emit(await api("GET", "/api/swarms", undefined, apiOptions));
     return;
   }
   if (group === "swarms" && sub === "get") {
     const [swarmId] = rest;
     if (!swarmId) throw new Error("Usage: swarms get <swarmId>");
-    console.log(
-      JSON.stringify(
-        await api("GET", `/api/swarms/${encodeURIComponent(swarmId)}`, undefined, apiOptions),
-        null,
-        2,
-      ),
-    );
+    emit(await api("GET", `/api/swarms/${encodeURIComponent(swarmId)}`, undefined, apiOptions));
     return;
+  }
+  if (group === "swarms" && sub === "launch") {
+    let coordinatorAgentId = "";
+    let title = "";
+    let goal = "";
+    let workspaceMode = "inherit";
+    const workers = [];
+    for (let i = 0; i < rest.length; i++) {
+      const a = rest[i];
+      if (a === "--goal" && rest[i + 1]) {
+        goal = rest[++i];
+      } else if (a.startsWith("--goal=")) {
+        goal = a.slice("--goal=".length);
+      } else if (a === "--workspace-mode" && rest[i + 1]) {
+        workspaceMode = rest[++i];
+      } else if (a === "--worker" && rest[i + 1]) {
+        const spec = rest[++i];
+        const colonIdx = spec.indexOf(":");
+        if (colonIdx <= 0) {
+          throw new Error(`Invalid --worker "${spec}". Expected <agentId>:<taskBrief>.`);
+        }
+        const workerAgentId = spec.slice(0, colonIdx).trim();
+        const taskBrief = spec.slice(colonIdx + 1).trim();
+        workers.push({
+          name: `worker-${workers.length + 1}`,
+          agentId: workerAgentId,
+          taskBrief,
+          workspaceMode: workspaceMode === "worktree" ? "worktree" : "inherit",
+        });
+      } else if (a === "--workers-json" && rest[i + 1]) {
+        const parsedWorkers = JSON.parse(rest[++i]);
+        if (!Array.isArray(parsedWorkers)) {
+          throw new Error("--workers-json must be a JSON array.");
+        }
+        workers.push(...parsedWorkers);
+      } else if (!coordinatorAgentId) {
+        coordinatorAgentId = a;
+      } else if (!title) {
+        title = a;
+      } else if (!goal) {
+        goal = a;
+      }
+    }
+    if (!coordinatorAgentId || !title || !goal || workers.length === 0) {
+      throw new Error(
+        "Usage: swarms launch <coordinatorAgentId> <title> --goal <goal> --worker <agentId>:<taskBrief>",
+      );
+    }
+    emit(await api("POST", "/api/swarms", { coordinatorAgentId, title, goal, workers }, apiOptions));
+    return;
+  }
+  if (group === "swarms" && sub === "cancel") {
+    const [swarmId] = rest;
+    if (!swarmId) throw new Error("Usage: swarms cancel <swarmId>");
+    emit(await api("POST", `/api/swarms/${encodeURIComponent(swarmId)}/cancel`, {}, apiOptions));
+    return;
+  }
+  if (group === "knowledge") {
+    if (sub === "status") {
+      emit(await api("GET", "/api/knowledge/index/status", undefined, apiOptions));
+      return;
+    }
+    if (sub === "reindex") {
+      const force = rest.includes("--force");
+      emit(await api("POST", "/api/knowledge/index/reindex", { force }, apiOptions));
+      return;
+    }
+    if (sub === "search") {
+      let limit = "";
+      let sourceKind = "";
+      const queryParts = [];
+      for (let i = 0; i < rest.length; i++) {
+        const a = rest[i];
+        if (a === "--limit" && rest[i + 1]) limit = rest[++i];
+        else if (a.startsWith("--limit=")) limit = a.slice("--limit=".length);
+        else if (a === "--source" && rest[i + 1]) sourceKind = rest[++i];
+        else if (a.startsWith("--source=")) sourceKind = a.slice("--source=".length);
+        else queryParts.push(a);
+      }
+      const q = queryParts.join(" ").trim();
+      if (!q)
+        throw new Error(
+          "Usage: knowledge search <query...> [--limit <n>] [--source <obsidian|shared|workspace>]",
+        );
+      const params = new URLSearchParams({ q });
+      if (limit) params.set("limit", limit);
+      if (sourceKind) params.set("sourceKind", sourceKind);
+      emit(await api("GET", `/api/knowledge/index/search?${params.toString()}`, undefined, apiOptions));
+      return;
+    }
+    throw new Error("Usage: knowledge <status|reindex|search>");
+  }
+  if (group === "notifications") {
+    if (sub === "list" || !sub) {
+      let unreadOnly = false;
+      let limit = "";
+      let category = "";
+      for (let i = 0; i < rest.length; i++) {
+        const a = rest[i];
+        if (a === "--unread" || a === "--unread-only") unreadOnly = true;
+        else if (a === "--limit" && rest[i + 1]) limit = rest[++i];
+        else if (a.startsWith("--limit=")) limit = a.slice("--limit=".length);
+        else if (a === "--category" && rest[i + 1]) category = rest[++i];
+        else if (a.startsWith("--category=")) category = a.slice("--category=".length);
+      }
+      const params = new URLSearchParams();
+      if (unreadOnly) params.set("unreadOnly", "true");
+      if (limit) params.set("limit", limit);
+      if (category) params.set("category", category);
+      const qs = params.toString();
+      emit(await api("GET", `/api/notifications${qs ? `?${qs}` : ""}`, undefined, apiOptions));
+      return;
+    }
+    if (sub === "read") {
+      const [id] = rest;
+      if (!id) throw new Error("Usage: notifications read <id|all>");
+      if (id === "all" || id === "--all") {
+        emit(await api("POST", "/api/notifications/read-all", {}, apiOptions));
+      } else {
+        emit(await api("POST", `/api/notifications/${encodeURIComponent(id)}/read`, {}, apiOptions));
+      }
+      return;
+    }
+    throw new Error("Usage: notifications <list|read>");
+  }
+  if (group === "artifacts") {
+    if (sub === "list") {
+      const params = new URLSearchParams();
+      for (let i = 0; i < rest.length; i++) {
+        const a = rest[i];
+        if (a === "--agent" && rest[i + 1]) params.set("agentId", rest[++i]);
+        else if (a === "--thread" && rest[i + 1]) params.set("threadId", rest[++i]);
+        else if (a === "--channel" && rest[i + 1]) params.set("channelId", rest[++i]);
+        else if (a === "--project" && rest[i + 1]) params.set("projectId", rest[++i]);
+        else if (a === "--kind" && rest[i + 1]) params.set("kind", rest[++i]);
+        else if (a === "--limit" && rest[i + 1]) params.set("limit", rest[++i]);
+      }
+      const qs = params.toString();
+      emit(await api("GET", `/api/artifacts${qs ? `?${qs}` : ""}`, undefined, apiOptions));
+      return;
+    }
+    if (sub === "get") {
+      const [artifactId] = rest;
+      if (!artifactId) throw new Error("Usage: artifacts get <artifactId>");
+      emit(await api("GET", `/api/artifacts/${encodeURIComponent(artifactId)}`, undefined, apiOptions));
+      return;
+    }
+    throw new Error("Usage: artifacts <list|get>");
   }
   if (group === "evals" && sub === "run") {
     console.log(JSON.stringify(await api("POST", "/api/evals/offline", {}, apiOptions), null, 2));

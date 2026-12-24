@@ -5,6 +5,7 @@ import {
   importServerBackup,
   parseServerCliAction,
   readServerPairingSnapshot,
+  renderPairingTerminalQr,
   resolveServerConfig,
   SERVER_VERSION,
   startSapBotServer,
@@ -52,6 +53,16 @@ async function main(): Promise<void> {
   if (action.kind === "print-pairing") {
     const pairing = readServerPairingSnapshot(config);
     console.log(JSON.stringify(pairing, null, 2));
+    if (!action.jsonOnly) {
+      try {
+        const qr = await renderPairingTerminalQr(pairing.pairingUrl);
+        process.stderr.write(
+          `\nScan with SapBot Mobile or paste Pairing URL into Desktop:\n${qr}\nEndpoint: ${pairing.publicUrl ?? pairing.lanUrls[0] ?? `http://127.0.0.1:${config.port}`}\n`,
+        );
+      } catch {
+        // Ignore terminal QR rendering errors; JSON on stdout already succeeded
+      }
+    }
     return;
   }
 
