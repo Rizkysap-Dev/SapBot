@@ -682,6 +682,12 @@ export const ChatComposer = forwardRef<ChatComposerHandle, ChatComposerProps>(fu
     () => ({
       setText: (value: string) => {
         updateComposerText(value);
+        requestAnimationFrame(() => {
+          const el = textareaRef.current;
+          if (!el) return;
+          el.focus();
+          el.setSelectionRange(value.length, value.length);
+        });
       },
       appendText: (snippet: string, separator = " ") => {
         const curr = composerTextRef.current;

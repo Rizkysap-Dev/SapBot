@@ -1384,7 +1384,27 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
         })()}
 
         {/* Main Agent List */}
-        {sectionGroups.unassigned.length > 0 && (
+        {agents.length === 0 ? (
+          <div className="k3-surface mx-1 rounded-xl p-3 text-center">
+            <p className="text-xs font-semibold text-[color:var(--k3-text-primary)]">
+              {t("No agents yet", "Belum ada agen")}
+            </p>
+            <p className="mt-0.5 text-[11px] text-[color:var(--k3-text-secondary)]">
+              {t(
+                "Create your first assistant to start chatting.",
+                "Buat asisten pertama Anda untuk mulai mengobrol.",
+              )}
+            </p>
+            <button
+              type="button"
+              onClick={onOpenNewAgentModal}
+              className="k3-cta-primary mt-2.5 inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[11px] font-semibold"
+            >
+              <Plus className="h-3 w-3" />
+              <span>{t("New Agent", "Agen Baru")}</span>
+            </button>
+          </div>
+        ) : sectionGroups.unassigned.length > 0 ? (
           <div className="space-y-1">
             <div className="flex items-center justify-between px-2.5 pb-0.5">
               <span className="text-[10.5px] font-semibold uppercase tracking-wider text-[color:var(--k3-text-tertiary)]">
@@ -1393,7 +1413,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
             </div>
             {sectionGroups.unassigned.map((a) => renderAgentRow(a, "main"))}
           </div>
-        )}
+        ) : null}
 
         {/* Hidden Agents Group */}
         {hiddenAgents.length > 0 && (
