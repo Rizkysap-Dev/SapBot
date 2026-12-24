@@ -313,6 +313,11 @@ import { NotificationService } from "../services/notification-service.js";
 import { LifecycleHookRegistry } from "../services/plugin-hooks.js";
 import { buildCapabilityCatalogSummary, buildReadinessDiagnostics } from "../services/readiness-service.js";
 import {
+  RealtimeVoiceService,
+  type RealtimeVoiceSession,
+  type StartRealtimeVoiceSessionInput,
+} from "../services/realtime-voice-service.js";
+import {
   applyRecordedSkillRepairPatch,
   runRecordedBrowserSkill,
   saveRecordedBrowserSkill,
@@ -422,6 +427,7 @@ export class SapBotOrchestrator {
   readonly heartbeats: HeartbeatWatchdogService;
   readonly notificationService: NotificationService;
   readonly dailyBriefService: DailyBriefService;
+  readonly realtimeVoice: RealtimeVoiceService;
   readonly swarmService: SwarmService;
   readonly hooks: LifecycleHookRegistry;
 
@@ -815,6 +821,12 @@ export class SapBotOrchestrator {
       emit: (event) => this.emit(event),
       listPendingInteractions: () => this.interactions.listPending(),
       isEstopEngaged: () => this.estop.isEngaged(),
+    });
+
+    this.realtimeVoice = new RealtimeVoiceService({
+      stopSpeaking: () => {
+        this.voiceService.stopSpeaking();
+      },
     });
 
     this.swarmService = new SwarmService({
@@ -3225,6 +3237,28 @@ export class SapBotOrchestrator {
 
   checkScheduledDailyBrief(now?: Date): Promise<DailyBriefRecord | null> {
     return this.dailyBriefService.checkScheduledBrief(now);
+  }
+
+  // ---- Wave 24B: Sub-Second Realtime Voice Sessions & Barge-In ----
+
+  startRealtimeVoiceSession(input: StartRealtimeVoiceSessionInput): RealtimeVoiceSession {
+    return this.realtimeVoice.startSession(input);
+  }
+
+  listRealtimeVoiceSessions(): RealtimeVoiceSession[] {
+    return this.realtimeVoice.listSessions();
+  }
+
+  getRealtimeVoiceSession(sessionId: string): RealtimeVoiceSession | null {
+    return this.realtimeVoice.getSession(sessionId);
+  }
+
+  triggerVoiceBargeIn(sessionId: string): RealtimeVoiceSession | null {
+    return this.realtimeVoice.triggerBargeIn(sessionId);
+  }
+
+  closeRealtimeVoiceSession(sessionId: string): boolean {
+    return this.realtimeVoice.closeSession(sessionId);
   }
 
   // ---- Swarm Mode (/swarm) ----

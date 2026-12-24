@@ -264,6 +264,15 @@ export {
   buildReadinessDiagnostics,
 } from "./services/readiness-service.js";
 export {
+  computePcm16Rms,
+  RealtimeVoiceService,
+  type RealtimeVoiceServiceDeps,
+  type RealtimeVoiceSession,
+  type RealtimeVoiceSessionState,
+  type StartRealtimeVoiceSessionInput,
+  splitIncrementalSpeechSentences,
+} from "./services/realtime-voice-service.js";
+export {
   applyPatchesToRecordedSkillMarkdown,
   applyRecordedSkillRepairPatch,
   buildParameterizedPlaywrightScript,
