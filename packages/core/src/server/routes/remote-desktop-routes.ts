@@ -318,6 +318,58 @@ export async function handleRemoteDesktopRoutes(ctx: RouteContext): Promise<bool
     return true;
   }
 
+  if (pathname === "/api/voice/realtime/sessions") {
+    if (method === "GET") {
+      writeJson(res, 200, { sessions: orchestrator.listRealtimeVoiceSessions() });
+      return true;
+    }
+    if (method === "POST") {
+      const body = z
+        .object({
+          agentId: z.string().trim().min(1),
+          threadId: z.string().nullable().optional(),
+          bargeInEnabled: z.boolean().optional(),
+          vadThreshold: z.number().min(0.005).max(0.5).optional(),
+          sampleRateHz: z.number().int().min(8000).max(48000).optional(),
+        })
+        .parse(await readJsonBody(req));
+      const session = orchestrator.startRealtimeVoiceSession(body);
+      writeJson(res, 201, { session });
+      return true;
+    }
+  }
+
+  const realtimeBargeMatch = pathname.match(/^\/api\/voice\/realtime\/sessions\/([^/]+)\/barge-in$/);
+  if (realtimeBargeMatch && method === "POST") {
+    const sessionId = decodeRouteParam(realtimeBargeMatch[1], "sessionId");
+    const session = orchestrator.triggerVoiceBargeIn(sessionId);
+    if (!session) {
+      writeJson(res, 404, { error: "Realtime voice session not found." });
+      return true;
+    }
+    writeJson(res, 200, { session });
+    return true;
+  }
+
+  const realtimeSessionMatch = pathname.match(/^\/api\/voice\/realtime\/sessions\/([^/]+)$/);
+  if (realtimeSessionMatch) {
+    const sessionId = decodeRouteParam(realtimeSessionMatch[1], "sessionId");
+    if (method === "GET") {
+      const session = orchestrator.getRealtimeVoiceSession(sessionId);
+      if (!session) {
+        writeJson(res, 404, { error: "Realtime voice session not found." });
+        return true;
+      }
+      writeJson(res, 200, { session });
+      return true;
+    }
+    if (method === "DELETE") {
+      const closed = orchestrator.closeRealtimeVoiceSession(sessionId);
+      writeJson(res, closed ? 200 : 404, { closed });
+      return true;
+    }
+  }
+
   if (pathname === "/api/sites" && method === "GET") {
     writeJson(res, 200, { sites: orchestrator.listHostedSites() });
     return true;

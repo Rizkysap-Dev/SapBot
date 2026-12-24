@@ -57,6 +57,7 @@ export function RemoteBrowserViewport({
   const { t } = useI18n();
   const [frame, setFrame] = useState<BrowserFrameResult | null>(null);
   const [manualInteractive, setManualInteractive] = useState(false);
+  const [togglingTakeover, setTogglingTakeover] = useState(false);
   const [focused, setFocused] = useState(false);
   const [fetching, setFetching] = useState(false);
   const imgRef = useRef<HTMLImageElement | null>(null);
@@ -105,7 +106,7 @@ export function RemoteBrowserViewport({
       return;
     }
     void fetchFrame();
-    const intervalMs = interactiveEnabled ? 380 : 750;
+    const intervalMs = takeoverActive ? 220 : interactiveEnabled ? 360 : 750;
     const timer = window.setInterval(() => {
       void fetchFrame();
     }, intervalMs);
@@ -200,8 +201,35 @@ export function RemoteBrowserViewport({
     });
   };
 
+  const handleToggleSharedTakeover = async () => {
+    if (togglingTakeover || !window.sapbot.browserSetTakeover) return;
+    setTogglingTakeover(true);
+    try {
+      const nextEnabled = !takeoverActive;
+      const nextState = await window.sapbot.browserSetTakeover(nextEnabled, activeTabId ?? undefined);
+      onStateUpdatedRef.current?.(nextState);
+      if (nextEnabled) {
+        viewportRef.current?.focus();
+      }
+    } catch (err) {
+      onErrorRef.current?.(
+        err instanceof Error
+          ? err.message
+          : tRef.current("Failed to toggle shared browser takeover", "Gagal mengubah mode kendali browser"),
+      );
+    } finally {
+      setTogglingTakeover(false);
+    }
+  };
+
   const handleKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     if (!interactiveEnabled) return;
+    if (e.key === "Escape") {
+      e.preventDefault();
+      viewportRef.current?.blur();
+      setFocused(false);
+      return;
+    }
     if (MODIFIER_ONLY_KEYS.has(e.key)) return;
     e.preventDefault();
     e.stopPropagation();
@@ -270,7 +298,25 @@ export function RemoteBrowserViewport({
         </div>
 
         <div className="flex shrink-0 items-center gap-1">
-          {!takeoverActive && !recording ? (
+          {!recording &&
+          typeof window !== "undefined" &&
+          typeof window.sapbot?.browserSetTakeover === "function" ? (
+            <button
+              type="button"
+              disabled={togglingTakeover}
+              onClick={() => void handleToggleSharedTakeover()}
+              className={`inline-flex items-center gap-1 rounded border px-2 py-0.5 font-medium transition disabled:opacity-50 ${
+                takeoverActive
+                  ? "border-emerald-500/50 bg-emerald-500/15 text-emerald-200 hover:bg-emerald-500/25"
+                  : "border-amber-500/45 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25"
+              }`}
+            >
+              <Hand className="h-2.5 w-2.5" />
+              {takeoverActive
+                ? t("Hand Back to Agent", "Serahkan ke Agen")
+                : t("Take Over Browser", "Ambil Alih Browser")}
+            </button>
+          ) : !takeoverActive && !recording ? (
             <button
               type="button"
               onClick={() => setManualInteractive((prev) => !prev)}

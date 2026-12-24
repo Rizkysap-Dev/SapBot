@@ -53,6 +53,7 @@ export class BridgeWsHub {
   private wss: WebSocketServer | null = null;
   private rdWss: WebSocketServer | null = null;
   private macNodeWss: WebSocketServer | null = null;
+  private voiceWss: WebSocketServer | null = null;
   private wsHeartbeatTimer: ReturnType<typeof setInterval> | null = null;
   private eventSequence = 0;
   private readonly authenticatedWsClients = new Set<WebSocket>();
@@ -75,6 +76,7 @@ export class BridgeWsHub {
     const wss = new WebSocketServer({ noServer: true, maxPayload: 2 * 1024 * 1024 });
     const rdWss = new WebSocketServer({ noServer: true, maxPayload: 1 * 1024 * 1024 });
     const macNodeWss = new WebSocketServer({ noServer: true, maxPayload: 12 * 1024 * 1024 });
+    const voiceWss = new WebSocketServer({ noServer: true, maxPayload: 2 * 1024 * 1024 });
 
     const trackWsLifecycle = (ws: WebSocket, clientIp: string): void => {
       this.wsAliveMap.set(ws, true);
@@ -118,7 +120,7 @@ export class BridgeWsHub {
     };
 
     this.wsHeartbeatTimer = setInterval(() => {
-      for (const sockSet of [wss.clients, rdWss.clients, macNodeWss.clients]) {
+      for (const sockSet of [wss.clients, rdWss.clients, macNodeWss.clients, voiceWss.clients]) {
         for (const ws of sockSet) {
           if (ws.readyState !== WebSocket.OPEN) continue;
           if (this.wsAliveMap.get(ws) === false) {
@@ -169,7 +171,8 @@ export class BridgeWsHub {
       }
 
       const clientIp = this.auth.getClientIp(req);
-      const totalClients = wss.clients.size + rdWss.clients.size + macNodeWss.clients.size;
+      const totalClients =
+        wss.clients.size + rdWss.clients.size + macNodeWss.clients.size + voiceWss.clients.size;
       const ipClients = this.wsCountByIp.get(clientIp) ?? 0;
       if (totalClients >= MAX_WS_CLIENTS || ipClients >= MAX_WS_CLIENTS_PER_IP) {
         socket.write("HTTP/1.1 429 Too Many Requests\r\nConnection: close\r\n\r\n");
@@ -239,6 +242,25 @@ export class BridgeWsHub {
         return;
       }
 
+      if (reqUrl.pathname === "/ws/voice-realtime") {
+        if (!preAuthContext) {
+          this.auth.recordBearerAuthResult(req, false);
+          socket.write("HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n");
+          socket.destroy();
+          return;
+        }
+        const authMeta: WsAuthMeta = {
+          authContext: preAuthContext,
+          viaTicket,
+          releasePreAuthSlot: null,
+        };
+        voiceWss.handleUpgrade(req, socket, head, (ws) => {
+          trackWsLifecycle(ws, clientIp);
+          voiceWss.emit("connection", ws, req, authMeta);
+        });
+        return;
+      }
+
       if (reqUrl.pathname !== "/ws" && reqUrl.pathname !== "/ws/mac-node") {
         socket.write("HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n");
         socket.destroy();
@@ -288,6 +310,10 @@ export class BridgeWsHub {
       this.handleRemoteDesktopConnection(ws, req, authMeta);
     });
 
+    voiceWss.on("connection", (ws: WebSocket) => {
+      this.handleRealtimeVoiceConnection(ws);
+    });
+
     this.unsubscribeOrchestrator = this.orchestrator.subscribe((event) => {
       const payload = JSON.stringify({ ...event, sequence: ++this.eventSequence });
       for (const client of this.authenticatedWsClients) {
@@ -304,6 +330,101 @@ export class BridgeWsHub {
     this.wss = wss;
     this.rdWss = rdWss;
     this.macNodeWss = macNodeWss;
+    this.voiceWss = voiceWss;
+  }
+
+  private handleRealtimeVoiceConnection(ws: WebSocket): void {
+    let activeSessionId: string | null = null;
+    const sendJson = (payload: Record<string, unknown>) => {
+      if (ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify(payload));
+      }
+    };
+
+    ws.on("message", (rawData) => {
+      let msg: Record<string, unknown>;
+      try {
+        msg = JSON.parse(String(rawData)) as Record<string, unknown>;
+      } catch {
+        sendJson({ type: "error", error: "Malformed JSON message." });
+        return;
+      }
+
+      const kind = typeof msg.type === "string" ? msg.type : "";
+      if (kind === "session.start") {
+        const agentId = typeof msg.agentId === "string" ? msg.agentId.trim() : "";
+        if (!agentId) {
+          sendJson({ type: "error", error: "agentId is required." });
+          return;
+        }
+        if (activeSessionId) {
+          this.orchestrator.closeRealtimeVoiceSession(activeSessionId);
+        }
+        const session = this.orchestrator.startRealtimeVoiceSession({
+          agentId,
+          threadId: typeof msg.threadId === "string" ? msg.threadId : null,
+          bargeInEnabled: typeof msg.bargeInEnabled === "boolean" ? msg.bargeInEnabled : true,
+          vadThreshold: typeof msg.vadThreshold === "number" ? msg.vadThreshold : undefined,
+          sampleRateHz: typeof msg.sampleRateHz === "number" ? msg.sampleRateHz : undefined,
+        });
+        activeSessionId = session.id;
+        sendJson({ type: "session.ready", session });
+        return;
+      }
+
+      const targetSessionId =
+        typeof msg.sessionId === "string" && msg.sessionId.trim() ? msg.sessionId.trim() : activeSessionId;
+      if (!targetSessionId) {
+        sendJson({ type: "error", error: "No active realtime voice session." });
+        return;
+      }
+
+      if (kind === "state.set") {
+        const rawState = typeof msg.state === "string" ? msg.state : "";
+        if (
+          rawState === "listening" ||
+          rawState === "thinking" ||
+          rawState === "speaking" ||
+          rawState === "interrupted"
+        ) {
+          const session = this.orchestrator.realtimeVoice.setState(targetSessionId, rawState);
+          sendJson({ type: "session.state", session });
+        }
+        return;
+      }
+
+      if (kind === "barge_in") {
+        const session = this.orchestrator.triggerVoiceBargeIn(targetSessionId);
+        sendJson({ type: "barge_in.ack", session });
+        return;
+      }
+
+      if (kind === "audio.chunk") {
+        const b64 = typeof msg.pcm16Base64 === "string" ? msg.pcm16Base64 : "";
+        if (!b64) return;
+        const pcmBytes = Buffer.from(b64, "base64");
+        const result = this.orchestrator.realtimeVoice.ingestAudioChunk(targetSessionId, pcmBytes);
+        if (result.bargedIn) {
+          sendJson({ type: "barge_in.ack", rms: result.rms, session: result.session });
+        } else if (result.speechDetected) {
+          sendJson({ type: "vad.speech", rms: result.rms, sessionId: targetSessionId });
+        }
+        return;
+      }
+
+      if (kind === "session.close") {
+        const closed = this.orchestrator.closeRealtimeVoiceSession(targetSessionId);
+        if (activeSessionId === targetSessionId) activeSessionId = null;
+        sendJson({ type: "session.closed", sessionId: targetSessionId, closed });
+      }
+    });
+
+    ws.on("close", () => {
+      if (activeSessionId) {
+        this.orchestrator.closeRealtimeVoiceSession(activeSessionId);
+        activeSessionId = null;
+      }
+    });
   }
 
   private handleEventSocketConnection(ws: WebSocket, req: IncomingMessage, authMeta?: WsAuthMeta): void {
@@ -1036,6 +1157,7 @@ export class BridgeWsHub {
     this.authenticatedWsClients.clear();
     this.rdWss = stopWsServer(this.rdWss);
     this.macNodeWss = stopWsServer(this.macNodeWss);
+    this.voiceWss = stopWsServer(this.voiceWss);
     this.orchestrator.remoteDesktop.closeAllSessions();
   }
 }
