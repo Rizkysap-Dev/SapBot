@@ -907,7 +907,7 @@ export function MessageCard({
           onOpenContextMenu(message, e.clientX, e.clientY);
         }}
       >
-        <div className="group/msg relative inline-flex max-w-[78%] flex-col items-end">
+        <div className="group/msg relative inline-flex max-w-[min(100%,78%)] min-w-0 flex-col items-end">
           <div
             style={
               isSolidUser
@@ -1041,9 +1041,9 @@ export function MessageCard({
         </div>
       )}
 
-      <div className="group/msg relative inline-flex w-fit max-w-3xl flex-col items-start">
+      <div className="group/msg relative inline-flex w-fit max-w-[min(100%,48rem)] min-w-0 flex-col items-start">
         <div
-          className={`w-fit max-w-full min-w-0 space-y-2 rounded-[18px] rounded-bl-[4px] border px-4 py-3.5 ${
+          className={`w-fit max-w-full min-w-0 space-y-2 overflow-hidden rounded-[18px] rounded-bl-[4px] border px-4 py-3.5 ${
             message.pinned
               ? "k3-surface border-amber-500/40"
               : bubbleStyle === "minimal"

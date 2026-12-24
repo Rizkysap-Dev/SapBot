@@ -10,6 +10,7 @@ import type { FilePreviewResult } from "../../../shared/desktop-api.js";
 export {
   BLOCKED_STAGE_ATTACHMENT_EXTENSIONS,
   formatAttachmentSize,
+  formatWorkspaceFilePreviewError,
   getNormalizedExtension,
   isBlockedStageAttachmentName,
   isMarkdownFilePath,

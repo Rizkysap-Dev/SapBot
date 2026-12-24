@@ -113,7 +113,10 @@ import {
   speakWithSafeFallback,
 } from "./lib/voice-audio.js";
 import { playUiInteractionSound } from "./sound-fx.js";
-import { buildPreviewAttachmentFromFilePreview } from "./utils/attachmentStaging.js";
+import {
+  buildPreviewAttachmentFromFilePreview,
+  formatWorkspaceFilePreviewError,
+} from "./utils/attachmentStaging.js";
 import { getDesktopHeaderLeftInsetPx, scaleBoundsForZoom } from "./utils/platform-labels.js";
 
 const LOGO_COLOR_HEX: Record<PersonalSettings["logoColor"], string> = {
@@ -1703,6 +1706,7 @@ export function App() {
     if (!activeAgentId) return;
     void (async () => {
       const tries = [relativePath, ...(fallbackPaths ?? [])];
+      let firstErr: unknown = null;
       let lastErr: unknown = null;
       for (const candidate of tries) {
         try {
@@ -1716,11 +1720,14 @@ export function App() {
           });
           return;
         } catch (err) {
+          if (firstErr === null) firstErr = err;
           lastErr = err;
         }
       }
       setBannerError(
-        lastErr instanceof Error ? lastErr.message : `Failed to preview file "${relativePath}".`,
+        formatWorkspaceFilePreviewError(relativePath, firstErr ?? lastErr, (en, id) =>
+          personalSettingsRef.current.language === "id" ? id : en,
+        ),
       );
     })();
   }, []);
