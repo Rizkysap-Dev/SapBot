@@ -1629,6 +1629,8 @@ export class SapBotDatabase {
     model: string;
     inputTokens: number;
     outputTokens: number;
+    cacheReadTokens?: number;
+    cacheCreationTokens?: number;
     durationMs: number;
     queueMs?: number;
     llmMs?: number;

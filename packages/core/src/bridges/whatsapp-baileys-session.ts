@@ -1,17 +1,28 @@
-import { mkdir, readFile, rm, stat } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
 import pino from "pino";
 import QRCode from "qrcode";
 import { splitBridgeMessageChunks } from "./chunking.js";
 
 const MAX_WA_MEDIA_BYTES = 25 * 1024 * 1024;
+const MAX_WA_INBOUND_MEDIA_BYTES = 15 * 1024 * 1024;
+
+export interface WhatsAppInboundAttachment {
+  filePath: string;
+  fileName: string;
+  mimeType: string;
+  isVoiceNote?: boolean;
+}
 
 export interface WhatsAppRawMessageContent {
   conversation?: string;
   extendedTextMessage?: { text?: string };
-  imageMessage?: { caption?: string };
-  videoMessage?: { caption?: string };
-  documentMessage?: { caption?: string; fileName?: string };
+  imageMessage?: { caption?: string; mimetype?: string };
+  videoMessage?: { caption?: string; mimetype?: string };
+  audioMessage?: { mimetype?: string; ptt?: boolean };
+  documentMessage?: { caption?: string; fileName?: string; mimetype?: string };
 }
 
 export function extractWhatsAppMessageText(message?: WhatsAppRawMessageContent | null): string {
@@ -23,8 +34,45 @@ export function extractWhatsAppMessageText(message?: WhatsAppRawMessageContent |
     message.videoMessage?.caption ||
     (message.documentMessage
       ? `[Document: ${message.documentMessage.fileName ?? "file"}] ${message.documentMessage.caption ?? ""}`.trim()
-      : "")
+      : "") ||
+    (message.audioMessage ? "[WhatsApp Voice Note]" : "") ||
+    (message.imageMessage ? "[WhatsApp Image]" : "") ||
+    (message.videoMessage ? "[WhatsApp Video]" : "")
   );
+}
+
+export function describeWhatsAppMediaAttachment(
+  message?: WhatsAppRawMessageContent | null,
+): { fileName: string; mimeType: string; isVoiceNote: boolean } | null {
+  if (!message) return null;
+  if (message.audioMessage) {
+    const mimeType = message.audioMessage.mimetype?.split(";")[0]?.trim() || "audio/ogg";
+    const ext =
+      mimeType.includes("mpeg") || mimeType.includes("mp3")
+        ? "mp3"
+        : mimeType.includes("mp4")
+          ? "m4a"
+          : "ogg";
+    return {
+      fileName: `whatsapp-voice.${ext}`,
+      mimeType,
+      isVoiceNote: Boolean(message.audioMessage.ptt ?? true),
+    };
+  }
+  if (message.imageMessage) {
+    const mimeType = message.imageMessage.mimetype?.split(";")[0]?.trim() || "image/jpeg";
+    const ext = mimeType.includes("png") ? "png" : mimeType.includes("webp") ? "webp" : "jpg";
+    return { fileName: `whatsapp-image.${ext}`, mimeType, isVoiceNote: false };
+  }
+  if (message.documentMessage) {
+    const mimeType = message.documentMessage.mimetype?.split(";")[0]?.trim() || "application/octet-stream";
+    return {
+      fileName: message.documentMessage.fileName?.trim() || "whatsapp-document.bin",
+      mimeType,
+      isVoiceNote: false,
+    };
+  }
+  return null;
 }
 
 export interface WhatsAppSessionCallbacks {
@@ -32,6 +80,7 @@ export interface WhatsAppSessionCallbacks {
   onConnected: (identity: string) => void;
   onErrorOrClosed: (message: string | null, status: "active" | "idle" | "error" | "awaiting_qr") => void;
   onSessionTerminated?: (reason: "loggedOut" | "stopped") => void;
+  isMediaEnabled?: () => boolean;
   onIncomingMessage: (msg: {
     senderName: string;
     senderJid?: string;
@@ -39,6 +88,7 @@ export interface WhatsAppSessionCallbacks {
     chatId: string;
     altChatId?: string;
     text: string;
+    attachments?: WhatsAppInboundAttachment[];
   }) => Promise<string | null>;
 }
 
@@ -237,6 +287,40 @@ export class WhatsAppBaileysSession {
           .then(async () => {
             if (this.stopped) return;
             const altChatId = m.key?.remoteJidAlt || m.key?.senderPn || undefined;
+            const attachments: WhatsAppInboundAttachment[] = [];
+            const mediaMeta =
+              this.callbacks.isMediaEnabled?.() !== false ? describeWhatsAppMediaAttachment(m.message) : null;
+            if (mediaMeta && typeof baileysMod.downloadMediaMessage === "function") {
+              try {
+                const downloaded = await (
+                  baileysMod.downloadMediaMessage as (
+                    msg: unknown,
+                    type: "buffer",
+                    options: Record<string, unknown>,
+                  ) => Promise<Buffer | Uint8Array>
+                )(m, "buffer", {});
+                if (
+                  downloaded &&
+                  downloaded.byteLength > 0 &&
+                  downloaded.byteLength <= MAX_WA_INBOUND_MEDIA_BYTES
+                ) {
+                  const mediaDir = path.join(os.tmpdir(), "sapbot-bridge-media");
+                  await mkdir(mediaDir, { recursive: true });
+                  const safeName =
+                    mediaMeta.fileName.replace(/[^a-zA-Z0-9._-]+/g, "_").slice(0, 80) || "media.bin";
+                  const filePath = path.join(mediaDir, `${randomUUID().slice(0, 8)}-${safeName}`);
+                  await writeFile(filePath, downloaded);
+                  attachments.push({
+                    filePath,
+                    fileName: safeName,
+                    mimeType: mediaMeta.mimeType,
+                    isVoiceNote: mediaMeta.isVoiceNote,
+                  });
+                }
+              } catch {
+                // Continue with caption/placeholder text if media download fails
+              }
+            }
             const reply = await this.callbacks.onIncomingMessage({
               senderName,
               senderJid,
@@ -244,6 +328,7 @@ export class WhatsAppBaileysSession {
               chatId: jid,
               altChatId,
               text: text.trim(),
+              ...(attachments.length > 0 ? { attachments } : {}),
             });
             if (reply?.trim() && !this.stopped) {
               const sendRes = await this.sendTextOrMedia(jid, reply.trim());

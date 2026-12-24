@@ -1,6 +1,6 @@
 import { createHmac, createPublicKey, randomUUID, timingSafeEqual, verify } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
-import { readFile, rm, stat, writeFile } from "node:fs/promises";
+import { readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import type { MessagingBridge } from "@sapbot/contracts";
@@ -36,6 +36,33 @@ export interface IncomingBridgeMessage {
   text: string;
   attachments?: IncomingBridgeAttachment[];
   callbackData?: string;
+}
+
+export async function pruneStaleBridgeMediaTempFiles(
+  maxAgeMs = 24 * 60 * 60 * 1000,
+  mediaDir = path.join(os.tmpdir(), "sapbot-bridge-media"),
+): Promise<number> {
+  if (!existsSync(mediaDir)) return 0;
+  let removed = 0;
+  const now = Date.now();
+  try {
+    const entries = await readdir(mediaDir);
+    for (const entry of entries) {
+      const fullPath = path.join(mediaDir, entry);
+      try {
+        const info = await stat(fullPath);
+        if (info.isFile() && now - info.mtimeMs > maxAgeMs) {
+          await rm(fullPath, { force: true });
+          removed += 1;
+        }
+      } catch {
+        // Ignore racing deletions
+      }
+    }
+  } catch {
+    // Ignore unreadable temp directory
+  }
+  return removed;
 }
 
 export interface BridgeInteractivePrompt {
@@ -274,6 +301,7 @@ export class MessagingBridgeManager {
 
   start(pollIntervalMs = 5_000): void {
     this.stopped = false;
+    void pruneStaleBridgeMediaTempFiles().catch(() => {});
     if (!this.pollTimer) {
       this.pollTimer = setInterval(() => {
         void this.tickLiveBridges();
@@ -568,6 +596,11 @@ export class MessagingBridgeManager {
           this.whatsappQrs.delete(bridgeId);
           this.whatsappReconnectRetryAfter.delete(bridgeId);
         },
+        isMediaEnabled: () => {
+          const latestBridge =
+            this.getActiveBridges().find((b) => b.bridge.id === bridgeId)?.bridge ?? entry.bridge;
+          return latestBridge.mediaEnabled !== false;
+        },
         onIncomingMessage: async (msg) => {
           const latestBridge =
             this.getActiveBridges().find((b) => b.bridge.id === bridgeId)?.bridge ?? entry.bridge;
@@ -590,6 +623,9 @@ export class MessagingBridgeManager {
             senderName: msg.senderName,
             chatId: msg.chatId,
             text: msg.text,
+            ...(latestBridge.mediaEnabled !== false && msg.attachments && msg.attachments.length > 0
+              ? { attachments: msg.attachments }
+              : {}),
           });
         },
       });
@@ -1261,13 +1297,85 @@ export class MessagingBridgeManager {
         } else if (packet.t === "RESUMED") {
           this.discordBackoff.delete(bridge.id);
           this.onBridgeStatus(bridge.id, "active", null);
+        } else if (packet.t === "INTERACTION_CREATE" && packet.d && typeof packet.d === "object") {
+          const ixData = packet.d as {
+            id?: string;
+            token?: string;
+            type?: number;
+            channel_id?: string;
+            data?: { custom_id?: string };
+            member?: { user?: { id?: string; username?: string } };
+            user?: { id?: string; username?: string };
+          };
+          const customId = ixData.data?.custom_id?.trim() ?? "";
+          const channelId = String(ixData.channel_id ?? "");
+          if (ixData.type !== 3 || !customId || !channelId) return;
+          const latestBridge =
+            this.getActiveBridges().find((b) => b.bridge.id === bridge.id)?.bridge ?? bridge;
+          if (!latestBridge.enabled) return;
+          if (latestBridge.allowedChatId && latestBridge.allowedChatId.trim() !== channelId) return;
+          const user = ixData.member?.user ?? ixData.user;
+          const authorId = user?.id?.trim() ?? "";
+          const authorUsername = user?.username?.trim() ?? "";
+          if (!matchesAllowedSender(latestBridge.allowedSenders, authorId, authorUsername)) {
+            return;
+          }
+          // Acknowledge Discord Gateway component interaction immediately so Discord never shows "This interaction failed"
+          if (ixData.id && ixData.token) {
+            void fetch(
+              `https://discord.com/api/v10/interactions/${encodeURIComponent(ixData.id)}/${encodeURIComponent(ixData.token)}/callback`,
+              {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                  type: 4,
+                  data: { content: "Keputusan diterima oleh SapBot.", flags: 64 },
+                }),
+                signal: AbortSignal.timeout(5_000),
+              },
+            ).catch(() => {});
+          }
+          this.enqueueInboundChatTask(`discord:${bridge.id}:${channelId}`, async () => {
+            if (this.stopped) return;
+            try {
+              const reply = await this.onIncomingMessage({
+                bridge: latestBridge,
+                senderName: authorUsername || "Discord User",
+                chatId: channelId,
+                text: customId,
+                callbackData: customId,
+              });
+              if (reply && !this.stopped) {
+                const out = await this.sendOutbound(latestBridge, botToken, reply, channelId);
+                if (!out.ok && out.error) {
+                  this.onBridgeStatus(bridge.id, "error", out.error);
+                }
+              }
+            } catch (err) {
+              this.onBridgeStatus(
+                bridge.id,
+                "error",
+                redactBridgeSecrets(
+                  err instanceof Error ? err.message : "Discord interaction handling failed",
+                ),
+              );
+            }
+          });
         } else if (packet.t === "MESSAGE_CREATE" && packet.d && typeof packet.d === "object") {
           const msgData = packet.d as Record<string, unknown>;
           const author = msgData.author as { id?: string; username?: string; bot?: boolean } | undefined;
           if (author?.bot || (state.botUserId && author?.id === state.botUserId)) return;
           const content = String(msgData.content ?? "").trim();
+          const rawAttachments = Array.isArray(msgData.attachments)
+            ? (msgData.attachments as Array<{
+                url?: string;
+                filename?: string;
+                content_type?: string;
+                size?: number;
+              }>)
+            : [];
           const channelId = String(msgData.channel_id ?? "");
-          if (!content || !channelId) return;
+          if ((!content && rawAttachments.length === 0) || !channelId) return;
           const latestBridge =
             this.getActiveBridges().find((b) => b.bridge.id === bridge.id)?.bridge ?? bridge;
           if (!latestBridge.enabled) return;
@@ -1280,11 +1388,34 @@ export class MessagingBridgeManager {
           this.enqueueInboundChatTask(`discord:${bridge.id}:${channelId}`, async () => {
             if (this.stopped) return;
             try {
+              const downloadedAttachments: IncomingBridgeAttachment[] = [];
+              if (latestBridge.mediaEnabled !== false && rawAttachments.length > 0) {
+                for (const att of rawAttachments.slice(0, 3)) {
+                  if (!att.url) continue;
+                  if (typeof att.size === "number" && att.size > 15 * 1024 * 1024) continue;
+                  const mime = att.content_type?.split(";")[0]?.trim() || "application/octet-stream";
+                  const isVoice = mime.startsWith("audio/");
+                  const dl = await this.downloadUrlInboundFile(
+                    att.url,
+                    undefined,
+                    att.filename || (isVoice ? "discord-audio.ogg" : "discord-file.bin"),
+                    mime,
+                    isVoice,
+                  );
+                  if (dl) downloadedAttachments.push(dl);
+                }
+              }
+              const effectiveText =
+                content ||
+                (downloadedAttachments.some((a) => a.isVoiceNote)
+                  ? "[Discord Voice Message]"
+                  : "[Discord Attachment]");
               const reply = await this.onIncomingMessage({
                 bridge: latestBridge,
                 senderName: author?.username || "Discord User",
                 chatId: channelId,
-                text: content,
+                text: effectiveText,
+                ...(downloadedAttachments.length > 0 ? { attachments: downloadedAttachments } : {}),
               });
               if (reply && !this.stopped) {
                 const out = await this.sendOutbound(latestBridge, botToken, reply, channelId);
@@ -1481,6 +1612,10 @@ export class MessagingBridgeManager {
             envelope_id?: string;
             type?: string;
             payload?: {
+              type?: string;
+              user?: { id?: string; username?: string; name?: string };
+              channel?: { id?: string };
+              actions?: Array<{ value?: string; action_id?: string }>;
               event?: {
                 type?: string;
                 subtype?: string;
@@ -1489,6 +1624,13 @@ export class MessagingBridgeManager {
                 text?: string;
                 channel?: string;
                 ts?: string;
+                files?: Array<{
+                  url_private_download?: string;
+                  url_private?: string;
+                  name?: string;
+                  mimetype?: string;
+                  size?: number;
+                }>;
               };
             };
           };
@@ -1508,13 +1650,72 @@ export class MessagingBridgeManager {
             }
             return;
           }
+          if (envelope.type === "interactive" && envelope.payload?.type === "block_actions") {
+            const actionVal =
+              envelope.payload.actions?.[0]?.value?.trim() ||
+              envelope.payload.actions?.[0]?.action_id?.trim() ||
+              "";
+            const slackChannel = envelope.payload.channel?.id?.trim() ?? "";
+            const slackUserId = envelope.payload.user?.id?.trim() ?? "";
+            const slackUsername =
+              envelope.payload.user?.username?.trim() || envelope.payload.user?.name?.trim() || slackUserId;
+            if (!actionVal || !slackChannel) return;
+            const latestBridge =
+              this.getActiveBridges().find((b) => b.bridge.id === bridge.id)?.bridge ?? bridge;
+            if (!latestBridge.enabled) return;
+            if (latestBridge.allowedChatId && latestBridge.allowedChatId.trim() !== slackChannel) return;
+            if (!matchesAllowedSender(latestBridge.allowedSenders, slackUserId, slackUsername)) {
+              return;
+            }
+            this.enqueueInboundChatTask(`slack:${bridge.id}:${slackChannel}`, async () => {
+              if (this.stopped) return;
+              try {
+                const reply = await this.onIncomingMessage({
+                  bridge: latestBridge,
+                  senderName: slackUsername || "Slack User",
+                  chatId: slackChannel,
+                  text: actionVal,
+                  callbackData: actionVal,
+                });
+                const { botToken: slackBotToken } = this.splitSlackTokens(
+                  rawTokenPair,
+                  latestBridge.webhookUrl,
+                );
+                if (
+                  reply &&
+                  !this.stopped &&
+                  (slackBotToken || /^https?:\/\//i.test(latestBridge.webhookUrl ?? ""))
+                ) {
+                  const out = await this.sendOutbound(
+                    latestBridge,
+                    rawTokenPair || null,
+                    reply,
+                    slackChannel,
+                  );
+                  if (!out.ok && out.error) {
+                    this.onBridgeStatus(bridge.id, "error", out.error);
+                  }
+                }
+              } catch (err) {
+                this.onBridgeStatus(
+                  bridge.id,
+                  "error",
+                  redactBridgeSecrets(
+                    err instanceof Error ? err.message : "Slack interactive action handling failed",
+                  ),
+                );
+              }
+            });
+            return;
+          }
           const ev = envelope.payload?.event;
+          const evFiles = Array.isArray(ev?.files) ? ev.files : [];
           if (
             ev &&
             (ev.type === "message" || ev.type === "app_mention") &&
             (!ev.subtype || ev.subtype === "file_share") &&
             !ev.bot_id &&
-            ev.text &&
+            (ev.text || evFiles.length > 0) &&
             ev.channel
           ) {
             if (ev.ts) {
@@ -1539,20 +1740,44 @@ export class MessagingBridgeManager {
               return;
             }
             const slackChannel = ev.channel;
-            const slackText = ev.text;
+            const rawSlackText = ev.text?.trim() ?? "";
             this.enqueueInboundChatTask(`slack:${bridge.id}:${slackChannel}`, async () => {
               if (this.stopped) return;
               try {
+                const { botToken: slackBotToken } = this.splitSlackTokens(
+                  rawTokenPair,
+                  latestBridge.webhookUrl,
+                );
+                const downloadedAttachments: IncomingBridgeAttachment[] = [];
+                if (latestBridge.mediaEnabled !== false && evFiles.length > 0 && slackBotToken) {
+                  for (const file of evFiles.slice(0, 3)) {
+                    const fileUrl = file.url_private_download || file.url_private;
+                    if (!fileUrl) continue;
+                    if (typeof file.size === "number" && file.size > 15 * 1024 * 1024) continue;
+                    const mime = file.mimetype?.split(";")[0]?.trim() || "application/octet-stream";
+                    const isVoice = mime.startsWith("audio/");
+                    const dl = await this.downloadUrlInboundFile(
+                      fileUrl,
+                      { Authorization: `Bearer ${slackBotToken}` },
+                      file.name || (isVoice ? "slack-audio.m4a" : "slack-file.bin"),
+                      mime,
+                      isVoice,
+                    );
+                    if (dl) downloadedAttachments.push(dl);
+                  }
+                }
+                const slackText =
+                  rawSlackText ||
+                  (downloadedAttachments.some((a) => a.isVoiceNote)
+                    ? "[Slack Audio Attachment]"
+                    : "[Slack File]");
                 const reply = await this.onIncomingMessage({
                   bridge: latestBridge,
                   senderName: ev.user ?? "Slack User",
                   chatId: slackChannel,
                   text: slackText,
+                  ...(downloadedAttachments.length > 0 ? { attachments: downloadedAttachments } : {}),
                 });
-                const { botToken: slackBotToken } = this.splitSlackTokens(
-                  rawTokenPair,
-                  latestBridge.webhookUrl,
-                );
                 if (
                   reply &&
                   !this.stopped &&
@@ -2098,6 +2323,7 @@ export class MessagingBridgeManager {
       text: string,
       senderId?: string,
       senderUsername?: string,
+      callbackData?: string,
     ) => {
       if (bridge.platform === "whatsapp") {
         if (!isAllowedWhatsAppChat(bridge.allowedChatId, chatId)) {
@@ -2122,6 +2348,7 @@ export class MessagingBridgeManager {
             senderName,
             chatId,
             text,
+            ...(callbackData ? { callbackData } : {}),
           });
           if (reply && !this.stopped) {
             const out = await this.sendOutbound(bridge, botToken, reply, chatId);
@@ -2182,6 +2409,38 @@ export class MessagingBridgeManager {
     }
 
     if (bridge.platform === "telegram") {
+      const cbq =
+        parsedBody.callback_query && typeof parsedBody.callback_query === "object"
+          ? (parsedBody.callback_query as {
+              id?: string;
+              data?: string;
+              from?: { id?: number; username?: string; first_name?: string };
+              message?: { chat?: { id?: number } };
+            })
+          : null;
+      if (cbq?.data?.trim() && cbq.message?.chat?.id !== undefined) {
+        const cbChatId = String(cbq.message.chat.id);
+        const cbUsername = cbq.from?.username;
+        const cbSenderName = cbq.from?.first_name || cbUsername || "Telegram User";
+        const cbSenderId = cbq.from?.id !== undefined ? String(cbq.from.id) : cbUsername;
+        const cbData = cbq.data.trim();
+        const dispatched = dispatchAsync(cbChatId, cbSenderName, cbData, cbSenderId, cbUsername, cbData);
+        if (dispatched && cbq.id && botToken) {
+          const primaryToken = botToken
+            .split(/[|,\s;]+/)
+            .map((s) => s.trim())
+            .filter(Boolean)[0];
+          if (primaryToken) {
+            void fetch(`https://api.telegram.org/bot${primaryToken}/answerCallbackQuery`, {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ callback_query_id: cbq.id, text: "Keputusan diterima." }),
+              signal: AbortSignal.timeout(5_000),
+            }).catch(() => {});
+          }
+        }
+        return { status: 200, body: { ok: true } };
+      }
       const msg =
         (parsedBody.message && typeof parsedBody.message === "object"
           ? (parsedBody.message as Record<string, unknown>)
@@ -2263,7 +2522,7 @@ export class MessagingBridgeManager {
         const senderName = memberUser?.username || directUser?.username || "Discord User";
         const senderId = memberUser?.id || directUser?.id || senderName;
         if (customId) {
-          dispatchAsync(chatId, senderName, customId, senderId, senderName);
+          dispatchAsync(chatId, senderName, customId, senderId, senderName, customId);
           return {
             status: 200,
             body: {
@@ -2502,6 +2761,40 @@ export class MessagingBridgeManager {
       const safeName = fallbackName.replace(/[^a-zA-Z0-9._-]+/g, "_").slice(0, 80) || "media.bin";
       const filePath = path.join(mediaDir, `${randomUUID().slice(0, 8)}-${safeName}`);
       await writeFile(filePath, bytes);
+      void pruneStaleBridgeMediaTempFiles().catch(() => {});
+      return {
+        filePath,
+        fileName: safeName,
+        mimeType,
+        isVoiceNote,
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  private async downloadUrlInboundFile(
+    url: string,
+    headers: Record<string, string> | undefined,
+    fallbackName: string,
+    mimeType: string,
+    isVoiceNote: boolean,
+  ): Promise<IncomingBridgeAttachment | null> {
+    try {
+      const fetched = await safePublicFetch(url, {
+        method: "GET",
+        headers,
+        signal: AbortSignal.timeout(BRIDGE_MEDIA_TIMEOUT_MS),
+      });
+      if (!fetched.response.ok) return null;
+      const bytes = new Uint8Array(await fetched.response.arrayBuffer());
+      if (bytes.byteLength === 0 || bytes.byteLength > 15 * 1024 * 1024) return null;
+      const mediaDir = path.join(os.tmpdir(), "sapbot-bridge-media");
+      mkdirSync(mediaDir, { recursive: true });
+      const safeName = fallbackName.replace(/[^a-zA-Z0-9._-]+/g, "_").slice(0, 80) || "media.bin";
+      const filePath = path.join(mediaDir, `${randomUUID().slice(0, 8)}-${safeName}`);
+      await writeFile(filePath, bytes);
+      void pruneStaleBridgeMediaTempFiles().catch(() => {});
       return {
         filePath,
         fileName: safeName,

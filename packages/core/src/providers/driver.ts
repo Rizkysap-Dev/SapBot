@@ -80,6 +80,8 @@ export type TurnEvent =
       type: "usage";
       inputTokens?: number;
       outputTokens?: number;
+      cacheReadTokens?: number;
+      cacheCreationTokens?: number;
       model?: string;
     }
   | { type: "error"; message: string };

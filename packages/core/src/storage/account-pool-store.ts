@@ -22,9 +22,16 @@ import { getCachedAccountUsageLimits, pickPrimaryQuotaSummary } from "../provide
 import { type CredentialRow, nowIso, type ProviderAccountRow, type WithTransaction } from "./row-mappers.js";
 import type { VaultStore } from "./vault-store.js";
 
-// Standard API token rates ($ per 1M tokens); estimates exclude caching, batch and service-tier adjustments.
-// Source: https://platform.claude.com/docs/en/about-claude/pricing (checked 2026-12-04).
+// Standard API token rates ($ per 1M tokens); cache reads billed at 0.1x and cache writes at 1.25x when reported.
+// Source: https://platform.claude.com/docs/en/about-claude/pricing (checked 2026-12-24).
 const STANDARD_TOKEN_RATES: Record<string, { input: number; output: number }> = {
+  "anthropic:claude-opus-5-5": { input: 15, output: 75 },
+  "anthropic:claude-sonnet-5-5": { input: 3, output: 15 },
+  "anthropic:claude-fable-5-2": { input: 3, output: 15 },
+  "anthropic:claude-haiku-5-5": { input: 0.8, output: 4 },
+  "anthropic:claude-opus-5": { input: 15, output: 75 },
+  "anthropic:claude-sonnet-5": { input: 3, output: 15 },
+  "anthropic:claude-fable-5": { input: 3, output: 15 },
   "anthropic:claude-sonnet-4-6": { input: 3, output: 15 },
   "anthropic:claude-sonnet-4-5": { input: 3, output: 15 },
   "anthropic:claude-sonnet-4": { input: 3, output: 15 },
@@ -36,12 +43,30 @@ const STANDARD_TOKEN_RATES: Record<string, { input: number; output: number }> = 
   "anthropic:claude-opus-4": { input: 15, output: 75 },
   "anthropic:claude-haiku-4-5": { input: 0.8, output: 4 },
   "anthropic:claude-3-5-haiku": { input: 0.8, output: 4 },
+  "claude:claude-opus-5-5": { input: 15, output: 75 },
+  "claude:claude-sonnet-5-5": { input: 3, output: 15 },
+  "claude:claude-fable-5-2": { input: 3, output: 15 },
+  "claude:claude-haiku-5-5": { input: 0.8, output: 4 },
+  "claude:claude-opus-5": { input: 15, output: 75 },
+  "claude:claude-sonnet-5": { input: 3, output: 15 },
+  "claude:claude-fable-5": { input: 3, output: 15 },
   "claude:claude-sonnet-4-6": { input: 3, output: 15 },
   "claude:claude-sonnet-4-5": { input: 3, output: 15 },
   "claude:claude-sonnet-4": { input: 3, output: 15 },
   "claude:claude-opus-4-6": { input: 15, output: 75 },
   "claude:claude-opus-4-5": { input: 15, output: 75 },
   "claude:claude-haiku-4-5": { input: 0.8, output: 4 },
+  "openai:gpt-6-luna": { input: 2.5, output: 10 },
+  "openai:gpt-6.1-sol": { input: 2.5, output: 10 },
+  "openai:gpt-6-astra": { input: 5, output: 20 },
+  "openai:gpt-5.6-terra": { input: 2.5, output: 10 },
+  "openai:gpt-5.6-luna": { input: 2.5, output: 10 },
+  "openai:gpt-5.6-sol": { input: 2.5, output: 10 },
+  "openai:gpt-5.6": { input: 2.5, output: 10 },
+  "openai:gpt-5.6-mini": { input: 0.4, output: 1.6 },
+  "openai:gpt-5.6-nano": { input: 0.1, output: 0.4 },
+  "openai:gpt-5.5": { input: 2.5, output: 10 },
+  "openai:gpt-5.5-codex": { input: 2.5, output: 10 },
   "openai:gpt-5.4": { input: 2.5, output: 10 },
   "openai:gpt-5.4-mini": { input: 0.4, output: 1.6 },
   "openai:gpt-5.4-nano": { input: 0.1, output: 0.4 },
@@ -61,6 +86,10 @@ const STANDARD_TOKEN_RATES: Record<string, { input: number; output: number }> = 
   "openai:o3": { input: 2, output: 8 },
   "openai:o3-mini": { input: 1.1, output: 4.4 },
   "openai:o4-mini": { input: 1.1, output: 4.4 },
+  "gemini:gemini-4-neon": { input: 1.25, output: 10 },
+  "gemini:gemini-4-hydrogen": { input: 1.25, output: 10 },
+  "gemini:gemini-4-argon": { input: 0.3, output: 1.2 },
+  "gemini:gemini-3.8-flash": { input: 0.15, output: 0.6 },
   "gemini:gemini-3.1-pro": { input: 1.25, output: 10 },
   "gemini:gemini-3-pro": { input: 1.25, output: 10 },
   "gemini:gemini-3-flash": { input: 0.15, output: 0.6 },
@@ -70,6 +99,10 @@ const STANDARD_TOKEN_RATES: Record<string, { input: number; output: number }> = 
   "gemini:gemini-2.0-flash": { input: 0.1, output: 0.4 },
   "deepseek:deepseek-chat": { input: 0.27, output: 1.1 },
   "deepseek:deepseek-reasoner": { input: 0.55, output: 2.19 },
+  "xai:grok-4.7": { input: 3, output: 15 },
+  "xai:grok-4.6": { input: 3, output: 15 },
+  "xai:grok-4.5": { input: 3, output: 15 },
+  "xai:grok-code-fast-1": { input: 0.3, output: 1.5 },
   "xai:grok-4": { input: 3, output: 15 },
   "xai:grok-3": { input: 3, output: 15 },
   "xai:grok-3-mini": { input: 0.3, output: 0.5 },
@@ -87,7 +120,7 @@ function normalizeModelIdForPricing(rawModel: string): string {
   clean = clean
     .replace(/-preview(?:-\d{2}-\d{2})?$/i, "")
     .replace(/-(?:\d{8}|\d{4}-\d{2}-\d{2})$/i, "")
-    .replace(/-(?:latest|exp|high|medium|low|minimal|thinking)$/i, "");
+    .replace(/-(?:latest|exp|xhigh|high|medium|low|minimal|thinking)$/i, "");
   // Normalize claude dot versions (e.g. claude-sonnet-4.6 -> claude-sonnet-4-6)
   if (clean.startsWith("claude-")) {
     clean = clean.replace(/\./g, "-");
@@ -142,12 +175,18 @@ export function hasKnownModelPricing(providerId: string, model: string): boolean
   );
 }
 
+export interface TokenCacheBreakdown {
+  cacheReadTokens?: number;
+  cacheCreationTokens?: number;
+}
+
 export function estimateModelCostUsd(
   providerId: string,
   model: string,
   inputTokens: number,
   outputTokens: number,
   authType?: "api-key" | "subscription" | "custom-endpoint" | "local" | null,
+  cacheBreakdown?: TokenCacheBreakdown | null,
 ): number {
   if (
     providerId === "ollama" ||
@@ -158,7 +197,16 @@ export function estimateModelCostUsd(
     return 0;
   const rates = resolveStandardTokenRates(providerId, model);
   if (!rates) return 0;
-  return (inputTokens * rates.input + outputTokens * rates.output) / 1_000_000;
+  const totalIn = Math.max(0, inputTokens);
+  const totalOut = Math.max(0, outputTokens);
+  const cacheRead = Math.min(totalIn, Math.max(0, cacheBreakdown?.cacheReadTokens ?? 0));
+  const cacheCreate = Math.min(
+    Math.max(0, totalIn - cacheRead),
+    Math.max(0, cacheBreakdown?.cacheCreationTokens ?? 0),
+  );
+  const regularIn = Math.max(0, totalIn - cacheRead - cacheCreate);
+  const effectiveInputTokens = regularIn + cacheCreate * 1.25 + cacheRead * 0.1;
+  return (effectiveInputTokens * rates.input + totalOut * rates.output) / 1_000_000;
 }
 
 /**
@@ -814,6 +862,8 @@ export class AccountPoolStore {
     model: string;
     inputTokens: number;
     outputTokens: number;
+    cacheReadTokens?: number;
+    cacheCreationTokens?: number;
     durationMs: number;
     queueMs?: number;
     llmMs?: number;
@@ -834,6 +884,12 @@ export class AccountPoolStore {
       params.inputTokens,
       params.outputTokens,
       accountRow?.auth_type ?? null,
+      params.cacheReadTokens || params.cacheCreationTokens
+        ? {
+            cacheReadTokens: params.cacheReadTokens,
+            cacheCreationTokens: params.cacheCreationTokens,
+          }
+        : null,
     );
     const normPhaseMs = (val: number | undefined): number | null =>
       typeof val === "number" && Number.isFinite(val) ? Math.max(0, Math.round(val)) : null;
