@@ -369,3 +369,43 @@ export function extractDirectoryContextCandidates(
   out.push(cleanTarget);
   return out;
 }
+
+/**
+ * Format workspace file preview errors into concise, user-friendly messages without exposing
+ * misleading raw fallback `ENOENT: stat '/.../Agents/<other-agent>/...'` paths when a referenced
+ * file does not exist yet.
+ */
+export function formatWorkspaceFilePreviewError(
+  primaryPath: string,
+  error: unknown,
+  t: (en: string, id: string) => string,
+): string {
+  const cleanPath = primaryPath.trim();
+  const baseName = cleanPath.split(/[\\/]/).filter(Boolean).pop() || cleanPath || "file";
+  const rawMessage = error instanceof Error ? error.message : typeof error === "string" ? error : "";
+  const stripped = rawMessage
+    .replace(/^Error invoking remote method '[^']+':\s*/i, "")
+    .replace(/^Error:\s*/i, "")
+    .trim();
+
+  const isNotFound =
+    !stripped || /\bENOENT\b|no such file or directory|file not found|\bnot found\b|\b404\b/i.test(stripped);
+
+  if (isNotFound) {
+    if (cleanPath.includes("/") || cleanPath.includes("\\")) {
+      return t(
+        `File "${baseName}" has not been created yet or was not found at "${cleanPath}".`,
+        `Berkas "${baseName}" belum tersedia atau tidak ditemukan di "${cleanPath}".`,
+      );
+    }
+    return t(
+      `File "${baseName}" was not found in the workspace or Shared folder yet.`,
+      `Berkas "${baseName}" belum ditemukan di ruang kerja maupun folder Shared.`,
+    );
+  }
+
+  return (
+    stripped ||
+    t(`File "${baseName}" could not be opened.`, `Berkas "${baseName}" tidak ditemukan atau gagal dibuka.`)
+  );
+}

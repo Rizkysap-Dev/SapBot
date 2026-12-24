@@ -22,10 +22,24 @@ describe("Wave 7A: Bubble-scoped Hover & Enter-to-Submit Standardization", () =>
     assert.ok(channelView.includes("group/msg"));
     assert.ok(channelView.includes("group-hover/msg:opacity-100"));
     assert.ok(channelView.includes("group-focus-within/msg:opacity-100"));
-    assert.ok(channelView.includes("group/msg relative inline-flex max-w-xl flex-col items-end"));
-    assert.ok(channelView.includes("group/msg relative inline-flex w-fit max-w-2xl flex-col items-start"));
-    assert.ok(messageCard.includes("group/msg relative inline-flex max-w-[78%] flex-col items-end"));
-    assert.ok(messageCard.includes("group/msg relative inline-flex w-fit max-w-3xl flex-col items-start"));
+    assert.ok(
+      channelView.includes(
+        "group/msg relative inline-flex max-w-[min(100%,36rem)] min-w-0 flex-col items-end",
+      ),
+    );
+    assert.ok(
+      channelView.includes(
+        "group/msg relative inline-flex w-fit max-w-[min(100%,42rem)] min-w-0 flex-col items-start",
+      ),
+    );
+    assert.ok(
+      messageCard.includes("group/msg relative inline-flex max-w-[min(100%,78%)] min-w-0 flex-col items-end"),
+    );
+    assert.ok(
+      messageCard.includes(
+        "group/msg relative inline-flex w-fit max-w-[min(100%,48rem)] min-w-0 flex-col items-start",
+      ),
+    );
   });
 
   it("isSubmitShortcut triggers only on Cmd+Enter or Ctrl+Enter outside IME composition", () => {

@@ -33,6 +33,8 @@ import {
   Loader2,
   Maximize2,
   Mic,
+  MoreHorizontal,
+  PanelRight,
   Paperclip,
   Pause,
   Pencil,
@@ -90,6 +92,7 @@ import { type ActiveMeetingRecorderHandle, startMeetingAudioRecording } from "..
 import {
   buildPreviewAttachmentFromFilePreview,
   formatAttachmentSize,
+  formatWorkspaceFilePreviewError,
   isBlockedStageAttachmentName,
   isSafeInlineImageAttachment,
   isVideoAttachment,
@@ -326,8 +329,8 @@ const ChannelMessageRow = memo(function ChannelMessageRow({
           isHighlighted ? "rounded-2xl ring-2 ring-sky-400/70 ring-offset-2 ring-offset-transparent" : ""
         }`}
       >
-        <div className="group/msg relative inline-flex max-w-xl flex-col items-end">
-          <div className="sapbot-user-bubble w-fit max-w-full rounded-[18px] rounded-br-[4px] border px-4 py-2.5 text-[14.5px] leading-relaxed">
+        <div className="group/msg relative inline-flex max-w-[min(100%,36rem)] min-w-0 flex-col items-end">
+          <div className="sapbot-user-bubble w-fit max-w-full min-w-0 overflow-hidden rounded-[18px] rounded-br-[4px] border px-4 py-2.5 text-[14.5px] leading-relaxed">
             {quotedParent && (
               <button
                 type="button"
@@ -436,8 +439,8 @@ const ChannelMessageRow = memo(function ChannelMessageRow({
         </span>
       </div>
 
-      <div className="group/msg relative inline-flex w-fit max-w-2xl flex-col items-start">
-        <div className="k3-surface w-fit max-w-full rounded-[18px] rounded-bl-[4px] px-4 py-3 text-[14.5px] leading-relaxed text-[color:var(--k3-text-primary)]">
+      <div className="group/msg relative inline-flex w-fit max-w-[min(100%,42rem)] min-w-0 flex-col items-start">
+        <div className="k3-surface w-fit max-w-full min-w-0 overflow-hidden rounded-[18px] rounded-bl-[4px] px-4 py-3 text-[14.5px] leading-relaxed text-[color:var(--k3-text-primary)]">
           {quotedParent && (
             <button
               type="button"
@@ -539,7 +542,7 @@ const ChannelMessagesStream = memo(function ChannelMessagesStream({
   }, [agents]);
 
   return (
-    <div className="mx-auto max-w-3xl space-y-6">
+    <div className="mx-auto w-full min-w-0 max-w-3xl space-y-6">
       {compactedSummary?.trim() ? (
         <div className="k3-surface rounded-xl border border-[color:var(--k3-border-subtle)] px-3.5 py-2.5 text-xs">
           <button
@@ -884,6 +887,8 @@ export function ChannelWorkspaceView({
     Record<string, { agentId: string; agentName: string; guest?: boolean; text: string }>
   >({});
   const [channelRoutineCount, setChannelRoutineCount] = useState(0);
+  const [channelMoreMenuOpen, setChannelMoreMenuOpen] = useState(false);
+  const channelMoreMenuRef = useRef<HTMLDivElement | null>(null);
   const [mentionPickerOpen, setMentionPickerOpen] = useState(false);
   const [composerModalOpen, setComposerModalOpen] = useState(false);
   const [mentionActiveIndex, setMentionActiveIndex] = useState(0);
@@ -1072,6 +1077,28 @@ export function ChannelWorkspaceView({
       window.removeEventListener("keydown", onKeyDown);
     };
   }, [showMentionMenu, activeCaretMention]);
+
+  // Dismiss compact channel header overflow menu on Escape or outside pointerdown
+  useEffect(() => {
+    if (!channelMoreMenuOpen) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (channelMoreMenuRef.current && !channelMoreMenuRef.current.contains(e.target as Node)) {
+        setChannelMoreMenuOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.stopPropagation();
+        setChannelMoreMenuOpen(false);
+      }
+    };
+    window.addEventListener("pointerdown", onPointerDown);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("pointerdown", onPointerDown);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [channelMoreMenuOpen]);
 
   // Dismiss header channel switcher on Escape or outside pointerdown
   useEffect(() => {
@@ -2039,6 +2066,7 @@ export function ChannelWorkspaceView({
       if (candidateAgents.length === 0) return;
       const pathTries = [relPath, ...(fallbackPaths ?? [])];
       void (async () => {
+        let firstErr: unknown = null;
         let lastErr: unknown = null;
         for (const tryPath of pathTries) {
           for (const candidateAgent of candidateAgents) {
@@ -2053,18 +2081,12 @@ export function ChannelWorkspaceView({
               });
               return;
             } catch (err) {
+              if (firstErr === null) firstErr = err;
               lastErr = err;
             }
           }
         }
-        setSendError(
-          lastErr instanceof Error
-            ? lastErr.message
-            : t(
-                `File "${relPath}" could not be opened.`,
-                `Berkas "${relPath}" tidak ditemukan atau gagal dibuka.`,
-              ),
-        );
+        setSendError(formatWorkspaceFilePreviewError(relPath, firstErr ?? lastErr, t));
       })();
     },
     [t],
@@ -2152,7 +2174,7 @@ export function ChannelWorkspaceView({
       {/* Main Collaboration Stream */}
       <section
         aria-label={t("Channel stream", "Alur kanal")}
-        className="relative flex min-h-0 min-w-0 flex-1 flex-col"
+        className="@container relative flex min-h-0 min-w-0 flex-1 flex-col"
         onDragEnter={(e: DragEvent<HTMLElement>) => {
           if (channel.status !== "active" || !Array.from(e.dataTransfer?.types ?? []).includes("Files")) {
             return;
@@ -2210,15 +2232,15 @@ export function ChannelWorkspaceView({
           </div>
         )}
         {/* Channel Header */}
-        <header className="app-drag-region relative z-30 grid h-13 shrink-0 grid-cols-[minmax(0,1fr)_minmax(0,auto)_minmax(min-content,1fr)] items-center gap-2 border-b border-[color:var(--k3-border-subtle)] px-4">
-          <div className="flex min-w-0 items-center gap-1.5 overflow-hidden">
+        <header className="app-drag-region relative z-30 flex h-13 shrink-0 items-center justify-between gap-2 border-b border-[color:var(--k3-border-subtle)] px-3 @[760px]:grid @[760px]:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] @[760px]:px-4">
+          <div className="hidden min-w-0 items-center gap-1.5 overflow-hidden @[760px]:flex">
             {ownerAgent && (
               <span
                 title={t(
                   `Channel Lead: ${ownerAgent.name} (handles messages without @mention)`,
                   `Ketua Kanal: ${ownerAgent.name} (menangani pesan tanpa @sebut)`,
                 )}
-                className="app-no-drag hidden min-w-0 max-w-[170px] shrink items-center gap-1 rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[10.5px] font-medium text-amber-300 lg:inline-flex"
+                className="app-no-drag hidden min-w-0 max-w-[170px] shrink items-center gap-1 rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[10.5px] font-medium text-amber-300 @[840px]:inline-flex"
               >
                 <Crown className="h-2.5 w-2.5 shrink-0" />
                 <span className="truncate">{ownerAgent.name}</span>
@@ -2231,7 +2253,10 @@ export function ChannelWorkspaceView({
             )}
           </div>
 
-          <div ref={channelSwitcherRef} className="app-no-drag flex min-w-0 max-w-full justify-center">
+          <div
+            ref={channelSwitcherRef}
+            className="app-no-drag flex min-w-0 max-w-full shrink items-center justify-start @[760px]:justify-center"
+          >
             <button
               ref={channelSwitcherTriggerRef}
               type="button"
@@ -2240,7 +2265,7 @@ export function ChannelWorkspaceView({
               aria-expanded={channelSwitcherOpen}
               aria-label={t("Switch collaboration channel", "Pindah kanal kolaborasi")}
               title={t("Switch channel", "Ganti kanal")}
-              className="k3-cta-secondary sapbot-press inline-flex max-w-full min-w-0 items-center gap-1.5 rounded-full px-3 py-1 transition"
+              className="k3-cta-secondary sapbot-press inline-flex max-w-full min-w-0 items-center gap-1.5 rounded-full px-2.5 py-1 transition @[560px]:px-3"
             >
               <ChannelLogo
                 channelId={channel.id}
@@ -2252,7 +2277,7 @@ export function ChannelWorkspaceView({
               <span className="min-w-0 truncate text-[13px] font-semibold text-[color:var(--k3-text-primary)]">
                 #{channel.name}
               </span>
-              <span className="hidden shrink-0 text-[11px] text-[color:var(--k3-text-secondary)] sm:inline">
+              <span className="hidden shrink-0 text-[11px] text-[color:var(--k3-text-secondary)] @[580px]:inline">
                 · {t(`${memberAgents.length} agents`, `${memberAgents.length} agen`)}
               </span>
               <ChevronDown
@@ -2380,7 +2405,7 @@ export function ChannelWorkspaceView({
               onClick={() => void handleOpenChannelDiff()}
               title={t("Inspect Worktree Visual Diff", "Lihat Visual Diff Worktree")}
               aria-label={t("Inspect Worktree Visual Diff", "Lihat Visual Diff Worktree")}
-              className="k3-cta-secondary rounded-full p-1.5"
+              className="k3-cta-secondary hidden rounded-full p-1.5 @[640px]:inline-flex"
             >
               <GitCompare className="h-3.5 w-3.5" />
             </button>
@@ -2407,7 +2432,7 @@ export function ChannelWorkspaceView({
               title={t("Edit channel name & topic", "Edit nama & topik kanal")}
               aria-label={t("Edit channel name & topic", "Edit nama & topik kanal")}
               aria-expanded={editChannelOpen}
-              className="k3-cta-secondary rounded-full p-1.5"
+              className="k3-cta-secondary hidden rounded-full p-1.5 @[640px]:inline-flex"
             >
               <Pencil className="h-3.5 w-3.5" />
             </button>
@@ -2435,20 +2460,74 @@ export function ChannelWorkspaceView({
                 onClick={() => setConfirmClearHistory(true)}
                 title={t("Clear channel history", "Bersihkan riwayat kanal")}
                 aria-label={t("Clear channel history", "Bersihkan riwayat kanal")}
-                className="k3-cta-secondary rounded-full p-1.5 text-[color:var(--k3-text-secondary)] hover:border-rose-400 hover:text-rose-400"
+                className="k3-cta-secondary hidden rounded-full p-1.5 text-[color:var(--k3-text-secondary)] hover:border-rose-400 hover:text-rose-400 @[640px]:inline-flex"
               >
                 <Eraser className="h-3.5 w-3.5" />
               </button>
             )}
+            <div ref={channelMoreMenuRef} className="relative @[640px]:hidden">
+              <button
+                type="button"
+                onClick={() => setChannelMoreMenuOpen((v) => !v)}
+                aria-expanded={channelMoreMenuOpen}
+                aria-label={t("More channel actions", "Tindakan kanal lainnya")}
+                title={t("More channel actions", "Tindakan kanal lainnya")}
+                className={`rounded-full border p-1.5 transition ${
+                  channelMoreMenuOpen ? "sapbot-active-chip" : "k3-cta-secondary"
+                }`}
+              >
+                <MoreHorizontal className="h-3.5 w-3.5" />
+              </button>
+              {channelMoreMenuOpen && (
+                <div className="k3-elevated absolute right-0 top-full z-50 mt-2 w-48 rounded-xl p-1 text-xs shadow-2xl">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setChannelMoreMenuOpen(false);
+                      void handleOpenChannelDiff();
+                    }}
+                    className="k3-row-hover flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[color:var(--k3-text-primary)]"
+                  >
+                    <GitCompare className="h-3.5 w-3.5 text-[color:var(--k3-text-secondary)]" />
+                    <span>{t("Worktree Visual Diff", "Visual Diff Worktree")}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setChannelMoreMenuOpen(false);
+                      setEditChannelOpen((v) => !v);
+                    }}
+                    className="k3-row-hover flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[color:var(--k3-text-primary)]"
+                  >
+                    <Pencil className="h-3.5 w-3.5 text-[color:var(--k3-text-secondary)]" />
+                    <span>{t("Edit channel", "Edit kanal")}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setChannelMoreMenuOpen(false);
+                      setConfirmClearHistory(true);
+                    }}
+                    className="k3-row-hover flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-rose-400"
+                  >
+                    <Eraser className="h-3.5 w-3.5" />
+                    <span>{t("Clear history", "Bersihkan riwayat")}</span>
+                  </button>
+                </div>
+              )}
+            </div>
             <button
               type="button"
               onClick={() => togglePanelOpen((v) => !v)}
               aria-pressed={panelOpen}
-              className={`h-8 shrink-0 rounded-full border px-3 text-xs font-medium transition ${
+              aria-label={t("Toggle Inspector", "Buka/tutup Inspektor")}
+              title={t("Inspector", "Inspektor")}
+              className={`inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full border px-2 text-xs font-medium transition @[460px]:px-3 ${
                 panelOpen ? "sapbot-active-chip" : "k3-cta-secondary"
               }`}
             >
-              {t("Inspector", "Inspektor")}
+              <PanelRight className="h-3.5 w-3.5 @[460px]:hidden" />
+              <span className="hidden @[460px]:inline">{t("Inspector", "Inspektor")}</span>
             </button>
           </div>
         </header>
@@ -2649,9 +2728,9 @@ export function ChannelWorkspaceView({
               setShowScrollBottom(update.showScrollToBottom && messages.length > 0);
             }}
             style={{ overflowAnchor: "none" }}
-            className="flex-1 overflow-y-auto px-5 pt-6 pb-8 focus:outline-none"
+            className="flex-1 overflow-x-hidden overflow-y-auto px-5 pt-6 pb-10 focus:outline-none"
           >
-            <div ref={scrollInnerRef} className="space-y-5">
+            <div ref={scrollInnerRef} className="min-w-0 space-y-5">
               {hasMore && (
                 <div className="flex justify-center pb-1">
                   <button
@@ -2738,7 +2817,7 @@ export function ChannelWorkspaceView({
                         {t("Streaming...", "Mengetik...")}
                       </span>
                     </div>
-                    <div className="k3-surface w-fit max-w-2xl rounded-[18px] rounded-bl-[4px] px-4 py-3 text-[14.5px] leading-relaxed text-[color:var(--k3-text-primary)]">
+                    <div className="k3-surface w-fit max-w-[min(100%,42rem)] min-w-0 overflow-hidden rounded-[18px] rounded-bl-[4px] px-4 py-3 text-[14.5px] leading-relaxed text-[color:var(--k3-text-primary)]">
                       <MarkdownBody
                         content={draft.text}
                         isStreaming
