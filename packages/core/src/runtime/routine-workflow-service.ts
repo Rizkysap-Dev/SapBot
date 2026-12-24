@@ -1409,6 +1409,7 @@ export class RoutineWorkflowService {
 
     void (async () => {
       let latestStepResults = initialStepResults.map((step) => ({ ...step }));
+      const self = this;
       try {
         const outcome = await executeWorkflowGraph(wf, initialInput, fallbackAgentId, {
           signal: workflowController.signal,
@@ -1427,22 +1428,22 @@ export class RoutineWorkflowService {
               triggerOrigin: "workflow",
               workflowId: wf.id,
             }),
-          runSubworkflow: async ({
+          runSubworkflow: async function runNestedSubworkflow({
             workflowId: subId,
             input: subInput,
             depth,
             ancestorWorkflowIds,
             signal,
-          }) => {
-            const subWf = this.deps.db.getWorkflow(subId);
+          }) {
+            const subWf = self.deps.db.getWorkflow(subId);
             if (!subWf) throw new Error(`Subworkflow "${subId}" not found.`);
-            const { fallbackAgentId: subFallback } = this.#resolveAndValidateWorkflowAgents(subWf);
+            const { fallbackAgentId: subFallback } = self.#resolveAndValidateWorkflowAgents(subWf);
             const subOutcome = await executeWorkflowGraph(subWf, subInput, subFallback, {
               signal: signal ?? workflowController.signal,
               subworkflowDepth: depth,
               ancestorWorkflowIds,
               runAgentPrompt: ({ agentId, prompt, overrideProviderId, overrideModel, signal: subSig }) =>
-                this.deps.runQuickPrompt(agentId, prompt, [], {
+                self.deps.runQuickPrompt(agentId, prompt, [], {
                   overrideProviderId,
                   overrideModel,
                   signal: subSig ?? workflowController.signal,
@@ -1450,8 +1451,53 @@ export class RoutineWorkflowService {
                   triggerOrigin: "workflow",
                   workflowId: subWf.id,
                 }),
-              requestApproval: async () => false,
-              deliverOutput: async () => undefined,
+              runSubworkflow: runNestedSubworkflow,
+              requestApproval: async ({ workflowName, nodeTitle, previewText, agentId, signal: appSig }) => {
+                const targetAgent = self.deps.db.getAgent(agentId) ?? self.deps.db.listAgents()[0];
+                if (!targetAgent) return false;
+                const res = await self.deps.interactions.acknowledgeRequest({
+                  agentId: targetAgent.id,
+                  threadId: targetAgent.activeThreadId ?? `wf-${run.id}`,
+                  messageId: `wf-msg-${randomUUID()}`,
+                  title: `Workflow Approval: ${workflowName} (${nodeTitle})`,
+                  summary: previewText.slice(0, 1000),
+                  confirmLabel: "Approve & Continue",
+                  cancelLabel: "Reject Workflow",
+                  signal: appSig ?? workflowController.signal,
+                });
+                return res.confirmed;
+              },
+              deliverOutput: async ({
+                targetType,
+                targetId,
+                content,
+                stepId,
+                deliveryKey,
+                signal: delSig,
+              }) => {
+                if (!targetId || targetType === "none") return;
+                const key =
+                  deliveryKey ||
+                  (stepId ? `wf:${run.id}:sub:${subWf.id}:step:${stepId}` : `wf:${run.id}:sub:${subWf.id}`);
+                if (self.deps.db.hasDeliveredOutboundByDeliveryKey(key)) {
+                  return;
+                }
+                return self.deps.deliverOrEnqueueOutbound({
+                  signal: delSig,
+                  targetType,
+                  targetId,
+                  payload: {
+                    workflowId: subWf.id,
+                    workflowRunId: run.id,
+                    workflowStepId: stepId ?? null,
+                    deliveryKey: key,
+                    workflowName: subWf.name,
+                    senderId: `workflow:${subWf.id}`,
+                    senderName: `Workflow (${subWf.name})`,
+                    content,
+                  },
+                });
+              },
               onProgress: () => {},
             });
             if (subOutcome.status !== "completed") {

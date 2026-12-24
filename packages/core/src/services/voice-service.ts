@@ -1058,8 +1058,39 @@ export class VoiceService {
         };
       }
       await writeFile(outMp3, buffer);
+      const playbackCmd: { bin: string; args: string[] } | null =
+        process.platform === "darwin"
+          ? { bin: "/usr/bin/afplay", args: [outMp3] }
+          : process.platform === "linux"
+            ? (() => {
+                const candidates: Array<{ bins: string[]; args: string[] }> = [
+                  {
+                    bins: ["/usr/bin/ffplay", "/usr/local/bin/ffplay"],
+                    args: ["-nodisp", "-autoexit", "-loglevel", "quiet", outMp3],
+                  },
+                  { bins: ["/usr/bin/mpg123", "/usr/local/bin/mpg123"], args: ["-q", outMp3] },
+                  { bins: ["/usr/bin/paplay", "/usr/local/bin/paplay"], args: [outMp3] },
+                  { bins: ["/usr/bin/aplay", "/usr/local/bin/aplay"], args: [outMp3] },
+                ];
+                for (const c of candidates) {
+                  const found = c.bins.find((b) => existsSync(b));
+                  if (found) return { bin: found, args: c.args };
+                }
+                return null;
+              })()
+            : null;
+      if (!playbackCmd) {
+        await rm(tmpDir, { recursive: true, force: true }).catch(() => {});
+        return {
+          ok: false,
+          engine: "elevenlabs-flash-v2.5",
+          detectedLanguage,
+          voice: voiceId,
+          error: `No local audio playback player available on ${process.platform} (install ffplay or mpg123).`,
+        };
+      }
       await new Promise<void>((resolve) => {
-        const child = execFile("/usr/bin/afplay", [outMp3], { timeout: 90_000 }, () => {
+        const child = execFile(playbackCmd.bin, playbackCmd.args, { timeout: 90_000 }, () => {
           if (child.pid === this.activeSpeechPid) {
             this.activeSpeechPid = null;
           }
@@ -1428,15 +1459,19 @@ export class VoiceService {
       this.#db.getProviderCredential("elevenlabs")?.apiKey ||
       this.#db.getVaultSecretByQuery("elevenlabs", "api-key") ||
       null;
+    const openaiAcct = this.#db.pickAvailableAccount("openai");
     const openaiCred = this.#db.getProviderCredential("openai");
     const openaiKey =
+      openaiAcct.apiKey ||
       openaiCred?.apiKey ||
       process.env.OPENAI_API_KEY?.trim() ||
       this.#db.getVaultSecretByQuery("openai", "api-key") ||
       null;
+    const geminiAcct = this.#db.pickAvailableAccount("gemini");
     const geminiKey =
-      this.#db.getProviderCredential("google")?.apiKey ||
+      geminiAcct.apiKey ||
       this.#db.getProviderCredential("gemini")?.apiKey ||
+      this.#db.getProviderCredential("google")?.apiKey ||
       process.env.GEMINI_API_KEY?.trim() ||
       process.env.GOOGLE_API_KEY?.trim() ||
       this.#db.getVaultSecretByQuery("gemini", "api-key") ||

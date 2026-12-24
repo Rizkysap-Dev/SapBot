@@ -724,11 +724,14 @@ export async function runRecordedBrowserSkill(params: {
         params.input.agentId,
       );
     }
-    // keypress fallback via wait/noop if selector missing
+    // Real keyboard key press (Enter, Tab, Escape, ArrowDown, etc.)
+    const rawKey = step.value ? interpolateTemplate(step.value, mergedVars).trim() : "Enter";
+    const keyName = rawKey || "Enter";
     return params.executeBrowserAction(
       {
-        action: "wait",
-        waitMs: 150,
+        action: "keypress",
+        text: keyName,
+        ...(sel ? { selector: sel } : {}),
         ...(tabId ? { tabId } : {}),
         ...(effectiveProfileId ? { profileId: effectiveProfileId } : {}),
       },

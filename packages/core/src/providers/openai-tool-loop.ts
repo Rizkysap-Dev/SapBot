@@ -43,16 +43,18 @@ type OpenAiChatMessage =
 
 function buildInitialMessages(input: TurnInput): OpenAiChatMessage[] {
   const messages: OpenAiChatMessage[] = [];
-  if (input.systemPrompt.trim()) {
-    messages.push({ role: "system", content: input.systemPrompt.trim() });
+  // Merge systemPrompt + volatile turnContext into a single leading `role: "system"` message so
+  // DeepSeek-R1, Mistral, and local Ollama/LM Studio templates never reject a non-leading system message.
+  const combinedSystem = [input.systemPrompt.trim(), input.turnContext?.trim() ?? ""]
+    .filter(Boolean)
+    .join("\n\n");
+  if (combinedSystem) {
+    messages.push({ role: "system", content: combinedSystem });
   }
   for (const item of selectHistoryMessagesForContext(input.history, {
     maxContextTokens: input.contextWindowTokens,
   })) {
     messages.push({ role: item.role, content: item.content });
-  }
-  if (input.turnContext?.trim()) {
-    messages.push({ role: "system", content: input.turnContext.trim() });
   }
   const promptText = formatPromptWithAttachments(input.prompt, input.attachments);
   const visionImages = loadVisionImageAttachments(input.attachments);
@@ -76,6 +78,46 @@ function buildInitialMessages(input: TurnInput): OpenAiChatMessage[] {
   return messages;
 }
 
+const OPENAI_MID_TURN_TOOL_KEEP_RECENT = 6;
+
+export function pruneOlderOpenAiToolResults(
+  messages: OpenAiChatMessage[],
+  contextWindowTokens?: number,
+): number {
+  const maxChars = Math.min(360_000, Math.max(80_000, Math.floor((contextWindowTokens ?? 128_000) * 2.2)));
+  let totalChars = 0;
+  const toolMsgIndices: number[] = [];
+  for (let i = 0; i < messages.length; i += 1) {
+    const msg = messages[i];
+    if (!msg) continue;
+    if (msg.role === "tool") {
+      toolMsgIndices.push(i);
+      totalChars += msg.content.length;
+    } else if (typeof msg.content === "string") {
+      totalChars += msg.content.length;
+    } else if (Array.isArray(msg.content)) {
+      for (const part of msg.content) {
+        if (part.type === "text") totalChars += part.text.length;
+      }
+    }
+  }
+  if (totalChars <= maxChars || toolMsgIndices.length <= OPENAI_MID_TURN_TOOL_KEEP_RECENT) {
+    return 0;
+  }
+  let pruned = 0;
+  const pruneUntil = toolMsgIndices.length - OPENAI_MID_TURN_TOOL_KEEP_RECENT;
+  for (let k = 0; k < pruneUntil && totalChars > maxChars * 0.78; k += 1) {
+    const idx = toolMsgIndices[k];
+    const msg = idx !== undefined ? messages[idx] : undefined;
+    if (msg?.role !== "tool" || msg.content.length <= 360) continue;
+    const before = msg.content.length;
+    msg.content = `${msg.content.slice(0, 240)}\n...[pruned ${before - 240} chars mid-turn to preserve context window]`;
+    totalChars -= before - msg.content.length;
+    pruned += 1;
+  }
+  return pruned;
+}
+
 export async function* streamOpenAiChatWithTools(params: {
   idleTimeoutMs?: number;
   descriptor: ProviderDescriptor;
@@ -92,6 +134,9 @@ export async function* streamOpenAiChatWithTools(params: {
   for (let turn = 0; turn < maxTurns; turn += 1) {
     if (input.signal.aborted) {
       return;
+    }
+    if (turn >= OPENAI_MID_TURN_TOOL_KEEP_RECENT) {
+      pruneOlderOpenAiToolResults(messages, input.contextWindowTokens);
     }
 
     const activeTools = input.getOpenAiTools ? input.getOpenAiTools() : input.openAiTools;

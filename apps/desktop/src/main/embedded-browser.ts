@@ -1373,6 +1373,27 @@ export class EmbeddedBrowserManager {
         return { ...this.getState(), ok: true, action: "wait", waitedMs: ms, url: wc.getURL() };
       }
 
+      case "keypress": {
+        const keyCode = (input.text?.trim() || "Enter").slice(0, 64);
+        if (input.selector?.trim()) {
+          await wc
+            .executeJavaScript(
+              `(() => { const el = document.querySelector(${JSON.stringify(input.selector.trim())}); if (el && typeof el.focus === 'function') { el.focus(); return true; } return false; })()`,
+              true,
+            )
+            .catch(() => false);
+        }
+        wc.sendInputEvent({ type: "keyDown", keyCode });
+        wc.sendInputEvent({ type: "keyUp", keyCode });
+        await new Promise((r) => setTimeout(r, 80));
+        if (wc.isDestroyed()) {
+          return { ...this.getState(), ok: false, action: "keypress", error: "Tab closed." };
+        }
+        this.syncTabMeta(tab);
+        this.emitState();
+        return { ...this.getState(), ok: true, action: "keypress", key: keyCode, url: wc.getURL() };
+      }
+
       case "autofill_vault": {
         if (!input.vaultItemId || !lookupVaultSecret) {
           return { ok: false, action: "autofill_vault", error: "vaultItemId and lookup function required." };

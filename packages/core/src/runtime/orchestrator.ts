@@ -720,6 +720,20 @@ export class SapBotOrchestrator {
         this.runWorkflow(workflowId, initialInput, triggeredBy),
       sendChannelMessage: (input, channelOptions) => this.sendChannelMessage(input, channelOptions),
       getActiveTurnSnapshots: () => this.turnRunner.getActiveTurnSnapshots(),
+      cancelStalledTurn: (agentId) => {
+        this.abortAgent(agentId);
+      },
+      markWorkflowRunInterrupted: (runId, reason) => {
+        const existing = this.db.listWorkflowRuns().find((r) => r.id === runId);
+        if (existing?.status !== "running") return;
+        const patchedSteps = existing.stepResults.map((s) =>
+          s.status === "running"
+            ? { ...s, status: "interrupted" as const, error: reason, completedAt: new Date().toISOString() }
+            : s,
+        );
+        const updated = this.db.updateWorkflowRun(runId, "interrupted", patchedSteps, null);
+        if (updated) this.emit({ type: "workflow.run.updated", run: updated });
+      },
     });
 
     this.db.recoverInterruptedState();
@@ -790,6 +804,7 @@ export class SapBotOrchestrator {
 
     this.swarmService = new SwarmService({
       db: this.db,
+      isEstopEngaged: () => this.estop.isEngaged(),
       runQuickPrompt: (agentId, prompt, history, overrides) =>
         this.runQuickPrompt(agentId, prompt, history, overrides),
     });
@@ -860,6 +875,7 @@ export class SapBotOrchestrator {
     if (options?.abortActiveRuns !== false) {
       this.turnRunner.abortAllActiveRuns();
       this.routineWorkflows.abortAllWorkflowRuns();
+      this.swarmService.cancelAllActiveSwarms("Swarm halted by Emergency Stop (ESTOP).");
     }
     this.db.appendAuditLog({
       actor: options?.by?.trim() || "Owner",
