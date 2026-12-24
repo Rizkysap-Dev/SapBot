@@ -51,6 +51,7 @@ import {
 } from "../src/components/agents/shared";
 import { WorkflowEditorModal } from "../src/components/agents/WorkflowEditorModal";
 import { WorkflowsTabView } from "../src/components/agents/WorkflowsTabView";
+import { WorkspaceHubTabView } from "../src/components/agents/WorkspaceHubTabView";
 import { BiometricRemotePinButton } from "../src/components/BiometricRemotePinButton";
 import { ExpandableTextArea } from "../src/components/ExpandableTextArea";
 import { KeyboardSheetModal } from "../src/components/KeyboardSheetModal";
@@ -104,8 +105,8 @@ function hasBlockedChannelMobileExt(fileName: string): boolean {
   return BLOCKED_CHANNEL_MOBILE_EXTS.has(clean.slice(dot).toLowerCase());
 }
 
-type MobileTab = "agents" | "channels" | "routines" | "workflows";
-const TAB_ORDER: MobileTab[] = ["agents", "channels", "routines", "workflows"];
+type MobileTab = "agents" | "channels" | "workspace" | "routines" | "workflows";
+const TAB_ORDER: MobileTab[] = ["agents", "channels", "workspace", "routines", "workflows"];
 
 type PendingAutomationAction =
   | { kind: "run-routine"; id: string; label: string }
@@ -1171,6 +1172,7 @@ function AgentsWorkspace() {
           [
             { id: "agents", label: strings.hubTabAgents },
             { id: "channels", label: strings.hubTabChannels },
+            { id: "workspace", label: language === "id" ? "Hub" : "Hub" },
             { id: "routines", label: strings.hubTabRoutines },
             { id: "workflows", label: strings.hubTabWorkflows },
           ] as const
@@ -1681,6 +1683,15 @@ function AgentsWorkspace() {
           onDeleteRoutine={(routine) => void handleDeleteRoutine(routine)}
         />
       )}
+
+      {activeTab === "workspace" && client ? (
+        <WorkspaceHubTabView
+          client={client}
+          agents={agents}
+          sessionAdminPin={sessionAdminPin}
+          palette={palette}
+        />
+      ) : null}
 
       {activeTab === "workflows" && (
         <WorkflowsTabView

@@ -27,7 +27,10 @@ export type MobileIconName =
   | "video"
   | "file-text"
   | "alert-triangle"
-  | "refresh-cw";
+  | "refresh-cw"
+  | "bell"
+  | "layers"
+  | "database";
 
 interface MobileIconProps {
   name: MobileIconName;
@@ -491,6 +494,77 @@ export function MobileIcon({ name, size = 18, color = "#FFFFFF", strokeWidth = 1
           />
           <Path
             d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"
+            stroke={color}
+            strokeWidth={strokeWidth}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </Svg>
+      );
+    case "bell":
+      return (
+        <Svg {...common}>
+          <Path
+            d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"
+            stroke={color}
+            strokeWidth={strokeWidth}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+          <Path
+            d="M13.73 21a2 2 0 0 1-3.46 0"
+            stroke={color}
+            strokeWidth={strokeWidth}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </Svg>
+      );
+    case "layers":
+      return (
+        <Svg {...common}>
+          <Path
+            d="M12 2L2 7l10 5 10-5-10-5z"
+            stroke={color}
+            strokeWidth={strokeWidth}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+          <Path
+            d="M2 17l10 5 10-5"
+            stroke={color}
+            strokeWidth={strokeWidth}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+          <Path
+            d="M2 12l10 5 10-5"
+            stroke={color}
+            strokeWidth={strokeWidth}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </Svg>
+      );
+    case "database":
+      return (
+        <Svg {...common}>
+          <Path
+            d="M4 6c0 1.66 3.58 3 8 3s8-1.34 8-3-3.58-3-8-3-8 1.34-8 3z"
+            stroke={color}
+            strokeWidth={strokeWidth}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+          <Path
+            d="M20 12c0 1.66-3.58 3-8 3s-8-1.34-8-3"
+            stroke={color}
+            strokeWidth={strokeWidth}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+          <Path
+            d="M4 6v12c0 1.66 3.58 3 8 3s8-1.34 8-3V6"
             stroke={color}
             strokeWidth={strokeWidth}
             strokeLinecap="round"

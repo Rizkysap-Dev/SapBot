@@ -1,6 +1,6 @@
 import { LinearGradient } from "expo-linear-gradient";
 import { router, usePathname } from "expo-router";
-import { type ComponentRef, type PropsWithChildren, useRef } from "react";
+import { type ComponentRef, type PropsWithChildren, useRef, useState } from "react";
 import { Platform, Pressable, StyleSheet, Text, useWindowDimensions, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useHost } from "../context/HostContext";
@@ -9,6 +9,7 @@ import { diagnosePairingFailure } from "../pairingDiagnostics";
 import { useHorizonPalette } from "../theme";
 import { useMeasuredKeyboardPadding } from "./KeyboardSheetModal";
 import { MobileIcon, type MobileIconName } from "./MobileIcons";
+import { MobileInboxModal } from "./MobileInboxModal";
 import { MotionPressable, MotionPulseDot } from "./MobileMotion";
 import { MobileVoiceHudTrigger } from "./MobileVoiceHudModal";
 import { SapBotMark } from "./SapBotMark";
@@ -55,8 +56,12 @@ export function HorizonShell({
     activeAgentId,
     estopStatus,
     pendingInteractions,
+    unreadNotificationCount,
+    outboxItems,
     unpair,
   } = useHost();
+  const [inboxOpen, setInboxOpen] = useState(false);
+  const bellBadgeCount = unreadNotificationCount + pendingInteractions.length + outboxItems.length;
   const isLight = palette.mode === "light";
   const isVpsHost = host?.mode === "vps" || hostPlatform === "linux";
   const { width: windowWidth } = useWindowDimensions();
@@ -183,6 +188,47 @@ export function HorizonShell({
               </View>
 
               <View style={styles.headerRight}>
+                {host ? (
+                  <MotionPressable
+                    haptic="light"
+                    accessibilityRole="button"
+                    accessibilityLabel={t("Notifications & Push Inbox", "Notifikasi & Push Inbox")}
+                    onPress={() => setInboxOpen(true)}
+                    style={[
+                      styles.backBtn,
+                      {
+                        backgroundColor: isLight ? "#FFFFFF" : "#141518",
+                        borderColor: isLight ? "#E2E4E9" : "#24252B",
+                        borderWidth: 1,
+                        borderRadius: 999,
+                        padding: 6,
+                        position: "relative",
+                      },
+                    ]}
+                  >
+                    <MobileIcon name="bell" size={15} color={palette.text} />
+                    {bellBadgeCount > 0 ? (
+                      <View
+                        style={{
+                          position: "absolute",
+                          top: -4,
+                          right: -4,
+                          minWidth: 16,
+                          height: 16,
+                          borderRadius: 8,
+                          backgroundColor: palette.danger,
+                          alignItems: "center",
+                          justifyContent: "center",
+                          paddingHorizontal: 3,
+                        }}
+                      >
+                        <Text style={{ color: "#FFFFFF", fontSize: 9, fontWeight: "800" }}>
+                          {bellBadgeCount > 99 ? "99+" : bellBadgeCount}
+                        </Text>
+                      </View>
+                    ) : null}
+                  </MotionPressable>
+                ) : null}
                 <MobileVoiceHudTrigger disabled={connectionState !== "connected"} />
 
                 <View
@@ -378,6 +424,7 @@ export function HorizonShell({
           </View>
         </SafeAreaView>
       ) : null}
+      {host ? <MobileInboxModal visible={inboxOpen} onClose={() => setInboxOpen(false)} /> : null}
     </View>
   );
 }

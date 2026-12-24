@@ -36,6 +36,7 @@ import {
 } from "react-native";
 import { useAppPinLock } from "../../src/components/AppPinLockGate";
 import { isAdminPinRequiredError, isAdminPinUnconfiguredError } from "../../src/components/agents/shared";
+import { WorkspaceHubTabView } from "../../src/components/agents/WorkspaceHubTabView";
 import { BiometricRemotePinButton } from "../../src/components/BiometricRemotePinButton";
 import { AgentInspectorModal } from "../../src/components/chat/AgentInspectorModal";
 import { ChatComposer } from "../../src/components/chat/ChatComposer";
@@ -64,6 +65,7 @@ import { useChatAttachments } from "../../src/hooks/useChatAttachments";
 import { useChatVoice } from "../../src/hooks/useChatVoice";
 import { useThreadDraft } from "../../src/hooks/useThreadDraft";
 import { useI18n } from "../../src/i18n";
+import { isLikelyNetworkOfflineError } from "../../src/offline/outbox";
 import { getPairedHostKey } from "../../src/pairing";
 import { createChatStyles } from "../../src/styles/chatStyles";
 import { MOBILE_ACCENT_HEX, useHorizonPalette } from "../../src/theme";
@@ -105,7 +107,12 @@ function AgentChatWorkspace() {
     resolveInteraction,
     subscribeEvents,
     setChatVoiceActive,
+    connectionState,
+    enqueueOfflineMessage,
+    outboxItems,
+    flushOutbox,
   } = useHost();
+  const [canvasSheetOpen, setCanvasSheetOpen] = useState(false);
   const [globalTurbo, setGlobalTurbo] = useState(false);
   useEffect(() => {
     if (!client) {
@@ -1025,7 +1032,29 @@ function AgentChatWorkspace() {
     } catch (err) {
       if (threadIdRef.current !== sourceThread) return;
       awaitingFirstThreadAgentRef.current = null;
-      setSendError(err instanceof Error ? err.message : strings.chatSendFailed);
+      if (connectionState !== "connected" || isLikelyNetworkOfflineError(err)) {
+        const promptWithFiles = rawPrompt || t("chatAttachedFilesPrompt", { count: sentAttachments.length });
+        const effectivePrompt = sentReplyTarget
+          ? buildQuotedMessagePrompt(sentReplyTarget, promptWithFiles)
+          : promptWithFiles;
+        await enqueueOfflineMessage({
+          agentId,
+          threadId,
+          prompt: effectivePrompt,
+          attachmentPaths: sentAttachments.map((a) => a.path),
+          lastError: err instanceof Error ? err.message : "Offline",
+        });
+        if (!isRetryOrResend) {
+          setDraft((curr) => (curr === sentDraft ? "" : curr));
+        }
+        setSendError(
+          language === "id"
+            ? "Tersimpan di Antrean Offline — akan otomatis dikirim saat terhubung kembali."
+            : "Queued in Offline Outbox — will auto-send when reconnected.",
+        );
+      } else {
+        setSendError(err instanceof Error ? err.message : strings.chatSendFailed);
+      }
     } finally {
       awaitingFirstThreadAgentRef.current = null;
       if (mountedRef.current) {
@@ -1490,6 +1519,15 @@ function AgentChatWorkspace() {
               </Pressable>
             </View>
             <View style={styles.mchActions}>
+              <MotionPressable
+                haptic="light"
+                hitSlop={6}
+                onPress={() => setCanvasSheetOpen(true)}
+                style={styles.mchPill}
+                accessibilityLabel={language === "id" ? "Buka Kanvas Artifak" : "Open Canvas Artifacts"}
+              >
+                <Text style={styles.mchPillText}>{language === "id" ? "Kanvas" : "Canvas"}</Text>
+              </MotionPressable>
               <MotionPressable
                 haptic="light"
                 hitSlop={6}
@@ -2292,6 +2330,58 @@ function AgentChatWorkspace() {
         >
           <Text style={styles.sendBtnText}>{savingAgentEdit ? "..." : strings.save}</Text>
         </Pressable>
+      </KeyboardSheetModal>
+      <KeyboardSheetModal
+        visible={canvasSheetOpen}
+        onClose={() => setCanvasSheetOpen(false)}
+        sheetStyle={{ backgroundColor: palette.surface, minHeight: 460 }}
+      >
+        <View style={{ flex: 1, minHeight: 420 }}>
+          <View
+            style={{
+              flexDirection: "row",
+              alignItems: "center",
+              justifyContent: "space-between",
+              paddingBottom: 10,
+            }}
+          >
+            <Text style={{ color: palette.text, fontSize: 15, fontWeight: "700" }}>
+              {language === "id" ? "Kanvas & Workspace Hub" : "Canvas & Workspace Hub"}
+            </Text>
+            <MotionPressable haptic="light" onPress={() => setCanvasSheetOpen(false)} style={{ padding: 6 }}>
+              <MobileIcon name="x" size={18} color={palette.textMuted} />
+            </MotionPressable>
+          </View>
+          {outboxItems.some((item) => item.agentId === agentId) ? (
+            <MotionPressable
+              haptic="light"
+              onPress={() => void flushOutbox()}
+              style={{
+                borderRadius: 10,
+                borderWidth: 1,
+                borderColor: palette.amber,
+                paddingHorizontal: 10,
+                paddingVertical: 6,
+                marginBottom: 8,
+              }}
+            >
+              <Text style={{ color: palette.amber, fontSize: 12, fontWeight: "600" }}>
+                {language === "id"
+                  ? `Antrean offline (${outboxItems.filter((i) => i.agentId === agentId).length}) — ketuk untuk kirim ulang`
+                  : `Offline outbox (${outboxItems.filter((i) => i.agentId === agentId).length}) — tap to retry`}
+              </Text>
+            </MotionPressable>
+          ) : null}
+          <WorkspaceHubTabView
+            client={client}
+            agents={agents}
+            sessionAdminPin={sessionAdminPin}
+            palette={palette}
+            initialSubTab="canvas"
+            filterAgentId={agentId}
+            filterThreadId={threadId}
+          />
+        </View>
       </KeyboardSheetModal>
     </HorizonShell>
   );
