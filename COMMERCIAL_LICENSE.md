@@ -34,7 +34,9 @@ Neither the AGPL-3.0 license nor access to this repository grants permission to 
 
 To inquire about commercial, enterprise, OEM, or white-label licensing:
 
-- **GitHub:** Open a licensing inquiry or reach out via [@Rizkysap-Dev](https://github.com/Rizkysap-Dev)
+- **Email:** [licensing@sapdev.dev](mailto:licensing@sapdev.dev)
+- **Website:** [sapdev.dev](https://sapdev.dev)
+- **GitHub:** [@Rizkysap-Dev](https://github.com/Rizkysap-Dev)
 - **Repository:** [github.com/Rizkysap-Dev/SapBot](https://github.com/Rizkysap-Dev/SapBot)
 
 Please include your organization name, intended use case (internal enterprise deployment, commercial SaaS, OEM/white-label), and estimated seat or host count.

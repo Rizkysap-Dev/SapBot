@@ -3,7 +3,7 @@
   "version": "0.8.0",
   "private": true,
   "license": "AGPL-3.0-only",
-  "author": "Rizky Saputra (https://github.com/Rizkysap-Dev)",
+  "author": "Rizky Saputra <hello@sapdev.dev> (https://sapdev.dev)",
   "homepage": "https://github.com/Rizkysap-Dev/SapBot",
   "repository": {
     "type": "git",
