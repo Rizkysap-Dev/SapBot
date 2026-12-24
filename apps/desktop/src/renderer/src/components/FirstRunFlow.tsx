@@ -30,7 +30,7 @@ import {
   XCircle,
   Zap,
 } from "lucide-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useI18n } from "../i18n.js";
 import { BotAvatar, BotShapeAndColorPicker } from "./BotAvatar.js";
 import { ExpandablePromptEditor } from "./ExpandablePromptEditor.js";
@@ -113,6 +113,11 @@ export function FirstRunFlow({
   const [selectedModel, setSelectedModel] = useState(initialModel || "");
   const [apiKeyProviderId, setApiKeyProviderId] = useState<string | null>(null);
   const [apiKeyDraft, setApiKeyDraft] = useState("");
+  const apiKeyFormRef = useRef<HTMLFormElement | null>(null);
+  const [skipProviderWarning, setSkipProviderWarning] = useState(false);
+  const [firstBotPermissionMode, setFirstBotPermissionMode] = useState<"workspace-only" | "full-access">(
+    "workspace-only",
+  );
   const [statusMessage, setStatusMessage] = useState<{
     type: "error" | "success";
     text: string;
@@ -312,7 +317,7 @@ export function FirstRunFlow({
                 "You are a helpful, accurate, and concise personal AI assistant.",
                 "Kamu adalah asisten AI pribadi yang akurat, sigap, dan membantu.",
               ),
-            permissionMode: "full-access",
+            permissionMode: firstBotPermissionMode,
           });
         }
       }
@@ -358,6 +363,43 @@ export function FirstRunFlow({
             err instanceof Error
               ? err.message
               : t("Failed to update language preference.", "Gagal memperbarui preferensi bahasa."),
+        });
+        return;
+      }
+      if (path === "free") {
+        const localReady = providers.some(
+          (p) => (p.id === "ollama" || p.id === "lmstudio") && p.available && (p.models[0] || p.defaultModel),
+        );
+        if (!localReady) {
+          setStatusMessage({
+            type: "error",
+            text: t(
+              "No running Ollama or LM Studio model detected yet. Start a local model first, or choose AI Plan / API Key.",
+              "Belum terdeteksi model Ollama atau LM Studio yang aktif. Jalankan model lokal dulu, atau pilih Paket AI / Kunci API.",
+            ),
+          });
+          return;
+        }
+      }
+    }
+
+    if (step === "plan" && !skipProviderWarning) {
+      const selectedProv = providers.find((p) => p.id === selectedProviderId);
+      const selectedCred = credentials.find((c) => c.providerId === selectedProviderId);
+      const selectedReady = Boolean(
+        selectedProv?.configured || selectedProv?.available || selectedCred?.hasApiKey,
+      );
+      const anyReady = providers.some((p) => {
+        const cred = credentials.find((c) => c.providerId === p.id);
+        return p.configured || p.available || Boolean(cred?.hasApiKey);
+      });
+      if (!selectedReady && !anyReady) {
+        setStatusMessage({
+          type: "error",
+          text: t(
+            "No AI provider is connected yet. Sign in or add an API key below, or check 'Skip provider for now' to configure it later in Settings.",
+            "Belum ada provider AI yang terhubung. Silakan masuk atau isi Kunci API di bawah, atau centang 'Lewati provider dulu' untuk mengatur nanti di Setelan.",
+          ),
         });
         return;
       }
@@ -695,6 +737,25 @@ export function FirstRunFlow({
                   />
                 </div>
               </div>
+              <div className="flex items-center justify-between gap-2 pt-1 text-[11px] text-[var(--k3-text-secondary)]">
+                <label className="inline-flex cursor-pointer items-center gap-2">
+                  <input
+                    type="checkbox"
+                    checked={skipProviderWarning}
+                    onChange={(e) => {
+                      setSkipProviderWarning(e.target.checked);
+                      if (e.target.checked) setStatusMessage(null);
+                    }}
+                    className="h-3.5 w-3.5 rounded border-[var(--k3-border-strong)] accent-[#2CE58B]"
+                  />
+                  <span>
+                    {t(
+                      "Skip provider for now (I will add API key or CLI later in Settings)",
+                      "Lewati provider dulu (saya isi Kunci API atau login CLI nanti di Setelan)",
+                    )}
+                  </span>
+                </label>
+              </div>
             </div>
           )}
 
@@ -874,6 +935,12 @@ export function FirstRunFlow({
                             onClick={() => {
                               setApiKeyProviderId(prov.id);
                               setApiKeyDraft("");
+                              requestAnimationFrame(() => {
+                                apiKeyFormRef.current?.scrollIntoView({
+                                  behavior: "smooth",
+                                  block: "nearest",
+                                });
+                              });
                             }}
                             className="k3-cta-secondary inline-flex items-center gap-1 px-2 py-1 text-[11px] hover:border-[#2CE58B]/50"
                           >
@@ -889,6 +956,7 @@ export function FirstRunFlow({
 
               {apiKeyProviderId && (
                 <form
+                  ref={apiKeyFormRef}
                   onSubmit={(e) => {
                     e.preventDefault();
                     void handleSaveInlineKey();
@@ -926,6 +994,25 @@ export function FirstRunFlow({
                   </div>
                 </form>
               )}
+              <div className="flex items-center justify-between gap-2 pt-1 text-[11px] text-[var(--k3-text-secondary)]">
+                <label className="inline-flex cursor-pointer items-center gap-2">
+                  <input
+                    type="checkbox"
+                    checked={skipProviderWarning}
+                    onChange={(e) => {
+                      setSkipProviderWarning(e.target.checked);
+                      if (e.target.checked) setStatusMessage(null);
+                    }}
+                    className="h-3.5 w-3.5 rounded border-[var(--k3-border-strong)] accent-[#2CE58B]"
+                  />
+                  <span>
+                    {t(
+                      "Skip provider for now (I will add API key or CLI later in Settings)",
+                      "Lewati provider dulu (saya isi Kunci API atau login CLI nanti di Setelan)",
+                    )}
+                  </span>
+                </label>
+              </div>
             </div>
           )}
 
@@ -1277,6 +1364,25 @@ export function FirstRunFlow({
                   </button>
                 </div>
               </div>
+              <div className="flex items-center justify-between gap-2 pt-1 text-[11px] text-[var(--k3-text-secondary)]">
+                <label className="inline-flex cursor-pointer items-center gap-2">
+                  <input
+                    type="checkbox"
+                    checked={skipProviderWarning}
+                    onChange={(e) => {
+                      setSkipProviderWarning(e.target.checked);
+                      if (e.target.checked) setStatusMessage(null);
+                    }}
+                    className="h-3.5 w-3.5 rounded border-[var(--k3-border-strong)] accent-[#2CE58B]"
+                  />
+                  <span>
+                    {t(
+                      "Skip provider for now (I will add API key or CLI later in Settings)",
+                      "Lewati provider dulu (saya isi Kunci API atau login CLI nanti di Setelan)",
+                    )}
+                  </span>
+                </label>
+              </div>
             </div>
           )}
 
@@ -1323,8 +1429,8 @@ export function FirstRunFlow({
                   </div>
                   <div className="mt-0.5 text-[11px] text-[var(--k3-text-secondary)]">
                     {t(
-                      "Starts with full access to workspace and tools.",
-                      "Bot dimulai dengan akses penuh ke folder kerja dan alat.",
+                      "Starts safely in workspace-only mode (customizable anytime).",
+                      "Mulai aman di mode workspace-only (bisa diubah kapan saja).",
                     )}
                   </div>
                 </button>
@@ -1368,6 +1474,54 @@ export function FirstRunFlow({
 
               {firstAgentMode === "create" && (
                 <div className="k3-surface space-y-3 p-4">
+                  <div>
+                    <div className="mb-1.5 text-[11px] font-medium text-[var(--k3-text-secondary)]">
+                      {t("Quick 1-Click Starter Presets", "Preset Cepat 1-Klik")}
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {[
+                        {
+                          name: t("Personal Assistant", "Asisten Pribadi"),
+                          role: t("Executive & Daily Chief-of-Staff", "Asisten Harian & Produktivitas"),
+                          prompt: t(
+                            "You are my personal chief-of-staff AI. Keep answers clear, structured, and proactive.",
+                            "Kamu adalah asisten pribadi harian saya. Berikan jawaban yang rapi, ringkas, dan proaktif.",
+                          ),
+                        },
+                        {
+                          name: t("Coding Engineer", "Engineer Kode"),
+                          role: t("Full-Stack Software Engineer", "Software Engineer Full-Stack"),
+                          prompt: t(
+                            "You are a pragmatic full-stack engineer. Inspect files before editing and always verify changes with tests.",
+                            "Kamu adalah software engineer pragmatis. Periksa file sebelum mengedit dan selalu verifikasi dengan pengujian.",
+                          ),
+                        },
+                        {
+                          name: t("Research & Content", "Riset & Konten"),
+                          role: t("Research & Content Strategist", "Strategis Riset & Konten"),
+                          prompt: t(
+                            "You are a sharp researcher and content strategist. Always verify facts and present actionable summaries.",
+                            "Kamu adalah periset dan strategis konten. Selalu verifikasi fakta dan sajikan ringkasan yang siap pakai.",
+                          ),
+                        },
+                      ].map((preset) => (
+                        <button
+                          key={preset.name}
+                          type="button"
+                          onClick={() => {
+                            setAgentNameDraft(preset.name);
+                            setAgentRoleDraft(preset.role);
+                            setAgentPromptDraft(preset.prompt);
+                            setStatusMessage(null);
+                          }}
+                          className="k3-cta-secondary inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium hover:border-[#2CE58B]/50"
+                        >
+                          <Sparkles className="h-3 w-3 text-[#2CE58B]" />
+                          <span>{preset.name}</span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
                   <div className="grid gap-3 sm:grid-cols-2">
                     <div>
                       <label
@@ -1415,6 +1569,45 @@ export function FirstRunFlow({
                       "Kamu adalah asisten AI pribadi yang akurat, sigap, dan membantu.",
                     )}
                   />
+                  <div className="space-y-1.5">
+                    <div className="text-[11px] font-medium text-[var(--k3-text-secondary)]">
+                      {t("Initial Tool Permission Mode", "Mode Izin Alat Awal")}
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        aria-pressed={firstBotPermissionMode === "workspace-only"}
+                        onClick={() => setFirstBotPermissionMode("workspace-only")}
+                        className={`rounded-[9px] border px-3 py-2 text-left text-[11px] transition ${
+                          firstBotPermissionMode === "workspace-only"
+                            ? "border-[#2CE58B]/60 bg-[#2CE58B]/10 text-[var(--k3-text-primary)]"
+                            : "border-[var(--k3-border-subtle)] bg-[var(--k3-bg-pane)] text-[var(--k3-text-secondary)] hover:border-[var(--k3-border-strong)]"
+                        }`}
+                      >
+                        <div className="font-semibold">
+                          {t("Workspace Only (Recommended)", "Khusus Workspace (Disarankan)")}
+                        </div>
+                        <div className="mt-0.5 text-[10px] opacity-80">
+                          {t("Scoped safely to agent files", "Aman terbatas di folder agen")}
+                        </div>
+                      </button>
+                      <button
+                        type="button"
+                        aria-pressed={firstBotPermissionMode === "full-access"}
+                        onClick={() => setFirstBotPermissionMode("full-access")}
+                        className={`rounded-[9px] border px-3 py-2 text-left text-[11px] transition ${
+                          firstBotPermissionMode === "full-access"
+                            ? "border-[#F59E0B]/60 bg-[#F59E0B]/10 text-[var(--k3-text-primary)]"
+                            : "border-[var(--k3-border-subtle)] bg-[var(--k3-bg-pane)] text-[var(--k3-text-secondary)] hover:border-[var(--k3-border-strong)]"
+                        }`}
+                      >
+                        <div className="font-semibold">{t("Full Access", "Akses Penuh")}</div>
+                        <div className="mt-0.5 text-[10px] opacity-80">
+                          {t("Can run commands across host", "Bisa menjalankan perintah di host")}
+                        </div>
+                      </button>
+                    </div>
+                  </div>
                   <div className="flex flex-wrap items-center justify-between gap-2 rounded-[9px] border border-[var(--k3-border-subtle)] bg-[var(--k3-bg-pane)] px-3 py-2 text-[11px] text-[var(--k3-text-secondary)]">
                     <span>
                       {t("Provider & Model:", "Penyedia & Model:")}{" "}
@@ -1452,6 +1645,25 @@ export function FirstRunFlow({
                 "Re-runnable anytime from Settings → General",
                 "Dapat dijalankan ulang kapan saja dari Pengaturan → Umum",
               )}
+              <div className="flex items-center justify-between gap-2 pt-1 text-[11px] text-[var(--k3-text-secondary)]">
+                <label className="inline-flex cursor-pointer items-center gap-2">
+                  <input
+                    type="checkbox"
+                    checked={skipProviderWarning}
+                    onChange={(e) => {
+                      setSkipProviderWarning(e.target.checked);
+                      if (e.target.checked) setStatusMessage(null);
+                    }}
+                    className="h-3.5 w-3.5 rounded border-[var(--k3-border-strong)] accent-[#2CE58B]"
+                  />
+                  <span>
+                    {t(
+                      "Skip provider for now (I will add API key or CLI later in Settings)",
+                      "Lewati provider dulu (saya isi Kunci API atau login CLI nanti di Setelan)",
+                    )}
+                  </span>
+                </label>
+              </div>
             </div>
           )}
 

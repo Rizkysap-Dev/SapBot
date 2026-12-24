@@ -38,6 +38,32 @@ export function SkillsSubPage({ skills, agentId, allAgents = [], onReloadSkills 
         </button>
       </div>
 
+      {skills.length === 0 ? (
+        <div className="k3-surface rounded-xl p-4 text-center">
+          <BookOpen className="mx-auto h-5 w-5 text-[var(--k3-text-tertiary)]" />
+          <p className="mt-2 text-xs font-semibold text-[var(--k3-text-primary)]">
+            {t("No skills installed yet", "Belum ada skill terpasang")}
+          </p>
+          <p className="mt-1 text-[11px] text-[var(--k3-text-secondary)]">
+            {t(
+              "Create a custom SKILL.md here or use '+ → Teach a task' in Chat to record a 0-token browser playbook.",
+              "Buat SKILL.md kustom di sini atau gunakan '+ → Ajarkan tugas' di Chat untuk merekam playbook browser 0-token.",
+            )}
+          </p>
+          <button
+            type="button"
+            onClick={() => {
+              setStudioSkillPath(null);
+              setStudioOpen(true);
+            }}
+            className="k3-cta-primary mt-2.5 inline-flex items-center gap-1 rounded-lg px-3 py-1.5 text-[11px] font-semibold"
+          >
+            <Plus className="h-3 w-3" />
+            <span>{t("Create First Skill", "Buat Skill Pertama")}</span>
+          </button>
+        </div>
+      ) : null}
+
       {skills.map((skill) => (
         <button
           key={skill.path}

@@ -1279,17 +1279,61 @@ export const ChatWorkspaceView = memo(function ChatWorkspaceView({
                   </p>
                   {!pinnedOnlyFilter && !chatSearchQuery && (
                     <div className="mt-4 flex flex-wrap justify-center gap-2">
-                      {[
-                        t("Summarize the repository architecture", "Ringkas arsitektur repositori"),
-                        t(
-                          "Find and fix any TypeScript or lint issues",
-                          "Temukan dan perbaiki masalah TypeScript atau lint",
-                        ),
-                        t(
-                          "Run the test suite and report coverage",
-                          "Jalankan rangkaian tes dan laporkan cakupannya",
-                        ),
-                      ].map((starter) => (
+                      {(() => {
+                        const roleHay =
+                          `${selectedAgent.name} ${selectedAgent.role} ${selectedAgent.systemPrompt}`.toLowerCase();
+                        const isCoding =
+                          /\b(code|coding|dev|engineer|fullstack|backend|frontend|software|repo|bug|typescript|python)\b/.test(
+                            roleHay,
+                          );
+                        const isResearchContent =
+                          /\b(research|riset|content|konten|marketing|social|copy|affiliate|video|writer)\b/.test(
+                            roleHay,
+                          );
+                        if (isCoding) {
+                          return [
+                            t("Summarize the repository architecture", "Ringkas arsitektur repositori"),
+                            t(
+                              "Find and fix any TypeScript or lint issues",
+                              "Temukan dan perbaiki masalah TypeScript atau lint",
+                            ),
+                            t(
+                              "Run the test suite and report coverage",
+                              "Jalankan rangkaian tes dan laporkan cakupannya",
+                            ),
+                          ];
+                        }
+                        if (isResearchContent) {
+                          return [
+                            t(
+                              "Research the top 3 trends in our niche today",
+                              "Riset 3 tren teratas di bidang kita hari ini",
+                            ),
+                            t(
+                              "Draft a structured content brief and script outline",
+                              "Susun brief konten dan kerangka skrip terstruktur",
+                            ),
+                            t(
+                              "Summarize key notes from our Shared workspace",
+                              "Ringkas catatan penting dari folder Shared kita",
+                            ),
+                          ];
+                        }
+                        return [
+                          t(
+                            "Help me plan my top 3 priorities for today",
+                            "Bantu susun 3 prioritas utama saya hari ini",
+                          ),
+                          t(
+                            "Summarize the files currently in my workspace",
+                            "Ringkas berkas yang ada di ruang kerja saya",
+                          ),
+                          t(
+                            "What tools and skills can you use right now?",
+                            "Alat dan skill apa saja yang bisa kamu pakai sekarang?",
+                          ),
+                        ];
+                      })().map((starter) => (
                         <button
                           key={starter}
                           type="button"

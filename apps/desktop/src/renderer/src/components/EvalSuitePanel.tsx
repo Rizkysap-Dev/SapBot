@@ -232,63 +232,72 @@ export function EvalSuitePanel({ agents, onFlash }: EvalSuitePanelProps): React.
           </div>
 
           <div className="space-y-2">
-            {candidates.map((cand) => (
-              <div key={cand.id} className="k3-surface grid gap-2 p-2.5 md:grid-cols-[140px_1fr_1fr_auto]">
-                <input
-                  type="text"
-                  value={cand.label}
-                  onChange={(e) =>
-                    setCandidates((prev) =>
-                      prev.map((x) => (x.id === cand.id ? { ...x, label: e.target.value } : x)),
-                    )
-                  }
-                  className="k3-input px-2 py-1 text-xs"
-                  placeholder="Label"
-                />
-                <select
-                  value={cand.agentId}
-                  onChange={(e) =>
-                    setCandidates((prev) =>
-                      prev.map((x) => (x.id === cand.id ? { ...x, agentId: e.target.value } : x)),
-                    )
-                  }
-                  className="k3-input px-2 py-1 text-xs"
-                >
-                  {agents.map((a) => (
-                    <option key={a.id} value={a.id}>
-                      {a.name} ({a.model || a.providerId})
-                    </option>
-                  ))}
-                </select>
-                <input
-                  type="text"
-                  value={cand.overrideModel}
-                  onChange={(e) =>
-                    setCandidates((prev) =>
-                      prev.map((x) => (x.id === cand.id ? { ...x, overrideModel: e.target.value } : x)),
-                    )
-                  }
-                  placeholder={t("Optional model override (e.g. gpt-4.1)", "Override model opsional")}
-                  className="k3-input px-2 py-1 text-xs"
-                />
-                <button
-                  type="button"
-                  disabled={candidates.length <= 1}
-                  onClick={() => setCandidates((prev) => prev.filter((x) => x.id !== cand.id))}
-                  className="rounded p-1.5 text-[var(--k3-text-muted)] hover:text-[var(--k3-status-danger)] disabled:opacity-30"
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                </button>
+            {agents.length === 0 ? (
+              <div className="k3-surface rounded-xl p-4 text-center text-xs text-[var(--k3-text-secondary)]">
+                {t(
+                  "Create at least one agent first to run side-by-side model comparisons.",
+                  "Buat minimal satu agen terlebih dahulu untuk menjalankan perbandingan model berdampingan.",
+                )}
               </div>
-            ))}
+            ) : (
+              candidates.map((cand) => (
+                <div key={cand.id} className="k3-surface grid gap-2 p-2.5 md:grid-cols-[140px_1fr_1fr_auto]">
+                  <input
+                    type="text"
+                    value={cand.label}
+                    onChange={(e) =>
+                      setCandidates((prev) =>
+                        prev.map((x) => (x.id === cand.id ? { ...x, label: e.target.value } : x)),
+                      )
+                    }
+                    className="k3-input px-2 py-1 text-xs"
+                    placeholder="Label"
+                  />
+                  <select
+                    value={cand.agentId}
+                    onChange={(e) =>
+                      setCandidates((prev) =>
+                        prev.map((x) => (x.id === cand.id ? { ...x, agentId: e.target.value } : x)),
+                      )
+                    }
+                    className="k3-input px-2 py-1 text-xs"
+                  >
+                    {agents.map((a) => (
+                      <option key={a.id} value={a.id}>
+                        {a.name} ({a.model || a.providerId})
+                      </option>
+                    ))}
+                  </select>
+                  <input
+                    type="text"
+                    value={cand.overrideModel}
+                    onChange={(e) =>
+                      setCandidates((prev) =>
+                        prev.map((x) => (x.id === cand.id ? { ...x, overrideModel: e.target.value } : x)),
+                      )
+                    }
+                    placeholder={t("Optional model override (e.g. gpt-4.1)", "Override model opsional")}
+                    className="k3-input px-2 py-1 text-xs"
+                  />
+                  <button
+                    type="button"
+                    disabled={candidates.length <= 1}
+                    onClick={() => setCandidates((prev) => prev.filter((x) => x.id !== cand.id))}
+                    className="rounded p-1.5 text-[var(--k3-text-muted)] hover:text-[var(--k3-status-danger)] disabled:opacity-30"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              ))
+            )}
           </div>
         </div>
 
         <div className="flex justify-end">
           <button
             type="submit"
-            disabled={runningCompare || !prompt.trim()}
-            className="k3-cta-primary inline-flex items-center gap-1.5 px-4 py-1.5 text-xs font-semibold"
+            disabled={runningCompare || !prompt.trim() || agents.length === 0}
+            className="k3-cta-primary inline-flex items-center gap-1.5 px-4 py-1.5 text-xs font-semibold disabled:opacity-45"
           >
             <Play className="h-3.5 w-3.5" />
             <span>

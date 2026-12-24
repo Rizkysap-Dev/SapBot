@@ -1357,22 +1357,20 @@ export function App() {
         setTeachingTaskActive(false);
         const now = new Date();
         const slug = `taught-task-${now.getTime().toString(36)}`;
-        const stepsText = rec.actions
-          .map((act, idx) =>
-            `${idx + 1}. \`${act.kind}\` ${act.selector || act.url || ""} ${act.value || ""}`.trim(),
-          )
-          .join("\n");
-        await window.sapbot.installMarketplaceSkill({
+        const startUrl = state.tabs.find((tb) => tb.tabId === state.activeTabId)?.url || undefined;
+        const saved = await window.sapbot.saveRecordedBrowserSkill({
           slug,
           name: `Taught Task (${now.toLocaleTimeString()})`,
-          description: `Recorded ${rec.actions.length} interactive browser steps`,
-          instructions: `# Recorded Browser Workflow\n\n## Steps\n${stepsText || "1. Open browser and inspect page"}\n\n## Playwright Reference\n\`\`\`ts\n${rec.playwrightScript}\n\`\`\`\n`,
+          description: `Recorded ${rec.actions.length} deterministic browser steps`,
           agentId: selectedAgent.id,
+          startUrl,
+          actions: rec.actions,
         });
+        void refreshAutomationData();
         composerRef.current?.appendText(
           `${t(
-            `[Saved recorded workflow skill "${slug}" (${rec.actions.length} steps)]`,
-            `[Menyimpan skill tugas rekaman "${slug}" (${rec.actions.length} langkah)]`,
+            `[Saved deterministic Record-to-Skill "${saved.detail.name}" (${rec.actions.length} steps · 0-token replay ready)]`,
+            `[Menyimpan Record-to-Skill deterministik "${saved.detail.name}" (${rec.actions.length} langkah · siap putar ulang 0-token)]`,
           )} `,
           "\n",
         );

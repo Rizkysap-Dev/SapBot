@@ -352,6 +352,14 @@ export function SwarmMissionControlPanel({
                 </button>
               </div>
 
+              {agents.length === 0 && (
+                <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-200">
+                  {t(
+                    "Create at least one agent in the sidebar first before launching a Swarm mission.",
+                    "Buat minimal satu agen di sidebar terlebih dahulu sebelum meluncurkan misi Swarm.",
+                  )}
+                </div>
+              )}
               <div className="grid gap-3 md:grid-cols-2">
                 <label className="space-y-1 text-xs">
                   <span className="text-[var(--k3-text-secondary)]">{t("Mission Title", "Judul Misi")}</span>
@@ -500,8 +508,8 @@ export function SwarmMissionControlPanel({
 
                 <button
                   type="submit"
-                  disabled={launching}
-                  className="k3-cta-primary inline-flex items-center gap-1.5 px-4 py-1.5 text-xs font-semibold"
+                  disabled={launching || agents.length === 0}
+                  className="k3-cta-primary inline-flex items-center gap-1.5 px-4 py-1.5 text-xs font-semibold disabled:opacity-45"
                 >
                   <Play className="h-3.5 w-3.5" />
                   <span>

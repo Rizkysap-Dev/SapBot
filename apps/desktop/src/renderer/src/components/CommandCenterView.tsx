@@ -302,74 +302,92 @@ export function CommandCenterView({
                 {t("Updated", "Diperbarui")} {new Date(overview.generatedAt).toLocaleTimeString()}
               </span>
             </div>
-            <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
-              {overview.agents.map((ag) => (
-                <div key={ag.id} className="k3-surface flex flex-col justify-between p-3.5">
-                  <div>
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-2">
-                          <K3StatusDot
-                            tone={
-                              ag.status === "running" ? "healthy" : ag.status === "error" ? "danger" : "muted"
-                            }
-                            pulse={ag.status === "running"}
-                          />
-                          <span className="truncate text-[13px] font-semibold text-[var(--k3-text-primary)]">
-                            {ag.name}
-                          </span>
+            {overview.agents.length === 0 ? (
+              <div className="k3-surface rounded-2xl p-6 text-center">
+                <p className="text-xs font-semibold text-[var(--k3-text-primary)]">
+                  {t("No agents deployed on this host yet", "Belum ada agen yang dibuat di host ini")}
+                </p>
+                <p className="mt-1 text-[11px] text-[var(--k3-text-secondary)]">
+                  {t(
+                    "Create an agent from the sidebar or import a setup bundle to monitor live status, queues, and budgets here.",
+                    "Buat agen dari sidebar atau impor bundel setup untuk memantau status aktif, antrean, dan anggaran di sini.",
+                  )}
+                </p>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
+                {overview.agents.map((ag) => (
+                  <div key={ag.id} className="k3-surface flex flex-col justify-between p-3.5">
+                    <div>
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2">
+                            <K3StatusDot
+                              tone={
+                                ag.status === "running"
+                                  ? "healthy"
+                                  : ag.status === "error"
+                                    ? "danger"
+                                    : "muted"
+                              }
+                              pulse={ag.status === "running"}
+                            />
+                            <span className="truncate text-[13px] font-semibold text-[var(--k3-text-primary)]">
+                              {ag.name}
+                            </span>
+                          </div>
+                          <div className="mt-0.5 truncate pl-4 font-mono text-[10.5px] text-[var(--k3-text-tertiary)]">
+                            {ag.providerId} · {ag.model}
+                          </div>
                         </div>
-                        <div className="mt-0.5 truncate pl-4 font-mono text-[10.5px] text-[var(--k3-text-tertiary)]">
-                          {ag.providerId} · {ag.model}
-                        </div>
+
+                        <button
+                          type="button"
+                          onClick={() => onOpenAgentChat(ag.id)}
+                          className="k3-cta-secondary inline-flex shrink-0 items-center gap-1 px-2.5 py-1 text-[11px] font-medium"
+                        >
+                          <MessageSquare className="h-3 w-3" />
+                          <span>{t("Chat", "Chat")}</span>
+                        </button>
                       </div>
 
-                      <button
-                        type="button"
-                        onClick={() => onOpenAgentChat(ag.id)}
-                        className="k3-cta-secondary inline-flex shrink-0 items-center gap-1 px-2.5 py-1 text-[11px] font-medium"
-                      >
-                        <MessageSquare className="h-3 w-3" />
-                        <span>{t("Chat", "Chat")}</span>
-                      </button>
+                      <div className="mt-2.5 flex flex-wrap gap-2 pl-4 font-mono text-[10.5px] text-[var(--k3-text-secondary)]">
+                        <span>
+                          {t("Mem", "Mem")}: {ag.memoryCount}
+                        </span>
+                        <span>·</span>
+                        <span>
+                          {t("Queue", "Antre")}: {ag.queuedCount}
+                        </span>
+                        <span>·</span>
+                        <span>
+                          {t("Leases", "Lease")}: {ag.activeLeasesCount}
+                        </span>
+                      </div>
                     </div>
 
-                    <div className="mt-2.5 flex flex-wrap gap-2 pl-4 font-mono text-[10.5px] text-[var(--k3-text-secondary)]">
-                      <span>
-                        {t("Mem", "Mem")}: {ag.memoryCount}
-                      </span>
-                      <span>·</span>
-                      <span>
-                        {t("Queue", "Antre")}: {ag.queuedCount}
-                      </span>
-                      <span>·</span>
-                      <span>
-                        {t("Leases", "Lease")}: {ag.activeLeasesCount}
-                      </span>
-                    </div>
+                    {ag.monthlyBudgetUsd > 0 ? (
+                      <div className="mt-3 flex items-center justify-between gap-2 border-t border-[var(--k3-border-subtle)] pt-2.5">
+                        <K3EqualizerBar
+                          percent={ag.budget.percentUsed}
+                          totalTicks={14}
+                          tone={
+                            ag.budget.status === "exceeded"
+                              ? "danger"
+                              : ag.budget.status === "warning"
+                                ? "warning"
+                                : "healthy"
+                          }
+                        />
+                        <span className="font-mono text-[10.5px] text-[var(--k3-text-secondary)] tabular-nums">
+                          ${ag.budget.spentUsd.toFixed(2)} / ${ag.monthlyBudgetUsd.toFixed(0)}
+                        </span>
+                      </div>
+                    ) : null}
                   </div>
-
-                  {ag.monthlyBudgetUsd > 0 ? (
-                    <div className="mt-3 flex items-center justify-between gap-2 border-t border-[var(--k3-border-subtle)] pt-2.5">
-                      <K3EqualizerBar
-                        percent={ag.budget.percentUsed}
-                        totalTicks={14}
-                        tone={
-                          ag.budget.status === "exceeded"
-                            ? "danger"
-                            : ag.budget.status === "warning"
-                              ? "warning"
-                              : "healthy"
-                        }
-                      />
-                      <span className="font-mono text-[10.5px] text-[var(--k3-text-secondary)] tabular-nums">
-                        ${ag.budget.spentUsd.toFixed(2)} / ${ag.monthlyBudgetUsd.toFixed(0)}
-                      </span>
-                    </div>
-                  ) : null}
-                </div>
-              ))}
-            </div>
+                ))}
+              </div>
+            )}
           </section>
 
           {/* Task Leases + Recent Audit Log Split */}

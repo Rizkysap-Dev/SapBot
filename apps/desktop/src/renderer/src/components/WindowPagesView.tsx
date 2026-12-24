@@ -141,6 +141,7 @@ export function WindowPagesView({
 
   // Library files state
   const [libraryAgentId, setLibraryAgentId] = useState(agents[0]?.id ?? "");
+  const [librarySubPath, setLibrarySubPath] = useState("");
   const [libraryFiles, setLibraryFiles] = useState<WorkspaceFileEntry[]>([]);
   const [filePreview, setFilePreview] = useState<{
     path: string;
@@ -341,10 +342,13 @@ export function WindowPagesView({
   }, [page, agentIdsKey, usageDays]);
 
   useEffect(() => {
-    if (page !== "library" || !libraryAgentId) return;
+    if (page !== "library" || !libraryAgentId) {
+      if (page === "library") setLibraryFiles([]);
+      return;
+    }
     let cancelled = false;
     void window.sapbot
-      .listFiles(libraryAgentId)
+      .listFiles(libraryAgentId, librarySubPath || undefined)
       .then((files) => {
         if (!cancelled) setLibraryFiles(files);
       })
@@ -354,7 +358,7 @@ export function WindowPagesView({
     return () => {
       cancelled = true;
     };
-  }, [page, libraryAgentId]);
+  }, [page, libraryAgentId, librarySubPath]);
 
   useEffect(() => {
     if (page !== "library" || librarySourceTab !== "chat-media") return;
@@ -1667,11 +1671,14 @@ export function WindowPagesView({
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">
-                  {librarySourceTab === "workspace" && (
+                  {librarySourceTab === "workspace" && agents.length > 0 && (
                     <select
                       aria-label={t("Workspace agent", "Agen ruang kerja")}
                       value={libraryAgentId}
-                      onChange={(e) => setLibraryAgentId(e.target.value)}
+                      onChange={(e) => {
+                        setLibraryAgentId(e.target.value);
+                        setLibrarySubPath("");
+                      }}
                       className="k3-input rounded-xl px-3 py-1.5 text-xs"
                     >
                       {agents.map((a) => (
@@ -1801,64 +1808,110 @@ export function WindowPagesView({
 
               {librarySourceTab === "workspace" ? (
                 <>
-                  <div
-                    className={
-                      libraryViewMode === "grid"
-                        ? "grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3"
-                        : "space-y-1.5"
-                    }
-                  >
-                    {libraryFiles.map((file) => (
-                      <button
-                        key={file.relativePath}
-                        type="button"
-                        onClick={async () => {
-                          if (file.isDirectory) return;
-                          try {
-                            const res = await window.sapbot.readFilePreview(
-                              libraryAgentId,
-                              file.relativePath,
-                            );
-                            const att = buildPreviewAttachmentFromFilePreview(file.relativePath, res);
-                            setMediaFilePreview({
-                              att,
-                              initialText: res.isBinary ? undefined : res.content,
-                              initialTruncated: res.truncated,
-                              displayPath: res.resolvedPath ?? file.relativePath,
-                            });
-                            if (!res.isBinary) {
-                              setFilePreview({
-                                path: res.resolvedPath ?? file.relativePath,
-                                content: res.content,
-                                truncated: res.truncated,
-                              });
-                            }
-                          } catch (err) {
-                            flash(
-                              err instanceof Error
-                                ? err.message
-                                : t("Failed to preview file.", "Gagal mempratinjau berkas."),
-                            );
-                          }
-                        }}
-                        className={`k3-surface k3-row-hover flex items-center justify-between rounded-xl px-3 py-2.5 text-left text-xs ${
-                          libraryViewMode === "grid" ? "flex-col items-start gap-2" : "w-full"
-                        }`}
-                      >
-                        <span className="flex w-full items-center gap-2 truncate font-mono text-[color:var(--k3-text-primary)]">
-                          {file.isDirectory ? (
+                  {agents.length === 0 ? (
+                    <div className="k3-surface rounded-2xl p-6 text-center">
+                      <Folder className="mx-auto h-6 w-6 text-[color:var(--k3-text-tertiary)]" />
+                      <p className="mt-2 text-xs font-semibold text-[color:var(--k3-text-primary)]">
+                        {t("No agents yet", "Belum ada agen")}
+                      </p>
+                      <p className="mt-1 text-[11px] text-[color:var(--k3-text-secondary)]">
+                        {t(
+                          "Create your first agent to browse its isolated workspace files here.",
+                          "Buat agen pertama Anda untuk menelusuri berkas ruang kerjanya di sini.",
+                        )}
+                      </p>
+                    </div>
+                  ) : (
+                    <>
+                      {librarySubPath && (
+                        <div className="mb-2 flex items-center justify-between gap-2 rounded-xl border border-[color:var(--k3-border-subtle)] bg-[var(--k3-bg-surface)] px-3 py-1.5 text-[11px]">
+                          <div className="flex min-w-0 items-center gap-1.5 font-mono text-[color:var(--k3-text-secondary)]">
                             <Folder className="h-3.5 w-3.5 shrink-0 text-amber-400" />
-                          ) : (
-                            <FileText className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
-                          )}
-                          <span className="truncate">{file.relativePath}</span>
-                        </span>
-                        <span className="shrink-0 text-[10px] text-[color:var(--k3-text-tertiary)]">
-                          {file.isDirectory ? t("Folder", "Folder") : formatFileSize(file.sizeBytes)}
-                        </span>
-                      </button>
-                    ))}
-                  </div>
+                            <span className="truncate">/{librarySubPath}</span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const parent = librarySubPath.split("/").slice(0, -1).join("/");
+                              setLibrarySubPath(parent);
+                            }}
+                            className="k3-cta-secondary shrink-0 rounded-lg px-2 py-0.5 text-[10.5px] font-medium"
+                          >
+                            {t("↑ Up", "↑ Kembali")}
+                          </button>
+                        </div>
+                      )}
+                      {libraryFiles.length === 0 ? (
+                        <div className="k3-surface rounded-2xl p-5 text-center text-xs text-[color:var(--k3-text-secondary)]">
+                          {t("This folder is currently empty.", "Folder ini masih kosong.")}
+                        </div>
+                      ) : (
+                        <div
+                          className={
+                            libraryViewMode === "grid"
+                              ? "grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3"
+                              : "space-y-1.5"
+                          }
+                        >
+                          {libraryFiles.map((file) => (
+                            <button
+                              key={file.relativePath}
+                              type="button"
+                              onClick={async () => {
+                                if (file.isDirectory) {
+                                  setLibrarySubPath(file.relativePath);
+                                  return;
+                                }
+                                try {
+                                  const res = await window.sapbot.readFilePreview(
+                                    libraryAgentId,
+                                    file.relativePath,
+                                  );
+                                  const att = buildPreviewAttachmentFromFilePreview(file.relativePath, res);
+                                  setMediaFilePreview({
+                                    att,
+                                    initialText: res.isBinary ? undefined : res.content,
+                                    initialTruncated: res.truncated,
+                                    displayPath: res.resolvedPath ?? file.relativePath,
+                                  });
+                                  if (!res.isBinary) {
+                                    setFilePreview({
+                                      path: res.resolvedPath ?? file.relativePath,
+                                      content: res.content,
+                                      truncated: res.truncated,
+                                    });
+                                  }
+                                } catch (err) {
+                                  flash(
+                                    err instanceof Error
+                                      ? err.message
+                                      : t("Failed to preview file.", "Gagal mempratinjau berkas."),
+                                  );
+                                }
+                              }}
+                              className={`k3-surface k3-row-hover flex items-center justify-between rounded-xl px-3 py-2.5 text-left text-xs ${
+                                libraryViewMode === "grid" ? "flex-col items-start gap-2" : "w-full"
+                              }`}
+                            >
+                              <span className="flex w-full items-center gap-2 truncate font-mono text-[color:var(--k3-text-primary)]">
+                                {file.isDirectory ? (
+                                  <Folder className="h-3.5 w-3.5 shrink-0 text-amber-400" />
+                                ) : (
+                                  <FileText className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
+                                )}
+                                <span className="truncate">{file.relativePath}</span>
+                              </span>
+                              <span className="shrink-0 text-[10px] text-[color:var(--k3-text-tertiary)]">
+                                {file.isDirectory
+                                  ? t("Open folder ›", "Buka folder ›")
+                                  : formatFileSize(file.sizeBytes)}
+                              </span>
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </>
+                  )}
                   {filePreview ? (
                     <div className="k3-surface mt-3 rounded-xl p-3">
                       <div className="mb-1.5 flex items-center justify-between gap-2">
