@@ -3,12 +3,12 @@ import fs from "node:fs";
 import path from "node:path";
 import { describe, it } from "node:test";
 import {
-  enqueueOfflineOutboxItem,
-  flushOfflineOutbox,
+  enqueueOfflineOutboxItemWithStorage as enqueueOfflineOutboxItem,
+  flushOfflineOutboxWithStorage as flushOfflineOutbox,
   isLikelyNetworkOfflineError,
-  listOfflineOutbox,
-  removeOfflineOutboxItem,
-} from "../offline/outbox";
+  listOfflineOutboxWithStorage as listOfflineOutbox,
+  removeOfflineOutboxItemWithStorage as removeOfflineOutboxItem,
+} from "../offline/outboxCore";
 
 const MOBILE_ROOT = path.resolve(import.meta.dirname, "../..");
 
@@ -18,47 +18,71 @@ function readMobile(relPath: string): string {
 
 describe("Wave 22B — Mobile Full Parity, Real Expo Push & Offline Outbox", () => {
   it("22B-1: persists Offline Outbox messages per host, stops on network outage, and flushes FIFO on reconnect", async () => {
+    const store = new Map<string, string>();
+    const memoryStorage = {
+      readItem: async (key: string) => store.get(key) ?? null,
+      writeItem: async (key: string, value: string) => {
+        store.set(key, value);
+      },
+      deleteItem: async (key: string) => {
+        store.delete(key);
+      },
+    };
     const hostKey = `test-host-${Date.now()}`;
-    const first = await enqueueOfflineOutboxItem({
-      hostKey,
-      agentId: "agent-1",
-      threadId: "thread-1",
-      prompt: "First offline prompt",
-    });
-    const second = await enqueueOfflineOutboxItem({
-      hostKey,
-      agentId: "agent-1",
-      threadId: "thread-1",
-      prompt: "Second offline prompt",
-    });
+    const first = await enqueueOfflineOutboxItem(
+      {
+        hostKey,
+        agentId: "agent-1",
+        threadId: "thread-1",
+        prompt: "First offline prompt",
+      },
+      memoryStorage,
+    );
+    const second = await enqueueOfflineOutboxItem(
+      {
+        hostKey,
+        agentId: "agent-1",
+        threadId: "thread-1",
+        prompt: "Second offline prompt",
+      },
+      memoryStorage,
+    );
 
-    const queued = await listOfflineOutbox(hostKey);
+    const queued = await listOfflineOutbox(hostKey, memoryStorage);
     assert.equal(queued.length, 2);
     assert.equal(queued[0]?.id, first.id);
     assert.equal(queued[1]?.id, second.id);
 
     // Simulate still offline on first item -> stops flushing, preserves both items and increments attempts
-    const failedFlush = await flushOfflineOutbox(hostKey, {
-      sendMessage: async () => {
-        throw new Error("Network request failed");
+    const failedFlush = await flushOfflineOutbox(
+      hostKey,
+      {
+        sendMessage: async () => {
+          throw new Error("Network request failed");
+        },
       },
-    });
+      memoryStorage,
+    );
     assert.equal(failedFlush.sentIds.length, 0);
     assert.equal(failedFlush.remaining.length, 2);
     assert.equal(failedFlush.remaining[0]?.attempts, 1);
 
     // Remove second manually, then flush remaining successfully on reconnect
-    await removeOfflineOutboxItem(hostKey, second.id);
+    await removeOfflineOutboxItem(hostKey, second.id, memoryStorage);
     const sentPrompts: string[] = [];
-    const okFlush = await flushOfflineOutbox(hostKey, {
-      sendMessage: async (_agentId, prompt) => {
-        sentPrompts.push(prompt);
+    const okFlush = await flushOfflineOutbox(
+      hostKey,
+      {
+        sendMessage: async (_agentId, prompt) => {
+          sentPrompts.push(prompt);
+        },
       },
-    });
+      memoryStorage,
+    );
     assert.deepEqual(sentPrompts, ["First offline prompt"]);
     assert.deepEqual(okFlush.sentIds, [first.id]);
     assert.equal(okFlush.remaining.length, 0);
-    assert.equal((await listOfflineOutbox(hostKey)).length, 0);
+    assert.equal((await listOfflineOutbox(hostKey, memoryStorage)).length, 0);
 
     assert.equal(isLikelyNetworkOfflineError(new Error("TypeError: Failed to fetch")), true);
     assert.equal(isLikelyNetworkOfflineError(new Error("HTTP 403 Forbidden")), false);
