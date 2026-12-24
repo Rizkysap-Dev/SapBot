@@ -9,6 +9,7 @@ import {
   BrowserControlStateSchema,
   ChannelMessageSchema,
   ChannelSchema,
+  DailyBriefRecordSchema,
   HeartbeatEventSchema,
   InteractionRequestSchema,
   InteractionStatusSchema,
@@ -412,6 +413,10 @@ export const WsServerEventSchema = z
     z.object({
       type: z.literal("notification.created"),
       notification: NotificationInboxItemSchema,
+    }),
+    z.object({
+      type: z.literal("brief.created"),
+      brief: DailyBriefRecordSchema,
     }),
     z.object({
       type: z.literal("artifact.deleted"),

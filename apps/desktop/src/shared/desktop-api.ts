@@ -67,12 +67,15 @@ import type {
   CreateVaultItemInput,
   CreateWebhookInput,
   CreateWorkflowInput,
+  DailyBriefConfig,
+  DailyBriefRecord,
   DesktopServerProfile,
   EnvironmentDescriptor,
   EstopStatus,
   EvalSuiteReport,
   EventTrigger,
   ExternalAgent,
+  GenerateDailyBriefInput,
   GitHubConnectorStatus,
   GitHubDeviceFlowState,
   GitHubIssueOrPr,
@@ -206,6 +209,7 @@ import type {
   UpdateArtifactInput,
   UpdateChannelInput,
   UpdateCheckResult,
+  UpdateDailyBriefConfigInput,
   UpdateEventTriggerInput,
   UpdateKnowledgeSyncConfigInput,
   UpdateMcpServerInput,
@@ -501,6 +505,11 @@ export interface SapBotDesktopApi {
   updateNotificationPreferences(patch: UpdateNotificationPreferencesInput): Promise<NotificationPreferences>;
   registerPushToken(input: RegisterPushTokenInput): Promise<PushDeviceToken>;
   unregisterPushToken(expoPushToken: string): Promise<boolean>;
+  getDailyBriefConfig(): Promise<DailyBriefConfig>;
+  updateDailyBriefConfig(patch: UpdateDailyBriefConfigInput): Promise<DailyBriefConfig>;
+  listDailyBriefs(limit?: number): Promise<DailyBriefRecord[]>;
+  generateDailyBrief(input?: Partial<GenerateDailyBriefInput>): Promise<DailyBriefRecord>;
+  deleteDailyBrief(id: string): Promise<boolean>;
   listSwarmSessions(limit?: number): Promise<SwarmSession[]>;
   getSwarmDetail(swarmId: string): Promise<SwarmSessionDetail | null>;
   launchSwarm(input: LaunchSwarmInput, awaitCompletion?: boolean): Promise<SwarmSessionDetail>;

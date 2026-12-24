@@ -1,0 +1,459 @@
+import type {
+  DailyBriefConfig,
+  DailyBriefKind,
+  DailyBriefRecord,
+  DailyBriefSection,
+  DailyBriefSectionStatus,
+  DailyBriefStats,
+  GenerateDailyBriefInput,
+  InteractionRequest,
+  WsServerEvent,
+} from "@sapbot/contracts";
+import type { MessagingBridgeManager } from "../bridges/messaging-bridge-manager.js";
+import type { SapBotDatabase } from "../storage/database.js";
+import type { NotificationService } from "./notification-service.js";
+
+export interface LocalDateTimeParts {
+  dateKey: string;
+  hour: number;
+  minute: number;
+  minutesOfDay: number;
+}
+
+/**
+ * Resolves YYYY-MM-DD, hour (0-23), and minute (0-59) in the configured IANA timezone
+ * (falling back gracefully to host local time when `timezone` is `"local"` or invalid).
+ */
+export function resolveLocalDateParts(now: Date, timezone: string): LocalDateTimeParts {
+  const tz = timezone.trim();
+  if (tz && tz.toLowerCase() !== "local") {
+    try {
+      const formatter = new Intl.DateTimeFormat("en-CA", {
+        timeZone: tz,
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+        hour: "2-digit",
+        minute: "2-digit",
+        hourCycle: "h23",
+      });
+      const parts = formatter.formatToParts(now);
+      const get = (type: Intl.DateTimeFormatPartTypes) => parts.find((p) => p.type === type)?.value ?? "";
+      const year = get("year");
+      const month = get("month");
+      const day = get("day");
+      const hour = Number.parseInt(get("hour"), 10);
+      const minute = Number.parseInt(get("minute"), 10);
+      if (year && month && day && Number.isFinite(hour) && Number.isFinite(minute)) {
+        const safeHour = hour === 24 ? 0 : hour;
+        return {
+          dateKey: `${year}-${month}-${day}`,
+          hour: safeHour,
+          minute,
+          minutesOfDay: safeHour * 60 + minute,
+        };
+      }
+    } catch {
+      // Invalid timezone string -> fall back to host local time
+    }
+  }
+  const year = String(now.getFullYear());
+  const month = String(now.getMonth() + 1).padStart(2, "0");
+  const day = String(now.getDate()).padStart(2, "0");
+  const hour = now.getHours();
+  const minute = now.getMinutes();
+  return {
+    dateKey: `${year}-${month}-${day}`,
+    hour,
+    minute,
+    minutesOfDay: hour * 60 + minute,
+  };
+}
+
+function formatUsd(value: number): string {
+  if (!Number.isFinite(value) || value <= 0) return "$0.00";
+  if (value < 0.01) return `$${value.toFixed(4)}`;
+  return `$${value.toFixed(2)}`;
+}
+
+function summarizeInteraction(req: InteractionRequest): string {
+  if (req.kind === "permission") {
+    return `${req.toolName}: ${req.actionSummary.slice(0, 100)}`;
+  }
+  if (req.kind === "acknowledge_request") {
+    return req.summary.slice(0, 120);
+  }
+  if (req.kind === "request_api_key") {
+    return `${req.keyName}: ${req.description.slice(0, 100)}`;
+  }
+  return (req.title || "Waiting for confirmation").slice(0, 120);
+}
+
+export interface DailyBriefServiceDeps {
+  db: SapBotDatabase;
+  bridgeManager: MessagingBridgeManager;
+  notificationService: NotificationService;
+  emit: (event: WsServerEvent) => void;
+  listPendingInteractions: () => InteractionRequest[];
+  isEstopEngaged: () => boolean;
+}
+
+/**
+ * Proactive Daily Brief / Chief-of-Staff Engine (Wave 23A).
+ *
+ * Aggregates live workspace telemetry (pending approvals, Kanban issues, LLM spend,
+ * agent & routine health, and recent meeting action items) into structured executive
+ * briefs delivered automatically on schedule or on-demand to the Inbox & Messaging Bridges.
+ */
+export class DailyBriefService {
+  readonly #deps: DailyBriefServiceDeps;
+  #checkingSchedule = false;
+
+  constructor(deps: DailyBriefServiceDeps) {
+    this.#deps = deps;
+  }
+
+  getConfig(): DailyBriefConfig {
+    return this.#deps.db.dailyBriefs.getConfig();
+  }
+
+  async generateBrief(input?: Partial<GenerateDailyBriefInput> & { now?: Date }): Promise<DailyBriefRecord> {
+    const config = this.#deps.db.dailyBriefs.getConfig();
+    const now = input?.now ?? new Date();
+    const kind: DailyBriefKind = input?.kind ?? "manual";
+    const lang = input?.language ?? config.language ?? "id";
+    const isId = lang === "id";
+    const localParts = resolveLocalDateParts(now, config.timezone);
+
+    const agents = this.#deps.db.listAgents();
+    const pendingInteractions = this.#deps
+      .listPendingInteractions()
+      .filter((item) => item.status === "pending");
+    const issues = this.#deps.db.listIssues({ limit: 500 });
+    const usage24h = this.#deps.db.getUsageSummary(1);
+    const usage30d = this.#deps.db.getUsageSummary(30);
+    const routines = agents.flatMap((ag) => this.#deps.db.listRoutines(ag.id));
+    const recentMeetings = this.#deps.db.listMeetingNotes(undefined, 10).filter((note) => {
+      const ts = Date.parse(note.createdAt);
+      return Number.isFinite(ts) && now.getTime() - ts <= 48 * 60 * 60_000;
+    });
+
+    const openIssues = issues.filter((i) => i.status !== "done");
+    const inProgressIssues = issues.filter((i) => i.status === "in_progress");
+    const blockedIssues = issues.filter((i) => i.status === "blocked");
+    const reviewIssues = issues.filter((i) => i.status === "review");
+    const activeAgents = agents.filter((a) => a.status === "running");
+    const errorAgents = agents.filter((a) => a.status === "error");
+    const enabledRoutines = routines.filter((r) => r.enabled);
+    const estopEngaged = this.#deps.isEstopEngaged();
+
+    const stats: DailyBriefStats = {
+      pendingApprovals: pendingInteractions.length,
+      openIssues: openIssues.length,
+      inProgressIssues: inProgressIssues.length,
+      blockedIssues: blockedIssues.length,
+      spend24hUsd: Number(usage24h.totalCostUsd.toFixed(6)),
+      spend30dUsd: Number(usage30d.totalCostUsd.toFixed(6)),
+      activeAgents: activeAgents.length,
+      errorAgents: errorAgents.length,
+      enabledRoutines: enabledRoutines.length,
+      recentMeetings: recentMeetings.length,
+    };
+
+    const sections: DailyBriefSection[] = [];
+
+    if (config.includePendingApprovals) {
+      const status: DailyBriefSectionStatus = pendingInteractions.length > 0 ? "alert" : "ok";
+      const highlights =
+        pendingInteractions.length === 0
+          ? [isId ? "Tidak ada persetujuan yang menunggu." : "No pending approvals waiting."]
+          : pendingInteractions.slice(0, 5).map((req) => {
+              const agName = agents.find((a) => a.id === req.agentId)?.name ?? req.agentId;
+              return `[${agName}] ${summarizeInteraction(req)}`;
+            });
+      sections.push({
+        id: "approvals",
+        title: isId ? "Persetujuan Menunggu" : "Pending Approvals",
+        status,
+        highlights,
+      });
+    }
+
+    if (config.includeKanbanSummary) {
+      const status: DailyBriefSectionStatus =
+        blockedIssues.length > 0 ? "attention" : openIssues.length > 0 ? "ok" : "ok";
+      const highlights: string[] = [
+        isId
+          ? `${openIssues.length} tugas terbuka · ${inProgressIssues.length} berjalan · ${reviewIssues.length} ulasan · ${blockedIssues.length} terhambat`
+          : `${openIssues.length} open issues · ${inProgressIssues.length} in progress · ${reviewIssues.length} in review · ${blockedIssues.length} blocked`,
+      ];
+      for (const blocked of blockedIssues.slice(0, 3)) {
+        highlights.push(
+          isId
+            ? `Terhambat: ${blocked.title} (${blocked.priority})`
+            : `Blocked: ${blocked.title} (${blocked.priority})`,
+        );
+      }
+      for (const prog of inProgressIssues.slice(0, 3)) {
+        highlights.push(isId ? `Sedang dikerjakan: ${prog.title}` : `In progress: ${prog.title}`);
+      }
+      sections.push({
+        id: "kanban",
+        title: isId ? "Ringkasan Proyek & Kanban" : "Projects & Kanban",
+        status,
+        highlights,
+      });
+    }
+
+    if (config.includeUsageSpend) {
+      const topProvider = usage24h.byProvider[0];
+      const highlights: string[] = [
+        isId
+          ? `Biaya 24 jam: ${formatUsd(usage24h.totalCostUsd)} (${usage24h.totalTurns} giliran) · 30 hari: ${formatUsd(usage30d.totalCostUsd)}`
+          : `24h spend: ${formatUsd(usage24h.totalCostUsd)} (${usage24h.totalTurns} turns) · 30d: ${formatUsd(usage30d.totalCostUsd)}`,
+      ];
+      if (topProvider) {
+        highlights.push(
+          isId
+            ? `Provider tersibuk (24j): ${topProvider.providerId} (${formatUsd(topProvider.costUsd)})`
+            : `Top provider (24h): ${topProvider.providerId} (${formatUsd(topProvider.costUsd)})`,
+        );
+      }
+      sections.push({
+        id: "spend",
+        title: isId ? "Penggunaan & Biaya AI" : "AI Usage & Spend",
+        status: "ok",
+        highlights,
+      });
+    }
+
+    if (config.includeAgentStatus) {
+      const status: DailyBriefSectionStatus = estopEngaged || errorAgents.length > 0 ? "alert" : "ok";
+      const highlights: string[] = [];
+      if (estopEngaged) {
+        highlights.push(
+          isId
+            ? "Emergency Stop (ESTOP) sedang AKTIF — eksekusi agen ditahan."
+            : "Emergency Stop (ESTOP) is ENGAGED — agent execution is paused.",
+        );
+      }
+      highlights.push(
+        isId
+          ? `${agents.length} agen terdaftar · ${activeAgents.length} aktif berjalan · ${errorAgents.length} bermasalah`
+          : `${agents.length} agents registered · ${activeAgents.length} running · ${errorAgents.length} in error state`,
+      );
+      for (const errAg of errorAgents.slice(0, 3)) {
+        highlights.push(isId ? `Perlu perhatian: ${errAg.name}` : `Needs attention: ${errAg.name}`);
+      }
+      sections.push({
+        id: "agents",
+        title: isId ? "Status Agen & Keamanan" : "Agent & Fleet Health",
+        status,
+        highlights,
+      });
+    }
+
+    if (config.includeRoutinesHealth) {
+      const failedRoutines = routines.filter((r) => r.lastStatus === "error" || r.lastStatus === "failed");
+      const highlights: string[] = [
+        isId
+          ? `${enabledRoutines.length} dari ${routines.length} rutinitas terjadwal aktif${failedRoutines.length > 0 ? ` · ${failedRoutines.length} gagal terakhir` : ""}.`
+          : `${enabledRoutines.length} of ${routines.length} scheduled routines enabled${failedRoutines.length > 0 ? ` · ${failedRoutines.length} failed recently` : ""}.`,
+      ];
+      for (const routine of enabledRoutines.slice(0, 3)) {
+        const cadence = routine.cronExpression
+          ? `cron ${routine.cronExpression}`
+          : isId
+            ? `setiap ${routine.intervalMinutes} menit`
+            : `every ${routine.intervalMinutes}m`;
+        highlights.push(`${routine.name} (${cadence})`);
+      }
+      sections.push({
+        id: "routines",
+        title: isId ? "Rutinitas & Otomasi" : "Routines & Automation",
+        status: failedRoutines.length > 0 ? "attention" : "ok",
+        highlights,
+      });
+    }
+
+    if (config.includeMeetings) {
+      const highlights: string[] = [];
+      if (recentMeetings.length === 0) {
+        highlights.push(
+          isId
+            ? "Belum ada catatan rapat dalam 48 jam terakhir."
+            : "No meeting notes recorded in the past 48 hours.",
+        );
+      } else {
+        for (const note of recentMeetings.slice(0, 3)) {
+          const actionsCount = note.actionItems.length;
+          highlights.push(
+            isId
+              ? `${note.title}${actionsCount > 0 ? ` (${actionsCount} tindak lanjut)` : ""}`
+              : `${note.title}${actionsCount > 0 ? ` (${actionsCount} action items)` : ""}`,
+          );
+          for (const action of note.actionItems.slice(0, 2)) {
+            highlights.push(`→ ${action}`);
+          }
+        }
+      }
+      sections.push({
+        id: "meetings",
+        title: isId ? "Catatan Rapat & Tindak Lanjut" : "Recent Meetings & Action Items",
+        status: "ok",
+        highlights,
+      });
+    }
+
+    const title = isId
+      ? kind === "morning"
+        ? `Ringkasan Pagi SapBot — ${localParts.dateKey}`
+        : kind === "evening"
+          ? `Ringkasan Sore SapBot — ${localParts.dateKey}`
+          : `Ringkasan Chief-of-Staff — ${localParts.dateKey}`
+      : kind === "morning"
+        ? `SapBot Morning Brief — ${localParts.dateKey}`
+        : kind === "evening"
+          ? `SapBot Evening Wrap-Up — ${localParts.dateKey}`
+          : `SapBot Chief-of-Staff Brief — ${localParts.dateKey}`;
+
+    const summaryParts: string[] = [];
+    if (estopEngaged) {
+      summaryParts.push(isId ? "ESTOP aktif" : "ESTOP engaged");
+    }
+    if (stats.pendingApprovals > 0) {
+      summaryParts.push(
+        isId
+          ? `${stats.pendingApprovals} persetujuan menunggu`
+          : `${stats.pendingApprovals} pending approvals`,
+      );
+    }
+    if (stats.blockedIssues > 0) {
+      summaryParts.push(
+        isId ? `${stats.blockedIssues} tugas terhambat` : `${stats.blockedIssues} blocked issues`,
+      );
+    } else if (stats.openIssues > 0) {
+      summaryParts.push(isId ? `${stats.openIssues} tugas aktif` : `${stats.openIssues} open issues`);
+    }
+    summaryParts.push(
+      isId ? `biaya 24j ${formatUsd(stats.spend24hUsd)}` : `24h spend ${formatUsd(stats.spend24hUsd)}`,
+    );
+    if (stats.errorAgents > 0) {
+      summaryParts.push(isId ? `${stats.errorAgents} agen error` : `${stats.errorAgents} agents in error`);
+    }
+
+    const summary =
+      summaryParts.length > 0
+        ? summaryParts.join(" · ")
+        : isId
+          ? "Semua sistem berjalan normal."
+          : "All workspace systems are healthy.";
+
+    const mdLines: string[] = [`# ${title}`, "", `> ${summary}`, ""];
+    for (const section of sections) {
+      const badge = section.status === "alert" ? "🔴" : section.status === "attention" ? "🟡" : "🟢";
+      mdLines.push(`## ${badge} ${section.title}`);
+      for (const line of section.highlights) {
+        mdLines.push(`- ${line}`);
+      }
+      mdLines.push("");
+    }
+    const markdown = mdLines.join("\n").trim();
+
+    let brief = this.#deps.db.dailyBriefs.createBrief({
+      kind,
+      dateKey: localParts.dateKey,
+      title,
+      summary,
+      markdown,
+      sections,
+      stats,
+      deliveredInbox: false,
+      deliveredBridges: [],
+      createdAt: now.toISOString(),
+    });
+
+    const shouldDeliver = input?.deliver !== false;
+    let deliveredInbox = false;
+    const deliveredBridges: string[] = [];
+
+    if (shouldDeliver) {
+      if (config.deliverToInbox) {
+        const severity =
+          estopEngaged || stats.pendingApprovals > 0 || stats.errorAgents > 0 ? "warning" : "info";
+        await this.#deps.notificationService.notify(
+          {
+            category: "system",
+            severity,
+            title: brief.title,
+            body: brief.summary,
+          },
+          { now },
+        );
+        deliveredInbox = true;
+      }
+
+      if (config.deliverToBridgeIds.length > 0) {
+        const targetIds = new Set(config.deliverToBridgeIds);
+        const bridges = this.#deps.db
+          .listMessagingBridgesWithTokens()
+          .filter((b) => b.bridge.enabled && targetIds.has(b.bridge.id));
+        const bridgeMessage = `${brief.title}\n${brief.summary}\n\n${sections
+          .map((sec) => `• ${sec.title}: ${sec.highlights[0] ?? ""}`)
+          .join("\n")}`;
+
+        for (const { bridge, botToken } of bridges) {
+          const sent = await this.#deps.bridgeManager
+            .sendOutbound(bridge, botToken, bridgeMessage)
+            .catch(() => ({ ok: false, error: "delivery failed" }));
+          if (sent.ok) {
+            deliveredBridges.push(`${bridge.platform}:${bridge.name}`);
+          }
+        }
+      }
+
+      if (deliveredInbox || deliveredBridges.length > 0) {
+        brief = this.#deps.db.dailyBriefs.updateDelivery(brief.id, deliveredInbox, deliveredBridges) ?? brief;
+      }
+    }
+
+    this.#deps.emit({ type: "brief.created", brief });
+    return brief;
+  }
+
+  /**
+   * Idempotent scheduler tick invoked by `SapBotOrchestrator`'s routine interval.
+   * Fires at most once per local calendar day for Morning and (optionally) Evening slots.
+   */
+  async checkScheduledBrief(now: Date = new Date()): Promise<DailyBriefRecord | null> {
+    if (this.#checkingSchedule) return null;
+    this.#checkingSchedule = true;
+    try {
+      const config = this.#deps.db.dailyBriefs.getConfig();
+      if (!config.enabled && !config.eveningEnabled) {
+        return null;
+      }
+      const local = resolveLocalDateParts(now, config.timezone);
+
+      if (config.enabled) {
+        const targetMinutes = config.hour * 60 + config.minute;
+        if (local.minutesOfDay >= targetMinutes && config.lastScheduledDateKey !== local.dateKey) {
+          this.#deps.db.dailyBriefs.markSlotDelivered("morning", local.dateKey);
+          return await this.generateBrief({ kind: "morning", deliver: true, now });
+        }
+      }
+
+      if (config.eveningEnabled) {
+        const eveningTarget = config.eveningHour * 60 + config.eveningMinute;
+        if (local.minutesOfDay >= eveningTarget && config.lastEveningDateKey !== local.dateKey) {
+          this.#deps.db.dailyBriefs.markSlotDelivered("evening", local.dateKey);
+          return await this.generateBrief({ kind: "evening", deliver: true, now });
+        }
+      }
+
+      return null;
+    } finally {
+      this.#checkingSchedule = false;
+    }
+  }
+}

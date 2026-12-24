@@ -123,6 +123,12 @@ export {
 } from "./services/computer-use.js";
 export { ConnectorsManager } from "./services/connectors-manager.js";
 export {
+  DailyBriefService,
+  type DailyBriefServiceDeps,
+  type LocalDateTimeParts,
+  resolveLocalDateParts,
+} from "./services/daily-brief-service.js";
+export {
   computeLocalSemanticVector,
   cosineSimilarity,
   type EmbeddingProviderConfig,

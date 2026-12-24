@@ -1403,4 +1403,27 @@ export const MIGRATIONS: readonly Migration[] = [
       );
     `,
   },
+  {
+    version: 40,
+    name: "wave23a_proactive_daily_briefs",
+    sql: `
+      CREATE TABLE IF NOT EXISTS daily_briefs (
+        id TEXT PRIMARY KEY,
+        kind TEXT NOT NULL DEFAULT 'manual',
+        date_key TEXT NOT NULL,
+        title TEXT NOT NULL,
+        summary TEXT NOT NULL,
+        markdown TEXT NOT NULL,
+        sections_json TEXT NOT NULL DEFAULT '[]',
+        stats_json TEXT NOT NULL DEFAULT '{}',
+        delivered_inbox INTEGER NOT NULL DEFAULT 0,
+        delivered_bridges_json TEXT NOT NULL DEFAULT '[]',
+        created_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_daily_briefs_created
+        ON daily_briefs(created_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_daily_briefs_date_kind
+        ON daily_briefs(date_key, kind);
+    `,
+  },
 ];

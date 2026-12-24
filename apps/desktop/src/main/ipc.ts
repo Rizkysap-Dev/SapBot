@@ -40,6 +40,7 @@ import {
   CreateVaultItemInputSchema,
   CreateWebhookInputSchema,
   CreateWorkflowInputSchema,
+  GenerateDailyBriefInputSchema,
   GoogleWorkspaceConfigInputSchema,
   HeartbeatEventTypeSchema,
   InitOwnerAccountInputSchema,
@@ -88,6 +89,7 @@ import {
   UpdateAgentInputSchema,
   UpdateArtifactInputSchema,
   UpdateChannelInputSchema,
+  UpdateDailyBriefConfigInputSchema,
   UpdateEventTriggerInputSchema,
   UpdateKnowledgeSyncConfigInputSchema,
   UpdateMcpServerInputSchema,
@@ -1139,6 +1141,23 @@ export function registerIpcHandlers(options: RegisterIpcOptions): RegisteredIpcC
   handleTrusted(IPC_CHANNELS.notificationsUnregisterPushToken, (_ev, rawToken: unknown) => {
     const token = z.string().min(1).parse(rawToken);
     return orchestrator.unregisterPushToken(token);
+  });
+  handleTrusted(IPC_CHANNELS.briefsGetConfig, () => orchestrator.getDailyBriefConfig());
+  handleTrusted(IPC_CHANNELS.briefsUpdateConfig, (_ev, rawPatch: unknown) => {
+    const patch = UpdateDailyBriefConfigInputSchema.parse(rawPatch);
+    return orchestrator.updateDailyBriefConfig(patch);
+  });
+  handleTrusted(IPC_CHANNELS.briefsList, (_ev, rawLimit?: unknown) => {
+    const limit = z.number().int().min(1).max(120).optional().parse(rawLimit);
+    return orchestrator.listDailyBriefs(limit);
+  });
+  handleTrusted(IPC_CHANNELS.briefsGenerate, (_ev, rawInput?: unknown) => {
+    const parsed = GenerateDailyBriefInputSchema.parse(rawInput ?? {});
+    return orchestrator.generateDailyBrief(parsed);
+  });
+  handleTrusted(IPC_CHANNELS.briefsDelete, (_ev, rawId: unknown) => {
+    const id = z.string().min(1).parse(rawId);
+    return orchestrator.deleteDailyBrief(id);
   });
   handleTrusted(IPC_CHANNELS.swarmsList, (_ev, rawLimit?: unknown) => {
     const limit = z.number().int().min(1).max(100).optional().parse(rawLimit);

@@ -5087,3 +5087,86 @@ export const PromptModelComparisonResultSchema = z.object({
   results: z.array(PromptModelComparisonCandidateResultSchema),
 });
 export type PromptModelComparisonResult = z.infer<typeof PromptModelComparisonResultSchema>;
+
+// ============================================================================
+// Wave 23A — Proactive Daily Brief / Chief-of-Staff Engine
+// ============================================================================
+
+export const DailyBriefKindSchema = z.enum(["morning", "evening", "manual"]);
+export type DailyBriefKind = z.infer<typeof DailyBriefKindSchema>;
+
+export const DailyBriefSectionStatusSchema = z.enum(["ok", "attention", "alert"]);
+export type DailyBriefSectionStatus = z.infer<typeof DailyBriefSectionStatusSchema>;
+
+export const DailyBriefSectionSchema = z.object({
+  id: z.string().min(1),
+  title: z.string().min(1),
+  status: DailyBriefSectionStatusSchema,
+  highlights: z.array(z.string()),
+});
+export type DailyBriefSection = z.infer<typeof DailyBriefSectionSchema>;
+
+export const DailyBriefStatsSchema = z.object({
+  pendingApprovals: z.number().int().nonnegative().default(0),
+  openIssues: z.number().int().nonnegative().default(0),
+  inProgressIssues: z.number().int().nonnegative().default(0),
+  blockedIssues: z.number().int().nonnegative().default(0),
+  spend24hUsd: z.number().nonnegative().default(0),
+  spend30dUsd: z.number().nonnegative().default(0),
+  activeAgents: z.number().int().nonnegative().default(0),
+  errorAgents: z.number().int().nonnegative().default(0),
+  enabledRoutines: z.number().int().nonnegative().default(0),
+  recentMeetings: z.number().int().nonnegative().default(0),
+});
+export type DailyBriefStats = z.infer<typeof DailyBriefStatsSchema>;
+
+export const DailyBriefConfigSchema = z.object({
+  enabled: z.boolean().default(false),
+  hour: z.number().int().min(0).max(23).default(8),
+  minute: z.number().int().min(0).max(59).default(0),
+  eveningEnabled: z.boolean().default(false),
+  eveningHour: z.number().int().min(0).max(23).default(18),
+  eveningMinute: z.number().int().min(0).max(59).default(0),
+  timezone: z.string().trim().max(80).default("local"),
+  language: z.enum(["en", "id"]).default("id"),
+  includePendingApprovals: z.boolean().default(true),
+  includeKanbanSummary: z.boolean().default(true),
+  includeUsageSpend: z.boolean().default(true),
+  includeAgentStatus: z.boolean().default(true),
+  includeRoutinesHealth: z.boolean().default(true),
+  includeMeetings: z.boolean().default(true),
+  deliverToInbox: z.boolean().default(true),
+  deliverToBridgeIds: z.array(z.string().min(1)).default([]),
+  chiefAgentId: z.string().nullable().default(null),
+  lastScheduledDateKey: z.string().nullable().default(null),
+  lastEveningDateKey: z.string().nullable().default(null),
+});
+export type DailyBriefConfig = z.infer<typeof DailyBriefConfigSchema>;
+
+export const UpdateDailyBriefConfigInputSchema = DailyBriefConfigSchema.omit({
+  lastScheduledDateKey: true,
+  lastEveningDateKey: true,
+}).partial();
+export type UpdateDailyBriefConfigInput = z.infer<typeof UpdateDailyBriefConfigInputSchema>;
+
+export const DailyBriefRecordSchema = z.object({
+  id: z.string(),
+  kind: DailyBriefKindSchema,
+  dateKey: z.string(),
+  title: z.string(),
+  summary: z.string(),
+  markdown: z.string(),
+  sections: z.array(DailyBriefSectionSchema).default([]),
+  stats: DailyBriefStatsSchema,
+  deliveredInbox: z.boolean().default(false),
+  deliveredBridges: z.array(z.string()).default([]),
+  createdAt: z.string(),
+});
+export type DailyBriefRecord = z.infer<typeof DailyBriefRecordSchema>;
+
+export const GenerateDailyBriefInputSchema = z.object({
+  kind: DailyBriefKindSchema.default("manual"),
+  deliver: z.boolean().default(true),
+  language: z.enum(["en", "id"]).optional(),
+});
+export type GenerateDailyBriefInput = z.infer<typeof GenerateDailyBriefInputSchema>;

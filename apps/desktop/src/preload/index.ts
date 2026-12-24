@@ -183,6 +183,11 @@ const localApi: SapBotDesktopApi = {
   registerPushToken: (input) => ipcRenderer.invoke(IPC_CHANNELS.notificationsRegisterPushToken, input),
   unregisterPushToken: (expoPushToken) =>
     ipcRenderer.invoke(IPC_CHANNELS.notificationsUnregisterPushToken, expoPushToken),
+  getDailyBriefConfig: () => ipcRenderer.invoke(IPC_CHANNELS.briefsGetConfig),
+  updateDailyBriefConfig: (patch) => ipcRenderer.invoke(IPC_CHANNELS.briefsUpdateConfig, patch),
+  listDailyBriefs: (limit) => ipcRenderer.invoke(IPC_CHANNELS.briefsList, limit),
+  generateDailyBrief: (input) => ipcRenderer.invoke(IPC_CHANNELS.briefsGenerate, input),
+  deleteDailyBrief: (id) => ipcRenderer.invoke(IPC_CHANNELS.briefsDelete, id),
   listSwarmSessions: (limit) => ipcRenderer.invoke(IPC_CHANNELS.swarmsList, limit),
   getSwarmDetail: (swarmId) => ipcRenderer.invoke(IPC_CHANNELS.swarmsGet, swarmId),
   launchSwarm: (input, awaitCompletion) =>
