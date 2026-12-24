@@ -77,6 +77,7 @@
     "lint": "biome check packages apps bin scripts",
     "lint:fix": "biome check --write packages apps bin scripts",
     "eval": "bun run scripts/eval-runner.ts",
+    "evals:datasets": "bun run scripts/run-eval-datasets.ts",
     "audit:secrets": "bun run scripts/scan-history-secrets.ts",
     "audit:deps": "bun audit --audit-level=high",
     "verify:release": "bash scripts/verify-release.sh"

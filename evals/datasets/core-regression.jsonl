@@ -1,0 +1,8 @@
+{"id":"eval-a2a-card","suite":"a2a","description":"A2A Agent Card exposes protocolVersion 0.2.0 and Bearer authentication","input":{"hostName":"SapBot Eval","baseUrl":"https://bot.sapdev.dev","version":"0.8.0"},"expect":{"protocolVersion":"0.2.0","scheme":"Bearer"}}
+{"id":"eval-a2a-invalid-rpc","suite":"a2a","description":"A2A JSON-RPC rejects malformed version with -32600","input":{"jsonrpc":"1.0","method":"tasks/list"},"expect":{"errorCode":-32600}}
+{"id":"eval-a2a-unknown-method","suite":"a2a","description":"A2A JSON-RPC rejects unknown methods with -32601","input":{"jsonrpc":"2.0","id":"1","method":"unknown/op"},"expect":{"errorCode":-32601}}
+{"id":"eval-voice-vad-silence","suite":"voice","description":"PCM16 RMS detector returns 0 for silent buffers","input":{"amplitude":0},"expect":{"maxRms":0.001}}
+{"id":"eval-voice-vad-speech","suite":"voice","description":"PCM16 RMS detector detects clear speech energy above threshold","input":{"amplitude":0.25},"expect":{"minRms":0.15}}
+{"id":"eval-voice-sentence-split","suite":"voice","description":"Incremental speech splitter extracts first sentence before stream completion","input":{"text":"Deployment succeeded cleanly! Now verifying health checks "},"expect":{"firstSentence":"Deployment succeeded cleanly!"}}
+{"id":"eval-brief-timezone-wib","suite":"brief","description":"Daily Brief timezone resolver maps UTC to Asia/Jakarta accurately","input":{"iso":"2026-12-25T01:15:00.000Z","timezone":"Asia/Jakarta"},"expect":{"dateKey":"2026-12-25","hour":8,"minute":15}}
+{"id":"eval-plugin-traversal-guard","suite":"plugins","description":"Plugin manifest rejects path traversal outside plugin root","input":{"skillPath":"../../etc/passwd"},"expect":{"rejected":true}}

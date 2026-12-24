@@ -53,6 +53,9 @@ jobs:
       - name: Run unit & integration tests against fresh bundles
         run: SAPBOT_REQUIRE_PRELOAD=1 bun test packages/ apps/server/ apps/desktop/src/ apps/mobile/src/
 
+      - name: Run CI-gated eval datasets
+        run: bun run evals:datasets
+
       - name: Scan git history for leaked secrets
         run: bun run audit:secrets
 

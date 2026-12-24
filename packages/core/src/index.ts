@@ -114,6 +114,18 @@ export {
   WEB_DASHBOARD_JS,
 } from "./server/web-dashboard.js";
 export {
+  type A2AAgentCard,
+  type A2AAgentSkill,
+  A2ATaskManager,
+  type A2ATaskManagerDeps,
+  type A2ATaskRecord,
+  type A2ATaskState,
+  buildA2AAgentCard,
+  isA2AEnabled,
+  type JsonRpcRequest,
+  type JsonRpcResponse,
+} from "./services/a2a-protocol.js";
+export {
   type InvokeExternalAgentOptions,
   invokeExternalByoaAgent,
   parseAgUiSseBody,
@@ -259,6 +271,15 @@ export {
   LifecycleHookRegistry,
   type SapBotLifecyclePlugin,
 } from "./services/plugin-hooks.js";
+export {
+  type LoadedUserPlugin,
+  resolveDefaultPluginsDir,
+  type UserPluginLoadError,
+  UserPluginLoader,
+  type UserPluginManifest,
+  UserPluginManifestSchema,
+  type UserPluginSnapshot,
+} from "./services/plugin-loader.js";
 export {
   buildCapabilityCatalogSummary,
   buildReadinessDiagnostics,
