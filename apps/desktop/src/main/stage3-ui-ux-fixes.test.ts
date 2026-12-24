@@ -82,6 +82,6 @@ describe("Stage 3 UI/UX Audit Fixes (Inspector Bounds, Contrast, Dialogs, Nav & 
   it("memoizes MarkdownBody components so lightbox toggles do not remount image triggers", () => {
     const markdownBody = readRendererFile("components/MarkdownBody.tsx");
     assert.ok(markdownBody.includes("useMemo<Components>("));
-    assert.ok(markdownBody.includes("[onOpenWorkspaceFile, onOpenExternalLink, t]"));
+    assert.ok(markdownBody.includes("[onOpenWorkspaceFile, onOpenExternalLink, onGenerativeUiAction, t]"));
   });
 });

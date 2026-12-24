@@ -925,6 +925,10 @@ export function createRemoteBridgeDesktopApi(transport: RemoteBridgeTransport): 
       if (query?.scope) qs.set("scope", query.scope);
       if (query?.since) qs.set("since", query.since);
       if (query?.until) qs.set("until", query.until);
+      if (query?.asOf) qs.set("asOf", query.asOf);
+      if (query?.includeSuperseded !== undefined) {
+        qs.set("includeSuperseded", String(query.includeSuperseded));
+      }
       if (query?.limit !== undefined) qs.set("limit", String(query.limit));
       if (query?.includeTagLinks !== undefined) {
         qs.set("includeTagLinks", String(query.includeTagLinks));

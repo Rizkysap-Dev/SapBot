@@ -4583,6 +4583,10 @@ export const MemoryGraphNodeSchema = z.object({
   label: z.string(),
   subtitle: z.string().default(""),
   timestamp: z.string().nullable().default(null),
+  validFrom: z.string().nullable().optional(),
+  validUntil: z.string().nullable().optional(),
+  supersedesId: z.string().nullable().optional(),
+  supersededById: z.string().nullable().optional(),
   agentId: z.string().nullable().default(null),
   scope: MemoryScopeSchema.nullable().default(null),
   tags: z.array(z.string()).default([]),
@@ -4597,6 +4601,7 @@ export const MemoryGraphEdgeKindSchema = z.enum([
   "origin_channel",
   "uses_skill",
   "tag_link",
+  "supersedes",
 ]);
 export type MemoryGraphEdgeKind = z.infer<typeof MemoryGraphEdgeKindSchema>;
 
@@ -4615,6 +4620,8 @@ export const MemoryGraphQuerySchema = z.object({
   scope: MemoryScopeSchema.optional(),
   since: z.string().optional(),
   until: z.string().optional(),
+  asOf: z.string().optional(),
+  includeSuperseded: z.boolean().optional(),
   limit: z.number().int().min(10).max(500).optional(),
   includeTagLinks: z.boolean().optional(),
 });
@@ -4628,6 +4635,7 @@ export const MemoryGraphResultSchema = z.object({
   stats: z.object({
     agentNodes: z.number().int().nonnegative(),
     memoryNodes: z.number().int().nonnegative(),
+    supersededNodes: z.number().int().nonnegative().optional(),
     channelNodes: z.number().int().nonnegative(),
     skillNodes: z.number().int().nonnegative(),
     totalEdges: z.number().int().nonnegative(),
