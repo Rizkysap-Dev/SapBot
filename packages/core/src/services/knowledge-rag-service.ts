@@ -72,10 +72,17 @@ const SKIP_DIR_NAMES = new Set([
 
 const SECRET_FILENAME_PATTERN =
   /^(?:\.env(?:\..+)?|\.vault-key|id_rsa.*|id_ed25519.*|.*\.(?:pem|key|p12|pfx|jks))$/i;
-const MAX_FILE_BYTES = 2 * 1024 * 1024; // 2 MB cap per file
+const MAX_FILE_BYTES = 5 * 1024 * 1024; // 5 MB cap per file
 const MAX_FILES_PER_SCAN = 1000;
-const MAX_CHUNKS_PER_FILE = 120;
+const MAX_CHUNKS_PER_FILE = 240;
 const TARGET_CHUNK_CHARS = 1000;
+const MAX_REMOTE_EMBED_CHUNKS_PER_RUN = 80;
+const REMOTE_EMBED_CONCURRENCY = 4;
+
+function hasRemoteEmbeddingProvider(config?: EmbeddingProviderConfig): boolean {
+  if (!config || config.preferredProvider === "local") return false;
+  return Boolean(config.openaiApiKey?.trim() || config.geminiApiKey?.trim() || config.ollamaBaseUrl?.trim());
+}
 
 interface DiscoveredFile {
   sourceKind: KnowledgeSourceKind;
@@ -97,6 +104,28 @@ function unescapePdfString(raw: string): string {
     .replace(/\\\\/g, "\\");
 }
 
+function decodePdfHexString(hexRaw: string): string {
+  const cleaned = hexRaw.replace(/\s+/g, "");
+  if (cleaned.length < 2) return "";
+  const padded = cleaned.length % 2 === 1 ? `${cleaned}0` : cleaned;
+  const bytes: number[] = [];
+  for (let i = 0; i < padded.length; i += 2) {
+    const val = Number.parseInt(padded.slice(i, i + 2), 16);
+    if (Number.isFinite(val)) bytes.push(val);
+  }
+  if (bytes.length === 0) return "";
+  // UTF-16BE BOM (FE FF) — common in Google Docs, Chrome print-to-PDF, and Unicode/Indonesian PDFs
+  if (bytes.length >= 4 && bytes[0] === 0xfe && bytes[1] === 0xff) {
+    let out = "";
+    for (let i = 2; i + 1 < bytes.length; i += 2) {
+      const codeUnit = ((bytes[i] ?? 0) << 8) | (bytes[i + 1] ?? 0);
+      if (codeUnit > 0) out += String.fromCharCode(codeUnit);
+    }
+    return out;
+  }
+  return Buffer.from(bytes).toString("latin1");
+}
+
 function extractPdfStringsFromStream(streamText: string): string[] {
   const parts: string[] = [];
   // Extract Tj literal strings: (Hello world) Tj
@@ -105,13 +134,24 @@ function extractPdfStringsFromStream(streamText: string): string[] {
     const decoded = unescapePdfString(match[1] ?? "").trim();
     if (decoded) parts.push(decoded);
   }
-  // Extract TJ arrays: [(Hello) -20 ( world)] TJ
+  // Extract Tj hex strings: <48656C6C6F> Tj or <FEFF00480069> Tj
+  const tjHexRegex = /<([0-9A-Fa-f\s]{2,1200})>\s*Tj/g;
+  for (const match of streamText.matchAll(tjHexRegex)) {
+    const decoded = decodePdfHexString(match[1] ?? "").trim();
+    if (decoded) parts.push(decoded);
+  }
+  // Extract TJ arrays: [(Hello) -20 ( world)] TJ or [<FEFF...> -10 <...>] TJ
   const tjArrRegex = /\[([\s\S]{1,4000}?)\]\s*TJ/g;
   for (const match of streamText.matchAll(tjArrRegex)) {
     const inner = match[1] ?? "";
     const segs: string[] = [];
-    for (const sMatch of inner.matchAll(/\(((?:\\.|[^\\)]){1,300})\)/g)) {
-      const seg = unescapePdfString(sMatch[1] ?? "");
+    for (const sMatch of inner.matchAll(/\(((?:\\.|[^\\)]){1,300})\)|<([0-9A-Fa-f\s]{2,600})>/g)) {
+      const seg =
+        sMatch[1] !== undefined
+          ? unescapePdfString(sMatch[1])
+          : sMatch[2] !== undefined
+            ? decodePdfHexString(sMatch[2])
+            : "";
       if (seg) segs.push(seg);
     }
     const joined = segs.join("").trim();
@@ -240,6 +280,28 @@ export function chunkDocumentText(rawText: string, fileExt = ".md"): TextChunk[]
         }
         currentHeading = headingMatch[2].trim().slice(0, 160);
       }
+    }
+
+    if (line.length > TARGET_CHUNK_CHARS * 1.5) {
+      if (buffer.length > 0) {
+        flush(lineNo - 1);
+        buffer = [];
+        bufferChars = 0;
+      }
+      // Split long single-line minified text (JSON/CSV/HTML) into overlapping slices
+      const step = Math.max(400, TARGET_CHUNK_CHARS - 120);
+      for (let pos = 0; pos < line.length && chunks.length < MAX_CHUNKS_PER_FILE; pos += step) {
+        const slice = line.slice(pos, pos + TARGET_CHUNK_CHARS).trim();
+        if (!slice) continue;
+        chunks.push({
+          chunkIndex: chunks.length,
+          heading: currentHeading,
+          content: slice,
+          lineStart: lineNo,
+          lineEnd: lineNo,
+        });
+      }
+      continue;
     }
 
     if (buffer.length === 0) {
@@ -390,6 +452,8 @@ export async function reindexKnowledgeBase(params: {
   let indexedFiles = 0;
   let unchangedFiles = 0;
   let totalChunksIndexed = 0;
+  let remoteChunksEmbedded = 0;
+  const useRemoteEmbeddings = hasRemoteEmbeddingProvider(params.embeddingConfig);
 
   for (const file of uniqueByPath.values()) {
     try {
@@ -409,20 +473,61 @@ export async function reindexKnowledgeBase(params: {
         continue;
       }
 
-      const chunkDrafts: KnowledgeChunkDraft[] = textChunks.map((ch) => {
-        const composite = `${file.title}\n${ch.heading}\n${ch.content}`;
-        const vec = computeLocalSemanticVector(composite, LOCAL_EMBEDDING_DIMS);
-        return {
-          chunkIndex: ch.chunkIndex,
-          heading: ch.heading,
-          content: ch.content,
-          lineStart: ch.lineStart,
-          lineEnd: ch.lineEnd,
-          embeddingProvider: LOCAL_EMBEDDING_PROVIDER,
-          embeddingModel: LOCAL_EMBEDDING_MODEL,
-          vector: vec,
-        };
-      });
+      const chunkDrafts: KnowledgeChunkDraft[] = new Array(textChunks.length);
+      if (useRemoteEmbeddings && remoteChunksEmbedded < MAX_REMOTE_EMBED_CHUNKS_PER_RUN) {
+        for (let i = 0; i < textChunks.length; i += REMOTE_EMBED_CONCURRENCY) {
+          const batch = textChunks.slice(i, i + REMOTE_EMBED_CONCURRENCY);
+          await Promise.all(
+            batch.map(async (ch, offset) => {
+              const idx = i + offset;
+              const composite = `${file.title}\n${ch.heading}\n${ch.content}`;
+              if (remoteChunksEmbedded < MAX_REMOTE_EMBED_CHUNKS_PER_RUN) {
+                remoteChunksEmbedded += 1;
+                const vecRes = await generateEmbeddingVector(composite, params.embeddingConfig);
+                chunkDrafts[idx] = {
+                  chunkIndex: ch.chunkIndex,
+                  heading: ch.heading,
+                  content: ch.content,
+                  lineStart: ch.lineStart,
+                  lineEnd: ch.lineEnd,
+                  embeddingProvider: vecRes.provider,
+                  embeddingModel: vecRes.model,
+                  vector: vecRes.vector,
+                };
+                return;
+              }
+              const vec = computeLocalSemanticVector(composite, LOCAL_EMBEDDING_DIMS);
+              chunkDrafts[idx] = {
+                chunkIndex: ch.chunkIndex,
+                heading: ch.heading,
+                content: ch.content,
+                lineStart: ch.lineStart,
+                lineEnd: ch.lineEnd,
+                embeddingProvider: LOCAL_EMBEDDING_PROVIDER,
+                embeddingModel: LOCAL_EMBEDDING_MODEL,
+                vector: vec,
+              };
+            }),
+          );
+        }
+      } else {
+        for (let idx = 0; idx < textChunks.length; idx += 1) {
+          const ch = textChunks[idx];
+          if (!ch) continue;
+          const composite = `${file.title}\n${ch.heading}\n${ch.content}`;
+          const vec = computeLocalSemanticVector(composite, LOCAL_EMBEDDING_DIMS);
+          chunkDrafts[idx] = {
+            chunkIndex: ch.chunkIndex,
+            heading: ch.heading,
+            content: ch.content,
+            lineStart: ch.lineStart,
+            lineEnd: ch.lineEnd,
+            embeddingProvider: LOCAL_EMBEDDING_PROVIDER,
+            embeddingModel: LOCAL_EMBEDDING_MODEL,
+            vector: vec,
+          };
+        }
+      }
 
       db.knowledgeRag.upsertDocumentWithChunks(
         {
@@ -521,13 +626,7 @@ export async function searchKnowledgeBase(params: {
     return { id: h.id, rank: idx + 1 };
   });
 
-  // 2. Vector Cosine retrieval
-  const queryVecRes = await generateEmbeddingVector(query, {
-    ...params.embeddingConfig,
-    preferredProvider: "local",
-  });
-  const localQueryVec = queryVecRes.vector;
-
+  // 2. Vector Cosine retrieval — use real neural embeddings when chunks are indexed with a remote provider
   const allChunks = params.db.knowledgeRag.listAllChunks({
     sourceKind: params.sourceKind,
     limit: 2000,
@@ -537,13 +636,44 @@ export async function searchKnowledgeBase(params: {
     if (!chunkById.has(h.id)) chunkById.set(h.id, h);
   }
 
+  const hasRemoteIndexedChunks = Array.from(chunkById.values()).some(
+    (c) => c.embeddingProvider !== LOCAL_EMBEDDING_PROVIDER && c.vector.length > 0,
+  );
+  const queryVecRes =
+    hasRemoteIndexedChunks && hasRemoteEmbeddingProvider(params.embeddingConfig)
+      ? await generateEmbeddingVector(query, params.embeddingConfig)
+      : {
+          provider: LOCAL_EMBEDDING_PROVIDER,
+          model: LOCAL_EMBEDDING_MODEL,
+          dimensions: LOCAL_EMBEDDING_DIMS,
+          vector: computeLocalSemanticVector(query, LOCAL_EMBEDDING_DIMS),
+        };
+  const localQueryVec =
+    queryVecRes.provider === LOCAL_EMBEDDING_PROVIDER
+      ? queryVecRes.vector
+      : computeLocalSemanticVector(query, LOCAL_EMBEDDING_DIMS);
+
   const vectorScored: Array<{ id: string; sim: number }> = [];
   for (const ch of chunkById.values()) {
-    const vec =
+    let sim = 0;
+    if (
+      ch.embeddingProvider === queryVecRes.provider &&
+      ch.embeddingModel === queryVecRes.model &&
+      ch.vector.length === queryVecRes.vector.length
+    ) {
+      sim = cosineSimilarity(queryVecRes.vector, ch.vector);
+    } else if (
+      ch.embeddingProvider === LOCAL_EMBEDDING_PROVIDER &&
       ch.vector.length === localQueryVec.length
-        ? ch.vector
-        : computeLocalSemanticVector(`${ch.title}\n${ch.heading}\n${ch.content}`, LOCAL_EMBEDDING_DIMS);
-    const sim = cosineSimilarity(localQueryVec, vec);
+    ) {
+      sim = cosineSimilarity(localQueryVec, ch.vector);
+    } else {
+      const localFallback = computeLocalSemanticVector(
+        `${ch.title}\n${ch.heading}\n${ch.content}`,
+        LOCAL_EMBEDDING_DIMS,
+      );
+      sim = cosineSimilarity(localQueryVec, localFallback);
+    }
     if (sim >= 0.14) {
       vectorScored.push({ id: ch.id, sim });
     }

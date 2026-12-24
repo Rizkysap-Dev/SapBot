@@ -2,6 +2,7 @@ import { statSync } from "node:fs";
 import { basename } from "node:path";
 import { isAutonomousPermissionMode, type PermissionMode } from "@sapbot/contracts";
 import { invokeExternalByoaAgent } from "../services/byoa-agui-adapter.js";
+import { ensureMemoryEmbedding } from "../services/hybrid-memory-service.js";
 import { searchKnowledgeBase } from "../services/knowledge-rag-service.js";
 import type { BuiltinTool, BuiltinToolDeps } from "./builtin-types";
 import { recordAndEmitPermissionBlocked } from "./permission-blocked.js";
@@ -164,6 +165,10 @@ export function createCollabTools(deps: BuiltinToolDeps): BuiltinTool[] {
                   : null,
         });
         deps.emitEvent?.({ type: "memory.updated", agentId: ctx.agent.id });
+        const embCfg = deps.db.resolveEmbeddingProviderConfig();
+        if (embCfg.openaiApiKey || embCfg.geminiApiKey || embCfg.ollamaBaseUrl) {
+          void ensureMemoryEmbedding(deps.db, item, embCfg).catch(() => {});
+        }
         const supersededNote = item.supersedesId ? ` (superseded older memory ${item.supersedesId})` : "";
         return `Saved ${item.memoryType ?? "semantic"} memory ${item.id}${supersededNote}: ${item.content}`;
       },

@@ -13,9 +13,15 @@ import {
   type WsServerEvent,
 } from "@sapbot/contracts";
 import type { TurnHistoryEntry } from "../providers/driver.js";
+import { ensureMemoryEmbedding } from "../services/hybrid-memory-service.js";
 import { installSkillMarkdown } from "../services/instance-transfer.js";
 import type { MacNodeTriggerOrigin } from "../services/mac-node-hub.js";
-import { recordSkillUsage, setSkillOriginAndMaturity } from "../services/skill-curator.js";
+import {
+  recordSkillUsage,
+  resolveSkillMaturity,
+  resolveSkillOrigin,
+  setSkillOriginAndMaturity,
+} from "../services/skill-curator.js";
 import type { SapBotDatabase } from "../storage/database.js";
 import {
   type PreloadedSkillEntry,
@@ -648,21 +654,33 @@ export class CompactionAndReviewService {
     const originScope = channelId ? ("channel" as const) : ("private" as const);
 
     let memoryCreated = false;
+    const embCfg = this.deps.db.resolveEmbeddingProviderConfig();
+    const hasRemoteEmbed = Boolean(embCfg.openaiApiKey || embCfg.geminiApiKey || embCfg.ollamaBaseUrl);
+    const existingMemoryContents = this.deps.db.listMemories(agent.id).map((m) => m.content);
+    const scheduleMemoryEmbed = (mem: ReturnType<SapBotDatabase["createMemory"]>) => {
+      if (!hasRemoteEmbed) return;
+      void ensureMemoryEmbedding(this.deps.db, mem, embCfg).catch(() => {});
+    };
 
     // 1. Explicit "remember / ingat / save to memory / catat" directive
     const explicitMatch = trimmedPrompt.match(
       /^(?:remember|ingat|save to memory|catat|tolong ingat)[:\s]+(.+)/i,
     );
     if (explicitMatch?.[1]?.trim()) {
-      this.deps.db.createMemory({
-        agentId: agent.id,
-        content: explicitMatch[1].trim().slice(0, 1000),
-        tags: ["auto-learned", "user-preference"],
-        scope: originScope,
-        channelId: channelId ?? null,
-        threadId: channelId ? null : (threadId ?? null),
-      });
-      memoryCreated = true;
+      const candidateText = explicitMatch[1].trim().slice(0, 1000);
+      if (!hasNearDuplicateMemory(candidateText, existingMemoryContents)) {
+        const createdMem = this.deps.db.createMemory({
+          agentId: agent.id,
+          content: candidateText,
+          tags: ["auto-learned", "user-preference"],
+          scope: originScope,
+          channelId: channelId ?? null,
+          threadId: channelId ? null : (threadId ?? null),
+        });
+        existingMemoryContents.push(candidateText);
+        scheduleMemoryEmbed(createdMem);
+        memoryCreated = true;
+      }
     }
 
     // 1b. Structured User Modeling: maintain a single deduplicated `user-profile` memory per agent (only in direct private turns, never from channel context)
@@ -674,15 +692,18 @@ export class CompactionAndReviewService {
           .find((m) => m.tags.some((t) => t.toLowerCase() === "user-profile"))?.content ?? "";
       updatedProfile = extractUserProfileUpdates(trimmedPrompt, existingProfile);
       if (updatedProfile) {
-        this.deps.db.upsertTaggedSingletonMemory(agent.id, "user-profile", updatedProfile, [
-          "user-preference",
-          "auto-learned",
-        ]);
+        const profileMem = this.deps.db.upsertTaggedSingletonMemory(
+          agent.id,
+          "user-profile",
+          updatedProfile,
+          ["user-preference", "auto-learned"],
+        );
+        scheduleMemoryEmbed(profileMem);
         memoryCreated = true;
       }
     }
 
-    // 2. Browsing memory capture when browsingMemoryEnabled is active and web/browser tools ran
+    // 2. Browsing memory capture when browsingMemoryEnabled is active and web/browser tools ran (deduplicated by URL/content)
     if (serverSettings.browsingMemoryEnabled) {
       for (const tc of toolCalls) {
         if (
@@ -695,16 +716,25 @@ export class CompactionAndReviewService {
         ) {
           const urlMatch = `${tc.input ?? ""} ${tc.output ?? ""}`.match(/https?:\/\/[^\s"'<>]+/i);
           if (urlMatch?.[0]) {
+            const visitedUrl = urlMatch[0];
             const firstLine = (tc.output ?? "").replace(/\s+/g, " ").trim().slice(0, 220);
-            this.deps.db.createMemory({
-              agentId: agent.id,
-              content: `Visited ${urlMatch[0]}${firstLine ? ` — ${firstLine}` : ""}`,
-              tags: ["browsing", "auto-learned"],
-              scope: originScope,
-              channelId: channelId ?? null,
-              threadId: channelId ? null : (threadId ?? null),
-            });
-            memoryCreated = true;
+            const candidateBrowse = `Visited ${visitedUrl}${firstLine ? ` — ${firstLine}` : ""}`;
+            const alreadyVisited = existingMemoryContents.some(
+              (c) => c.includes(`Visited ${visitedUrl}`) || hasNearDuplicateMemory(candidateBrowse, [c]),
+            );
+            if (!alreadyVisited) {
+              const browseMem = this.deps.db.createMemory({
+                agentId: agent.id,
+                content: candidateBrowse,
+                tags: ["browsing", "auto-learned"],
+                scope: originScope,
+                channelId: channelId ?? null,
+                threadId: channelId ? null : (threadId ?? null),
+              });
+              existingMemoryContents.push(candidateBrowse);
+              scheduleMemoryEmbed(browseMem);
+              memoryCreated = true;
+            }
             break;
           }
         }
@@ -746,15 +776,20 @@ export class CompactionAndReviewService {
           /(?:i prefer|always use|never use|saya lebih suka|selalu gunakan|jangan pernah gunakan|konvensi kita|our convention is)\s+([^.\n]{8,220})/i;
         const prefMatch = trimmedPrompt.match(preferenceRegex);
         if (prefMatch?.[0]) {
-          this.deps.db.createMemory({
-            agentId: agent.id,
-            content: prefMatch[0].trim().slice(0, 500),
-            tags: ["auto-review", "user-preference"],
-            scope: originScope,
-            channelId: channelId ?? null,
-            threadId: channelId ? null : (threadId ?? null),
-          });
-          memoryCreated = true;
+          const prefText = prefMatch[0].trim().slice(0, 500);
+          if (!hasNearDuplicateMemory(prefText, existingMemoryContents)) {
+            const prefMem = this.deps.db.createMemory({
+              agentId: agent.id,
+              content: prefText,
+              tags: ["auto-review", "user-preference"],
+              scope: originScope,
+              channelId: channelId ?? null,
+              threadId: channelId ? null : (threadId ?? null),
+            });
+            existingMemoryContents.push(prefText);
+            scheduleMemoryEmbed(prefMem);
+            memoryCreated = true;
+          }
         }
       }
 
@@ -932,10 +967,12 @@ export class CompactionAndReviewService {
     }
 
     let created = false;
+    const embCfg = this.deps.db.resolveEmbeddingProviderConfig();
+    const hasRemoteEmbed = Boolean(embCfg.openaiApiKey || embCfg.geminiApiKey || embCfg.ollamaBaseUrl);
     for (const candidate of candidates) {
       if (hasNearDuplicateMemory(candidate, existingContents)) continue;
       existingContents.push(candidate);
-      this.deps.db.createMemory({
+      const mem = this.deps.db.createMemory({
         agentId: params.agent.id,
         content: candidate,
         tags: ["auto-learned", "ai-review"],
@@ -943,6 +980,9 @@ export class CompactionAndReviewService {
         channelId: params.channelId ?? null,
         threadId: params.channelId ? null : (params.threadId ?? null),
       });
+      if (hasRemoteEmbed) {
+        void ensureMemoryEmbedding(this.deps.db, mem, embCfg).catch(() => {});
+      }
       created = true;
     }
     if (created) {
@@ -990,8 +1030,34 @@ export class CompactionAndReviewService {
 
     let spec = parseSynthesizedSkillPayload(raw);
 
-    // Deterministic structured fallback if offline/no-auth (never emits raw unstructured dump)
-    if (!spec && !/^none\b/iu.test(raw.trim())) {
+    const isExplicitSkillRefusal = (text: string): boolean => {
+      const cleaned = text.trim();
+      if (!cleaned) return false;
+      return (
+        /^(?:none|no\s+reusable|not\s+(?:a\s+)?reusable|no\s+skill|skip|tidak\s+ada|bukan\s+skill)\b/iu.test(
+          cleaned,
+        ) ||
+        /\b(?:not\s+(?:a\s+)?reusable|one-off\s+(?:chatter|lookup|task)|no\s+reusable\s+(?:skill|workflow|technique))\b/iu.test(
+          cleaned,
+        )
+      );
+    };
+
+    // Deterministic structured fallback ONLY when not explicitly refused by the LLM
+    // and capped to prevent draft skill sprawl in the workspace.
+    const existingAutoDraftCount = existingSkills.filter((s) => {
+      const slug = path.basename(path.dirname(s.path));
+      return (
+        resolveSkillOrigin(slug, undefined) === "auto-learned" &&
+        resolveSkillMaturity(slug, undefined) === "draft"
+      );
+    }).length;
+    if (
+      !spec &&
+      !isExplicitSkillRefusal(raw) &&
+      existingAutoDraftCount < 12 &&
+      (params.completedTools.length >= 3 || params.failedTools.length > 0)
+    ) {
       const titleWords =
         params.prompt
           .toLowerCase()

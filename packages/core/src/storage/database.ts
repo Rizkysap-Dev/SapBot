@@ -2122,16 +2122,22 @@ export class SapBotDatabase {
     return runHybridMemorySearch(this, agentId, query, options);
   }
 
-  /** Resolves available OpenAI / Gemini / Ollama embedding credentials from saved provider credentials or env. */
+  /** Resolves available OpenAI / Gemini / Ollama embedding credentials from account pool, provider credentials, or env. */
   resolveEmbeddingProviderConfig(): EmbeddingProviderConfig {
-    const openaiCred = this.getProviderCredential("openai");
-    const geminiCred = this.getProviderCredential("google");
-    const ollamaCred = this.getProviderCredential("ollama");
+    const openaiAcct = this.pickAvailableAccount("openai");
+    const geminiAcct = this.pickAvailableAccount("gemini");
+    const legacyGoogleCred = this.getProviderCredential("google");
+    const ollamaAcct = this.pickAvailableAccount("ollama");
     return {
-      openaiApiKey: openaiCred?.apiKey || process.env.OPENAI_API_KEY || null,
-      openaiBaseUrl: openaiCred?.baseUrl || null,
-      geminiApiKey: geminiCred?.apiKey || process.env.GEMINI_API_KEY || null,
-      ollamaBaseUrl: ollamaCred?.baseUrl || process.env.OLLAMA_BASE_URL || null,
+      openaiApiKey: openaiAcct.apiKey || process.env.OPENAI_API_KEY || null,
+      openaiBaseUrl: openaiAcct.baseUrl || null,
+      geminiApiKey:
+        geminiAcct.apiKey ||
+        legacyGoogleCred?.apiKey ||
+        process.env.GEMINI_API_KEY ||
+        process.env.GOOGLE_API_KEY ||
+        null,
+      ollamaBaseUrl: ollamaAcct.baseUrl || process.env.OLLAMA_BASE_URL || null,
       preferredProvider: "auto",
     };
   }
@@ -2408,15 +2414,60 @@ export class SapBotDatabase {
         }
       }
 
-      const overflow = this.#db
-        .prepare(
-          "SELECT id FROM memories WHERE agent_id = ? ORDER BY updated_at DESC, rowid DESC LIMIT -1 OFFSET ?",
-        )
-        .all(input.agentId, limit) as Array<{ id: string }>;
-      if (overflow.length > 0) {
-        const delStmt = this.#db.prepare("DELETE FROM memories WHERE id = ?");
-        for (const extra of overflow) {
-          delStmt.run(extra.id);
+      const totalRow = this.#db
+        .prepare("SELECT COUNT(*) as cnt FROM memories WHERE agent_id = ?")
+        .get(input.agentId) as { cnt: number };
+      if ((totalRow?.cnt ?? 0) > limit) {
+        // 1. First purge superseded or expired rows before touching active memories
+        const staleRows = this.#db
+          .prepare(
+            `SELECT id FROM memories
+             WHERE agent_id = ?
+               AND (superseded_by_id IS NOT NULL OR (valid_until IS NOT NULL AND valid_until <= ?))
+             ORDER BY updated_at ASC, rowid ASC`,
+          )
+          .all(input.agentId, now) as Array<{ id: string }>;
+        let excess = (totalRow?.cnt ?? 0) - limit;
+        if (staleRows.length > 0 && excess > 0) {
+          const delStmt = this.#db.prepare("DELETE FROM memories WHERE id = ?");
+          for (const stale of staleRows) {
+            if (excess <= 0) break;
+            delStmt.run(stale.id);
+            excess -= 1;
+          }
+        }
+
+        // 2. If still over limit, LRU-evict only non-durable memories (never evict user_profile or pinned/essential/core)
+        if (excess > 0) {
+          const candidates = this.#db
+            .prepare(
+              `SELECT id, memory_type, tags_json FROM memories
+               WHERE agent_id = ?
+               ORDER BY updated_at ASC, rowid ASC`,
+            )
+            .all(input.agentId) as Array<{ id: string; memory_type: string; tags_json: string }>;
+          const delStmt = this.#db.prepare("DELETE FROM memories WHERE id = ?");
+          for (const row of candidates) {
+            if (excess <= 0) break;
+            if (row.id === targetId) continue;
+            if (row.memory_type === "user_profile") continue;
+            let parsedTags: string[] = [];
+            try {
+              const raw = JSON.parse(row.tags_json);
+              if (Array.isArray(raw)) parsedTags = raw.map((t) => String(t).toLowerCase());
+            } catch {
+              parsedTags = [];
+            }
+            if (
+              parsedTags.some(
+                (tag) => tag === "user-profile" || tag === "pinned" || tag === "essential" || tag === "core",
+              )
+            ) {
+              continue;
+            }
+            delStmt.run(row.id);
+            excess -= 1;
+          }
         }
       }
     });
