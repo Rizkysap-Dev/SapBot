@@ -1160,6 +1160,32 @@ export function createRemoteBridgeDesktopApi(transport: RemoteBridgeTransport): 
       (await req<{ brief: DailyBriefRecord }>("POST", "/api/briefs/generate", input ?? {})).brief,
     deleteDailyBrief: async (id) =>
       (await req<{ deleted: boolean }>("DELETE", `/api/briefs/${enc(id)}`)).deleted,
+    listUserPlugins: async () =>
+      (
+        await req<{
+          userPlugins: Awaited<ReturnType<SapBotDesktopApi["listUserPlugins"]>>;
+        }>("GET", "/api/plugins")
+      ).userPlugins,
+    reloadUserPlugins: async () =>
+      (
+        await req<{
+          userPlugins: Awaited<ReturnType<SapBotDesktopApi["reloadUserPlugins"]>>;
+        }>("POST", "/api/plugins/reload", {})
+      ).userPlugins,
+    getA2AAgentCard: async () => {
+      const rpc = await req<{
+        result?: Awaited<ReturnType<SapBotDesktopApi["getA2AAgentCard"]>>;
+        error?: { message?: string };
+      }>("POST", "/api/a2a", {
+        jsonrpc: "2.0",
+        id: "desktop-card",
+        method: "agent/card",
+      });
+      if (rpc.error || !rpc.result) {
+        throw new Error(rpc.error?.message || "A2A Agent Card unavailable on this host.");
+      }
+      return rpc.result;
+    },
     listSwarmSessions: async (limit) => {
       const qs = limit !== undefined ? `?limit=${limit}` : "";
       return (await req<{ swarms: SwarmSession[] }>("GET", `/api/swarms${qs}`)).swarms;

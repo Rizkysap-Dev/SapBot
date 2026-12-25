@@ -1,6 +1,7 @@
 import type {
   Agent,
   Artifact,
+  DailyBriefRecord,
   IssuePriority,
   IssueStatus,
   KnowledgeRagStatus,
@@ -16,9 +17,10 @@ import type { SapBotMobileClient } from "../../client";
 import { useI18n } from "../../i18n";
 import type { HorizonPalette } from "../../theme";
 import { MobileIcon } from "../MobileIcons";
+import { MobileMarkdown } from "../MobileMarkdown";
 import { MotionPressable } from "../MobileMotion";
 
-export type WorkspaceHubSubTab = "kanban" | "swarm" | "rag" | "canvas";
+export type WorkspaceHubSubTab = "brief" | "kanban" | "swarm" | "rag" | "canvas";
 
 export interface WorkspaceHubTabViewProps {
   client: SapBotMobileClient;
@@ -46,6 +48,12 @@ export function WorkspaceHubTabView({
   const [notice, setNotice] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
+  // Daily Brief state
+  const [briefs, setBriefs] = useState<DailyBriefRecord[]>([]);
+  const [selectedBriefId, setSelectedBriefId] = useState<string | null>(null);
+  const [generatingBrief, setGeneratingBrief] = useState(false);
+  const [confirmDeleteBriefId, setConfirmDeleteBriefId] = useState<string | null>(null);
+
   // Kanban state
   const [projects, setProjects] = useState<Project[]>([]);
   const [issues, setIssues] = useState<ProjectIssue[]>([]);
@@ -53,6 +61,11 @@ export function WorkspaceHubTabView({
   const [newProjectName, setNewProjectName] = useState("");
   const [newIssueTitle, setNewIssueTitle] = useState("");
   const [newIssuePriority, setNewIssuePriority] = useState<IssuePriority>("medium");
+  const [editingIssueId, setEditingIssueId] = useState<string | null>(null);
+  const [editIssueTitle, setEditIssueTitle] = useState("");
+  const [editIssueDesc, setEditIssueDesc] = useState("");
+  const [editIssuePriority, setEditIssuePriority] = useState<IssuePriority>("medium");
+  const [confirmDeleteIssueId, setConfirmDeleteIssueId] = useState<string | null>(null);
 
   // Swarm state
   const [swarms, setSwarms] = useState<SwarmSession[]>([]);
@@ -78,7 +91,13 @@ export function WorkspaceHubTabView({
     setLoading(true);
     setNotice(null);
     try {
-      if (subTab === "kanban") {
+      if (subTab === "brief") {
+        const res = await client.listDailyBriefs(20);
+        setBriefs(res.briefs);
+        setSelectedBriefId((prev) =>
+          prev && res.briefs.some((b) => b.id === prev) ? prev : (res.briefs[0]?.id ?? null),
+        );
+      } else if (subTab === "kanban") {
         const [projList, issueList] = await Promise.all([client.listProjects(), client.listIssues()]);
         setProjects(projList);
         setIssues(issueList);
@@ -128,6 +147,7 @@ export function WorkspaceHubTabView({
       <View style={styles.pillBar}>
         {(
           [
+            { id: "brief", label: t("Brief", "Brief") },
             { id: "kanban", label: t("Kanban", "Kanban") },
             { id: "swarm", label: t("Swarm", "Swarm") },
             { id: "rag", label: t("RAG", "RAG") },
@@ -164,6 +184,138 @@ export function WorkspaceHubTabView({
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
         {loading ? <ActivityIndicator color={palette.accent} style={{ marginVertical: 14 }} /> : null}
 
+        {/* DAILY BRIEF */}
+        {subTab === "brief" ? (
+          <View style={styles.sectionStack}>
+            <View style={[styles.card, { backgroundColor: palette.card, borderColor: palette.border }]}>
+              <View style={styles.cardHeader}>
+                <Text style={[styles.cardTitle, { color: palette.text, flex: 1 }]}>
+                  {t("Chief-of-Staff Daily Brief", "Ringkasan Harian Chief-of-Staff")}
+                </Text>
+                <MotionPressable
+                  haptic="medium"
+                  disabled={generatingBrief}
+                  onPress={async () => {
+                    setGeneratingBrief(true);
+                    try {
+                      const created = await client.generateDailyBrief({ kind: "manual", deliver: true });
+                      setBriefs((prev) => [created, ...prev.filter((b) => b.id !== created.id)]);
+                      setSelectedBriefId(created.id);
+                      setNotice(t("Daily Brief generated.", "Daily Brief berhasil dibuat."));
+                    } catch (err) {
+                      setNotice(
+                        err instanceof Error
+                          ? err.message
+                          : t("Failed to generate brief.", "Gagal membuat brief."),
+                      );
+                    } finally {
+                      setGeneratingBrief(false);
+                    }
+                  }}
+                  style={[styles.smallPrimaryBtn, { backgroundColor: palette.accent }]}
+                >
+                  <Text style={styles.smallBtnText}>
+                    {generatingBrief ? t("Generating...", "Membuat...") : t("Generate Now", "Buat Sekarang")}
+                  </Text>
+                </MotionPressable>
+              </View>
+              {briefs.length > 0 ? (
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  contentContainerStyle={styles.chipRow}
+                >
+                  {briefs.slice(0, 12).map((b) => (
+                    <MotionPressable
+                      key={b.id}
+                      haptic="light"
+                      onPress={() => {
+                        setSelectedBriefId(b.id);
+                        setConfirmDeleteBriefId(null);
+                      }}
+                      style={[
+                        styles.filterChip,
+                        {
+                          borderColor: selectedBriefId === b.id ? palette.accent : palette.border,
+                          backgroundColor: selectedBriefId === b.id ? palette.accentSoft : palette.surface,
+                        },
+                      ]}
+                    >
+                      <Text style={[styles.chipText, { color: palette.text }]}>
+                        {b.dateKey} · {b.kind}
+                      </Text>
+                    </MotionPressable>
+                  ))}
+                </ScrollView>
+              ) : null}
+            </View>
+
+            {(() => {
+              const activeBrief = briefs.find((b) => b.id === selectedBriefId) ?? briefs[0] ?? null;
+              if (!activeBrief) {
+                return (
+                  <Text style={[styles.emptyText, { color: palette.textMuted }]}>
+                    {t(
+                      "No Daily Briefs yet. Tap Generate Now for an instant snapshot.",
+                      "Belum ada Daily Brief. Ketuk Buat Sekarang untuk ringkasan instan.",
+                    )}
+                  </Text>
+                );
+              }
+              const confirming = confirmDeleteBriefId === activeBrief.id;
+              return (
+                <View style={[styles.card, { backgroundColor: palette.card, borderColor: palette.border }]}>
+                  <View style={styles.cardHeader}>
+                    <Text style={[styles.cardTitle, { color: palette.text, flex: 1 }]}>
+                      {activeBrief.title}
+                    </Text>
+                    <MotionPressable
+                      haptic="warning"
+                      onPress={async () => {
+                        if (!confirming) {
+                          setConfirmDeleteBriefId(activeBrief.id);
+                          return;
+                        }
+                        try {
+                          await client.deleteDailyBrief(activeBrief.id, sessionAdminPin || undefined);
+                          setConfirmDeleteBriefId(null);
+                          setBriefs((prev) => {
+                            const next = prev.filter((b) => b.id !== activeBrief.id);
+                            setSelectedBriefId(next[0]?.id ?? null);
+                            return next;
+                          });
+                          setNotice(t("Brief deleted.", "Brief dihapus."));
+                        } catch (err) {
+                          setNotice(
+                            err instanceof Error ? err.message : t("Delete failed.", "Gagal menghapus."),
+                          );
+                        }
+                      }}
+                      style={[
+                        styles.smallSecondaryBtn,
+                        {
+                          borderColor: palette.danger,
+                          backgroundColor: confirming ? palette.danger : "transparent",
+                        },
+                      ]}
+                    >
+                      <Text style={[styles.chipText, { color: confirming ? "#FFFFFF" : palette.danger }]}>
+                        {confirming ? t("Confirm", "Yakin") : t("Delete", "Hapus")}
+                      </Text>
+                    </MotionPressable>
+                  </View>
+                  <Text style={[styles.metaText, { color: palette.textMuted }]}>
+                    {new Date(activeBrief.createdAt).toLocaleString()} · $
+                    {activeBrief.stats.spend24hUsd.toFixed(2)} (24h) · {activeBrief.stats.openIssues}{" "}
+                    {t("open issues", "tiket aktif")}
+                  </Text>
+                  <MobileMarkdown content={activeBrief.markdown} />
+                </View>
+              );
+            })()}
+          </View>
+        ) : null}
+
         {/* KANBAN */}
         {subTab === "kanban" ? (
           <View style={styles.sectionStack}>
@@ -183,11 +335,19 @@ export function WorkspaceHubTabView({
                   haptic="light"
                   onPress={async () => {
                     if (!newProjectName.trim()) return;
-                    const created = await client.createProject({ name: newProjectName.trim() });
-                    setProjects((prev) => [created, ...prev]);
-                    setSelectedProjectId(created.id);
-                    setNewProjectName("");
-                    setNotice(t("Project created.", "Proyek dibuat."));
+                    try {
+                      const created = await client.createProject({ name: newProjectName.trim() });
+                      setProjects((prev) => [created, ...prev]);
+                      setSelectedProjectId(created.id);
+                      setNewProjectName("");
+                      setNotice(t("Project created.", "Proyek dibuat."));
+                    } catch (err) {
+                      setNotice(
+                        err instanceof Error
+                          ? err.message
+                          : t("Failed to create project.", "Gagal membuat proyek."),
+                      );
+                    }
                   }}
                   style={[styles.smallPrimaryBtn, { backgroundColor: palette.accent }]}
                 >
@@ -262,14 +422,22 @@ export function WorkspaceHubTabView({
                   haptic="light"
                   onPress={async () => {
                     if (!newIssueTitle.trim()) return;
-                    const created = await client.createIssue({
-                      title: newIssueTitle.trim(),
-                      projectId: selectedProjectId !== "all" ? selectedProjectId : null,
-                      priority: newIssuePriority,
-                    });
-                    setIssues((prev) => [created, ...prev]);
-                    setNewIssueTitle("");
-                    setNotice(t("Issue added.", "Tiket ditambahkan."));
+                    try {
+                      const created = await client.createIssue({
+                        title: newIssueTitle.trim(),
+                        projectId: selectedProjectId !== "all" ? selectedProjectId : null,
+                        priority: newIssuePriority,
+                      });
+                      setIssues((prev) => [created, ...prev]);
+                      setNewIssueTitle("");
+                      setNotice(t("Issue added.", "Tiket ditambahkan."));
+                    } catch (err) {
+                      setNotice(
+                        err instanceof Error
+                          ? err.message
+                          : t("Failed to create issue.", "Gagal membuat tiket."),
+                      );
+                    }
                   }}
                   style={[styles.smallPrimaryBtn, { backgroundColor: palette.emerald }]}
                 >
@@ -284,40 +452,214 @@ export function WorkspaceHubTabView({
               </Text>
             ) : (
               visibleIssues.map((issue) => {
-                const nextStatus =
-                  ISSUE_STATUSES[(ISSUE_STATUSES.indexOf(issue.status) + 1) % ISSUE_STATUSES.length] ??
-                  "done";
+                const isEditing = editingIssueId === issue.id;
+                const isConfirmDel = confirmDeleteIssueId === issue.id;
                 return (
                   <View
                     key={issue.id}
-                    style={[styles.card, { backgroundColor: palette.card, borderColor: palette.border }]}
+                    style={[
+                      styles.card,
+                      {
+                        backgroundColor: palette.card,
+                        borderColor: isEditing ? palette.accent : palette.border,
+                      },
+                    ]}
                   >
-                    <View style={styles.cardHeader}>
-                      <Text style={[styles.cardTitle, { color: palette.text, flex: 1 }]}>{issue.title}</Text>
-                      <Text style={[styles.badgeText, { color: palette.amber }]}>{issue.priority}</Text>
-                    </View>
-                    {issue.description ? (
-                      <Text numberOfLines={2} style={[styles.bodySub, { color: palette.textMuted }]}>
-                        {issue.description}
-                      </Text>
-                    ) : null}
-                    <View style={styles.inlineRow}>
-                      <Text style={[styles.metaText, { color: palette.textMuted, flex: 1 }]}>
-                        {t("Status", "Status")}: {issue.status}
-                      </Text>
-                      <MotionPressable
-                        haptic="light"
-                        onPress={async () => {
-                          const updated = await client.updateIssue(issue.id, { status: nextStatus });
-                          if (updated) {
-                            setIssues((prev) => prev.map((i) => (i.id === updated.id ? updated : i)));
-                          }
-                        }}
-                        style={[styles.smallSecondaryBtn, { borderColor: palette.accent }]}
-                      >
-                        <Text style={[styles.chipText, { color: palette.accent }]}>→ {nextStatus}</Text>
-                      </MotionPressable>
-                    </View>
+                    {isEditing ? (
+                      <View style={styles.sectionStack}>
+                        <TextInput
+                          value={editIssueTitle}
+                          onChangeText={setEditIssueTitle}
+                          placeholder={t("Issue title...", "Judul tiket...")}
+                          placeholderTextColor={palette.textMuted}
+                          style={[styles.input, { color: palette.text, borderColor: palette.border }]}
+                        />
+                        <TextInput
+                          value={editIssueDesc}
+                          onChangeText={setEditIssueDesc}
+                          multiline
+                          placeholder={t("Description (optional)...", "Deskripsi (opsional)...")}
+                          placeholderTextColor={palette.textMuted}
+                          style={[
+                            styles.input,
+                            styles.textArea,
+                            { color: palette.text, borderColor: palette.border },
+                          ]}
+                        />
+                        <View style={styles.inlineRow}>
+                          <MotionPressable
+                            haptic="light"
+                            onPress={() =>
+                              setEditIssuePriority((prev) =>
+                                prev === "low"
+                                  ? "medium"
+                                  : prev === "medium"
+                                    ? "high"
+                                    : prev === "high"
+                                      ? "urgent"
+                                      : "low",
+                              )
+                            }
+                            style={[styles.smallSecondaryBtn, { borderColor: palette.border }]}
+                          >
+                            <Text style={[styles.chipText, { color: palette.amber }]}>
+                              {editIssuePriority}
+                            </Text>
+                          </MotionPressable>
+                          <MotionPressable
+                            haptic="light"
+                            onPress={() => setEditingIssueId(null)}
+                            style={[styles.smallSecondaryBtn, { borderColor: palette.border }]}
+                          >
+                            <Text style={[styles.chipText, { color: palette.textMuted }]}>
+                              {t("Cancel", "Batal")}
+                            </Text>
+                          </MotionPressable>
+                          <MotionPressable
+                            haptic="medium"
+                            onPress={async () => {
+                              if (!editIssueTitle.trim()) return;
+                              try {
+                                const updated = await client.updateIssue(issue.id, {
+                                  title: editIssueTitle.trim(),
+                                  description: editIssueDesc,
+                                  priority: editIssuePriority,
+                                });
+                                if (updated) {
+                                  setIssues((prev) => prev.map((i) => (i.id === updated.id ? updated : i)));
+                                }
+                                setEditingIssueId(null);
+                                setNotice(t("Issue updated.", "Tiket diperbarui."));
+                              } catch (err) {
+                                setNotice(
+                                  err instanceof Error
+                                    ? err.message
+                                    : t("Failed to update issue.", "Gagal memperbarui tiket."),
+                                );
+                              }
+                            }}
+                            style={[styles.smallPrimaryBtn, { backgroundColor: palette.emerald }]}
+                          >
+                            <Text style={[styles.smallBtnText, { color: "#05060A" }]}>
+                              {t("Save", "Simpan")}
+                            </Text>
+                          </MotionPressable>
+                        </View>
+                      </View>
+                    ) : (
+                      <>
+                        <View style={styles.cardHeader}>
+                          <Text style={[styles.cardTitle, { color: palette.text, flex: 1 }]}>
+                            {issue.title}
+                          </Text>
+                          <Text style={[styles.badgeText, { color: palette.amber }]}>{issue.priority}</Text>
+                        </View>
+                        {issue.description ? (
+                          <Text numberOfLines={3} style={[styles.bodySub, { color: palette.textMuted }]}>
+                            {issue.description}
+                          </Text>
+                        ) : null}
+                        <ScrollView
+                          horizontal
+                          showsHorizontalScrollIndicator={false}
+                          contentContainerStyle={styles.chipRow}
+                        >
+                          {ISSUE_STATUSES.map((st) => {
+                            const active = issue.status === st;
+                            return (
+                              <MotionPressable
+                                key={st}
+                                haptic="light"
+                                onPress={async () => {
+                                  if (active) return;
+                                  try {
+                                    const updated = await client.updateIssue(issue.id, { status: st });
+                                    if (updated) {
+                                      setIssues((prev) =>
+                                        prev.map((i) => (i.id === updated.id ? updated : i)),
+                                      );
+                                    }
+                                  } catch (err) {
+                                    setNotice(
+                                      err instanceof Error
+                                        ? err.message
+                                        : t("Status update failed.", "Gagal ubah status."),
+                                    );
+                                  }
+                                }}
+                                style={[
+                                  styles.filterChip,
+                                  {
+                                    borderColor: active ? palette.accent : palette.border,
+                                    backgroundColor: active ? palette.accentSoft : palette.surface,
+                                  },
+                                ]}
+                              >
+                                <Text
+                                  style={[
+                                    styles.chipText,
+                                    { color: active ? palette.accent : palette.textMuted },
+                                  ]}
+                                >
+                                  {st.replace("_", " ")}
+                                </Text>
+                              </MotionPressable>
+                            );
+                          })}
+                        </ScrollView>
+                        <View style={styles.inlineRow}>
+                          <MotionPressable
+                            haptic="light"
+                            onPress={() => {
+                              setEditingIssueId(issue.id);
+                              setEditIssueTitle(issue.title);
+                              setEditIssueDesc(issue.description ?? "");
+                              setEditIssuePriority(issue.priority);
+                              setConfirmDeleteIssueId(null);
+                            }}
+                            style={[styles.smallSecondaryBtn, { borderColor: palette.border }]}
+                          >
+                            <Text style={[styles.chipText, { color: palette.text }]}>
+                              {t("Edit", "Edit")}
+                            </Text>
+                          </MotionPressable>
+                          <MotionPressable
+                            haptic="warning"
+                            onPress={async () => {
+                              if (!isConfirmDel) {
+                                setConfirmDeleteIssueId(issue.id);
+                                return;
+                              }
+                              try {
+                                await client.deleteIssue(issue.id);
+                                setConfirmDeleteIssueId(null);
+                                setIssues((prev) => prev.filter((i) => i.id !== issue.id));
+                                setNotice(t("Issue deleted.", "Tiket dihapus."));
+                              } catch (err) {
+                                setNotice(
+                                  err instanceof Error
+                                    ? err.message
+                                    : t("Failed to delete issue.", "Gagal menghapus tiket."),
+                                );
+                              }
+                            }}
+                            style={[
+                              styles.smallSecondaryBtn,
+                              {
+                                borderColor: palette.danger,
+                                backgroundColor: isConfirmDel ? palette.danger : "transparent",
+                              },
+                            ]}
+                          >
+                            <Text
+                              style={[styles.chipText, { color: isConfirmDel ? "#FFFFFF" : palette.danger }]}
+                            >
+                              {isConfirmDel ? t("Confirm Delete", "Yakin Hapus") : t("Delete", "Hapus")}
+                            </Text>
+                          </MotionPressable>
+                        </View>
+                      </>
+                    )}
                   </View>
                 );
               })
@@ -392,8 +734,16 @@ export function WorkspaceHubTabView({
                   key={s.id}
                   haptic="light"
                   onPress={async () => {
-                    const detail = await client.getSwarmDetail(s.id);
-                    setSelectedSwarm(detail);
+                    try {
+                      const detail = await client.getSwarmDetail(s.id);
+                      setSelectedSwarm(detail);
+                    } catch (err) {
+                      setNotice(
+                        err instanceof Error
+                          ? err.message
+                          : t("Failed to load swarm detail.", "Gagal memuat detail swarm."),
+                      );
+                    }
                   }}
                   style={[
                     styles.card,
@@ -426,8 +776,16 @@ export function WorkspaceHubTabView({
                         haptic="warning"
                         onPress={async () => {
                           setConfirmCancelSwarmId(null);
-                          await client.cancelSwarm(selectedSwarm.id);
-                          await loadSubTab();
+                          try {
+                            await client.cancelSwarm(selectedSwarm.id);
+                            await loadSubTab();
+                          } catch (err) {
+                            setNotice(
+                              err instanceof Error
+                                ? err.message
+                                : t("Failed to cancel swarm.", "Gagal membatalkan swarm."),
+                            );
+                          }
                         }}
                         style={[styles.smallPrimaryBtn, { backgroundColor: palette.danger }]}
                       >
@@ -617,30 +975,38 @@ export function WorkspaceHubTabView({
                     haptic="medium"
                     disabled={!artifactTitleDraft.trim()}
                     onPress={async () => {
-                      if (activeArtifact) {
-                        const updated = await client.updateArtifact(activeArtifact.id, {
-                          title: artifactTitleDraft.trim(),
-                          content: artifactContentDraft,
-                          editedBy: "Owner",
-                        });
-                        if (updated) {
-                          setActiveArtifact(updated);
-                          setArtifacts((prev) => prev.map((a) => (a.id === updated.id ? updated : a)));
+                      try {
+                        if (activeArtifact) {
+                          const updated = await client.updateArtifact(activeArtifact.id, {
+                            title: artifactTitleDraft.trim(),
+                            content: artifactContentDraft,
+                            editedBy: "Owner",
+                          });
+                          if (updated) {
+                            setActiveArtifact(updated);
+                            setArtifacts((prev) => prev.map((a) => (a.id === updated.id ? updated : a)));
+                          }
+                        } else {
+                          const created = await client.createArtifact({
+                            title: artifactTitleDraft.trim(),
+                            kind: "markdown",
+                            content: artifactContentDraft,
+                            agentId: filterAgentId ?? agents[0]?.id ?? null,
+                            threadId: filterThreadId ?? null,
+                            createdBy: "Owner",
+                          });
+                          setActiveArtifact(created);
+                          setArtifacts((prev) => [created, ...prev]);
                         }
-                      } else {
-                        const created = await client.createArtifact({
-                          title: artifactTitleDraft.trim(),
-                          kind: "markdown",
-                          content: artifactContentDraft,
-                          agentId: filterAgentId ?? agents[0]?.id ?? null,
-                          threadId: filterThreadId ?? null,
-                          createdBy: "Owner",
-                        });
-                        setActiveArtifact(created);
-                        setArtifacts((prev) => [created, ...prev]);
+                        setEditingArtifact(false);
+                        setNotice(t("Artifact saved.", "Artifak disimpan."));
+                      } catch (err) {
+                        setNotice(
+                          err instanceof Error
+                            ? err.message
+                            : t("Failed to save artifact.", "Gagal menyimpan artifak."),
+                        );
                       }
-                      setEditingArtifact(false);
-                      setNotice(t("Artifact saved.", "Artifak disimpan."));
                     }}
                     style={[styles.smallPrimaryBtn, { backgroundColor: palette.emerald }]}
                   >

@@ -1745,6 +1745,21 @@ export function App() {
       });
     }
   }, []);
+  const onMessageGenerativeUiAction = useCallback((summary: string, payload: Record<string, unknown>) => {
+    const targetAgentId = selectedAgentIdRef.current;
+    if (!targetAgentId) return;
+    const body = `${summary}\n\`\`\`json\n${JSON.stringify(payload, null, 2)}\n\`\`\``;
+    void window.sapbot
+      .sendMessage({
+        agentId: targetAgentId,
+        threadId: selectedThreadIdRef.current ?? undefined,
+        prompt: body,
+        attachmentPaths: [],
+      })
+      .catch((err) => {
+        setBannerError(err instanceof Error ? err.message : String(err));
+      });
+  }, []);
   const onMessageOpenMediaLightbox = useCallback((att: AttachmentRef) => {
     setPreviewAttachmentMeta(null);
     setPreviewAttachment(att);
@@ -3290,6 +3305,7 @@ export function App() {
                     onMessageQuoteReply={onMessageQuoteReply}
                     onMessageOpenWorkspaceFile={onMessageOpenWorkspaceFile}
                     onMessageOpenExternalLink={onMessageOpenExternalLink}
+                    onMessageGenerativeUiAction={onMessageGenerativeUiAction}
                     onMessageOpenMediaLightbox={onMessageOpenMediaLightbox}
                     onMessageOpenAttachmentPreview={onMessageOpenMediaLightbox}
                     onMessageOpenContextMenu={onMessageOpenContextMenu}

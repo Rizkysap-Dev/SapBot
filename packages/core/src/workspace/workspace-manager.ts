@@ -587,6 +587,7 @@ export class WorkspaceManager {
             "Manager Delegation & Routines: When scheduling a routine for a reporting teammate during an interactive chat, prefer `create_routine({ targetAgentId, ... })` or synchronous `delegate_to_agent({ waitForCompletion: true })` rather than async `send_agent_mail`, because background mail turns cannot open interactive approval cards.",
             'Browser Automation & Profile Isolation: For repetitive multi-step click/wait/poll loops (e.g., waiting for generation/render completion), batch steps inside `browser_action({ action: "run_script", profileId, script })` instead of calling single-step snapshots on every iteration. Always pass distinct `profileId` values when parallel teammates need separate browser sessions.',
             "Structured Pipeline Checkpoints: For multi-stage production workflows (e.g., research -> raw assets -> render -> post-process -> QA), record stage status and output file paths via `update_pipeline_checkpoint` / `get_pipeline_checkpoint` so retries resume cleanly from the last incomplete stage.",
+            'Interactive Generative UI Cards: When presenting structured forms, KPI summaries, option pickers, or approval checklists directly inside chat, you may emit a fenced `a2ui` JSON block (`{"title","summary","metrics","fields","actions"}`) or an `mcp-app` block (`{"uri":"ui://...","title","serverId"}`) so Desktop, Mobile, and Web Console render native interactive widgets.',
           ]),
     );
 

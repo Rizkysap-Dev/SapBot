@@ -50,6 +50,7 @@ import {
   mediaUrlForAttachment,
 } from "../../utils/attachmentStaging.js";
 import type { ReplyQuoteTarget } from "../ChatComposer.js";
+import type { GenerativeUiActionHandler } from "../GenerativeUiBlock.js";
 import { HtmlBlockCard } from "../HtmlBlockCard.js";
 import { MarkdownBody } from "../MarkdownBody.js";
 import { MotionDialog, SAPBOT_EXIT_TRANSITION, SAPBOT_FAST_SPRING } from "../MotionPrimitives.js";
@@ -517,6 +518,7 @@ export interface MessageCardProps {
   onQuoteReply: (target: ReplyQuoteTarget) => void;
   onOpenWorkspaceFile: (relativePath: string, fallbackPaths?: string[]) => void;
   onOpenExternalLink: (url: string) => void;
+  onGenerativeUiAction?: GenerativeUiActionHandler;
   onOpenMediaLightbox?: (att: AttachmentRef) => void;
   onOpenAttachmentPreview?: (att: AttachmentRef) => void;
   onOpenContextMenu?: (message: Message, x: number, y: number) => void;
@@ -544,6 +546,7 @@ export function MessageCard({
   onQuoteReply,
   onOpenWorkspaceFile,
   onOpenExternalLink,
+  onGenerativeUiAction,
   onOpenMediaLightbox,
   onOpenAttachmentPreview,
   onOpenContextMenu,
@@ -1057,6 +1060,7 @@ export function MessageCard({
               isStreaming={isStreamingMessage}
               onOpenWorkspaceFile={onOpenWorkspaceFile}
               onOpenExternalLink={onOpenExternalLink}
+              onGenerativeUiAction={onGenerativeUiAction}
             />
           ) : null}
 

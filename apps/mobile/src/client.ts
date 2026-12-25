@@ -2493,6 +2493,13 @@ export class SapBotMobileClient {
     return res.issue ?? null;
   }
 
+  async deleteIssue(id: string): Promise<boolean> {
+    const res = await this.request<{ deleted: boolean }>(`/api/issues/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    });
+    return Boolean(res.deleted);
+  }
+
   async listIssueComments(issueId: string): Promise<ProjectIssueComment[]> {
     const res = await this.request<{ comments: ProjectIssueComment[] }>(
       `/api/issues/${encodeURIComponent(issueId)}/comments`,
@@ -2745,12 +2752,24 @@ export class SapBotMobileClient {
     return res.config;
   }
 
-  async updateDailyBriefConfig(patch: UpdateDailyBriefConfigInput): Promise<DailyBriefConfig> {
+  async updateDailyBriefConfig(
+    patch: UpdateDailyBriefConfigInput,
+    adminPin?: string,
+  ): Promise<DailyBriefConfig> {
     const res = await this.request<{ config: DailyBriefConfig }>("/api/briefs/config", {
       method: "PUT",
+      headers: adminPin ? { "X-SapBot-Admin-Pin": adminPin } : undefined,
       body: JSON.stringify(patch),
     });
     return res.config;
+  }
+
+  async deleteDailyBrief(id: string, adminPin?: string): Promise<boolean> {
+    const res = await this.request<{ deleted: boolean }>(`/api/briefs/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+      headers: adminPin ? { "X-SapBot-Admin-Pin": adminPin } : undefined,
+    });
+    return Boolean(res.deleted);
   }
 
   async listDailyBriefs(limit = 20): Promise<{ briefs: DailyBriefRecord[]; config: DailyBriefConfig }> {

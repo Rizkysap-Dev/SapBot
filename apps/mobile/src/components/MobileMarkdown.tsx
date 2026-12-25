@@ -28,6 +28,127 @@ export interface MobileMarkdownProps {
   onOpenLightbox?: (uri: string) => void;
   onOpenWorkspaceFile?: (relativePath: string, label: string, fallbackPaths?: string[]) => void;
   onCopyCode?: (code: string) => void | Promise<void>;
+  onGenerativeUiAction?: (summary: string, payload: Record<string, unknown>) => void;
+}
+
+function MobileA2UiBlockView({
+  code,
+  palette,
+  onAction,
+}: {
+  code: string;
+  palette: HorizonPalette;
+  onAction?: (summary: string, payload: Record<string, unknown>) => void;
+}) {
+  const [feedback, setFeedback] = useState<string | null>(null);
+  const spec = useMemo(() => {
+    try {
+      const parsed = JSON.parse(code) as Record<string, unknown>;
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+      return parsed;
+    } catch {
+      return null;
+    }
+  }, [code]);
+
+  if (!spec) {
+    return (
+      <View
+        style={{
+          borderRadius: 12,
+          borderWidth: 1,
+          borderColor: palette.border,
+          backgroundColor: palette.surface,
+          padding: 10,
+        }}
+      >
+        <Text style={{ color: palette.textSecondary, fontSize: 12 }}>{code}</Text>
+      </View>
+    );
+  }
+
+  const title = typeof spec.title === "string" ? spec.title : "Interactive Card";
+  const summary = typeof spec.summary === "string" ? spec.summary : "";
+  const metrics = Array.isArray(spec.metrics)
+    ? (spec.metrics as Array<Record<string, unknown>>)
+    : Array.isArray(spec.stats)
+      ? (spec.stats as Array<Record<string, unknown>>)
+      : [];
+  const actions = Array.isArray(spec.actions) ? (spec.actions as Array<Record<string, unknown>>) : [];
+
+  return (
+    <View
+      style={{
+        borderRadius: 12,
+        borderWidth: 1,
+        borderColor: palette.accent,
+        backgroundColor: palette.card,
+        padding: 12,
+        gap: 8,
+        marginVertical: 4,
+      }}
+    >
+      <Text style={{ color: palette.text, fontSize: 14, fontWeight: "700" }}>{title}</Text>
+      {summary ? <Text style={{ color: palette.textMuted, fontSize: 12.5 }}>{summary}</Text> : null}
+      {metrics.length > 0 ? (
+        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+          {metrics.slice(0, 6).map((item, idx) => (
+            <View
+              key={idx}
+              style={{
+                borderRadius: 8,
+                borderWidth: 1,
+                borderColor: palette.border,
+                backgroundColor: palette.surface,
+                paddingHorizontal: 10,
+                paddingVertical: 6,
+                minWidth: 96,
+              }}
+            >
+              <Text style={{ color: palette.textMuted, fontSize: 10.5 }}>
+                {String(item.label ?? item.name ?? "Metric")}
+              </Text>
+              <Text style={{ color: palette.text, fontSize: 14, fontWeight: "700" }}>
+                {String(item.value ?? "")}
+              </Text>
+            </View>
+          ))}
+        </View>
+      ) : null}
+      {actions.length > 0 ? (
+        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+          {actions.slice(0, 6).map((act, idx) => {
+            const label = String(act.label ?? act.id ?? "Submit");
+            const actionId = String(act.id ?? label);
+            return (
+              <Pressable
+                key={idx}
+                onPress={() => {
+                  const payload = { actionId, label };
+                  if (onAction) {
+                    onAction(`[A2UI: ${title}] ${label}`, payload);
+                    setFeedback(`Sent: ${label}`);
+                  } else {
+                    void copyToClipboard(JSON.stringify(payload, null, 2));
+                    setFeedback(`Copied: ${label}`);
+                  }
+                }}
+                style={{
+                  borderRadius: 999,
+                  backgroundColor: act.variant === "danger" ? palette.danger : palette.accent,
+                  paddingHorizontal: 12,
+                  paddingVertical: 6,
+                }}
+              >
+                <Text style={{ color: "#FFFFFF", fontSize: 12, fontWeight: "600" }}>{label}</Text>
+              </Pressable>
+            );
+          })}
+        </View>
+      ) : null}
+      {feedback ? <Text style={{ color: palette.emerald, fontSize: 11 }}>{feedback}</Text> : null}
+    </View>
+  );
 }
 
 type MarkdownStyles = ReturnType<typeof createStyles>;
@@ -310,6 +431,7 @@ export function MobileMarkdown({
   onOpenLightbox,
   onOpenWorkspaceFile,
   onCopyCode,
+  onGenerativeUiAction,
 }: MobileMarkdownProps) {
   const palette = useHorizonPalette();
   const styles = useMemo(() => createStyles(palette, tone), [palette, tone]);
@@ -345,6 +467,16 @@ export function MobileMarkdown({
             }
             if (langLower === "chart" || langLower === "sapbot-chart") {
               return <MobileChartBlockView key={key} code={block.code} isStreaming={block.isStreaming} />;
+            }
+            if (langLower === "a2ui") {
+              return (
+                <MobileA2UiBlockView
+                  key={key}
+                  code={block.code}
+                  palette={palette}
+                  onAction={onGenerativeUiAction}
+                />
+              );
             }
             return (
               <CodeBlockView

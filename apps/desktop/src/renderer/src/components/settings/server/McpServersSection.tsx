@@ -1,7 +1,7 @@
 import type { McpServer } from "@sapbot/contracts";
-import { ExternalLink, Pencil, Plus, Power, Trash2 } from "lucide-react";
+import { ExternalLink, Globe, Pencil, Plug, Plus, Power, RefreshCw, Trash2 } from "lucide-react";
 import type React from "react";
-import { useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { MARKETPLACE_APPS } from "../../../data/marketplace-catalog";
 import { useI18n } from "../../../i18n";
 import { runMcpBrowserOAuthFlow } from "../../../utils/mcp-oauth-browser";
@@ -38,6 +38,33 @@ export function McpServersSection({
   const [confirmMcpId, setConfirmMcpId] = useState<string | null>(null);
   const [editingServer, setEditingServer] = useState<McpServer | null>(null);
   const [oauthBusyServerId, setOauthBusyServerId] = useState<string | null>(null);
+  const [pluginsSnapshot, setPluginsSnapshot] = useState<Awaited<
+    ReturnType<typeof window.sapbot.listUserPlugins>
+  > | null>(null);
+  const [a2aCard, setA2aCard] = useState<Awaited<ReturnType<typeof window.sapbot.getA2AAgentCard>> | null>(
+    null,
+  );
+  const [webConsoleUrl, setWebConsoleUrl] = useState<string | null>(null);
+  const [reloadingPlugins, setReloadingPlugins] = useState(false);
+
+  const loadEcosystemInfo = useCallback(async () => {
+    const [plugRes, cardRes, bridgeRes] = await Promise.all([
+      window.sapbot.listUserPlugins?.().catch(() => null) ?? Promise.resolve(null),
+      window.sapbot.getA2AAgentCard?.().catch(() => null) ?? Promise.resolve(null),
+      window.sapbot.getBridgeInfo?.().catch(() => null) ?? Promise.resolve(null),
+    ]);
+    setPluginsSnapshot(plugRes);
+    setA2aCard(cardRes);
+    const consoleUrl =
+      bridgeRes?.publicUrl ||
+      bridgeRes?.lanUrls?.[0] ||
+      (bridgeRes?.port ? `http://127.0.0.1:${bridgeRes.port}` : null);
+    setWebConsoleUrl(consoleUrl ? consoleUrl.replace(/\/+$/, "") : null);
+  }, []);
+
+  useEffect(() => {
+    void loadEcosystemInfo();
+  }, [loadEcosystemInfo]);
 
   return (
     <div className="space-y-6">
@@ -479,6 +506,152 @@ export function McpServersSection({
               {t("No MCP servers configured yet.", "Belum ada server MCP yang dikonfigurasi.")}
             </p>
           ) : null}
+        </div>
+      </SettingsCardGroup>
+
+      <SettingsCardGroup
+        title={t(
+          "User Plugins (~/.sapbot/plugins), A2A Protocol & Web Console",
+          "Plugin Pengguna (~/.sapbot/plugins), Protokol A2A & Konsol Web",
+        )}
+      >
+        <div className="space-y-4 p-4 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[color:var(--k3-border-subtle)] bg-[var(--k3-bg-elevated)] p-3">
+            <div className="min-w-0 space-y-0.5">
+              <div className="flex items-center gap-1.5 font-semibold text-[color:var(--k3-text-primary)]">
+                <Globe className="h-3.5 w-3.5 text-sky-400" />
+                <span>{t("Hosted Web Console", "Konsol Web Terpasang")}</span>
+              </div>
+              <p className="truncate font-mono text-[11px] text-[color:var(--k3-text-tertiary)]">
+                {webConsoleUrl ??
+                  t(
+                    "Start host bridge or connect to a VPS to open Web Console",
+                    "Aktifkan host bridge atau sambungkan VPS untuk membuka Konsol Web",
+                  )}
+              </p>
+            </div>
+            <button
+              type="button"
+              disabled={!webConsoleUrl}
+              onClick={() => {
+                if (!webConsoleUrl) return;
+                void window.sapbot.openExternalUrl(webConsoleUrl).catch((err) => {
+                  onNotify(err instanceof Error ? err.message : String(err));
+                });
+              }}
+              className="k3-cta-primary inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[11px] font-semibold disabled:opacity-50"
+            >
+              <ExternalLink className="h-3.5 w-3.5" />
+              <span>{t("Open Web Console", "Buka Konsol Web")}</span>
+            </button>
+          </div>
+
+          <div className="space-y-2 rounded-xl border border-[color:var(--k3-border-subtle)] bg-[var(--k3-bg-elevated)] p-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 font-semibold text-[color:var(--k3-text-primary)]">
+                <Plug className="h-3.5 w-3.5 text-violet-400" />
+                <span>
+                  {t("User Plugins", "Plugin Pengguna")} ({pluginsSnapshot?.plugins.length ?? 0})
+                </span>
+              </div>
+              <button
+                type="button"
+                disabled={reloadingPlugins}
+                onClick={async () => {
+                  setReloadingPlugins(true);
+                  try {
+                    const snap = await window.sapbot.reloadUserPlugins();
+                    setPluginsSnapshot(snap);
+                    onNotify(
+                      t(
+                        `Reloaded ${snap.plugins.length} plugin(s).`,
+                        `Memuat ulang ${snap.plugins.length} plugin.`,
+                      ),
+                    );
+                  } catch (err) {
+                    onNotify(err instanceof Error ? err.message : String(err));
+                  } finally {
+                    setReloadingPlugins(false);
+                  }
+                }}
+                className="k3-cta-secondary inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px]"
+              >
+                <RefreshCw className={`h-3 w-3 ${reloadingPlugins ? "animate-spin" : ""}`} />
+                <span>{t("Reload Plugins", "Muat Ulang Plugin")}</span>
+              </button>
+            </div>
+            {pluginsSnapshot?.pluginsDir ? (
+              <div className="truncate font-mono text-[10.5px] text-[color:var(--k3-text-tertiary)]">
+                {pluginsSnapshot.pluginsDir}
+              </div>
+            ) : null}
+            {pluginsSnapshot && pluginsSnapshot.plugins.length > 0 ? (
+              <div className="space-y-1.5 pt-1">
+                {pluginsSnapshot.plugins.map((plug) => (
+                  <div
+                    key={plug.manifest.id}
+                    className="flex items-center justify-between gap-2 rounded-lg border border-[color:var(--k3-border-subtle)] bg-[var(--k3-bg-surface)] px-2.5 py-1.5"
+                  >
+                    <div className="min-w-0">
+                      <div className="truncate font-medium text-[color:var(--k3-text-primary)]">
+                        {plug.manifest.name}{" "}
+                        <span className="font-mono text-[10px] text-[color:var(--k3-text-tertiary)]">
+                          v{plug.manifest.version}
+                        </span>
+                      </div>
+                      <div className="truncate text-[10.5px] text-[color:var(--k3-text-secondary)]">
+                        {plug.manifest.description || plug.manifest.id} · {plug.resolvedSkillPaths.length}{" "}
+                        {t("skills", "skill")}
+                      </div>
+                    </div>
+                    <span
+                      className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                        plug.manifest.enabled
+                          ? "bg-emerald-500/15 text-emerald-300"
+                          : "bg-zinc-500/15 text-zinc-400"
+                      }`}
+                    >
+                      {plug.manifest.enabled ? t("Enabled", "Aktif") : t("Disabled", "Nonaktif")}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <p className="text-[11px] text-[color:var(--k3-text-tertiary)]">
+                {t(
+                  "Drop plugin folders containing sapbot-plugin.json into ~/.sapbot/plugins and click Reload.",
+                  "Letakkan folder plugin berisi sapbot-plugin.json di ~/.sapbot/plugins lalu klik Muat Ulang.",
+                )}
+              </p>
+            )}
+            {pluginsSnapshot && pluginsSnapshot.errors.length > 0 ? (
+              <div className="space-y-1 rounded-lg border border-rose-500/30 bg-rose-500/10 p-2 text-[11px] text-rose-300">
+                {pluginsSnapshot.errors.map((err) => (
+                  <div key={err.directory} className="truncate">
+                    {err.directory}: {err.error}
+                  </div>
+                ))}
+              </div>
+            ) : null}
+          </div>
+
+          <div className="space-y-1 rounded-xl border border-[color:var(--k3-border-subtle)] bg-[var(--k3-bg-elevated)] p-3">
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-semibold text-[color:var(--k3-text-primary)]">
+                {t("A2A Protocol Endpoint", "Endpoint Protokol A2A")}
+              </span>
+              <span className="rounded-full bg-sky-500/15 px-2 py-0.5 font-mono text-[10px] text-sky-300">
+                {a2aCard
+                  ? `v${a2aCard.protocolVersion} · ${a2aCard.skills.length} skills`
+                  : t("Unavailable", "Tidak tersedia")}
+              </span>
+            </div>
+            {a2aCard ? (
+              <div className="truncate font-mono text-[11px] text-[color:var(--k3-text-tertiary)]">
+                {a2aCard.url}
+              </div>
+            ) : null}
+          </div>
         </div>
       </SettingsCardGroup>
 
