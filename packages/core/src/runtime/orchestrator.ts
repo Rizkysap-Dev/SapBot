@@ -265,6 +265,7 @@ import { ProviderAuthFlowManager } from "../providers/provider-auth-flow.js";
 import { probeProviderAuthStatus } from "../providers/provider-status-probe.js";
 import { ProviderRegistry } from "../providers/registry.js";
 import { refreshAccountsUsageLimits } from "../providers/usage-limits.js";
+import { A2ATaskManager, buildA2AAgentCard, type JsonRpcResponse } from "../services/a2a-protocol.js";
 import { invokeExternalByoaAgent } from "../services/byoa-agui-adapter.js";
 import {
   importExternalCliSessions,
@@ -311,6 +312,7 @@ import { MeetingNotesService } from "../services/meeting-notes.js";
 import { buildCommandCenterOverview, buildMemoryGraph } from "../services/memory-graph.js";
 import { NotificationService } from "../services/notification-service.js";
 import { LifecycleHookRegistry } from "../services/plugin-hooks.js";
+import { UserPluginLoader, type UserPluginSnapshot } from "../services/plugin-loader.js";
 import { buildCapabilityCatalogSummary, buildReadinessDiagnostics } from "../services/readiness-service.js";
 import {
   RealtimeVoiceService,
@@ -428,6 +430,8 @@ export class SapBotOrchestrator {
   readonly notificationService: NotificationService;
   readonly dailyBriefService: DailyBriefService;
   readonly realtimeVoice: RealtimeVoiceService;
+  readonly a2a: A2ATaskManager;
+  readonly userPlugins: UserPluginLoader;
   readonly swarmService: SwarmService;
   readonly hooks: LifecycleHookRegistry;
 
@@ -827,6 +831,22 @@ export class SapBotOrchestrator {
       stopSpeaking: () => {
         this.voiceService.stopSpeaking();
       },
+    });
+
+    this.userPlugins = new UserPluginLoader();
+    this.userPlugins.reload();
+
+    this.a2a = new A2ATaskManager({
+      getAgentCard: () =>
+        buildA2AAgentCard({
+          hostName: this.db.getServerSettings().computerName || "SapBot",
+          baseUrl: "http://127.0.0.1:4820",
+          version: this.version,
+          agents: this.db.listAgents(),
+        }),
+      listAgents: () => this.db.listAgents(),
+      isEstopEngaged: () => this.estop.isEngaged(),
+      executeAgentPrompt: (agentId, prompt) => this.runQuickPrompt(agentId, prompt),
     });
 
     this.swarmService = new SwarmService({
@@ -3259,6 +3279,20 @@ export class SapBotOrchestrator {
 
   closeRealtimeVoiceSession(sessionId: string): boolean {
     return this.realtimeVoice.closeSession(sessionId);
+  }
+
+  // ---- Wave 24C: A2A Protocol & ~/.sapbot/plugins User Plugin Loader ----
+
+  handleA2AJsonRpc(raw: unknown): Promise<JsonRpcResponse> {
+    return this.a2a.handleJsonRpc(raw);
+  }
+
+  listUserPlugins(): UserPluginSnapshot {
+    return this.userPlugins.getSnapshot();
+  }
+
+  reloadUserPlugins(): UserPluginSnapshot {
+    return this.userPlugins.reload();
   }
 
   // ---- Swarm Mode (/swarm) ----

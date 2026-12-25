@@ -19,6 +19,7 @@ import {
   readBridgePairingSnapshot,
   writeJson,
 } from "./http-helpers.js";
+import { handleA2AAndPluginRoutes, handlePublicA2ARoutes } from "./routes/a2a-routes.js";
 import { handleAgentsThreadsRoutes } from "./routes/agents-threads-routes.js";
 import { handleArtifactRoutes } from "./routes/artifacts-routes.js";
 import { handleAuthRoutes, handlePublicAuthRoutes } from "./routes/auth-routes.js";
@@ -350,6 +351,7 @@ export class HostBridgeServer {
 
     try {
       if (handlePublicWebDashboardRoutes(preAuthCtx)) return;
+      if (handlePublicA2ARoutes(preAuthCtx)) return;
       if (await handlePublicAuthRoutes(preAuthCtx)) return;
       if (await handlePublicWebhookRoutes(preAuthCtx)) return;
       if (await handlePublicSiteProxyRoutes(preAuthCtx)) return;
@@ -397,6 +399,7 @@ export class HostBridgeServer {
         handleProjectsIssuesRoutes,
         handleArtifactRoutes,
         handleDailyBriefRoutes,
+        handleA2AAndPluginRoutes,
       ];
       for (const handler of handlers) {
         if (await handler(ctx)) {
