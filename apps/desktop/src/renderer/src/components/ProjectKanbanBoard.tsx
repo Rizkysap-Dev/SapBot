@@ -1,5 +1,6 @@
 import type {
   Agent,
+  Artifact,
   IssuePriority,
   IssueStatus,
   Project,
@@ -7,6 +8,7 @@ import type {
   ProjectIssueComment,
 } from "@sapbot/contracts";
 import {
+  FileText,
   FolderPlus,
   GripVertical,
   KanbanSquare,
@@ -18,11 +20,13 @@ import {
   RefreshCw,
   Save,
   Send,
+  Sparkles,
   Trash2,
   X,
 } from "lucide-react";
 import type React from "react";
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { suggestIssueAutoTriage } from "../../../shared/productivity-helpers.js";
 import { useI18n } from "../i18n.js";
 import { MotionDialog } from "./MotionPrimitives.js";
 
@@ -83,6 +87,7 @@ export function ProjectKanbanBoard({
   // Active Issue Detail Modal + Drag-and-Drop
   const [activeIssueId, setActiveIssueId] = useState<string | null>(null);
   const [comments, setComments] = useState<ProjectIssueComment[]>([]);
+  const [linkedArtifacts, setLinkedArtifacts] = useState<Artifact[]>([]);
   const [commentDraft, setCommentDraft] = useState("");
   const [confirmDeleteIssueId, setConfirmDeleteIssueId] = useState<string | null>(null);
   const [dispatchBusyId, setDispatchBusyId] = useState<string | null>(null);
@@ -136,8 +141,9 @@ export function ProjectKanbanBoard({
   );
 
   useEffect(() => {
-    if (!activeIssueId) {
+    if (!activeIssueId || !activeIssue) {
       setComments([]);
+      setLinkedArtifacts([]);
       return;
     }
     let cancelled = false;
@@ -147,10 +153,21 @@ export function ProjectKanbanBoard({
         if (!cancelled) setComments(list);
       })
       .catch(() => {});
+    const filter = activeIssue.projectId
+      ? { projectId: activeIssue.projectId, limit: 8 }
+      : activeIssue.assigneeAgentId
+        ? { agentId: activeIssue.assigneeAgentId, limit: 8 }
+        : { limit: 6 };
+    void window.sapbot
+      .listArtifacts(filter)
+      .then((list) => {
+        if (!cancelled) setLinkedArtifacts(list);
+      })
+      .catch(() => {});
     return () => {
       cancelled = true;
     };
-  }, [activeIssueId]);
+  }, [activeIssueId, activeIssue?.projectId, activeIssue?.assigneeAgentId]);
 
   const filteredIssues = useMemo(() => {
     return issues.filter((issue) => {
@@ -975,6 +992,35 @@ export function ProjectKanbanBoard({
               </div>
             )}
 
+            {linkedArtifacts.length > 0 && (
+              <div className="mt-3 space-y-1.5">
+                <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--k3-text-tertiary)]">
+                  {t(
+                    `Linked Canvas Artifacts (${linkedArtifacts.length})`,
+                    `Artifak Kanvas Terkait (${linkedArtifacts.length})`,
+                  )}
+                </div>
+                <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+                  {linkedArtifacts.slice(0, 6).map((art) => (
+                    <div
+                      key={art.id}
+                      className="k3-surface flex items-center justify-between gap-2 rounded-lg border border-[var(--k3-border-subtle)] px-2.5 py-1.5 text-xs"
+                    >
+                      <div className="flex min-w-0 items-center gap-1.5">
+                        <FileText className="h-3.5 w-3.5 shrink-0 text-sky-400" />
+                        <span className="truncate font-medium text-[var(--k3-text-primary)]">
+                          {art.title}
+                        </span>
+                      </div>
+                      <span className="shrink-0 rounded bg-[var(--k3-surface-2)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--k3-text-tertiary)]">
+                        {art.kind} · v{art.version}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
             {/* Comments */}
             <div className="mt-4 space-y-2 border-t border-[var(--k3-border-subtle)] pt-3">
               <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--k3-text-tertiary)]">
@@ -1045,15 +1091,38 @@ export function ProjectKanbanBoard({
                 </button>
               )}
 
-              <button
-                type="button"
-                disabled={dispatchBusyId === activeIssue.id}
-                onClick={() => void handleRunIssueWithAgent(activeIssue)}
-                className="k3-cta-primary inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs"
-              >
-                <Play className="h-3.5 w-3.5" />
-                <span>{t("Run with Assigned Agent", "Jalankan dengan Agen")}</span>
-              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const suggestion = suggestIssueAutoTriage(activeIssue, agents);
+                    void handleUpdateIssue(activeIssue.id, {
+                      priority: suggestion.priority,
+                      assigneeAgentId: suggestion.assigneeAgentId,
+                    }).then(() => {
+                      onFlash(
+                        t(
+                          `Auto-Triage applied: ${suggestion.reason}`,
+                          `Auto-Triage diterapkan: ${suggestion.reason}`,
+                        ),
+                      );
+                    });
+                  }}
+                  className="k3-cta-secondary inline-flex items-center gap-1.5 px-3 py-1.5 text-xs"
+                >
+                  <Sparkles className="h-3.5 w-3.5 text-amber-400" />
+                  <span>{t("Auto-Triage", "Auto-Triage")}</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={dispatchBusyId === activeIssue.id}
+                  onClick={() => void handleRunIssueWithAgent(activeIssue)}
+                  className="k3-cta-primary inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs"
+                >
+                  <Play className="h-3.5 w-3.5" />
+                  <span>{t("Run with Assigned Agent", "Jalankan dengan Agen")}</span>
+                </button>
+              </div>
             </div>
           </div>
         )}
