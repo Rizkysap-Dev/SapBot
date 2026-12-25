@@ -1426,4 +1426,25 @@ export const MIGRATIONS: readonly Migration[] = [
         ON daily_briefs(date_key, kind);
     `,
   },
+  {
+    version: 41,
+    name: "wave25a1_a2a_tasks",
+    sql: `
+      CREATE TABLE IF NOT EXISTS a2a_tasks (
+        id TEXT PRIMARY KEY,
+        session_id TEXT,
+        agent_id TEXT,
+        state TEXT NOT NULL DEFAULT 'submitted',
+        status_message TEXT,
+        status_timestamp TEXT NOT NULL,
+        history_json TEXT NOT NULL DEFAULT '[]',
+        artifacts_json TEXT NOT NULL DEFAULT '[]',
+        metadata_json TEXT NOT NULL DEFAULT '{}',
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_a2a_tasks_updated
+        ON a2a_tasks(updated_at DESC);
+    `,
+  },
 ];

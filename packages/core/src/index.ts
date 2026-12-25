@@ -118,10 +118,12 @@ export {
   type A2AAgentSkill,
   A2ATaskManager,
   type A2ATaskManagerDeps,
+  type A2ATaskPersistence,
   type A2ATaskRecord,
   type A2ATaskState,
   buildA2AAgentCard,
   isA2AEnabled,
+  isPublicA2ASkillsEnabled,
   type JsonRpcRequest,
   type JsonRpcResponse,
 } from "./services/a2a-protocol.js";
@@ -286,6 +288,7 @@ export {
 } from "./services/readiness-service.js";
 export {
   computePcm16Rms,
+  encodePcm16ToWavBase64,
   RealtimeVoiceService,
   type RealtimeVoiceServiceDeps,
   type RealtimeVoiceSession,

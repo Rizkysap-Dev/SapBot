@@ -113,6 +113,17 @@ export class UserPluginLoader {
     };
   }
 
+  getEnabledSkillPaths(): string[] {
+    const paths: string[] = [];
+    for (const plugin of this.#snapshot.plugins) {
+      if (plugin.manifest.enabled === false) continue;
+      for (const skillPath of plugin.resolvedSkillPaths) {
+        paths.push(skillPath);
+      }
+    }
+    return paths;
+  }
+
   reload(): UserPluginSnapshot {
     const scannedAt = new Date().toISOString();
     const plugins: LoadedUserPlugin[] = [];

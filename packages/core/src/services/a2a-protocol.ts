@@ -72,9 +72,26 @@ export interface JsonRpcResponse {
   };
 }
 
+export interface A2ATaskPersistence {
+  upsertTask: (task: A2ATaskRecord, maxTasks?: number) => void;
+  getTask: (id: string) => A2ATaskRecord | null;
+  listTasks: (limit?: number) => A2ATaskRecord[];
+}
+
 export function isA2AEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
   const raw = (env.SAPBOT_A2A_ENABLED ?? "").trim().toLowerCase();
   return raw !== "0" && raw !== "false" && raw !== "off" && raw !== "no";
+}
+
+/**
+ * Controls whether unauthenticated `GET /.well-known/agent.json` exposes internal agent
+ * skill metadata (IDs, roles, provider tags). Defaults to `false` to prevent leaking
+ * internal agent inventory pre-auth; authenticated `POST /api/a2a` (`agent/card`) always
+ * returns the complete skill list.
+ */
+export function isPublicA2ASkillsEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+  const raw = (env.SAPBOT_A2A_PUBLIC_SKILLS ?? "").trim().toLowerCase();
+  return raw === "1" || raw === "true" || raw === "yes" || raw === "on";
 }
 
 export function buildA2AAgentCard(params: {
@@ -82,26 +99,30 @@ export function buildA2AAgentCard(params: {
   baseUrl: string;
   version: string;
   agents: readonly Agent[];
+  includeSkills?: boolean;
 }): A2AAgentCard {
-  const skills: A2AAgentSkill[] = params.agents.slice(0, 50).map((agent) => ({
-    id: agent.id,
-    name: agent.name,
-    description: (agent.description || agent.role || `SapBot agent (${agent.model})`).slice(0, 300),
-    tags: [agent.providerId, agent.role || "agent"].filter(Boolean),
-    inputModes: ["text/plain", "application/json"],
-    outputModes: ["text/plain", "application/json"],
-  }));
+  const includeSkills = params.includeSkills ?? true;
+  const skills: A2AAgentSkill[] = includeSkills
+    ? params.agents.slice(0, 50).map((agent) => ({
+        id: agent.id,
+        name: agent.name,
+        description: (agent.description || agent.role || `SapBot agent (${agent.model})`).slice(0, 300),
+        tags: [agent.providerId, agent.role || "agent"].filter(Boolean),
+        inputModes: ["text/plain", "application/json"],
+        outputModes: ["text/plain", "application/json"],
+      }))
+    : [];
 
   return {
     name: params.hostName || "SapBot",
     description:
       "Local-first multi-agent orchestration host supporting A2A task delegation, MCP tools, Swarms, and Daily Briefs.",
     url: `${params.baseUrl.replace(/\/+$/, "")}/api/a2a`,
-    version: params.version || "0.8.0",
+    version: params.version || "0.9.0",
     protocolVersion: "0.2.0",
     capabilities: {
-      streaming: true,
-      pushNotifications: true,
+      streaming: false,
+      pushNotifications: false,
       stateTransitionHistory: true,
     },
     authentication: {
@@ -116,10 +137,12 @@ export function buildA2AAgentCard(params: {
 const MAX_A2A_TASKS = 200;
 
 export interface A2ATaskManagerDeps {
-  getAgentCard: () => A2AAgentCard;
+  getAgentCard: (options?: { baseUrl?: string; includeSkills?: boolean }) => A2AAgentCard;
   listAgents: () => Agent[];
   isEstopEngaged: () => boolean;
-  executeAgentPrompt?: (agentId: string, prompt: string) => Promise<string>;
+  executeAgentPrompt?: (agentId: string, prompt: string, signal?: AbortSignal) => Promise<string>;
+  abortAgent?: (agentId: string) => void;
+  store?: A2ATaskPersistence;
 }
 
 function extractTextFromA2AParams(params: Record<string, unknown>): string {
@@ -142,40 +165,78 @@ function extractTextFromA2AParams(params: Record<string, unknown>): string {
 }
 
 /**
- * Standards-compliant JSON-RPC 2.0 A2A Task Delegation manager.
+ * Standards-compliant JSON-RPC 2.0 A2A Task Delegation manager with optional SQLite persistence
+ * and race-safe cancellation semantics.
  */
 export class A2ATaskManager {
   readonly #deps: A2ATaskManagerDeps;
   readonly #tasks = new Map<string, A2ATaskRecord>();
+  readonly #aborts = new Map<string, AbortController>();
+  readonly #canceledIds = new Set<string>();
 
   constructor(deps: A2ATaskManagerDeps) {
     this.#deps = deps;
   }
 
   getTask(id: string): A2ATaskRecord | null {
-    return this.#tasks.get(id) ?? null;
+    const inMem = this.#tasks.get(id);
+    if (inMem) return inMem;
+    if (this.#deps.store) {
+      const persisted = this.#deps.store.getTask(id);
+      if (persisted) {
+        this.#tasks.set(persisted.id, persisted);
+        return persisted;
+      }
+    }
+    return null;
   }
 
   listTasks(limit = 50): A2ATaskRecord[] {
+    const safeLimit = Math.max(1, Math.min(200, limit));
+    if (this.#deps.store) {
+      return this.#deps.store.listTasks(safeLimit);
+    }
     return Array.from(this.#tasks.values())
       .sort((a, b) => (b.status.timestamp > a.status.timestamp ? 1 : -1))
-      .slice(0, Math.max(1, Math.min(200, limit)));
+      .slice(0, safeLimit);
   }
 
   cancelTask(id: string): A2ATaskRecord | null {
-    const task = this.#tasks.get(id);
+    const task = this.getTask(id);
     if (!task) return null;
-    if (task.status.state !== "completed" && task.status.state !== "failed") {
+    if (
+      task.status.state !== "completed" &&
+      task.status.state !== "failed" &&
+      task.status.state !== "canceled"
+    ) {
+      this.#canceledIds.add(id);
+      const ctrl = this.#aborts.get(id);
+      if (ctrl) {
+        try {
+          ctrl.abort("a2a_task_canceled");
+        } catch {
+          // ignore
+        }
+        this.#aborts.delete(id);
+      }
+      if (task.agentId) {
+        try {
+          this.#deps.abortAgent?.(task.agentId);
+        } catch {
+          // ignore
+        }
+      }
       task.status = {
         state: "canceled",
         message: "Canceled via A2A tasks/cancel",
         timestamp: new Date().toISOString(),
       };
+      this.#storeTask(task);
     }
     return task;
   }
 
-  async handleJsonRpc(raw: unknown): Promise<JsonRpcResponse> {
+  async handleJsonRpc(raw: unknown, context?: { baseUrl?: string }): Promise<JsonRpcResponse> {
     if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
       return {
         jsonrpc: "2.0",
@@ -201,7 +262,11 @@ export class A2ATaskManager {
         : {};
 
     if (method === "agent/card") {
-      return { jsonrpc: "2.0", id, result: this.#deps.getAgentCard() };
+      return {
+        jsonrpc: "2.0",
+        id,
+        result: this.#deps.getAgentCard({ baseUrl: context?.baseUrl, includeSkills: true }),
+      };
     }
 
     if (method === "tasks/list") {
@@ -256,8 +321,9 @@ export class A2ATaskManager {
           : typeof params.skillId === "string"
             ? params.skillId.trim()
             : "";
-      const targetAgent =
-        (requestedAgentId ? agents.find((a) => a.id === requestedAgentId) : null) ?? agents[0] ?? null;
+      const targetAgent = requestedAgentId
+        ? (agents.find((a) => a.id === requestedAgentId) ?? null)
+        : (agents[0] ?? null);
       if (requestedAgentId && !targetAgent) {
         return {
           jsonrpc: "2.0",
@@ -266,7 +332,15 @@ export class A2ATaskManager {
         };
       }
 
-      const taskId = typeof params.id === "string" && params.id.trim() ? params.id.trim() : randomUUID();
+      const suppliedId = typeof params.id === "string" && params.id.trim() ? params.id.trim() : "";
+      if (suppliedId && this.getTask(suppliedId)) {
+        return {
+          jsonrpc: "2.0",
+          id,
+          error: { code: -32602, message: `Task "${suppliedId}" already exists.` },
+        };
+      }
+      const taskId = suppliedId || randomUUID();
       const now = new Date().toISOString();
       const task: A2ATaskRecord = {
         id: taskId,
@@ -285,19 +359,50 @@ export class A2ATaskManager {
       const executeNow =
         params.execute !== false && Boolean(this.#deps.executeAgentPrompt) && Boolean(targetAgent);
       if (executeNow && targetAgent && this.#deps.executeAgentPrompt) {
+        const abortCtrl = new AbortController();
+        this.#aborts.set(task.id, abortCtrl);
         task.status = { state: "working", timestamp: new Date().toISOString() };
+        this.#storeTask(task);
         try {
-          const reply = await this.#deps.executeAgentPrompt(targetAgent.id, prompt);
-          const doneAt = new Date().toISOString();
-          task.history.push({ role: "agent", parts: [{ type: "text", text: reply }], timestamp: doneAt });
-          task.artifacts.push({ name: "response", parts: [{ type: "text", text: reply }] });
-          task.status = { state: "completed", timestamp: doneAt };
+          const reply = await this.#deps.executeAgentPrompt(targetAgent.id, prompt, abortCtrl.signal);
+          if (
+            this.#canceledIds.has(task.id) ||
+            task.status.state === "canceled" ||
+            abortCtrl.signal.aborted
+          ) {
+            task.status = {
+              state: "canceled",
+              message: task.status.message || "Canceled via A2A tasks/cancel",
+              timestamp: new Date().toISOString(),
+            };
+          } else {
+            const doneAt = new Date().toISOString();
+            task.history.push({ role: "agent", parts: [{ type: "text", text: reply }], timestamp: doneAt });
+            task.artifacts.push({ name: "response", parts: [{ type: "text", text: reply }] });
+            task.status = { state: "completed", timestamp: doneAt };
+          }
+          this.#storeTask(task);
         } catch (err) {
-          task.status = {
-            state: "failed",
-            message: err instanceof Error ? err.message : String(err),
-            timestamp: new Date().toISOString(),
-          };
+          if (
+            this.#canceledIds.has(task.id) ||
+            task.status.state === "canceled" ||
+            abortCtrl.signal.aborted
+          ) {
+            task.status = {
+              state: "canceled",
+              message: task.status.message || "Canceled via A2A tasks/cancel",
+              timestamp: new Date().toISOString(),
+            };
+          } else {
+            task.status = {
+              state: "failed",
+              message: err instanceof Error ? err.message : String(err),
+              timestamp: new Date().toISOString(),
+            };
+          }
+          this.#storeTask(task);
+        } finally {
+          this.#aborts.delete(task.id);
         }
       }
 
@@ -315,7 +420,11 @@ export class A2ATaskManager {
     this.#tasks.set(task.id, task);
     if (this.#tasks.size > MAX_A2A_TASKS) {
       const firstKey = this.#tasks.keys().next().value;
-      if (firstKey) this.#tasks.delete(firstKey);
+      if (firstKey) {
+        this.#tasks.delete(firstKey);
+        this.#canceledIds.delete(firstKey);
+      }
     }
+    this.#deps.store?.upsertTask(task, MAX_A2A_TASKS);
   }
 }

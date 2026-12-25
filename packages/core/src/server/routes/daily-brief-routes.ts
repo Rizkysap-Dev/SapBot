@@ -4,7 +4,7 @@ import type { RouteContext } from "./route-context.js";
 
 /** Handle Proactive Daily Brief / Chief-of-Staff HTTP routes (`/api/briefs/*`). */
 export async function handleDailyBriefRoutes(ctx: RouteContext): Promise<boolean> {
-  const { req, res, url, pathname, method, orchestrator } = ctx;
+  const { req, res, url, pathname, method, orchestrator, auth } = ctx;
 
   if (pathname === "/api/briefs/config") {
     if (method === "GET") {
@@ -12,6 +12,9 @@ export async function handleDailyBriefRoutes(ctx: RouteContext): Promise<boolean
       return true;
     }
     if (method === "PUT" || method === "PATCH") {
+      if (!auth.requireAdminPinHttp(req, res, "Update Daily Brief configuration")) {
+        return true;
+      }
       const parsed = UpdateDailyBriefConfigInputSchema.parse(await readJsonBody(req));
       const config = orchestrator.updateDailyBriefConfig(parsed);
       writeJson(res, 200, { config });
@@ -51,6 +54,9 @@ export async function handleDailyBriefRoutes(ctx: RouteContext): Promise<boolean
       return true;
     }
     if (method === "DELETE") {
+      if (!auth.requireAdminPinHttp(req, res, `Delete Daily Brief "${briefId}"`)) {
+        return true;
+      }
       const deleted = orchestrator.deleteDailyBrief(briefId);
       writeJson(res, deleted ? 200 : 404, { deleted });
       return true;

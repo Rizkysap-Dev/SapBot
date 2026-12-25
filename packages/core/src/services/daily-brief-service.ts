@@ -96,6 +96,7 @@ export interface DailyBriefServiceDeps {
   emit: (event: WsServerEvent) => void;
   listPendingInteractions: () => InteractionRequest[];
   isEstopEngaged: () => boolean;
+  runQuickPrompt?: (agentId: string, prompt: string) => Promise<string>;
 }
 
 /**
@@ -305,6 +306,40 @@ export class DailyBriefService {
       });
     }
 
+    if (config.chiefAgentId && this.#deps.runQuickPrompt && !estopEngaged) {
+      const chief = agents.find((a) => a.id === config.chiefAgentId);
+      if (chief) {
+        try {
+          const telemetryDigest = sections
+            .map((sec) => `${sec.title} (${sec.status}): ${sec.highlights.join(" | ")}`)
+            .join("\n");
+          const synthesisPrompt = isId
+            ? `Sebagai Chief-of-Staff untuk workspace SapBot, tulis ringkasan eksekutif singkat (maks 3 poin bullet) tentang prioritas utama berdasarkan telemetri berikut:\n${telemetryDigest}`
+            : `As Chief-of-Staff for this SapBot workspace, write a concise executive synthesis (max 3 bullet points) highlighting top priorities and risks from this telemetry:\n${telemetryDigest}`;
+          const commentary = (await this.#deps.runQuickPrompt(chief.id, synthesisPrompt)).trim();
+          if (commentary) {
+            const lines = commentary
+              .split(/\r?\n/)
+              .map((line) => line.replace(/^[-*•\d.)\s]+/, "").trim())
+              .filter(Boolean)
+              .slice(0, 5);
+            if (lines.length > 0) {
+              sections.unshift({
+                id: "chief-commentary",
+                title: isId
+                  ? `Ringkasan Chief-of-Staff (${chief.name})`
+                  : `Chief-of-Staff Synthesis (${chief.name})`,
+                status: "ok",
+                highlights: lines,
+              });
+            }
+          }
+        } catch {
+          // Graceful fallback to deterministic telemetry brief when LLM synthesis is unavailable
+        }
+      }
+    }
+
     const title = isId
       ? kind === "morning"
         ? `Ringkasan Pagi SapBot — ${localParts.dateKey}`
@@ -438,16 +473,18 @@ export class DailyBriefService {
       if (config.enabled) {
         const targetMinutes = config.hour * 60 + config.minute;
         if (local.minutesOfDay >= targetMinutes && config.lastScheduledDateKey !== local.dateKey) {
+          const brief = await this.generateBrief({ kind: "morning", deliver: true, now });
           this.#deps.db.dailyBriefs.markSlotDelivered("morning", local.dateKey);
-          return await this.generateBrief({ kind: "morning", deliver: true, now });
+          return brief;
         }
       }
 
       if (config.eveningEnabled) {
         const eveningTarget = config.eveningHour * 60 + config.eveningMinute;
         if (local.minutesOfDay >= eveningTarget && config.lastEveningDateKey !== local.dateKey) {
+          const brief = await this.generateBrief({ kind: "evening", deliver: true, now });
           this.#deps.db.dailyBriefs.markSlotDelivered("evening", local.dateKey);
-          return await this.generateBrief({ kind: "evening", deliver: true, now });
+          return brief;
         }
       }
 
