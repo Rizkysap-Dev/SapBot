@@ -13,28 +13,31 @@ echo "Branch: $BRANCH_NAME"
 echo "Commit: $COMMIT_SHA"
 echo "========================================"
 
-echo "[1/8] Installing dependencies (--frozen-lockfile)..."
+echo "[1/9] Installing dependencies (--frozen-lockfile)..."
 bun install --frozen-lockfile
 
-echo "[2/8] Running linter..."
+echo "[2/9] Running linter..."
 bun run lint
 
-echo "[3/8] Running workspace typecheck..."
+echo "[3/9] Running workspace typecheck..."
 bun run typecheck
 
-echo "[4/8] Building desktop bundle..."
+echo "[4/9] Building desktop bundle..."
 bun run build
 
-echo "[5/8] Building server bundle..."
+echo "[5/9] Building server bundle..."
 bun run server:build
 
-echo "[6/8] Running test suite against fresh bundles..."
+echo "[6/9] Running test suite against fresh bundles..."
 SAPBOT_REQUIRE_PRELOAD=1 bun run test
 
-echo "[7/8] Scanning full git history for leaked secrets..."
+echo "[7/9] Running deterministic eval dataset gate..."
+bun run evals:datasets
+
+echo "[8/9] Scanning full git history for leaked secrets..."
 bun run audit:secrets
 
-echo "[8/8] Auditing dependencies (fail on high/critical advisories)..."
+echo "[9/9] Auditing dependencies (fail on high/critical advisories)..."
 bun audit || true
 bun audit --audit-level=high
 

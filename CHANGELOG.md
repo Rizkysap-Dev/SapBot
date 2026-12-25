@@ -4,6 +4,29 @@ All notable changes to **SapBot** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.9.0] - 2026-12-25
+
+### Added
+- **Hosted Web Console (`GET /` & `/dashboard`)**: Built-in, zero-CDN, strict-CSP web console served directly from `@sapbot/server` with Overview KPIs, Daily Brief history & schedule editor, live streaming Agent Chat & Channels, safe DOM Markdown + interactive `a2ui` rendering, thread management, file attachments, Kanban board CRUD, Swarm & Canvas artifact viewer, Notification Inbox, Emergency Stop (ESTOP), and responsive mobile navigation drawer.
+- **Proactive Daily Brief / Chief-of-Staff Engine (`v40`)**: Idempotent IANA-timezone morning & evening scheduler aggregating pending approvals, Kanban status, 24h/30d AI spend, agent/routine health, recent meetings, and optional `chiefAgentId` executive synthesis — delivered to Notification Inbox, Messaging Bridges, Desktop Command Center, Mobile Workspace Hub, Web Console, and `sapbot-cli briefs`.
+- **Interactive Generative UI (`a2ui` & `mcp-app` `ui://`)**: Native interactive cards (KPI metrics, forms, option pickers, action buttons) across Desktop, Mobile, and Web Console plus sandboxed `<iframe sandbox="allow-scripts">` MCP App embeds with strict `event.source` isolation and live action submission back into active chats and channels.
+- **Temporal Memory Graph with Time-Travel**: Point-in-time `asOf` snapshot filtering, `validFrom`/`validUntil` lifecycle tracking, automatic `valid_until` stamping on fact supersession, dashed `supersedes` lineage edges, and O(N) graph construction.
+- **Full-Duplex Realtime Voice (`/ws/voice-realtime`) & Shared Browser Take-Over**: PCM16 RMS Voice Activity Detection (VAD), sub-second barge-in interruption, RIFF/WAVE audio buffering → STT → agent turn → incremental sentence TTS streaming, per-socket session ownership, device revocation disconnects, and 1-click **Take Over Browser / Hand Back to Agent** controls with fast `220ms` viewport polling.
+- **A2A JSON-RPC 2.0 Protocol (`v41`) & `~/.sapbot/plugins` User Plugin Loader**: Standards-compliant `GET /.well-known/agent.json` discovery (redacted pre-auth by default; opt-in `SAPBOT_A2A_PUBLIC_SKILLS=1`), authenticated `POST /api/a2a` (`agent/card`, `tasks/send`, `tasks/get`, `tasks/list`, `tasks/cancel`) with SQLite task persistence (`a2a_tasks`), path-contained user plugin discovery wired directly into `WorkspaceManager.listSkills()`, Desktop Settings UI for Plugins/A2A/Web Console, and `sapbot-cli plugins` / `sapbot-cli a2a` commands.
+- **CI-Gated Eval Datasets**: JSONL regression dataset runner (`bun run evals:datasets`, `evals/datasets/core-regression.jsonl`) integrated into GitHub CI, release builds, and `scripts/verify-release.sh`.
+- **Desktop Productivity Upgrades**: Quick Spotlight one-click context actions (`Explain`, `Fix Error`, `Summarize`, `Translate`, `Review Code`), Kanban one-click **Auto-Triage** & Linked Canvas Artifacts inside issue dialogs, and a **Deliverables** summary bar surfacing created files, artifacts, and preview links above multi-step assistant turns.
+- **VPS Fresh-Start Toolkit & Slim Docker Builds**: `backup-pull.sh`, `backup-restore.sh`, `vps-doctor.sh`, terminal QR code output for `--print-pairing`, slimmed amd64 Dockerfiles without duplicate Chromium binaries, and expanded `sapbot-cli` profiles/doctor/output formats.
+
+### Fixed & Hardened
+- Resolved Hosted Web Dashboard overview unwrapping, boolean approval resolution (`approved: true | false`), first-message thread tracking, and non-destructive streaming composer updates.
+- Enforced consistent Admin PIN gating across mutating Daily Brief and Plugin Reload endpoints, hardened A2A unknown-agent rejection (`-32602`), duplicate task ID rejection, and race-safe cancellation.
+- Fixed Channel Workspace header overflow when Inspector/Canvas is open, eliminated raw `ENOENT` fallback paths in workspace file previews, and prevented horizontal clipping on long inline code tokens.
+- Added full Mobile Kanban CRUD (inline edit, direct status chips, 2-step delete), Mobile Daily Brief viewer, and `try/catch` guards across all Mobile Workspace Hub actions.
+
+### Upgrade
+- Back up all data (`./apps/server/scripts/backup-pull.sh` or `--export-backup`) before upgrading SQLite schema from `v39` → `v41` (forward-only migrations). Upgrade the host (VPS/Mac) before clients.
+- Mode Turbo (`permissionMode === "turbo"` / `globalTurboModeEnabled`) remains completely unrestricted without confirmation popups.
+
 ## [0.8.0] - 2026-12-20
 
 ### Added & Improved
