@@ -43,7 +43,7 @@ async function runEvalCase(tc: EvalDatasetCase): Promise<EvalCaseOutcome> {
         const card = buildA2AAgentCard({
           hostName: tc.input.hostName,
           baseUrl: String(tc.input.baseUrl ?? "http://127.0.0.1:4820"),
-          version: String(tc.input.version ?? "0.8.0"),
+          version: String(tc.input.version ?? "0.9.0"),
           agents: [],
         });
         const ok =
@@ -61,7 +61,7 @@ async function runEvalCase(tc: EvalDatasetCase): Promise<EvalCaseOutcome> {
           buildA2AAgentCard({
             hostName: "Eval",
             baseUrl: "http://127.0.0.1:4820",
-            version: "0.8.0",
+            version: "0.9.0",
             agents: [],
           }),
         listAgents: () => [],

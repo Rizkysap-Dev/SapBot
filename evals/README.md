@@ -13,6 +13,10 @@ Deterministic safety/reliability benchmarks and live side-by-side prompt/model c
   ```bash
   bun run eval -- --json
   ```
+- **CI-Gated Eval Datasets (`evals/datasets/*.jsonl`, runs in CI & release verification):**
+  ```bash
+  bun run evals:datasets
+  ```
 - **Live provider probe (optional, requires `ANTHROPIC_API_KEY` or `OPENAI_API_KEY`):**
   ```bash
   bun run eval -- --live

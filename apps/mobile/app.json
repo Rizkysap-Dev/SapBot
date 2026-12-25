@@ -2,7 +2,7 @@
   "expo": {
     "name": "SapBot",
     "slug": "sapbot",
-    "version": "0.8.0",
+    "version": "0.9.0",
     "runtimeVersion": {
       "policy": "appVersion"
     },
@@ -13,7 +13,7 @@
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "com.sapbot.mobile",
-      "buildNumber": "17",
+      "buildNumber": "18",
       "infoPlist": {
         "ITSAppUsesNonExemptEncryption": false,
         "NSCameraUsageDescription": "Scan the pairing QR code displayed in SapBot Desktop on your Mac.",
@@ -27,7 +27,7 @@
     },
     "android": {
       "package": "com.sapbot.mobile",
-      "versionCode": 17,
+      "versionCode": 18,
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
         "backgroundColor": "#08090B"

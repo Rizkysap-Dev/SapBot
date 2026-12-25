@@ -135,6 +135,11 @@ export function verifyReleaseTag(options = {}) {
       symbol: "MOBILE_CLIENT_VERSION",
       re: /export const MOBILE_CLIENT_VERSION\s*=\s*"([^"]+)"/,
     },
+    {
+      relPath: "bin/sapbot-cli.mjs",
+      symbol: "CLI_VERSION",
+      re: /const CLI_VERSION\s*=\s*"([^"]+)"/,
+    },
   ];
   for (const check of versionConstantChecks) {
     const fullPath = path.join(rootDir, check.relPath);

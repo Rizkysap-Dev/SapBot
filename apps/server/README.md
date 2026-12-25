@@ -27,7 +27,7 @@ docker compose up -d --build
 
 ### Upgrading an Existing VPS Deployment Safely
 
-Back up the database and vault key before applying forward-only SQLite migrations (currently `v39`), then rebuild and restart only the `sapbot` container without touching Caddy:
+Back up the database and vault key before applying forward-only SQLite migrations (currently `v41`), then rebuild and restart only the `sapbot` container without touching Caddy:
 
 ```bash
 cd apps/server
@@ -60,7 +60,11 @@ To validate your `.env`, Caddy bind host, Docker container health, `/dev/shm`, d
 
 | Variable                                 | Default                                       | Description                                                                                       |
 | :--------------------------------------- | :-------------------------------------------- | :------------------------------------------------------------------------------------------------ |
-| `SAPBOT_IMAGE_TAG`                       | `0.8.0`                                       | Container image tag built and launched by `docker-compose.yml`.                                   |
+| `SAPBOT_IMAGE_TAG`                       | `0.9.0`                                       | Container image tag built and launched by `docker-compose.yml`.                                   |
+| `SAPBOT_WEB_DASHBOARD`                   | `1`                                           | Serve the built-in zero-CDN Hosted Web Console at `GET /` and `/dashboard` (`0` to disable).      |
+| `SAPBOT_A2A_ENABLED`                     | `1`                                           | Enable A2A JSON-RPC 2.0 (`/api/a2a`) and discovery card (`/.well-known/agent.json`).              |
+| `SAPBOT_A2A_PUBLIC_SKILLS`               | `0`                                           | Keep `0` to redact internal agent metadata from unauthenticated `/.well-known/agent.json`.        |
+| `SAPBOT_PLUGINS_DIR`                     | `/data/sapbot/plugins`                        | Directory scanned for user plugins (`sapbot-plugin.json` / `plugin.json`).                        |
 | `SAPBOT_DATA_DIR`                        | `~/.sapbot-server` (`/data/sapbot` in Docker) | Single portable data directory (`sapbot.db`, `.vault-key`, `SapBot/`).                            |
 | `SAPBOT_DB_PATH`                         | `$SAPBOT_DATA_DIR/sapbot.db`                  | Override SQLite database path.                                                                    |
 | `SAPBOT_VAULT_KEY_PATH`                  | `$SAPBOT_DATA_DIR/.vault-key`                 | Override Vault key file path.                                                                     |
