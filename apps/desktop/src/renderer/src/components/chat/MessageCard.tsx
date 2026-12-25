@@ -12,6 +12,7 @@ import {
   ChevronDown,
   ChevronRight,
   Copy,
+  ExternalLink,
   FileCode2,
   GitBranch,
   History,
@@ -23,12 +24,13 @@ import {
   Quote,
   RotateCcw,
   SmilePlus,
+  Sparkles,
   Trash2,
   Volume2,
   X,
 } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
-import { memo, useEffect, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { formatCompactToolLabel } from "../../../../shared/channel-ux.js";
 import {
   createChatAutoScrollState,
@@ -37,6 +39,7 @@ import {
   markProgrammaticSnap,
 } from "../../../../shared/chat-scroll-state.js";
 import { createRafScrollScheduler } from "../../../../shared/composer-perf.js";
+import { extractMessageDeliverables } from "../../../../shared/productivity-helpers.js";
 import {
   reduceStepsAutoExpand,
   resolveMessageStreamingUiState,
@@ -561,6 +564,7 @@ export function MessageCard({
   const hasReasoning = message.reasoning.trim().length > 0;
   const hasTools = message.toolCalls.length > 0;
   const hasSteps = hasReasoning || hasTools;
+  const deliverables = useMemo(() => extractMessageDeliverables(message), [message]);
   const stepCount = message.toolCalls.length + (hasReasoning && !hasTools ? 1 : 0);
   const hasErrorStep = message.toolCalls.some((tc) => tc.status === "error");
   const { t } = useI18n();
@@ -1054,6 +1058,47 @@ export function MessageCard({
                 : "k3-surface"
           }`}
         >
+          {deliverables.length > 0 && !isStreamingMessage ? (
+            <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-emerald-500/25 bg-emerald-500/8 px-2.5 py-1.5 text-[11px]">
+              <span className="inline-flex items-center gap-1 font-semibold text-emerald-300">
+                <Sparkles className="h-3 w-3" />
+                {t("Deliverables", "Hasil Kerja")}:
+              </span>
+              {deliverables.map((item) =>
+                item.kind === "file" ? (
+                  <button
+                    key={`${item.kind}:${item.target}`}
+                    type="button"
+                    onClick={() => onOpenWorkspaceFile(item.target)}
+                    title={item.target}
+                    className="inline-flex max-w-[14rem] items-center gap-1 rounded-full border border-emerald-500/30 bg-[var(--k3-bg-elevated)] px-2 py-0.5 font-mono text-[10.5px] text-[color:var(--k3-text-primary)] transition hover:border-emerald-400"
+                  >
+                    <FileCode2 className="h-3 w-3 shrink-0 text-emerald-400" />
+                    <span className="truncate">{item.label}</span>
+                  </button>
+                ) : item.kind === "url" ? (
+                  <button
+                    key={`${item.kind}:${item.target}`}
+                    type="button"
+                    onClick={() => onOpenExternalLink(item.target)}
+                    title={item.target}
+                    className="inline-flex max-w-[14rem] items-center gap-1 rounded-full border border-sky-500/30 bg-[var(--k3-bg-elevated)] px-2 py-0.5 text-[10.5px] text-sky-300 transition hover:border-sky-400"
+                  >
+                    <ExternalLink className="h-3 w-3 shrink-0" />
+                    <span className="truncate">{item.label}</span>
+                  </button>
+                ) : (
+                  <span
+                    key={`${item.kind}:${item.target}`}
+                    className="inline-flex max-w-[14rem] items-center gap-1 rounded-full border border-violet-500/30 bg-violet-500/10 px-2 py-0.5 text-[10.5px] text-violet-200"
+                  >
+                    <span className="truncate">{item.label}</span>
+                  </span>
+                ),
+              )}
+            </div>
+          ) : null}
+
           {hasVisibleContent ? (
             <MarkdownBody
               content={message.content}
