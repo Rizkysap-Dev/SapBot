@@ -385,13 +385,15 @@ export function buildMemoryGraph(params: {
       if (query.scope && mem.scope !== query.scope) {
         return false;
       }
-      if (!includeSuperseded && mem.supersededById) {
-        return false;
-      }
       if (asOfIso) {
         const validFrom = mem.createdAt;
         if (validFrom > asOfIso) return false;
         if (mem.validUntil && mem.validUntil <= asOfIso) return false;
+        if (!includeSuperseded && mem.supersededById && !mem.validUntil) {
+          return false;
+        }
+      } else if (!includeSuperseded && mem.supersededById) {
+        return false;
       }
       if (query.since && mem.updatedAt < query.since) {
         return false;
@@ -650,37 +652,6 @@ export function buildMemoryGraph(params: {
             label: "skill",
             timestamp: mem.updatedAt,
           });
-        }
-      }
-
-      // Emit temporal "supersedes" edges between newer facts and replaced historical facts
-      for (const mem of selectedMemories) {
-        const memNodeId = `memory:${mem.id}`;
-        if (mem.supersedesId) {
-          const prevNodeId = `memory:${mem.supersedesId}`;
-          if (nodeMap.has(prevNodeId)) {
-            addEdge({
-              id: `edge:supersedes:${mem.id}:${mem.supersedesId}`,
-              source: memNodeId,
-              target: prevNodeId,
-              kind: "supersedes",
-              label: "supersedes",
-              timestamp: mem.createdAt,
-            });
-          }
-        }
-        if (mem.supersededById) {
-          const nextNodeId = `memory:${mem.supersededById}`;
-          if (nodeMap.has(nextNodeId)) {
-            addEdge({
-              id: `edge:supersedes:${mem.supersededById}:${mem.id}`,
-              source: nextNodeId,
-              target: memNodeId,
-              kind: "supersedes",
-              label: "supersedes",
-              timestamp: mem.validUntil ?? mem.updatedAt,
-            });
-          }
         }
       }
 

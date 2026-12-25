@@ -46,7 +46,7 @@ describe("Wave 24C — A2A Protocol, ~/.sapbot/plugins User Plugin Loader & Eval
 
     const baseUrl = `http://127.0.0.1:${info.port}`;
 
-    // Public discovery card
+    // Public discovery card redacts internal skills by default (prevents pre-auth inventory leak)
     const cardRes = await fetch(`${baseUrl}/.well-known/agent.json`);
     assert.equal(cardRes.status, 200);
     const card = (await cardRes.json()) as {
@@ -58,7 +58,12 @@ describe("Wave 24C — A2A Protocol, ~/.sapbot/plugins User Plugin Loader & Eval
     assert.equal(card.protocolVersion, "0.2.0");
     assert.match(card.url, /\/api\/a2a$/);
     assert.ok(card.authentication.schemes.includes("Bearer"));
-    assert.ok(card.skills.some((s) => s.id === agent.id && s.name === "Research Specialist"));
+    assert.equal(card.skills.length, 0);
+
+    // HEAD /.well-known/agent.json returns empty body
+    const headRes = await fetch(`${baseUrl}/.well-known/agent.json`, { method: "HEAD" });
+    assert.equal(headRes.status, 200);
+    assert.equal(await headRes.text(), "");
 
     // Unauthenticated POST /api/a2a must be rejected (401)
     const unauthRes = await fetch(`${baseUrl}/api/a2a`, {
@@ -72,6 +77,19 @@ describe("Wave 24C — A2A Protocol, ~/.sapbot/plugins User Plugin Loader & Eval
       Authorization: `Bearer ${info.token}`,
       "Content-Type": "application/json",
     };
+
+    // Authenticated agent/card returns the full skill inventory with request-derived URL
+    const authCardRes = await fetch(`${baseUrl}/api/a2a`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ jsonrpc: "2.0", id: "card-1", method: "agent/card" }),
+    });
+    assert.equal(authCardRes.status, 200);
+    const authCardBody = (await authCardRes.json()) as {
+      result: { url: string; skills: Array<{ id: string; name: string }> };
+    };
+    assert.equal(authCardBody.result.url, `${baseUrl}/api/a2a`);
+    assert.ok(authCardBody.result.skills.some((s) => s.id === agent.id && s.name === "Research Specialist"));
 
     // Submit a task (execute: false for deterministic unit test)
     const sendRes = await fetch(`${baseUrl}/api/a2a`, {

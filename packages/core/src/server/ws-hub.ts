@@ -9,6 +9,7 @@ import {
 } from "@sapbot/contracts";
 import { WebSocket, WebSocketServer } from "ws";
 import type { SapBotOrchestrator } from "../runtime/orchestrator.js";
+import { splitIncrementalSpeechSentences } from "../services/realtime-voice-service.js";
 import type { BridgeAuthContext, BridgeAuthMiddleware } from "./auth-middleware.js";
 
 const WS_AUTH_TIMEOUT_MS = 5000;
@@ -310,8 +311,8 @@ export class BridgeWsHub {
       this.handleRemoteDesktopConnection(ws, req, authMeta);
     });
 
-    voiceWss.on("connection", (ws: WebSocket) => {
-      this.handleRealtimeVoiceConnection(ws);
+    voiceWss.on("connection", (ws: WebSocket, _req: IncomingMessage, authMeta?: WsAuthMeta) => {
+      this.handleRealtimeVoiceConnection(ws, authMeta);
     });
 
     this.unsubscribeOrchestrator = this.orchestrator.subscribe((event) => {
@@ -333,12 +334,115 @@ export class BridgeWsHub {
     this.voiceWss = voiceWss;
   }
 
-  private handleRealtimeVoiceConnection(ws: WebSocket): void {
+  private handleRealtimeVoiceConnection(ws: WebSocket, authMeta?: WsAuthMeta): void {
+    if (authMeta?.authContext?.deviceId) {
+      this.wsDeviceIds.set(ws, authMeta.authContext.deviceId);
+    }
     let activeSessionId: string | null = null;
     const sendJson = (payload: Record<string, unknown>) => {
       if (ws.readyState === WebSocket.OPEN) {
         ws.send(JSON.stringify(payload));
       }
+    };
+
+    const runVoiceTurn = async (sessionId: string, directText?: string) => {
+      const session = this.orchestrator.realtimeVoice.getSession(sessionId);
+      if (!session || session.state === "closed") return;
+      const startedAt = Date.now();
+
+      const thinkingSession = this.orchestrator.realtimeVoice.setState(sessionId, "thinking");
+      sendJson({ type: "session.state", session: thinkingSession });
+
+      let transcript = (directText ?? "").trim();
+      if (!transcript) {
+        const drained = this.orchestrator.realtimeVoice.drainWavBase64(sessionId);
+        if (!drained) {
+          this.orchestrator.realtimeVoice.setState(sessionId, "listening");
+          sendJson({ type: "turn.error", sessionId, error: "No audio buffered for transcription." });
+          return;
+        }
+        try {
+          const stt = await this.orchestrator.transcribeAudio({
+            audioBase64: drained.wavBase64,
+            mimeType: "audio/wav",
+            language: "auto",
+          });
+          transcript = stt.transcript.trim();
+        } catch (err) {
+          this.orchestrator.realtimeVoice.setState(sessionId, "listening");
+          sendJson({
+            type: "turn.error",
+            sessionId,
+            error: err instanceof Error ? err.message : "Voice transcription failed.",
+          });
+          return;
+        }
+      } else {
+        this.orchestrator.realtimeVoice.clearAudioBuffer(sessionId);
+      }
+
+      if (!transcript) {
+        const listeningSession = this.orchestrator.realtimeVoice.setState(sessionId, "listening");
+        sendJson({ type: "transcript.final", sessionId, text: "" });
+        sendJson({ type: "session.state", session: listeningSession });
+        return;
+      }
+
+      sendJson({ type: "transcript.final", sessionId, text: transcript });
+
+      const abortCtrl = new AbortController();
+      this.orchestrator.realtimeVoice.registerTurnAbortController(sessionId, abortCtrl);
+
+      let reply = "";
+      try {
+        reply = await this.orchestrator.runQuickPrompt(session.agentId, transcript);
+      } catch (err) {
+        if (abortCtrl.signal.aborted) return;
+        this.orchestrator.realtimeVoice.setState(sessionId, "listening");
+        sendJson({
+          type: "turn.error",
+          sessionId,
+          error: err instanceof Error ? err.message : "Agent voice turn failed.",
+        });
+        return;
+      }
+
+      if (abortCtrl.signal.aborted || activeSessionId !== sessionId) return;
+
+      this.orchestrator.realtimeVoice.recordTurnMetrics(sessionId, Date.now() - startedAt);
+      const speakingSession = this.orchestrator.realtimeVoice.setState(sessionId, "speaking");
+      sendJson({ type: "session.state", session: speakingSession });
+
+      const { readySentences, remainder } = splitIncrementalSpeechSentences(reply);
+      const chunks = [...readySentences, ...(remainder.trim() ? [remainder.trim()] : [])];
+      for (let i = 0; i < chunks.length; i += 1) {
+        if (abortCtrl.signal.aborted || activeSessionId !== sessionId) return;
+        const sentence = chunks[i] ?? "";
+        if (!sentence) continue;
+        let audioBase64: string | undefined;
+        let mimeType: string | undefined;
+        try {
+          const synth = await this.orchestrator.synthesizeSpeechAudio(sentence);
+          if (synth.ok && synth.audioBase64) {
+            audioBase64 = synth.audioBase64;
+            mimeType = synth.mimeType ?? undefined;
+          }
+        } catch {
+          // Graceful text-only fallback when TTS provider is not configured
+        }
+        if (abortCtrl.signal.aborted || activeSessionId !== sessionId) return;
+        sendJson({
+          type: "speech.chunk",
+          sessionId,
+          index: i,
+          text: sentence,
+          ...(audioBase64 ? { audioBase64, mimeType: mimeType ?? "audio/mpeg" } : {}),
+        });
+      }
+
+      if (abortCtrl.signal.aborted || activeSessionId !== sessionId) return;
+      const doneSession = this.orchestrator.realtimeVoice.setState(sessionId, "listening");
+      sendJson({ type: "turn.completed", sessionId, transcript, reply, session: doneSession });
     };
 
     ws.on("message", (rawData) => {
@@ -372,8 +476,13 @@ export class BridgeWsHub {
         return;
       }
 
-      const targetSessionId =
-        typeof msg.sessionId === "string" && msg.sessionId.trim() ? msg.sessionId.trim() : activeSessionId;
+      const requestedSessionId =
+        typeof msg.sessionId === "string" && msg.sessionId.trim() ? msg.sessionId.trim() : "";
+      if (requestedSessionId && requestedSessionId !== activeSessionId) {
+        sendJson({ type: "error", error: "Session does not belong to this connection." });
+        return;
+      }
+      const targetSessionId = activeSessionId;
       if (!targetSessionId) {
         sendJson({ type: "error", error: "No active realtime voice session." });
         return;
@@ -409,6 +518,12 @@ export class BridgeWsHub {
         } else if (result.speechDetected) {
           sendJson({ type: "vad.speech", rms: result.rms, sessionId: targetSessionId });
         }
+        return;
+      }
+
+      if (kind === "audio.commit" || kind === "turn.commit") {
+        const directText = typeof msg.text === "string" ? msg.text : undefined;
+        void runVoiceTurn(targetSessionId, directText);
         return;
       }
 
@@ -1078,7 +1193,13 @@ export class BridgeWsHub {
         client.close(code, reason);
       }
     }
+    if (this.voiceWss) {
+      for (const client of this.voiceWss.clients) {
+        client.close(code, reason);
+      }
+    }
     this.orchestrator.remoteDesktop.closeAllSessions();
+    this.orchestrator.realtimeVoice.closeAllSessions();
   }
 
   disconnectDeviceSockets(deviceId: string, reason = "Device session revoked"): void {
@@ -1099,6 +1220,13 @@ export class BridgeWsHub {
     }
     if (this.macNodeWss) {
       for (const client of this.macNodeWss.clients) {
+        if (this.wsDeviceIds.get(client) === deviceId) {
+          client.close(4001, reason);
+        }
+      }
+    }
+    if (this.voiceWss) {
+      for (const client of this.voiceWss.clients) {
         if (this.wsDeviceIds.get(client) === deviceId) {
           client.close(4001, reason);
         }

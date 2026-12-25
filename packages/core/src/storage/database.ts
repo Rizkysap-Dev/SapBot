@@ -151,6 +151,7 @@ import {
   type StoredMemoryEmbedding,
 } from "../services/hybrid-memory-service.js";
 import type { WorkspaceManager } from "../workspace/workspace-manager.js";
+import { A2ATaskStore } from "./a2a-task-store.js";
 import { AccountPoolStore } from "./account-pool-store.js";
 import { ArtifactStore, type ListArtifactsFilter } from "./artifact-store.js";
 import { AuditStore } from "./audit-store.js";
@@ -281,6 +282,7 @@ export class SapBotDatabase {
   #knowledgeRagStore!: KnowledgeRagStore;
   #notificationStore!: NotificationStore;
   #dailyBriefStore!: DailyBriefStore;
+  #a2aTaskStore!: A2ATaskStore;
   #swarmStore!: SwarmAndByoaStore;
   #readPool: DatabaseSync[] = [];
   readonly #maxReadPoolSize = 3;
@@ -385,6 +387,7 @@ export class SapBotDatabase {
       getSetting: (key) => this.getSetting(key),
       setSetting: (key, value) => this.setSetting(key, value),
     });
+    this.#a2aTaskStore = new A2ATaskStore(this.#db);
     this.#swarmStore = new SwarmAndByoaStore(this.#db, withTx, this.#vaultStore);
     this.#projectIssueStore = new ProjectIssueStore(this.#db, withTx);
     this.#heartbeatStore = new HeartbeatStore(this.#db);
@@ -2415,8 +2418,10 @@ export class SapBotDatabase {
 
         if (resolvedSupersedesId) {
           this.#db
-            .prepare("UPDATE memories SET superseded_by_id = ?, updated_at = ? WHERE id = ? AND agent_id = ?")
-            .run(targetId, now, resolvedSupersedesId, input.agentId);
+            .prepare(
+              "UPDATE memories SET superseded_by_id = ?, valid_until = COALESCE(valid_until, ?), updated_at = ? WHERE id = ? AND agent_id = ?",
+            )
+            .run(targetId, now, now, resolvedSupersedesId, input.agentId);
         }
       }
 
@@ -2727,6 +2732,10 @@ export class SapBotDatabase {
 
   get dailyBriefs(): DailyBriefStore {
     return this.#dailyBriefStore;
+  }
+
+  get a2aTasks(): A2ATaskStore {
+    return this.#a2aTaskStore;
   }
 
   get swarms(): SwarmAndByoaStore {

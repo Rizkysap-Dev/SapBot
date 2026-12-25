@@ -25,6 +25,10 @@ export interface StartRealtimeVoiceSessionInput {
   sampleRateHz?: number;
 }
 
+const MAX_REALTIME_VOICE_SESSIONS = 32;
+const IDLE_SESSION_TTL_MS = 15 * 60_000;
+const MAX_PCM_BUFFER_BYTES = 10 * 1024 * 1024;
+
 /**
  * Computes normalized RMS energy (0.0 – 1.0) from a 16-bit signed little-endian PCM buffer.
  * Used for sub-second client/server Voice Activity Detection (VAD) and barge-in interruption.
@@ -39,6 +43,32 @@ export function computePcm16Rms(pcmBytes: Uint8Array): number {
     sumSq += sample * sample;
   }
   return Math.sqrt(sumSq / sampleCount);
+}
+
+/**
+ * Wraps raw signed 16-bit little-endian mono PCM audio into a standard RIFF/WAVE base64 payload
+ * compatible with Whisper/OpenAI/Groq/Gemini STT endpoints.
+ */
+export function encodePcm16ToWavBase64(pcmBytes: Uint8Array, sampleRateHz = 16_000): string {
+  const dataSize = pcmBytes.byteLength;
+  const header = Buffer.alloc(44);
+  header.write("RIFF", 0, 4, "ascii");
+  header.writeUInt32LE(36 + dataSize, 4);
+  header.write("WAVE", 8, 4, "ascii");
+  header.write("fmt ", 12, 4, "ascii");
+  header.writeUInt32LE(16, 16); // PCM chunk size
+  header.writeUInt16LE(1, 20); // PCM format
+  header.writeUInt16LE(1, 22); // Mono
+  header.writeUInt32LE(sampleRateHz, 24);
+  header.writeUInt32LE(sampleRateHz * 2, 28); // Byte rate
+  header.writeUInt16LE(2, 32); // Block align
+  header.writeUInt16LE(16, 34); // Bits per sample
+  header.write("data", 36, 4, "ascii");
+  header.writeUInt32LE(dataSize, 40);
+  return Buffer.concat([
+    header,
+    Buffer.from(pcmBytes.buffer, pcmBytes.byteOffset, pcmBytes.byteLength),
+  ]).toString("base64");
 }
 
 /**
@@ -80,19 +110,41 @@ export interface RealtimeVoiceServiceDeps {
 }
 
 /**
- * Manages full-duplex Realtime Voice sessions with VAD-triggered Barge-In interruption
- * and sub-second incremental sentence TTS chunking.
+ * Manages full-duplex Realtime Voice sessions with VAD-triggered Barge-In interruption,
+ * PCM16 audio buffering, idle eviction, and sub-second incremental sentence TTS chunking.
  */
 export class RealtimeVoiceService {
   readonly #deps: RealtimeVoiceServiceDeps;
   readonly #sessions = new Map<string, RealtimeVoiceSession>();
   readonly #turnAborts = new Map<string, AbortController>();
+  readonly #pcmChunks = new Map<string, { chunks: Buffer[]; totalBytes: number }>();
 
   constructor(deps: RealtimeVoiceServiceDeps) {
     this.#deps = deps;
   }
 
+  pruneIdleSessions(nowMs = Date.now(), idleTtlMs = IDLE_SESSION_TTL_MS): number {
+    let pruned = 0;
+    for (const [id, session] of this.#sessions.entries()) {
+      const lastMs = Date.parse(session.lastActivityAt);
+      if (Number.isFinite(lastMs) && nowMs - lastMs > idleTtlMs) {
+        this.closeSession(id);
+        pruned += 1;
+      }
+    }
+    return pruned;
+  }
+
   startSession(input: StartRealtimeVoiceSessionInput): RealtimeVoiceSession {
+    this.pruneIdleSessions();
+    if (this.#sessions.size >= MAX_REALTIME_VOICE_SESSIONS) {
+      const oldest = Array.from(this.#sessions.values()).sort((a, b) =>
+        a.lastActivityAt.localeCompare(b.lastActivityAt),
+      )[0];
+      if (oldest) {
+        this.closeSession(oldest.id);
+      }
+    }
     const now = new Date().toISOString();
     const session: RealtimeVoiceSession = {
       id: randomUUID(),
@@ -109,6 +161,7 @@ export class RealtimeVoiceService {
       lastActivityAt: now,
     };
     this.#sessions.set(session.id, session);
+    this.#pcmChunks.set(session.id, { chunks: [], totalBytes: 0 });
     return { ...session };
   }
 
@@ -118,6 +171,7 @@ export class RealtimeVoiceService {
   }
 
   listSessions(): RealtimeVoiceSession[] {
+    this.pruneIdleSessions();
     return Array.from(this.#sessions.values())
       .filter((s) => s.state !== "closed")
       .map((s) => ({ ...s }));
@@ -143,6 +197,39 @@ export class RealtimeVoiceService {
     session.lastActivityAt = new Date().toISOString();
   }
 
+  appendPcmChunk(sessionId: string, pcmBytes: Uint8Array): number {
+    const bucket = this.#pcmChunks.get(sessionId);
+    if (!bucket || pcmBytes.byteLength === 0) return 0;
+    if (bucket.totalBytes + pcmBytes.byteLength > MAX_PCM_BUFFER_BYTES) {
+      return bucket.totalBytes;
+    }
+    const copy = Buffer.from(pcmBytes.buffer, pcmBytes.byteOffset, pcmBytes.byteLength);
+    bucket.chunks.push(copy);
+    bucket.totalBytes += copy.byteLength;
+    return bucket.totalBytes;
+  }
+
+  clearAudioBuffer(sessionId: string): void {
+    const bucket = this.#pcmChunks.get(sessionId);
+    if (bucket) {
+      bucket.chunks = [];
+      bucket.totalBytes = 0;
+    }
+  }
+
+  drainWavBase64(sessionId: string): { wavBase64: string; byteLength: number } | null {
+    const session = this.#sessions.get(sessionId);
+    const bucket = this.#pcmChunks.get(sessionId);
+    if (!session || !bucket || bucket.totalBytes === 0) return null;
+    const pcm = Buffer.concat(bucket.chunks, bucket.totalBytes);
+    bucket.chunks = [];
+    bucket.totalBytes = 0;
+    return {
+      wavBase64: encodePcm16ToWavBase64(pcm, session.sampleRateHz),
+      byteLength: pcm.byteLength,
+    };
+  }
+
   /**
    * Evaluates an incoming PCM16 chunk against VAD threshold. If the assistant is currently
    * speaking/thinking and barge-in is enabled, immediately interrupts playback and aborts generation.
@@ -165,7 +252,12 @@ export class RealtimeVoiceService {
       (session.state === "speaking" || session.state === "thinking")
     ) {
       const updated = this.triggerBargeIn(sessionId);
+      this.appendPcmChunk(sessionId, pcmBytes);
       return { rms, speechDetected, bargedIn: true, session: updated };
+    }
+
+    if (session.state === "listening" || session.state === "interrupted") {
+      this.appendPcmChunk(sessionId, pcmBytes);
     }
 
     return { rms, speechDetected, bargedIn: false, session: { ...session } };
@@ -209,7 +301,14 @@ export class RealtimeVoiceService {
     }
     session.state = "closed";
     session.lastActivityAt = new Date().toISOString();
+    this.#pcmChunks.delete(sessionId);
     this.#sessions.delete(sessionId);
     return true;
+  }
+
+  closeAllSessions(): void {
+    for (const id of Array.from(this.#sessions.keys())) {
+      this.closeSession(id);
+    }
   }
 }

@@ -203,6 +203,7 @@ describe("Wave 23A — Proactive Daily Brief / Chief-of-Staff Engine", () => {
       port: 0,
       host: "127.0.0.1",
     });
+    server.setAdminPin("246810");
     const info = await server.start();
     cleanups.push(async () => {
       await server.stop();
@@ -215,6 +216,7 @@ describe("Wave 23A — Proactive Daily Brief / Chief-of-Staff Engine", () => {
     const headers = {
       Authorization: `Bearer ${info.token}`,
       "Content-Type": "application/json",
+      "X-SapBot-Admin-Pin": "246810",
     };
 
     const putRes = await fetch(`${baseUrl}/api/briefs/config`, {

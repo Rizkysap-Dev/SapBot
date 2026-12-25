@@ -123,6 +123,7 @@ export class WorkspaceManager {
   readonly agentsRoot: string;
   readonly sharedRoot: string;
   readonly sharedSkillsRoot: string;
+  #pluginSkillPathsProvider: (() => string[]) | null = null;
 
   constructor(baseRoot = join(homedir(), "SapBot")) {
     this.baseRoot = resolve(baseRoot);
@@ -389,6 +390,10 @@ export class WorkspaceManager {
     }
   }
 
+  setPluginSkillPathsProvider(provider: (() => string[]) | null): void {
+    this.#pluginSkillPathsProvider = provider;
+  }
+
   listSkills(workspacePath: string): SkillSummary[] {
     const agentSkillDirs = [
       join(workspacePath, ".sapbot", "skills"),
@@ -421,6 +426,31 @@ export class WorkspaceManager {
 
     for (const dir of agentSkillDirs) scanDir(dir, "agent");
     scanDir(this.sharedSkillsRoot, "shared");
+
+    if (this.#pluginSkillPathsProvider) {
+      for (const rawSkillPath of this.#pluginSkillPathsProvider()) {
+        try {
+          if (!rawSkillPath || !existsSync(rawSkillPath)) continue;
+          const st = statSync(rawSkillPath);
+          const candidateFile = st.isDirectory() ? join(rawSkillPath, "SKILL.md") : rawSkillPath;
+          if (!existsSync(candidateFile) || !statSync(candidateFile).isFile()) continue;
+          const real = realpathSync(candidateFile);
+          if (seenPaths.has(real)) continue;
+          seenPaths.add(real);
+          const fallbackName = basename(dirname(real)) || basename(real, ".md");
+          const parsed = parseSkillFrontmatter(readFileSync(real, "utf8"), fallbackName);
+          results.push({
+            name: parsed.name,
+            description: parsed.description,
+            path: real,
+            scope: "shared",
+          });
+        } catch {
+          // Ignore unreadable plugin skill entries
+        }
+      }
+    }
+
     return results;
   }
 

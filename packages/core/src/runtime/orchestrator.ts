@@ -825,6 +825,7 @@ export class SapBotOrchestrator {
       emit: (event) => this.emit(event),
       listPendingInteractions: () => this.interactions.listPending(),
       isEstopEngaged: () => this.estop.isEngaged(),
+      runQuickPrompt: (agentId, prompt) => this.runQuickPrompt(agentId, prompt),
     });
 
     this.realtimeVoice = new RealtimeVoiceService({
@@ -835,18 +836,24 @@ export class SapBotOrchestrator {
 
     this.userPlugins = new UserPluginLoader();
     this.userPlugins.reload();
+    this.workspaceManager.setPluginSkillPathsProvider(() => this.userPlugins.getEnabledSkillPaths());
 
     this.a2a = new A2ATaskManager({
-      getAgentCard: () =>
+      getAgentCard: (cardOpts) =>
         buildA2AAgentCard({
           hostName: this.db.getServerSettings().computerName || "SapBot",
-          baseUrl: "http://127.0.0.1:4820",
+          baseUrl: cardOpts?.baseUrl || process.env.SAPBOT_PUBLIC_URL?.trim() || "http://127.0.0.1:4820",
           version: this.version,
           agents: this.db.listAgents(),
+          includeSkills: cardOpts?.includeSkills ?? true,
         }),
       listAgents: () => this.db.listAgents(),
       isEstopEngaged: () => this.estop.isEngaged(),
       executeAgentPrompt: (agentId, prompt) => this.runQuickPrompt(agentId, prompt),
+      abortAgent: (agentId) => {
+        this.abortAgent(agentId);
+      },
+      store: this.db.a2aTasks,
     });
 
     this.swarmService = new SwarmService({
@@ -3283,8 +3290,8 @@ export class SapBotOrchestrator {
 
   // ---- Wave 24C: A2A Protocol & ~/.sapbot/plugins User Plugin Loader ----
 
-  handleA2AJsonRpc(raw: unknown): Promise<JsonRpcResponse> {
-    return this.a2a.handleJsonRpc(raw);
+  handleA2AJsonRpc(raw: unknown, context?: { baseUrl?: string }): Promise<JsonRpcResponse> {
+    return this.a2a.handleJsonRpc(raw, context);
   }
 
   listUserPlugins(): UserPluginSnapshot {

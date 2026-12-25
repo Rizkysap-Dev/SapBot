@@ -146,6 +146,8 @@ function extractPrimaryRows(payload) {
       "swarms",
       "notifications",
       "briefs",
+      "plugins",
+      "tasks",
       "items",
       "artifacts",
       "channels",
@@ -1355,6 +1357,13 @@ function printUsage() {
       "  sapbot-cli briefs list [--limit <n>]",
       "  sapbot-cli briefs generate [--kind <morning|evening|manual>] [--no-deliver]",
       "  sapbot-cli briefs config [--enable|--disable] [--hour <0-23>] [--minute <0-59>] [--timezone <tz>]",
+      "  sapbot-cli plugins list",
+      "  sapbot-cli plugins reload",
+      "  sapbot-cli a2a card",
+      "  sapbot-cli a2a tasks [--limit <n>]",
+      "  sapbot-cli a2a send <prompt...> [--agent <id>] [--no-execute]",
+      "  sapbot-cli a2a get <taskId>",
+      "  sapbot-cli a2a cancel <taskId>",
       "  sapbot-cli projects list",
       "  sapbot-cli projects create <name...> [--description <text>]",
       "  sapbot-cli issues list [projectId]",
@@ -2224,6 +2233,101 @@ async function main() {
       return;
     }
     throw new Error("Usage: briefs <list|generate|config>");
+  }
+  if (group === "plugins") {
+    if (sub === "list" || !sub) {
+      emit(await api("GET", "/api/plugins", undefined, apiOptions));
+      return;
+    }
+    if (sub === "reload") {
+      emit(await api("POST", "/api/plugins/reload", {}, apiOptions));
+      return;
+    }
+    throw new Error("Usage: plugins <list|reload>");
+  }
+  if (group === "a2a") {
+    if (sub === "card" || !sub) {
+      emit(
+        await api("POST", "/api/a2a", { jsonrpc: "2.0", id: "cli-card", method: "agent/card" }, apiOptions),
+      );
+      return;
+    }
+    if (sub === "tasks") {
+      let limit = 50;
+      for (let i = 0; i < rest.length; i++) {
+        const a = rest[i];
+        if (a === "--limit" && rest[i + 1]) limit = Number(rest[++i]);
+        else if (a.startsWith("--limit=")) limit = Number(a.slice("--limit=".length));
+      }
+      emit(
+        await api(
+          "POST",
+          "/api/a2a",
+          { jsonrpc: "2.0", id: "cli-list", method: "tasks/list", params: { limit } },
+          apiOptions,
+        ),
+      );
+      return;
+    }
+    if (sub === "get") {
+      const [taskId] = rest;
+      if (!taskId) throw new Error("Usage: a2a get <taskId>");
+      emit(
+        await api(
+          "POST",
+          "/api/a2a",
+          { jsonrpc: "2.0", id: "cli-get", method: "tasks/get", params: { id: taskId } },
+          apiOptions,
+        ),
+      );
+      return;
+    }
+    if (sub === "cancel") {
+      const [taskId] = rest;
+      if (!taskId) throw new Error("Usage: a2a cancel <taskId>");
+      emit(
+        await api(
+          "POST",
+          "/api/a2a",
+          { jsonrpc: "2.0", id: "cli-cancel", method: "tasks/cancel", params: { id: taskId } },
+          apiOptions,
+        ),
+      );
+      return;
+    }
+    if (sub === "send") {
+      let agentId = "";
+      let execute = true;
+      const words = [];
+      for (let i = 0; i < rest.length; i++) {
+        const a = rest[i];
+        if (a === "--agent" && rest[i + 1]) agentId = rest[++i];
+        else if (a.startsWith("--agent=")) agentId = a.slice("--agent=".length);
+        else if (a === "--no-execute") execute = false;
+        else words.push(a);
+      }
+      const prompt = words.join(" ").trim();
+      if (!prompt) throw new Error("Usage: a2a send <prompt...> [--agent <id>] [--no-execute]");
+      emit(
+        await api(
+          "POST",
+          "/api/a2a",
+          {
+            jsonrpc: "2.0",
+            id: "cli-send",
+            method: "tasks/send",
+            params: {
+              ...(agentId ? { agentId } : {}),
+              execute,
+              message: { role: "user", parts: [{ type: "text", text: prompt }] },
+            },
+          },
+          apiOptions,
+        ),
+      );
+      return;
+    }
+    throw new Error("Usage: a2a <card|tasks|send|get|cancel>");
   }
   if (group === "artifacts") {
     if (sub === "list") {
