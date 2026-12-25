@@ -136,4 +136,62 @@ describe("Wave 23B — Hosted Web Dashboard on @sapbot/server (/)", () => {
     const disabledRes = await fetch(`${baseUrl}/`);
     assert.notEqual(disabledRes.status, 200);
   });
+
+  it("25A2-1: fixes overview unwrapping, approval boolean payload, non-destructive streaming, and v2 console wiring", async () => {
+    const { baseUrl, info } = await startTestServer();
+    const authHeaders = {
+      Authorization: `Bearer ${info.token}`,
+      "Content-Type": "application/json",
+    };
+
+    // Verify real /api/descriptor and /api/command-center/overview shapes match dashboard expectations
+    const descRes = await fetch(`${baseUrl}/api/descriptor`);
+    assert.equal(descRes.status, 200);
+    const desc = (await descRes.json()) as Record<string, unknown>;
+    assert.equal(typeof desc.name, "string");
+    assert.ok(WEB_DASHBOARD_JS.includes("desc.name || desc.hostName"));
+
+    const ovRes = await fetch(`${baseUrl}/api/command-center/overview`, { headers: authHeaders });
+    assert.equal(ovRes.status, 200);
+    const ovPayload = (await ovRes.json()) as {
+      overview?: { agents?: unknown[]; budget?: { spentUsd?: number } };
+    };
+    assert.ok(Array.isArray(ovPayload.overview?.agents));
+    assert.equal(typeof ovPayload.overview?.budget?.spentUsd, "number");
+
+    // Verify P0 overview crash & wrong field fixes in client script
+    assert.ok(WEB_DASHBOARD_JS.includes("ovRes && ovRes.overview ? ovRes.overview : ovRes"));
+    assert.ok(WEB_DASHBOARD_JS.includes("ov?.budget?.spentUsd"));
+    assert.doesNotMatch(WEB_DASHBOARD_JS, /usageSummary30d/);
+
+    // Verify P0 approval fix: uses approved: true / false (never legacy { decision })
+    assert.doesNotMatch(WEB_DASHBOARD_JS, /\{\s*interactionId,\s*decision\s*\}/);
+    assert.ok(WEB_DASHBOARD_JS.includes("approved: true"));
+    assert.ok(WEB_DASHBOARD_JS.includes("approved: false"));
+    assert.ok(WEB_DASHBOARD_JS.includes('req.kind === "request_api_key"'));
+    assert.ok(WEB_DASHBOARD_JS.includes('req.kind === "ask_user"'));
+    assert.ok(WEB_DASHBOARD_JS.includes('req.kind === "ask_ui"'));
+
+    // Verify P0 chat streaming & first-message threadId capture fixes
+    assert.ok(WEB_DASHBOARD_JS.includes("res.thread?.id || res.userMessage?.threadId"));
+    assert.ok(WEB_DASHBOARD_JS.includes("renderChatMessagesOnly()"));
+    assert.ok(WEB_DASHBOARD_JS.includes("streamingByThread"));
+
+    // Verify Web Console v2 capabilities (Markdown/a2ui, threads, abort, attachments, brief schedule, mobile drawer)
+    for (const token of [
+      "renderRichContent",
+      "renderA2UiCard",
+      "/api/attachments/stage",
+      "/api/media?download=1&path=",
+      "/api/briefs/config",
+      "/abort",
+      "menu-toggle-btn",
+      "sidebar-backdrop",
+    ]) {
+      assert.ok(
+        WEB_DASHBOARD_JS.includes(token) || WEB_DASHBOARD_HTML.includes(token),
+        `Expected Web Console v2 to include ${token}`,
+      );
+    }
+  });
 });
