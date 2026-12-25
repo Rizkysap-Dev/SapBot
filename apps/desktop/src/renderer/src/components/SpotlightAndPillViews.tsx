@@ -26,6 +26,11 @@ import {
   X,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  buildSpotlightQuickActionPrompt,
+  SPOTLIGHT_QUICK_ACTIONS,
+  type SpotlightQuickActionId,
+} from "../../../shared/productivity-helpers.js";
 import { type ActiveMeetingRecorderHandle, startMeetingAudioRecording } from "../lib/meeting-recorder.js";
 import { BotAvatar } from "./BotAvatar.js";
 import { K3Checkbox } from "./K3Primitives.js";
@@ -249,8 +254,8 @@ export function QuickSpotlightHud() {
     }
   };
 
-  const handleSendQuickPrompt = async () => {
-    const cleanPrompt = prompt.trim();
+  const handleSendQuickPrompt = async (overridePrompt?: string) => {
+    const cleanPrompt = (overridePrompt ?? prompt).trim();
     if (!cleanPrompt && !capturedContext) return;
     if (!selectedAgentId || sending) return;
 
@@ -313,6 +318,28 @@ export function QuickSpotlightHud() {
     } finally {
       setSending(false);
     }
+  };
+
+  const handleQuickContextAction = async (actionId: SpotlightQuickActionId) => {
+    if (!selectedAgentId || sending) return;
+    let sourceText = prompt.trim() || capturedContext?.ocrText?.trim() || "";
+    if (!sourceText && navigator.clipboard?.readText) {
+      try {
+        sourceText = (await navigator.clipboard.readText()).trim();
+      } catch {
+        // Clipboard permission denied or unavailable
+      }
+    }
+    if (!sourceText && !capturedContext) {
+      setErrorText(
+        isId
+          ? "Salin teks ke clipboard, tangkap layar (OCR), atau ketik teks terlebih dahulu."
+          : "Copy text to your clipboard, capture a screen region (OCR), or type a prompt first.",
+      );
+      return;
+    }
+    const composed = buildSpotlightQuickActionPrompt(actionId, sourceText, isId);
+    await handleSendQuickPrompt(composed);
   };
 
   const handleToggleMeetingRecording = async () => {
@@ -533,6 +560,24 @@ export function QuickSpotlightHud() {
                 </button>
               </div>
             ) : null}
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-[10px] font-semibold uppercase tracking-wider text-[var(--k3-text-tertiary)]">
+                {isId ? "Aksi Cepat:" : "Quick Actions:"}
+              </span>
+              {SPOTLIGHT_QUICK_ACTIONS.map((action) => (
+                <button
+                  key={action.id}
+                  type="button"
+                  disabled={sending || !selectedAgentId}
+                  onClick={() => void handleQuickContextAction(action.id)}
+                  className="k3-cta-secondary inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[10.5px] font-medium transition hover:border-sky-400/60 hover:text-sky-300 disabled:opacity-40"
+                >
+                  <Sparkles className="h-2.5 w-2.5 text-sky-400" />
+                  <span>{isId ? action.labelId : action.labelEn}</span>
+                </button>
+              ))}
+            </div>
 
             <div className="flex items-end gap-2">
               <textarea
