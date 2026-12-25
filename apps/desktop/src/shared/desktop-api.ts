@@ -510,6 +510,48 @@ export interface SapBotDesktopApi {
   listDailyBriefs(limit?: number): Promise<DailyBriefRecord[]>;
   generateDailyBrief(input?: Partial<GenerateDailyBriefInput>): Promise<DailyBriefRecord>;
   deleteDailyBrief(id: string): Promise<boolean>;
+  listUserPlugins(): Promise<{
+    pluginsDir: string;
+    plugins: Array<{
+      manifest: {
+        id: string;
+        name: string;
+        version: string;
+        description: string;
+        enabled: boolean;
+      };
+      directory: string;
+      resolvedSkillPaths: string[];
+      loadedAt: string;
+    }>;
+    errors: Array<{ directory: string; error: string }>;
+    scannedAt: string;
+  }>;
+  reloadUserPlugins(): Promise<{
+    pluginsDir: string;
+    plugins: Array<{
+      manifest: {
+        id: string;
+        name: string;
+        version: string;
+        description: string;
+        enabled: boolean;
+      };
+      directory: string;
+      resolvedSkillPaths: string[];
+      loadedAt: string;
+    }>;
+    errors: Array<{ directory: string; error: string }>;
+    scannedAt: string;
+  }>;
+  getA2AAgentCard(): Promise<{
+    name: string;
+    description: string;
+    url: string;
+    version: string;
+    protocolVersion: string;
+    skills: Array<{ id: string; name: string; description: string; tags: string[] }>;
+  }>;
   listSwarmSessions(limit?: number): Promise<SwarmSession[]>;
   getSwarmDetail(swarmId: string): Promise<SwarmSessionDetail | null>;
   launchSwarm(input: LaunchSwarmInput, awaitCompletion?: boolean): Promise<SwarmSessionDetail>;

@@ -166,14 +166,15 @@ export const SERVER_NAV_ITEMS: Array<SettingsNavItem<ServerSectionId>> = [
   {
     id: "providers",
     label: "Providers",
-    description: "Configure 22 coding CLIs & APIs, Local Server Probes, Custom Providers, and ACP.",
+    description: "Configure 23 coding CLIs & APIs, Local Server Probes, Custom Providers, and ACP.",
     group: "Runtime & Models",
     icon: Cpu,
   },
   {
     id: "mcp",
-    label: "MCP Servers",
-    description: "Model Context Protocol servers over STDIO & HTTP with tool discovery.",
+    label: "MCP, Plugins & A2A",
+    description:
+      "Model Context Protocol servers, ~/.sapbot/plugins discovery, A2A Agent Card, and Hosted Web Console.",
     group: "Runtime & Models",
     icon: Plug,
   },
@@ -187,7 +188,7 @@ export const SERVER_NAV_ITEMS: Array<SettingsNavItem<ServerSectionId>> = [
   {
     id: "desktop",
     label: "Remote Desktop",
-    description: "Screen sharing & remote control security policies for this Mac.",
+    description: "Screen sharing & remote control security policies for this host.",
     group: "Security & System",
     icon: Monitor,
   },
@@ -517,11 +518,23 @@ export const SEARCH_INDEX: readonly SettingsSearchRow[] = [
   {
     mode: "server",
     tab: "agents",
-    title: "Swarm Mission Control, Eval Suite & Projects Kanban",
-    titleId: "Swarm Mission Control, Eval Suite & Kanban Proyek",
-    description: "Configure default limits, parallel execution, and agent orchestration behavior",
-    descriptionId: "Atur batas default, eksekusi paralel, dan perilaku orkestrasi agen",
-    keywords: "swarm kanban projects issues eval benchmark multi-host cockpit parallel",
+    title: "Swarm Mission Control, Eval Suite, Daily Brief & Projects Kanban",
+    titleId: "Swarm Mission Control, Eval Suite, Daily Brief & Kanban Proyek",
+    description: "Configure default limits, parallel execution, proactive briefs, and agent orchestration",
+    descriptionId: "Atur batas default, eksekusi paralel, ringkasan proaktif, dan orkestrasi agen",
+    keywords:
+      "swarm kanban projects issues eval benchmark multi-host cockpit parallel daily brief chief of staff generative ui a2ui time-travel temporal memory",
+  },
+  {
+    mode: "server",
+    tab: "mcp",
+    title: "User Plugins (~/.sapbot/plugins), A2A Protocol & Web Console",
+    titleId: "Plugin Pengguna (~/.sapbot/plugins), Protokol A2A & Konsol Web",
+    description:
+      "Inspect loaded plugins, reload plugin skills, preview A2A Agent Card, and open Hosted Web Console",
+    descriptionId:
+      "Periksa plugin terpasang, muat ulang skill plugin, pratinjau A2A Agent Card, dan buka Konsol Web",
+    keywords: "plugins a2a agent card json-rpc web console dashboard mcp apps ui realtime voice barge-in",
   },
 ];
 
@@ -592,12 +605,12 @@ export function buildNavMetaId(
     },
     providers: {
       label: "Penyedia & Model",
-      description: "Atur 22 CLI & API pemrograman, pemeriksaan server lokal, penyedia kustom, dan ACP.",
+      description: "Atur 23 CLI & API pemrograman, pemeriksaan server lokal, penyedia kustom, dan ACP.",
       group: "Runtime & Model",
     },
     mcp: {
-      label: "Server MCP",
-      description: "Server Model Context Protocol melalui STDIO & HTTP beserta penemuan alat.",
+      label: "MCP, Plugin & A2A",
+      description: "Server MCP, plugin ~/.sapbot/plugins, kartu A2A, dan Konsol Web terpasang.",
       group: "Runtime & Model",
     },
     vault: {
@@ -607,11 +620,11 @@ export function buildNavMetaId(
     },
     desktop: {
       label: "Desktop Jarak Jauh",
-      description: "Kebijakan berbagi layar & kontrol jarak jauh untuk Mac ini.",
+      description: "Kebijakan berbagi layar & kontrol jarak jauh untuk host ini.",
       group: "Keamanan & Sistem",
     },
     "browser-profiles": {
-      label: "Profil Browser",
+      label: "Browser Profiles",
       description: "Sesi Chromium terisolasi bernama, user agent, dan perutean proksi.",
       group: "Keamanan & Sistem",
     },

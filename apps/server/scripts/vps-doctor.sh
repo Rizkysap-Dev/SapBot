@@ -119,6 +119,13 @@ if [ -f "$ENV_FILE" ]; then
   DOMAIN="$(read_env_value "SAPBOT_DOMAIN")"
   TRUST_PROXY="$(read_env_value "SAPBOT_TRUST_PROXY")"
   DOCKER_CLI="$(read_env_value "SAPBOT_INSTALL_DOCKER_CLI")"
+  A2A_PUBLIC_SKILLS="$(read_env_value "SAPBOT_A2A_PUBLIC_SKILLS")"
+
+  if [ "$(printf '%s' "${A2A_PUBLIC_SKILLS:-0}" | tr '[:upper:]' '[:lower:]')" = "1" ] || [ "$(printf '%s' "${A2A_PUBLIC_SKILLS:-0}" | tr '[:upper:]' '[:lower:]')" = "true" ]; then
+    record_check "warn" "env.a2a_public_skills" \
+      "SAPBOT_A2A_PUBLIC_SKILLS is enabled; unauthenticated /.well-known/agent.json exposes internal agent metadata." \
+      "Set SAPBOT_A2A_PUBLIC_SKILLS=0 on public hosts unless external unauthenticated discovery is explicitly required."
+  fi
 
   EFFECTIVE_BIND="${BIND_HOST:-127.0.0.1}"
   if [ -n "$PUBLIC_URL" ]; then

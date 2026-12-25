@@ -1159,6 +1159,16 @@ export function registerIpcHandlers(options: RegisterIpcOptions): RegisteredIpcC
     const id = z.string().min(1).parse(rawId);
     return orchestrator.deleteDailyBrief(id);
   });
+  handleTrusted(IPC_CHANNELS.pluginsList, () => orchestrator.listUserPlugins());
+  handleTrusted(IPC_CHANNELS.pluginsReload, () => orchestrator.reloadUserPlugins());
+  handleTrusted(IPC_CHANNELS.a2aGetCard, async () => {
+    const res = await orchestrator.handleA2AJsonRpc({
+      jsonrpc: "2.0",
+      id: "ipc-card",
+      method: "agent/card",
+    });
+    return res.result;
+  });
   handleTrusted(IPC_CHANNELS.swarmsList, (_ev, rawLimit?: unknown) => {
     const limit = z.number().int().min(1).max(100).optional().parse(rawLimit);
     return orchestrator.listSwarmSessions(limit);

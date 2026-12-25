@@ -71,6 +71,7 @@ import {
 import { useI18n } from "../../i18n.js";
 import { ACCENT_HEX, BotAvatar } from "../BotAvatar.js";
 import { ChatComposer, type ChatComposerHandle, type ReplyQuoteTarget } from "../ChatComposer.js";
+import type { GenerativeUiActionHandler } from "../GenerativeUiBlock.js";
 import { InteractionCards } from "../InteractionCards.js";
 import { MarkdownBody } from "../MarkdownBody.js";
 import { MotionDialog, MotionReveal, SAPBOT_FAST_SPRING } from "../MotionPrimitives.js";
@@ -193,6 +194,7 @@ export interface ChatWorkspaceViewProps {
   onMessageQuoteReply: (target: ReplyQuoteTarget) => void;
   onMessageOpenWorkspaceFile: (relativePath: string, fallbackPaths?: string[]) => void;
   onMessageOpenExternalLink: (url: string) => void;
+  onMessageGenerativeUiAction?: GenerativeUiActionHandler;
   onMessageOpenMediaLightbox: (att: AttachmentRef) => void;
   onMessageOpenAttachmentPreview?: (att: AttachmentRef) => void;
   onMessageOpenContextMenu: (message: Message, x: number, y: number) => void;
@@ -313,6 +315,7 @@ export const ChatWorkspaceView = memo(function ChatWorkspaceView({
   onMessageQuoteReply,
   onMessageOpenWorkspaceFile,
   onMessageOpenExternalLink,
+  onMessageGenerativeUiAction,
   onMessageOpenMediaLightbox,
   onMessageOpenAttachmentPreview,
   onMessageOpenContextMenu,
@@ -1398,6 +1401,7 @@ export const ChatWorkspaceView = memo(function ChatWorkspaceView({
                             onQuoteReply={onMessageQuoteReply}
                             onOpenWorkspaceFile={onMessageOpenWorkspaceFile}
                             onOpenExternalLink={onMessageOpenExternalLink}
+                            onGenerativeUiAction={onMessageGenerativeUiAction}
                             onOpenMediaLightbox={onMessageOpenMediaLightbox}
                             onOpenAttachmentPreview={onMessageOpenAttachmentPreview}
                             onOpenContextMenu={onMessageOpenContextMenu}

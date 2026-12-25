@@ -1,5 +1,5 @@
 import { Check, Code2, Copy, Eye, Loader2, Maximize2, Minimize2, Sparkles } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   buildMcpAppSandboxedSrcDoc,
   parseA2UiSpec,
@@ -291,6 +291,7 @@ export function McpAppUiBlock({ code, onAction }: { code: string; onAction?: Gen
   const [showSource, setShowSource] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const [copied, setCopied] = useState(false);
+  const iframeRef = useRef<HTMLIFrameElement | null>(null);
 
   useEffect(() => {
     if (!descriptor) return;
@@ -338,6 +339,9 @@ export function McpAppUiBlock({ code, onAction }: { code: string; onAction?: Gen
   useEffect(() => {
     if (!descriptor || !onAction) return;
     const onMessage = (event: MessageEvent) => {
+      if (!iframeRef.current?.contentWindow || event.source !== iframeRef.current.contentWindow) {
+        return;
+      }
       const data = event.data as Record<string, unknown> | null;
       if (data?.type !== "sapbot-mcp-app-action") return;
       const action = typeof data.action === "string" ? data.action.slice(0, 80) : "action";
@@ -419,6 +423,7 @@ export function McpAppUiBlock({ code, onAction }: { code: string; onAction?: Gen
         </pre>
       ) : srcDoc ? (
         <iframe
+          ref={iframeRef}
           title={descriptor.title}
           sandbox="allow-scripts"
           referrerPolicy="no-referrer"

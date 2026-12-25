@@ -50,6 +50,7 @@ export function DailyBriefPanel({ onFlash }: DailyBriefPanelProps): React.JSX.El
   const [config, setConfig] = useState<DailyBriefConfig | null>(null);
   const [bridges, setBridges] = useState<MessagingBridge[]>([]);
   const [showSettings, setShowSettings] = useState(false);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
   const loadData = useCallback(async () => {
     try {
@@ -73,6 +74,15 @@ export function DailyBriefPanel({ onFlash }: DailyBriefPanelProps): React.JSX.El
 
   useEffect(() => {
     void loadData();
+    const unsubscribe = window.sapbot.onStreamEvent((event) => {
+      if (event.type === "brief.created") {
+        setBriefs((prev) => [event.brief, ...prev.filter((b) => b.id !== event.brief.id)]);
+        setSelectedBriefId((prev) => prev ?? event.brief.id);
+      }
+    });
+    return () => {
+      unsubscribe?.();
+    };
   }, [loadData]);
 
   const activeBrief = briefs.find((b) => b.id === selectedBriefId) ?? briefs[0] ?? null;
@@ -490,15 +500,37 @@ export function DailyBriefPanel({ onFlash }: DailyBriefPanelProps): React.JSX.El
                   ))}
                 </div>
               </div>
-              <button
-                type="button"
-                onClick={() => void handleDeleteBrief(activeBrief.id)}
-                title={t("Delete brief", "Hapus ringkasan")}
-                aria-label={t("Delete brief", "Hapus ringkasan")}
-                className="k3-cta-secondary rounded-full p-1.5 text-[color:var(--k3-text-secondary)] hover:border-rose-400 hover:text-rose-400"
-              >
-                <Trash2 className="h-3.5 w-3.5" />
-              </button>
+              {confirmDeleteId === activeBrief.id ? (
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setConfirmDeleteId(null);
+                      void handleDeleteBrief(activeBrief.id);
+                    }}
+                    className="rounded-full border border-rose-500/50 bg-rose-500/15 px-2.5 py-1 text-[11px] font-semibold text-rose-300 hover:bg-rose-500/25"
+                  >
+                    {t("Confirm Delete", "Konfirmasi Hapus")}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmDeleteId(null)}
+                    className="k3-cta-secondary rounded-full px-2 py-1 text-[11px]"
+                  >
+                    {t("Cancel", "Batal")}
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setConfirmDeleteId(activeBrief.id)}
+                  title={t("Delete brief", "Hapus ringkasan")}
+                  aria-label={t("Delete brief", "Hapus ringkasan")}
+                  className="k3-cta-secondary rounded-full p-1.5 text-[color:var(--k3-text-secondary)] hover:border-rose-400 hover:text-rose-400"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                </button>
+              )}
             </div>
 
             {/* KPI Strip */}

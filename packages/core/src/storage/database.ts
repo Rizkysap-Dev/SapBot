@@ -2050,6 +2050,7 @@ export class SapBotDatabase {
       }
       if (
         !options?.includeExpired &&
+        !(options?.includeSuperseded && item.supersededById) &&
         !isMemoryActive({ validUntil: item.validUntil, supersededById: null }, nowMs)
       ) {
         return false;
@@ -2181,6 +2182,7 @@ export class SapBotDatabase {
       if (!options?.includeSuperseded && item.supersededById) return false;
       if (
         !options?.includeExpired &&
+        !(options?.includeSuperseded && item.supersededById) &&
         !isMemoryActive({ validUntil: item.validUntil, supersededById: null }, nowMs)
       ) {
         return false;

@@ -106,6 +106,7 @@ import { AttachmentPreviewModal } from "./AttachmentPreviewModal.js";
 import { ACCENT_HEX, BotAvatar, ChannelLogo, resolveAgentAccentColor } from "./BotAvatar.js";
 import { VideoAttachmentCard } from "./chat/VideoAttachmentCard.js";
 import { ExpandablePromptEditor } from "./ExpandablePromptEditor.js";
+import type { GenerativeUiActionHandler } from "./GenerativeUiBlock.js";
 import { GoalsEditor } from "./GoalsEditor.js";
 import { InteractionCards } from "./InteractionCards.js";
 import { RemoteBrowserViewport } from "./inspector/RemoteBrowserViewport.js";
@@ -237,6 +238,7 @@ const ChannelMessageRow = memo(function ChannelMessageRow({
   onPreviewAttachment,
   onOpenExternalLink,
   onOpenWorkspaceFile,
+  onGenerativeUiAction,
   t,
 }: {
   msg: ChannelMessage;
@@ -256,6 +258,7 @@ const ChannelMessageRow = memo(function ChannelMessageRow({
   onPreviewAttachment: (att: AttachmentRef) => void;
   onOpenExternalLink: (url: string) => void;
   onOpenWorkspaceFile: (relativePath: string, preferredAgentId?: string, fallbackPaths?: string[]) => void;
+  onGenerativeUiAction?: GenerativeUiActionHandler;
   t: TranslateFn;
 }) {
   const handleRowWorkspaceFile = useCallback(
@@ -347,6 +350,7 @@ const ChannelMessageRow = memo(function ChannelMessageRow({
                 content={msg.content}
                 mentionAgents={mentionAgents}
                 onOpenWorkspaceFile={handleRowWorkspaceFile}
+                onGenerativeUiAction={onGenerativeUiAction}
               />
             ) : null}
             <ChannelMessageAttachments
@@ -460,6 +464,7 @@ const ChannelMessageRow = memo(function ChannelMessageRow({
               mentionAgents={mentionAgents}
               onOpenExternalLink={onOpenExternalLink}
               onOpenWorkspaceFile={handleRowWorkspaceFile}
+              onGenerativeUiAction={onGenerativeUiAction}
             />
           ) : null}
           <ChannelMessageAttachments
@@ -507,6 +512,7 @@ const ChannelMessagesStream = memo(function ChannelMessagesStream({
   onPreviewAttachment,
   onOpenExternalLink,
   onOpenWorkspaceFile,
+  onGenerativeUiAction,
   t,
 }: {
   messages: ChannelMessage[];
@@ -526,6 +532,7 @@ const ChannelMessagesStream = memo(function ChannelMessagesStream({
   onPreviewAttachment: (att: AttachmentRef) => void;
   onOpenExternalLink: (url: string) => void;
   onOpenWorkspaceFile: (relativePath: string, preferredAgentId?: string, fallbackPaths?: string[]) => void;
+  onGenerativeUiAction?: GenerativeUiActionHandler;
   t: TranslateFn;
 }) {
   const memberSet = useMemo(() => new Set(memberAgentIds), [memberAgentIds]);
@@ -600,6 +607,7 @@ const ChannelMessagesStream = memo(function ChannelMessagesStream({
             onPreviewAttachment={onPreviewAttachment}
             onOpenExternalLink={onOpenExternalLink}
             onOpenWorkspaceFile={onOpenWorkspaceFile}
+            onGenerativeUiAction={onGenerativeUiAction}
             t={t}
           />
         );
@@ -2782,6 +2790,22 @@ export function ChannelWorkspaceView({
                 onPreviewAttachment={handlePreviewChannelAttachment}
                 onOpenExternalLink={handleOpenChannelExternalLink}
                 onOpenWorkspaceFile={handleOpenChannelWorkspaceFile}
+                onGenerativeUiAction={(summary, payload) => {
+                  const content = `${summary}\n\`\`\`json\n${JSON.stringify(payload, null, 2)}\n\`\`\``;
+                  void window.sapbot
+                    .sendChannelMessage({
+                      channelId: channel.id,
+                      senderType: "user",
+                      senderId: "user",
+                      senderName: t("You", "Anda"),
+                      content,
+                      attachmentPaths: [],
+                    })
+                    .then(() => loadMessages())
+                    .catch((err) => {
+                      setSendError(err instanceof Error ? err.message : String(err));
+                    });
+                }}
                 t={t}
               />
               {Object.entries(streamingDrafts).map(([processId, draft]) => {
