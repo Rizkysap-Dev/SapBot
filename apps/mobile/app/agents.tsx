@@ -276,8 +276,26 @@ function AgentsWorkspace() {
     if (selectedChannelId && channels.some((c) => c.id === selectedChannelId)) {
       return selectedChannelId;
     }
-    return channels.length === 1 ? (channels[0]?.id ?? null) : null;
+    return null;
   }, [activeTab, channels, selectedChannelId]);
+
+  const handleSelectChannel = useCallback((channelId: string | null) => {
+    setSelectedChannelId(channelId);
+    if (channelId) {
+      setChannels((prev) => prev.map((c) => (c.id === channelId ? { ...c, unreadCount: 0 } : c)));
+      void activeClientRef.current?.markChannelRead(channelId).catch(() => {});
+    }
+  }, []);
+
+  const handleMergeChannelMessages = useCallback((channelId: string, incoming: ChannelMessage[]) => {
+    if (incoming.length === 0) return;
+    setChannelMessagesById((prev) => {
+      const merged = new Map((prev[channelId] ?? []).map((m) => [m.id, m]));
+      for (const item of incoming) merged.set(item.id, item);
+      const sorted = [...merged.values()].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+      return { ...prev, [channelId]: sorted };
+    });
+  }, []);
 
   const activeClientRef = useRef(client);
   activeClientRef.current = client;
@@ -423,6 +441,15 @@ function AgentsWorkspace() {
           if (current.some((item) => item.id === msg.id))
             return { ...prev, [msg.channelId]: current.map((m) => (m.id === msg.id ? msg : m)) };
           return { ...prev, [msg.channelId]: [...current, msg] };
+        });
+        if (expandedChannelIdRef.current === msg.channelId && msg.senderType !== "user") {
+          void activeClientRef.current?.markChannelRead(msg.channelId).catch(() => {});
+        }
+      } else if (event.type === "channel.message.deleted") {
+        setChannelMessagesById((prev) => {
+          const current = prev[event.channelId];
+          if (!current) return prev;
+          return { ...prev, [event.channelId]: current.filter((m) => m.id !== event.messageId) };
         });
       } else if (event.type === "channel.agent.delta") {
         setChannelStreamingDraftsByChannel((prev) => {
@@ -783,6 +810,7 @@ function AgentsWorkspace() {
     pinOverride?: string,
     contentOverride?: string,
     attachmentPathsOverride?: string[],
+    replyToIdOverride?: string | null,
   ): Promise<boolean> => {
     const text = (contentOverride ?? channelDrafts[channelId] ?? "").trim();
     const pendingAttachments = channelAttachments[channelId] ?? [];
@@ -792,7 +820,13 @@ function AgentsWorkspace() {
     const effectivePin = (pinOverride ?? sessionAdminPin).trim() || undefined;
     setSendingChannelId(channelId);
     try {
-      const sent = await client.sendChannelMessage(channelId, text, effectivePin, attachmentPaths);
+      const sent = await client.sendChannelMessage(
+        channelId,
+        text,
+        effectivePin,
+        attachmentPaths,
+        replyToIdOverride ? { replyToId: replyToIdOverride } : undefined,
+      );
       if (activeClientRef.current !== client) return false;
       if (pinOverride?.trim()) {
         setSessionAdminPin(pinOverride.trim());
@@ -1642,7 +1676,8 @@ function AgentsWorkspace() {
           channelAttachments={channelAttachments}
           refreshing={refreshing}
           onRefresh={() => void handleRefresh()}
-          onSelectChannel={setSelectedChannelId}
+          onSelectChannel={handleSelectChannel}
+          onMergeChannelMessages={handleMergeChannelMessages}
           onOpenCreateChannel={() => setCreateChannelModalOpen(true)}
           moreChannels={moreChannels}
           onLoadEarlier={(id) => void fetchChannelMessages(id, channelMessagesById[id]?.[0]?.id)}
@@ -1652,7 +1687,9 @@ function AgentsWorkspace() {
           onChangeDraft={(channelId, text) => setChannelDrafts((prev) => ({ ...prev, [channelId]: text }))}
           onPickAttachment={(channelId) => void handlePickChannelAttachment(channelId)}
           onRemoveAttachment={handleRemoveChannelAttachment}
-          onSendPost={(channelId) => void handleSendChannelPost(channelId)}
+          onSendPost={(channelId, replyToId) =>
+            void handleSendChannelPost(channelId, undefined, undefined, undefined, replyToId)
+          }
           pendingInteractions={pendingInteractions}
           onResolveInteraction={async (input) => {
             await handleResolveInteractionWithPin(input);

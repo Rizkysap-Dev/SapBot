@@ -1,6 +1,6 @@
-import type { Agent, Channel } from "@sapbot/contracts";
+import type { Agent, Channel, ChannelRoutingMode } from "@sapbot/contracts";
 import { useEffect, useMemo, useState } from "react";
-import { Pressable, Text, TextInput, View } from "react-native";
+import { Pressable, Switch, Text, TextInput, View } from "react-native";
 import type { SapBotMobileClient } from "../../client";
 import { useHost } from "../../context/HostContext";
 import { useI18n } from "../../i18n";
@@ -20,7 +20,7 @@ interface CreateChannelModalProps {
 
 export function CreateChannelModal({ visible, client, agents, onClose, onCreated }: CreateChannelModalProps) {
   const palette = useHorizonPalette();
-  const { strings, t } = useI18n();
+  const { language, strings, t } = useI18n();
   const styles = useMemo(() => createAgentsSharedStyles(palette), [palette]);
   const { host, hostPlatform, sessionAdminPin, setSessionAdminPin } = useHost();
   const isVpsHost = host?.mode === "vps" || hostPlatform === "linux";
@@ -28,7 +28,15 @@ export function CreateChannelModal({ visible, client, agents, onClose, onCreated
 
   const [newChannelName, setNewChannelName] = useState("");
   const [newChannelTopic, setNewChannelTopic] = useState("");
+  const [newChannelInstructions, setNewChannelInstructions] = useState("");
   const [newChannelMembers, setNewChannelMembers] = useState<string[]>([]);
+  const [newChannelLeadId, setNewChannelLeadId] = useState<string | null>(null);
+  const [newRoutingMode, setNewRoutingMode] = useState<ChannelRoutingMode>("lead");
+  const [newBrowserPolicy, setNewBrowserPolicy] = useState<"shared" | "unrestricted" | "restricted">(
+    "shared",
+  );
+  const [newKeepMemories, setNewKeepMemories] = useState(true);
+  const [newMirrorToBridge, setNewMirrorToBridge] = useState(false);
   const [creatingChannel, setCreatingChannel] = useState(false);
   const [createChannelError, setCreateChannelError] = useState<string | null>(null);
   const [pinRequired, setPinRequired] = useState(false);
@@ -41,14 +49,25 @@ export function CreateChannelModal({ visible, client, agents, onClose, onCreated
     setAdminPinConfigured(null);
     setNewChannelName("");
     setNewChannelTopic("");
-    setNewChannelMembers(agents.slice(0, 2).map((a) => a.id));
+    setNewChannelInstructions("");
+    const initialMembers = agents.slice(0, 2).map((a) => a.id);
+    setNewChannelMembers(initialMembers);
+    setNewChannelLeadId(initialMembers[0] ?? null);
+    setNewRoutingMode("lead");
+    setNewBrowserPolicy("shared");
+    setNewKeepMemories(true);
+    setNewMirrorToBridge(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [visible]);
 
   const toggleChannelMember = (agentId: string) => {
-    setNewChannelMembers((prev) =>
-      prev.includes(agentId) ? prev.filter((id) => id !== agentId) : [...prev, agentId],
-    );
+    setNewChannelMembers((prev) => {
+      const next = prev.includes(agentId) ? prev.filter((id) => id !== agentId) : [...prev, agentId];
+      if (!next.includes(newChannelLeadId ?? "")) {
+        setNewChannelLeadId(next[0] ?? null);
+      }
+      return next;
+    });
   };
 
   const handleCreateChannel = async () => {
@@ -74,7 +93,16 @@ export function CreateChannelModal({ visible, client, agents, onClose, onCreated
         {
           name: trimmedName,
           topic: newChannelTopic.trim(),
+          instructions: newChannelInstructions.trim(),
+          ownerAgentId:
+            newChannelLeadId && newChannelMembers.includes(newChannelLeadId)
+              ? newChannelLeadId
+              : (newChannelMembers[0] ?? null),
           memberAgentIds: newChannelMembers,
+          routingMode: newRoutingMode,
+          browserPolicy: newBrowserPolicy,
+          keepMemoriesInChannel: newKeepMemories,
+          mirrorToBridge: newMirrorToBridge,
         },
         pin || undefined,
       );
@@ -137,27 +165,111 @@ export function CreateChannelModal({ visible, client, agents, onClose, onCreated
         placeholder={strings.hubChannelTopicPlaceholder}
       />
 
+      <ExpandableTextArea
+        label={language === "id" ? "Instruksi Kanal (Opsional)" : "Channel Instructions (Optional)"}
+        modalTitle={language === "id" ? "Instruksi Kanal" : "Channel Instructions"}
+        minHeight={72}
+        value={newChannelInstructions}
+        onChangeText={setNewChannelInstructions}
+        placeholder={
+          language === "id"
+            ? "Aturan bersama untuk semua agen di kanal ini..."
+            : "Shared rules every agent follows in this channel..."
+        }
+      />
+
+      <Text style={styles.modalLabel}>
+        {language === "id" ? "Mode Routing Kolaborasi" : "Collaboration Routing Mode"}
+      </Text>
+      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+        {(
+          [
+            { id: "lead" as const, label: language === "id" ? "Ketua (Default)" : "Lead-First" },
+            { id: "broadcast" as const, label: language === "id" ? "Siaran (@all)" : "Broadcast (@all)" },
+            { id: "round-table" as const, label: language === "id" ? "Diskusi Berantai" : "Round-Table" },
+          ] as const
+        ).map((opt) => {
+          const active = newRoutingMode === opt.id;
+          return (
+            <Pressable
+              key={opt.id}
+              onPress={() => setNewRoutingMode(opt.id)}
+              style={[styles.modalChip, active && styles.modalChipActive]}
+            >
+              <Text style={[styles.modalChipText, active && styles.modalChipTextActive]}>{opt.label}</Text>
+            </Pressable>
+          );
+        })}
+      </View>
+
       {agents.length > 0 ? (
         <>
           <Text style={styles.modalLabel}>
             {t("hubChannelMembersLabel", { count: newChannelMembers.length })}
+            {language === "id" ? " · Tekan lama untuk Ketua" : " · Long-press for Lead"}
           </Text>
           <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
             {agents.map((a) => {
               const active = newChannelMembers.includes(a.id);
+              const isLead = newChannelLeadId === a.id && active;
               return (
                 <Pressable
                   key={a.id}
                   onPress={() => toggleChannelMember(a.id)}
+                  onLongPress={() => {
+                    if (!newChannelMembers.includes(a.id)) {
+                      setNewChannelMembers((prev) => [...prev, a.id]);
+                    }
+                    setNewChannelLeadId(a.id);
+                  }}
                   style={[styles.modalChip, active && styles.modalChipActive]}
                 >
-                  <Text style={[styles.modalChipText, active && styles.modalChipTextActive]}>{a.name}</Text>
+                  <Text style={[styles.modalChipText, active && styles.modalChipTextActive]}>
+                    {a.name}
+                    {isLead ? ` ★` : ""}
+                  </Text>
                 </Pressable>
               );
             })}
           </View>
         </>
       ) : null}
+
+      <Text style={styles.modalLabel}>{language === "id" ? "Kebijakan Peramban" : "Browser Policy"}</Text>
+      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+        {(
+          [
+            { id: "shared" as const, label: language === "id" ? "Bersama" : "Shared" },
+            { id: "unrestricted" as const, label: language === "id" ? "Tanpa batas" : "Unrestricted" },
+            { id: "restricted" as const, label: language === "id" ? "Terbatas" : "Restricted" },
+          ] as const
+        ).map((opt) => {
+          const active = newBrowserPolicy === opt.id;
+          return (
+            <Pressable
+              key={opt.id}
+              onPress={() => setNewBrowserPolicy(opt.id)}
+              style={[styles.modalChip, active && styles.modalChipActive]}
+            >
+              <Text style={[styles.modalChipText, active && styles.modalChipTextActive]}>{opt.label}</Text>
+            </Pressable>
+          );
+        })}
+      </View>
+
+      <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 10 }}>
+        <Text style={[styles.modalLabel, { flex: 1, marginTop: 0 }]}>
+          {language === "id" ? "Simpan memori khusus di kanal ini" : "Keep memories isolated in channel"}
+        </Text>
+        <Switch value={newKeepMemories} onValueChange={setNewKeepMemories} />
+      </View>
+
+      <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 10 }}>
+        <Text style={[styles.modalLabel, { flex: 1, marginTop: 0 }]}>
+          {language === "id" ? "Mirror pesan ke Bridge eksternal" : "Mirror messages to external bridges"}
+        </Text>
+        <Switch value={newMirrorToBridge} onValueChange={setNewMirrorToBridge} />
+      </View>
 
       {pinRequired ? (
         <View style={styles.pinGateCard}>
