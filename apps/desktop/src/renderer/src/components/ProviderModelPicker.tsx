@@ -37,6 +37,7 @@ import {
   getAccountUsageBreakdown,
 } from "../utils/account-format.js";
 import { detectDesktopPlatform } from "../utils/platform-labels.js";
+import { BrandIcon } from "./BrandIcon.js";
 import { MotionDialog } from "./MotionPrimitives.js";
 import { ProviderAuthFlowCard } from "./ProviderAuthFlowCard.js";
 import { K3StatusDot } from "./ui/HorizonPrimitives.js";
@@ -474,6 +475,7 @@ export function ProviderModelPicker({
           className="k3-surface k3-row-hover inline-flex items-center gap-2 px-2.5 py-1 text-xs text-[var(--k3-text-primary)] disabled:opacity-50"
         >
           <K3StatusDot tone={currentAvail?.available ? "healthy" : "warning"} />
+          <BrandIcon name={providerId} size="xs" variant="glyph" tone="color" />
           <span className="font-semibold text-[var(--k3-text-primary)]">
             {currentProviderDesc?.displayName ?? providerId}
           </span>
@@ -498,6 +500,7 @@ export function ProviderModelPicker({
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-2">
               <K3StatusDot tone={currentAvail?.available ? "healthy" : "warning"} />
+              <BrandIcon name={providerId} size="xs" variant="glyph" tone="color" />
               <span className="truncate text-xs font-semibold text-[var(--k3-text-primary)]">
                 {currentModelDisplay}
               </span>
@@ -611,6 +614,12 @@ export function ProviderModelPicker({
                             tone={avail?.available ? "healthy" : avail?.configured ? "warning" : "muted"}
                           />
                         )}
+                        <BrandIcon
+                          name={prov.id}
+                          size="xs"
+                          variant="glyph"
+                          tone={isSelected ? "color" : "mono"}
+                        />
                         <div className="min-w-0 flex-1">
                           <div className="flex items-center gap-1.5">
                             <span className="truncate text-xs font-medium text-[var(--k3-text-primary)]">
@@ -638,23 +647,26 @@ export function ProviderModelPicker({
               {/* Selected Provider Banner & Subscription Login Bar */}
               <div className="border-b border-[var(--k3-border-subtle)] bg-[var(--k3-bg-pane)] px-4 py-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <span className="text-sm font-bold text-[var(--k3-text-primary)]">
-                        {activeProviderDesc?.displayName ?? activeAvail?.displayName ?? activeProviderId}
-                      </span>
-                      <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--k3-border-subtle)] bg-[var(--k3-bg-surface)] px-2 py-0.5 text-[10px] font-medium text-[var(--k3-text-secondary)]">
-                        <K3StatusDot tone={activeAvail?.available ? "healthy" : "warning"} />
-                        <span>
-                          {activeAvail?.available
-                            ? (activeAvail.accountLabel ?? t("Connected", "Terhubung"))
-                            : t("Needs Setup", "Perlu Diatur")}
+                  <div className="flex items-start gap-2.5">
+                    <BrandIcon name={activeProviderId} size="sm" variant="badge" tone="color" />
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <span className="text-sm font-bold text-[var(--k3-text-primary)]">
+                          {activeProviderDesc?.displayName ?? activeAvail?.displayName ?? activeProviderId}
                         </span>
-                      </span>
+                        <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--k3-border-subtle)] bg-[var(--k3-bg-surface)] px-2 py-0.5 text-[10px] font-medium text-[var(--k3-text-secondary)]">
+                          <K3StatusDot tone={activeAvail?.available ? "healthy" : "warning"} />
+                          <span>
+                            {activeAvail?.available
+                              ? (activeAvail.accountLabel ?? t("Connected", "Terhubung"))
+                              : t("Needs Setup", "Perlu Diatur")}
+                          </span>
+                        </span>
+                      </div>
+                      <p className="mt-0.5 text-[11px] text-[var(--k3-text-secondary)]">
+                        {activeAvail?.note ?? activeProviderDesc?.description ?? ""}
+                      </p>
                     </div>
-                    <p className="mt-0.5 text-[11px] text-[var(--k3-text-secondary)]">
-                      {activeAvail?.note ?? activeProviderDesc?.description ?? ""}
-                    </p>
                   </div>
 
                   <div className="flex flex-wrap items-center gap-1.5">

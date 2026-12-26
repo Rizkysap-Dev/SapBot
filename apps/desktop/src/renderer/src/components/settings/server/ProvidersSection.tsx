@@ -16,6 +16,7 @@ import { Plus, RefreshCw, Search, Server, SlidersHorizontal, Trash2, Wrench } fr
 import type React from "react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useI18n } from "../../../i18n";
+import { BrandIcon } from "../../BrandIcon.js";
 import { K3SegmentControl, K3StatusDot } from "../../ui/HorizonPrimitives.js";
 import { SettingsCardGroup, SettingsSelectRow } from "../SettingsPrimitives.js";
 import { AddProviderPresetModal, type ProviderPresetKind } from "./AddProviderPresetModal.js";
@@ -310,6 +311,7 @@ export function ProvidersSection({
           ) : (
             <K3StatusDot tone={prov.available ? "healthy" : "muted"} />
           )}
+          <BrandIcon name={prov.id} size="xs" variant="badge" tone={selected ? "color" : "mono"} />
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-1.5">
               <span
