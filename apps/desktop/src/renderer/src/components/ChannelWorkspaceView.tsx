@@ -3,6 +3,8 @@ import type {
   AttachmentRef,
   Channel,
   ChannelMessage,
+  ChannelMessageSearchHit,
+  ChannelRoutingMode,
   InteractionRequest,
   MemoryItem,
   PersonalSettings,
@@ -23,6 +25,7 @@ import {
   ChevronRight,
   Copy,
   Crown,
+  Download,
   Eraser,
   FileText,
   Folder,
@@ -38,6 +41,8 @@ import {
   Paperclip,
   Pause,
   Pencil,
+  Pin,
+  PinOff,
   Play,
   Plus,
   Quote,
@@ -232,6 +237,18 @@ const ChannelMessageRow = memo(function ChannelMessageRow({
   isHighlighted = false,
   onJumpToMessage,
   isCopied,
+  isEditing,
+  editDraft,
+  onChangeEditDraft,
+  onSaveEdit,
+  onCancelEdit,
+  onStartEdit,
+  onTogglePin,
+  onRegenerate,
+  onDeleteMessage,
+  isConfirmingDelete,
+  onConfirmDelete,
+  onCancelDelete,
   onReact,
   onCopy,
   onQuote,
@@ -252,6 +269,18 @@ const ChannelMessageRow = memo(function ChannelMessageRow({
   isHighlighted?: boolean;
   onJumpToMessage?: (messageId: string) => void;
   isCopied: boolean;
+  isEditing?: boolean;
+  editDraft?: string;
+  onChangeEditDraft?: (val: string) => void;
+  onSaveEdit?: () => void | Promise<void>;
+  onCancelEdit?: () => void;
+  onStartEdit?: (msg: ChannelMessage) => void;
+  onTogglePin?: (msg: ChannelMessage) => void | Promise<void>;
+  onRegenerate?: (msg: ChannelMessage) => void | Promise<void>;
+  onDeleteMessage?: (msg: ChannelMessage) => void | Promise<void>;
+  isConfirmingDelete?: boolean;
+  onConfirmDelete?: (messageId: string) => void;
+  onCancelDelete?: () => void;
   onReact: (messageId: string, emoji: string) => void | Promise<void>;
   onCopy: (msg: ChannelMessage) => void | Promise<void>;
   onQuote: (msg: ChannelMessage) => void;
@@ -318,6 +347,76 @@ const ChannelMessageRow = memo(function ChannelMessageRow({
             <Quote className="h-3 w-3" />
             {t("Quote", "Kutip")}
           </button>
+          {onTogglePin ? (
+            <button
+              type="button"
+              onClick={() => void onTogglePin(msg)}
+              title={
+                msg.pinned
+                  ? t("Unpin message", "Lepas sematan pesan")
+                  : t("Pin message to channel context", "Sematkan pesan ke konteks kanal")
+              }
+              className={`k3-row-hover inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] ${
+                msg.pinned ? "text-amber-300" : "hover:text-[color:var(--k3-text-primary)]"
+              }`}
+            >
+              {msg.pinned ? <PinOff className="h-3 w-3" /> : <Pin className="h-3 w-3" />}
+              {msg.pinned ? t("Unpin", "Lepas") : t("Pin", "Sematkan")}
+            </button>
+          ) : null}
+          {msg.senderType === "user" && onStartEdit ? (
+            <button
+              type="button"
+              onClick={() => onStartEdit(msg)}
+              title={t("Edit message", "Edit pesan")}
+              className="k3-row-hover inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] hover:text-[color:var(--k3-text-primary)]"
+            >
+              <Pencil className="h-3 w-3" />
+              {t("Edit", "Edit")}
+            </button>
+          ) : null}
+          {msg.senderType === "agent" && onRegenerate ? (
+            <button
+              type="button"
+              onClick={() => void onRegenerate(msg)}
+              title={t("Regenerate agent reply", "Buat ulang jawaban agen")}
+              className="k3-row-hover inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] hover:text-[color:var(--k3-text-primary)]"
+            >
+              <RefreshCw className="h-3 w-3" />
+              {t("Regenerate", "Ulangi")}
+            </button>
+          ) : null}
+          {onDeleteMessage && onConfirmDelete ? (
+            isConfirmingDelete ? (
+              <span className="inline-flex items-center gap-1 rounded-full border border-rose-500/40 bg-rose-950/60 px-2 py-0.5 text-[10px]">
+                <button
+                  type="button"
+                  onClick={() => void onDeleteMessage(msg)}
+                  className="font-semibold text-rose-300 hover:text-rose-200"
+                >
+                  {t("Delete?", "Hapus?")}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onCancelDelete?.()}
+                  aria-label={t("Cancel delete message", "Batal hapus pesan")}
+                  className="text-[color:var(--k3-text-secondary)] hover:text-white"
+                >
+                  <X className="h-2.5 w-2.5" />
+                </button>
+              </span>
+            ) : (
+              <button
+                type="button"
+                onClick={() => onConfirmDelete(msg.id)}
+                title={t("Delete message", "Hapus pesan")}
+                aria-label={t("Delete message", "Hapus pesan")}
+                className="k3-row-hover inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-[10px] hover:text-rose-400"
+              >
+                <Trash2 className="h-3 w-3" />
+              </button>
+            )
+          ) : null}
         </div>
       </div>
     </div>
@@ -345,13 +444,49 @@ const ChannelMessageRow = memo(function ChannelMessageRow({
                 <div className="line-clamp-2 opacity-80">{quotedParent.content}</div>
               </button>
             )}
-            {msg.content.trim().length > 0 ? (
+            {isEditing ? (
+              <div className="min-w-[240px] space-y-2">
+                <textarea
+                  value={editDraft ?? ""}
+                  onChange={(e) => onChangeEditDraft?.(e.target.value)}
+                  rows={3}
+                  className="k3-input w-full rounded-lg px-2.5 py-1.5 text-xs focus:outline-none"
+                />
+                <div className="flex justify-end gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => onCancelEdit?.()}
+                    className="k3-cta-secondary rounded-lg px-2.5 py-1 text-[11px]"
+                  >
+                    {t("Cancel", "Batal")}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void onSaveEdit?.()}
+                    className="sapbot-linear-cta rounded-lg px-2.5 py-1 text-[11px] font-semibold"
+                  >
+                    {t("Save", "Simpan")}
+                  </button>
+                </div>
+              </div>
+            ) : msg.content.trim().length > 0 ? (
               <MarkdownBody
                 content={msg.content}
                 mentionAgents={mentionAgents}
                 onOpenWorkspaceFile={handleRowWorkspaceFile}
                 onGenerativeUiAction={onGenerativeUiAction}
               />
+            ) : null}
+            {(msg.pinned || msg.editedAt) && !isEditing ? (
+              <div className="mt-1 flex items-center justify-end gap-1.5 text-[10px] opacity-75">
+                {msg.pinned ? (
+                  <span className="inline-flex items-center gap-0.5 text-amber-300">
+                    <Pin className="h-2.5 w-2.5" />
+                    {t("Pinned", "Disematkan")}
+                  </span>
+                ) : null}
+                {msg.editedAt ? <span>({t("edited", "diedit")})</span> : null}
+              </div>
             ) : null}
             <ChannelMessageAttachments
               msgAttachments={msg.attachments}
@@ -435,6 +570,15 @@ const ChannelMessageRow = memo(function ChannelMessageRow({
         {senderAgent?.role && (
           <span className="text-[11px] text-[color:var(--k3-text-tertiary)]">· {senderAgent.role}</span>
         )}
+        {msg.pinned && (
+          <span className="inline-flex items-center gap-0.5 rounded-full border border-amber-500/35 bg-amber-500/10 px-1.5 py-0.5 text-[9.5px] font-medium text-amber-300">
+            <Pin className="h-2.5 w-2.5" />
+            {t("Pinned", "Disematkan")}
+          </span>
+        )}
+        {msg.editedAt && (
+          <span className="text-[10px] text-[color:var(--k3-text-tertiary)]">({t("edited", "diedit")})</span>
+        )}
         <span className="text-[10.5px] text-[color:var(--k3-text-tertiary)]">
           {new Date(msg.createdAt).toLocaleTimeString([], {
             hour: "2-digit",
@@ -506,6 +650,17 @@ const ChannelMessagesStream = memo(function ChannelMessagesStream({
   highlightedMessageId,
   onJumpToMessage,
   copiedMessageId,
+  editingMessageId,
+  editingMessageDraft,
+  onChangeEditDraft,
+  onSaveEdit,
+  onCancelEdit,
+  onStartEdit,
+  onTogglePin,
+  onRegenerate,
+  onDeleteMessage,
+  confirmDeleteMsgId,
+  onConfirmDeleteMsgId,
   onReact,
   onCopy,
   onQuote,
@@ -526,6 +681,17 @@ const ChannelMessagesStream = memo(function ChannelMessagesStream({
   highlightedMessageId?: string | null;
   onJumpToMessage?: (messageId: string) => void;
   copiedMessageId: string | null;
+  editingMessageId?: string | null;
+  editingMessageDraft?: string;
+  onChangeEditDraft?: (val: string) => void;
+  onSaveEdit?: () => void | Promise<void>;
+  onCancelEdit?: () => void;
+  onStartEdit?: (msg: ChannelMessage) => void;
+  onTogglePin?: (msg: ChannelMessage) => void | Promise<void>;
+  onRegenerate?: (msg: ChannelMessage) => void | Promise<void>;
+  onDeleteMessage?: (msg: ChannelMessage) => void | Promise<void>;
+  confirmDeleteMsgId?: string | null;
+  onConfirmDeleteMsgId?: (messageId: string | null) => void;
   onReact: (messageId: string, emoji: string) => void | Promise<void>;
   onCopy: (msg: ChannelMessage) => void | Promise<void>;
   onQuote: (msg: ChannelMessage) => void;
@@ -601,6 +767,18 @@ const ChannelMessagesStream = memo(function ChannelMessagesStream({
             isHighlighted={highlightedMessageId === msg.id}
             onJumpToMessage={onJumpToMessage}
             isCopied={copiedMessageId === msg.id}
+            isEditing={editingMessageId === msg.id}
+            editDraft={editingMessageId === msg.id ? editingMessageDraft : undefined}
+            onChangeEditDraft={onChangeEditDraft}
+            onSaveEdit={onSaveEdit}
+            onCancelEdit={onCancelEdit}
+            onStartEdit={onStartEdit}
+            onTogglePin={onTogglePin}
+            onRegenerate={onRegenerate}
+            onDeleteMessage={onDeleteMessage}
+            isConfirmingDelete={confirmDeleteMsgId === msg.id}
+            onConfirmDelete={(id) => onConfirmDeleteMsgId?.(id)}
+            onCancelDelete={() => onConfirmDeleteMsgId?.(null)}
             onReact={onReact}
             onCopy={onCopy}
             onQuote={onQuote}
@@ -711,11 +889,12 @@ export function ChannelWorkspaceView({
   }, [voiceRecording, t]);
 
   const handleOpenChannelDiff = useCallback(async () => {
-    const targetAgent =
-      agents.find((a) => a.id === channel.ownerAgentId) ??
-      agents.find((a) => channel.memberAgentIds.includes(a.id)) ??
-      agents[0];
-    if (!targetAgent) return;
+    const candidateAgents = [
+      ...(channel.ownerAgentId ? agents.filter((a) => a.id === channel.ownerAgentId) : []),
+      ...agents.filter((a) => channel.memberAgentIds.includes(a.id) && a.id !== channel.ownerAgentId),
+    ];
+    if (candidateAgents.length === 0 && agents[0]) candidateAgents.push(agents[0]);
+    if (candidateAgents.length === 0) return;
     setChannelDiffModal({
       open: true,
       title: t(`Worktree Diff · #${channel.name}`, `Diff Worktree · #${channel.name}`),
@@ -724,24 +903,31 @@ export function ChannelWorkspaceView({
       error: null,
     });
     try {
-      const worktrees = await window.sapbot.listAgentWorktrees(targetAgent.id);
-      if (worktrees.length === 0) {
+      let foundAgent: Agent | null = null;
+      let foundBranch = "";
+      for (const candidate of candidateAgents) {
+        const worktrees = await window.sapbot.listAgentWorktrees(candidate.id).catch(() => []);
+        if (worktrees.length > 0 && worktrees[0]) {
+          foundAgent = candidate;
+          foundBranch = worktrees[0].branchName;
+          break;
+        }
+      }
+      if (!foundAgent || !foundBranch) {
         setChannelDiffModal((prev) => ({
           ...prev,
           loading: false,
           error: t(
-            `No active Git worktree diffs found for ${targetAgent.name}.`,
-            `Belum ada diff Git worktree aktif untuk ${targetAgent.name}.`,
+            `No active Git worktree diffs found for members of #${channel.name}.`,
+            `Belum ada diff Git worktree aktif untuk anggota #${channel.name}.`,
           ),
         }));
         return;
       }
-      const first = worktrees[0];
-      if (!first) return;
-      const diffRes = await window.sapbot.getAgentWorktreeDiff(targetAgent.id, first.branchName);
+      const diffRes = await window.sapbot.getAgentWorktreeDiff(foundAgent.id, foundBranch);
       setChannelDiffModal({
         open: true,
-        title: `${targetAgent.name} · ${first.branchName}`,
+        title: `${foundAgent.name} · ${foundBranch}`,
         diffText: diffRes.diff,
         loading: false,
         error: diffRes.diff.trim() ? null : t("No uncommitted diff lines.", "Tidak ada perubahan diff."),
@@ -847,6 +1033,14 @@ export function ChannelWorkspaceView({
   const [channelSwitcherOpen, setChannelSwitcherOpen] = useState(false);
   const [channelSearchOpen, setChannelSearchOpen] = useState(false);
   const [channelSearchQuery, setChannelSearchQuery] = useState("");
+  const [ftsSearchHits, setFtsSearchHits] = useState<ChannelMessageSearchHit[]>([]);
+  const [ftsSearching, setFtsSearching] = useState(false);
+  const [pinnedMessages, setPinnedMessages] = useState<ChannelMessage[]>([]);
+  const [pinnedDrawerOpen, setPinnedDrawerOpen] = useState(false);
+  const [editingMessageId, setEditingMessageId] = useState<string | null>(null);
+  const [editingMessageDraft, setEditingMessageDraft] = useState("");
+  const [confirmDeleteMsgId, setConfirmDeleteMsgId] = useState<string | null>(null);
+  const [exportingMd, setExportingMd] = useState(false);
   const [highlightedMessageId, setHighlightedMessageId] = useState<string | null>(null);
   const highlightTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const messagesCacheRef = useRef<Map<string, ChannelMessage[]>>(new Map());
@@ -967,13 +1161,19 @@ export function ChannelWorkspaceView({
       showMentionMenu ? filterChannelMentionAgents(agents, channel, activeCaretMention?.query ?? "") : [],
     [showMentionMenu, agents, channel, activeCaretMention?.query],
   );
+  const showAllMentionOption = useMemo(() => {
+    if (!showMentionMenu || memberAgents.length === 0) return false;
+    const q = (activeCaretMention?.query ?? "").trim().toLowerCase();
+    return !q || "all".includes(q) || "everyone".includes(q) || "semua".includes(q);
+  }, [showMentionMenu, memberAgents.length, activeCaretMention?.query]);
+  const mentionDropdownCount = mentionOptions.length + (showAllMentionOption ? 1 : 0);
 
   useEffect(() => {
     setMentionActiveIndex((prev) => {
-      if (mentionOptions.length === 0) return 0;
-      return prev >= mentionOptions.length ? 0 : prev;
+      if (mentionDropdownCount === 0) return 0;
+      return prev >= mentionDropdownCount ? 0 : prev;
     });
-  }, [mentionOptions.length]);
+  }, [mentionDropdownCount]);
 
   useEffect(() => {
     if (!showMentionMenu) {
@@ -1025,16 +1225,43 @@ export function ChannelWorkspaceView({
     () => (targetAgentId ? (agents.find((a) => a.id === targetAgentId) ?? null) : null),
     [agents, targetAgentId],
   );
-  const handleJumpToChannelMessage = useCallback((messageId: string) => {
-    const el = document.getElementById(`ch-msg-${messageId}`);
-    if (!el) return;
-    el.scrollIntoView({ behavior: "smooth", block: "center" });
-    setHighlightedMessageId(messageId);
-    if (highlightTimerRef.current) clearTimeout(highlightTimerRef.current);
-    highlightTimerRef.current = setTimeout(() => setHighlightedMessageId(null), 1800);
-  }, []);
+  const handleJumpToChannelMessage = useCallback(
+    async (messageId: string) => {
+      const scrollAndFlash = () => {
+        const el = document.getElementById(`ch-msg-${messageId}`);
+        if (!el) return false;
+        el.scrollIntoView({ behavior: "smooth", block: "center" });
+        setHighlightedMessageId(messageId);
+        if (highlightTimerRef.current) clearTimeout(highlightTimerRef.current);
+        highlightTimerRef.current = setTimeout(() => setHighlightedMessageId(null), 1800);
+        return true;
+      };
+      if (scrollAndFlash()) return;
+      try {
+        const windowMsgs = await window.sapbot.readChannelMessageWindow?.(channel.id, messageId, 15, 15);
+        if (windowMsgs && windowMsgs.length > 0) {
+          setChannelSearchQuery("");
+          setMessages((prev) => {
+            const merged = new Map(prev.map((m) => [m.id, m]));
+            for (const item of windowMsgs) merged.set(item.id, item);
+            const next = [...merged.values()].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+            messagesCacheRef.current.set(channel.id, next);
+            return next;
+          });
+          requestAnimationFrame(() => {
+            requestAnimationFrame(() => {
+              scrollAndFlash();
+            });
+          });
+        }
+      } catch (err) {
+        setSendError(err instanceof Error ? err.message : String(err));
+      }
+    },
+    [channel.id],
+  );
   const mentionListId = useId();
-  const mentionListOpen = showMentionMenu && mentionOptions.length > 0;
+  const mentionListOpen = showMentionMenu && mentionDropdownCount > 0;
   const composerMentionSegments = useMemo(
     () => tokenizeMentionSegments(composerText, agents),
     [composerText, agents],
@@ -1283,6 +1510,18 @@ export function ChannelWorkspaceView({
     setMessages(messagesCacheRef.current.get(channel.id) ?? []);
     setChannelSearchOpen(false);
     setChannelSearchQuery("");
+    setFtsSearchHits([]);
+    setPinnedDrawerOpen(false);
+    setEditingMessageId(null);
+    setEditingMessageDraft("");
+    setConfirmDeleteMsgId(null);
+    void window.sapbot.markChannelRead?.(channel.id).catch(() => {});
+    void window.sapbot
+      .listPinnedChannelMessages?.(channel.id)
+      .then((list) => {
+        if (channelIdRef.current === channel.id) setPinnedMessages(list ?? []);
+      })
+      .catch(() => {});
     setSendError(null);
     setLoadFailed(false);
     setMentionPickerOpen(false);
@@ -1376,6 +1615,25 @@ export function ChannelWorkspaceView({
           messagesCacheRef.current.set(channel.id, next);
           return next;
         });
+        setPinnedMessages((prev) => {
+          const exists = prev.some((p) => p.id === event.message.id);
+          if (event.message.pinned) {
+            return exists
+              ? prev.map((p) => (p.id === event.message.id ? event.message : p))
+              : [event.message, ...prev];
+          }
+          return exists ? prev.filter((p) => p.id !== event.message.id) : prev;
+        });
+        if (event.message.senderType !== "user") {
+          void window.sapbot.markChannelRead?.(channel.id).catch(() => {});
+        }
+      } else if (event.type === "channel.message.deleted" && event.channelId === channel.id) {
+        setMessages((prev) => {
+          const next = prev.filter((m) => m.id !== event.messageId);
+          messagesCacheRef.current.set(channel.id, next);
+          return next;
+        });
+        setPinnedMessages((prev) => prev.filter((p) => p.id !== event.messageId));
       } else if (event.type === "channel.agent.delta" && event.channelId === channel.id) {
         const existing = pendingDeltas.get(event.processId);
         pendingDeltas.set(event.processId, {
@@ -1592,10 +1850,40 @@ export function ChannelWorkspaceView({
     });
   };
 
+  useEffect(() => {
+    const q = channelSearchQuery.trim();
+    if (!channelSearchOpen || !q) {
+      setFtsSearchHits([]);
+      setFtsSearching(false);
+      return;
+    }
+    let cancelled = false;
+    setFtsSearching(true);
+    const timer = window.setTimeout(() => {
+      void window.sapbot
+        .searchChannelMessages?.(channel.id, q, 40)
+        .then((hits) => {
+          if (!cancelled) setFtsSearchHits(hits ?? []);
+        })
+        .catch(() => {
+          if (!cancelled) setFtsSearchHits([]);
+        })
+        .finally(() => {
+          if (!cancelled) setFtsSearching(false);
+        });
+    }, 180);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [channel.id, channelSearchOpen, channelSearchQuery]);
+
   const saveChannelField = async (patch: {
     name?: string;
     topic?: string;
     instructions?: string;
+    routingMode?: ChannelRoutingMode;
+    mirrorToBridge?: boolean;
     keepMemoriesInChannel?: boolean;
     goals?: Channel["goals"];
   }) => {
@@ -2042,6 +2330,119 @@ export function ChannelWorkspaceView({
     [t],
   );
 
+  const handleTogglePinMessage = useCallback(
+    async (msg: ChannelMessage) => {
+      try {
+        setSendError(null);
+        const updated = await window.sapbot.toggleChannelMessagePin(msg.id);
+        if (updated) {
+          setMessages((prev) => {
+            const next = prev.map((m) => (m.id === updated.id ? updated : m));
+            messagesCacheRef.current.set(channelIdRef.current, next);
+            return next;
+          });
+          setPinnedMessages((prev) =>
+            updated.pinned
+              ? [updated, ...prev.filter((p) => p.id !== updated.id)]
+              : prev.filter((p) => p.id !== updated.id),
+          );
+        }
+      } catch (err) {
+        setSendError(
+          err instanceof Error ? err.message : t("Failed to toggle pin.", "Gagal mengubah sematan pesan."),
+        );
+      }
+    },
+    [t],
+  );
+
+  const handleStartEditMessage = useCallback((msg: ChannelMessage) => {
+    setEditingMessageId(msg.id);
+    setEditingMessageDraft(msg.content);
+  }, []);
+
+  const handleSaveEditMessage = useCallback(async () => {
+    if (!editingMessageId) return;
+    try {
+      setSendError(null);
+      const updated = await window.sapbot.editChannelMessage(editingMessageId, editingMessageDraft);
+      if (updated) {
+        setMessages((prev) => {
+          const next = prev.map((m) => (m.id === updated.id ? updated : m));
+          messagesCacheRef.current.set(channelIdRef.current, next);
+          return next;
+        });
+      }
+      setEditingMessageId(null);
+      setEditingMessageDraft("");
+    } catch (err) {
+      setSendError(
+        err instanceof Error ? err.message : t("Failed to edit message.", "Gagal mengedit pesan."),
+      );
+    }
+  }, [editingMessageId, editingMessageDraft, t]);
+
+  const handleDeleteSingleMessage = useCallback(
+    async (msg: ChannelMessage) => {
+      try {
+        setSendError(null);
+        await window.sapbot.deleteChannelMessage(msg.id);
+        setMessages((prev) => {
+          const next = prev.filter((m) => m.id !== msg.id);
+          messagesCacheRef.current.set(channelIdRef.current, next);
+          return next;
+        });
+        setPinnedMessages((prev) => prev.filter((p) => p.id !== msg.id));
+        setConfirmDeleteMsgId(null);
+      } catch (err) {
+        setSendError(
+          err instanceof Error ? err.message : t("Failed to delete message.", "Gagal menghapus pesan."),
+        );
+      }
+    },
+    [t],
+  );
+
+  const handleRegenerateMessage = useCallback(
+    async (msg: ChannelMessage) => {
+      try {
+        setSendError(null);
+        await window.sapbot.regenerateChannelMessage(msg.id);
+      } catch (err) {
+        setSendError(
+          err instanceof Error ? err.message : t("Failed to regenerate reply.", "Gagal mengulang jawaban."),
+        );
+      }
+    },
+    [t],
+  );
+
+  const handleExportChannelMarkdown = useCallback(async () => {
+    if (exportingMd) return;
+    setExportingMd(true);
+    try {
+      setSendError(null);
+      const res = await window.sapbot.exportChannelMarkdown(channel.id);
+      const blob = new Blob([res.markdown], { type: "text/markdown;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = res.fileName || `channel-${channel.name}.md`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1500);
+    } catch (err) {
+      setSendError(
+        err instanceof Error
+          ? err.message
+          : t("Failed to export channel notes.", "Gagal mengekspor notulen kanal."),
+      );
+    } finally {
+      setExportingMd(false);
+    }
+  }, [channel.id, channel.name, exportingMd, t]);
+
   const handlePreviewChannelAttachment = useCallback((att: AttachmentRef) => {
     setPreviewChip({ att });
   }, []);
@@ -2259,6 +2660,23 @@ export function ChannelWorkspaceView({
                 {channel.status === "paused" ? t("Paused", "Dijeda") : t("Archived", "Diarsipkan")}
               </span>
             )}
+            {channel.routingMode && channel.routingMode !== "lead" && (
+              <span
+                title={
+                  channel.routingMode === "round-table"
+                    ? t(
+                        "Round-Table: agents reply sequentially",
+                        "Diskusi Berantai: agen menjawab bergantian",
+                      )
+                    : t("Broadcast: all members reply in parallel", "Siaran: semua anggota menjawab paralel")
+                }
+                className="app-no-drag hidden shrink-0 rounded-full border border-sky-500/30 bg-sky-500/10 px-2 py-0.5 text-[10px] font-medium text-sky-300 @[920px]:inline-flex"
+              >
+                {channel.routingMode === "round-table"
+                  ? t("Round-Table", "Berantai")
+                  : t("Broadcast", "Siaran")}
+              </span>
+            )}
           </div>
 
           <div
@@ -2419,6 +2837,33 @@ export function ChannelWorkspaceView({
             </button>
             <button
               type="button"
+              onClick={() => setPinnedDrawerOpen((v) => !v)}
+              title={t("Pinned channel decisions", "Pesan disematkan di kanal")}
+              aria-label={t("Pinned channel decisions", "Pesan disematkan di kanal")}
+              aria-pressed={pinnedDrawerOpen}
+              className={`relative rounded-full border p-1.5 transition ${
+                pinnedDrawerOpen ? "sapbot-active-chip" : "k3-cta-secondary"
+              }`}
+            >
+              <Pin className="h-3.5 w-3.5" />
+              {pinnedMessages.length > 0 ? (
+                <span className="absolute -right-1 -top-1 flex h-3.5 min-w-[14px] items-center justify-center rounded-full bg-amber-500 px-0.5 font-mono text-[9px] font-bold text-black">
+                  {pinnedMessages.length}
+                </span>
+              ) : null}
+            </button>
+            <button
+              type="button"
+              disabled={exportingMd}
+              onClick={() => void handleExportChannelMarkdown()}
+              title={t("Export channel notes (.md)", "Ekspor notulen kanal (.md)")}
+              aria-label={t("Export channel notes (.md)", "Ekspor notulen kanal (.md)")}
+              className="k3-cta-secondary hidden rounded-full p-1.5 disabled:opacity-50 @[640px]:inline-flex"
+            >
+              <Download className="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
               onClick={() => {
                 setChannelSearchOpen((v) => {
                   if (v) setChannelSearchQuery("");
@@ -2503,6 +2948,17 @@ export function ChannelWorkspaceView({
                     type="button"
                     onClick={() => {
                       setChannelMoreMenuOpen(false);
+                      void handleExportChannelMarkdown();
+                    }}
+                    className="k3-row-hover flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[color:var(--k3-text-primary)]"
+                  >
+                    <Download className="h-3.5 w-3.5 text-[color:var(--k3-text-secondary)]" />
+                    <span>{t("Export notes (.md)", "Ekspor notulen (.md)")}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setChannelMoreMenuOpen(false);
                       setEditChannelOpen((v) => !v);
                     }}
                     className="k3-row-hover flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[color:var(--k3-text-primary)]"
@@ -2540,36 +2996,124 @@ export function ChannelWorkspaceView({
           </div>
         </header>
 
-        {channelSearchOpen && (
-          <div className="flex items-center gap-2 border-b border-[color:var(--k3-border-subtle)] bg-[var(--k3-bg-surface)] px-4 py-2 text-xs">
-            <Search className="h-3.5 w-3.5 shrink-0 text-[color:var(--k3-text-secondary)]" />
-            <input
-              type="search"
-              value={channelSearchQuery}
-              onChange={(e) => setChannelSearchQuery(e.target.value)}
-              aria-label={t("Search messages in channel", "Cari pesan di kanal")}
-              placeholder={t(
-                `Search in #${channel.name} by message or sender...`,
-                `Cari di #${channel.name} berdasarkan pesan atau pengirim...`,
-              )}
-              className="min-w-0 flex-1 bg-transparent text-xs text-[color:var(--k3-text-primary)] placeholder:text-[color:var(--k3-text-tertiary)] focus:outline-none"
-            />
-            {channelSearchQuery.trim() ? (
-              <span className="shrink-0 font-mono text-[10.5px] text-[color:var(--k3-text-tertiary)]">
-                {displayedMessages.length}/{messages.length}
+        {pinnedDrawerOpen && (
+          <div className="border-b border-[color:var(--k3-border-subtle)] bg-[var(--k3-bg-surface)] px-4 py-2.5 text-xs">
+            <div className="mb-1.5 flex items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-1.5 font-semibold text-amber-300">
+                <Pin className="h-3.5 w-3.5" />
+                {t(
+                  `Pinned Decisions (${pinnedMessages.length}) — always included in AI context`,
+                  `Keputusan Disematkan (${pinnedMessages.length}) — selalu terbaca konteks AI`,
+                )}
               </span>
-            ) : null}
-            <button
-              type="button"
-              onClick={() => {
-                setChannelSearchQuery("");
-                setChannelSearchOpen(false);
-              }}
-              aria-label={t("Close channel search", "Tutup pencarian kanal")}
-              className="k3-row-hover shrink-0 rounded p-1 text-[color:var(--k3-text-secondary)]"
-            >
-              <X className="h-3.5 w-3.5" />
-            </button>
+              <button
+                type="button"
+                onClick={() => setPinnedDrawerOpen(false)}
+                aria-label={t("Close pinned messages", "Tutup pesan disematkan")}
+                className="k3-row-hover rounded p-0.5 text-[color:var(--k3-text-secondary)]"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+            {pinnedMessages.length === 0 ? (
+              <p className="text-[11px] text-[color:var(--k3-text-tertiary)]">
+                {t(
+                  "No pinned messages yet. Hover any message and click Pin to preserve important decisions.",
+                  "Belum ada pesan disematkan. Arahkan kursor ke pesan lalu klik Sematkan untuk menyimpan keputusan penting.",
+                )}
+              </p>
+            ) : (
+              <div className="max-h-40 space-y-1.5 overflow-y-auto">
+                {pinnedMessages.map((pm) => (
+                  <div
+                    key={pm.id}
+                    className="k3-surface flex items-center justify-between gap-2 rounded-lg px-2.5 py-1.5"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => void handleJumpToChannelMessage(pm.id)}
+                      className="min-w-0 flex-1 text-left hover:opacity-90"
+                    >
+                      <span className="font-semibold text-[color:var(--k3-text-primary)]">
+                        {pm.senderName}:{" "}
+                      </span>
+                      <span className="line-clamp-1 text-[color:var(--k3-text-secondary)]">{pm.content}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleTogglePinMessage(pm)}
+                      title={t("Unpin", "Lepas sematan")}
+                      className="shrink-0 rounded p-1 text-[color:var(--k3-text-tertiary)] hover:text-amber-300"
+                    >
+                      <PinOff className="h-3 w-3" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        {channelSearchOpen && (
+          <div className="border-b border-[color:var(--k3-border-subtle)] bg-[var(--k3-bg-surface)] text-xs">
+            <div className="flex items-center gap-2 px-4 py-2">
+              <Search className="h-3.5 w-3.5 shrink-0 text-[color:var(--k3-text-secondary)]" />
+              <input
+                type="search"
+                value={channelSearchQuery}
+                onChange={(e) => setChannelSearchQuery(e.target.value)}
+                aria-label={t("Search messages in channel", "Cari pesan di kanal")}
+                placeholder={t(
+                  `Search full history in #${channel.name} (FTS5)...`,
+                  `Cari seluruh riwayat #${channel.name} (FTS5)...`,
+                )}
+                className="min-w-0 flex-1 bg-transparent text-xs text-[color:var(--k3-text-primary)] placeholder:text-[color:var(--k3-text-tertiary)] focus:outline-none"
+              />
+              {ftsSearching ? (
+                <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-[color:var(--k3-text-secondary)]" />
+              ) : channelSearchQuery.trim() ? (
+                <span className="shrink-0 font-mono text-[10.5px] text-[color:var(--k3-text-tertiary)]">
+                  {ftsSearchHits.length} {t("matches", "hasil")}
+                </span>
+              ) : null}
+              <button
+                type="button"
+                onClick={() => {
+                  setChannelSearchQuery("");
+                  setFtsSearchHits([]);
+                  setChannelSearchOpen(false);
+                }}
+                aria-label={t("Close channel search", "Tutup pencarian kanal")}
+                className="k3-row-hover shrink-0 rounded p-1 text-[color:var(--k3-text-secondary)]"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+            {channelSearchQuery.trim() && ftsSearchHits.length > 0 && (
+              <div className="max-h-44 divide-y divide-[color:var(--k3-border-subtle)] overflow-y-auto border-t border-[color:var(--k3-border-subtle)] px-3 py-1">
+                {ftsSearchHits.slice(0, 15).map((hit) => (
+                  <button
+                    key={hit.messageId}
+                    type="button"
+                    onClick={() => void handleJumpToChannelMessage(hit.messageId)}
+                    className="k3-row-hover flex w-full flex-col gap-0.5 rounded-lg px-2 py-1.5 text-left"
+                  >
+                    <div className="flex items-center justify-between gap-2 text-[10.5px]">
+                      <span className="font-semibold text-[color:var(--k3-text-primary)]">
+                        {hit.senderName}
+                        {hit.pinned ? " 📌" : ""}
+                      </span>
+                      <span className="font-mono text-[10px] text-[color:var(--k3-text-tertiary)]">
+                        {new Date(hit.createdAt).toLocaleString()}
+                      </span>
+                    </div>
+                    <div className="line-clamp-1 text-[11px] text-[color:var(--k3-text-secondary)]">
+                      {hit.snippet}
+                    </div>
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
         )}
 
@@ -2782,8 +3326,22 @@ export function ChannelWorkspaceView({
                 channelName={channel.name}
                 hasActiveProcesses={activeProcesses.length > 0 || streamingDraftLength > 0 || loadFailed}
                 highlightedMessageId={highlightedMessageId}
-                onJumpToMessage={handleJumpToChannelMessage}
+                onJumpToMessage={(id) => void handleJumpToChannelMessage(id)}
                 copiedMessageId={copiedMessageId}
+                editingMessageId={editingMessageId}
+                editingMessageDraft={editingMessageDraft}
+                onChangeEditDraft={setEditingMessageDraft}
+                onSaveEdit={handleSaveEditMessage}
+                onCancelEdit={() => {
+                  setEditingMessageId(null);
+                  setEditingMessageDraft("");
+                }}
+                onStartEdit={handleStartEditMessage}
+                onTogglePin={handleTogglePinMessage}
+                onRegenerate={handleRegenerateMessage}
+                onDeleteMessage={handleDeleteSingleMessage}
+                confirmDeleteMsgId={confirmDeleteMsgId}
+                onConfirmDeleteMsgId={setConfirmDeleteMsgId}
                 onReact={handleReact}
                 onCopy={handleCopyMessage}
                 onQuote={handleQuoteMessage}
@@ -3067,7 +3625,35 @@ export function ChannelWorkspaceView({
                   </span>
                 </div>
                 <div className="max-h-60 divide-y divide-[color:var(--k3-border-subtle)] overflow-y-auto">
-                  {mentionOptions.map((a, idx) => {
+                  {showAllMentionOption && (
+                    <button
+                      key="__all__"
+                      id={`${mentionListId}-0`}
+                      type="button"
+                      role="option"
+                      aria-selected={mentionActiveIndex === 0}
+                      onMouseEnter={() => setMentionActiveIndex(0)}
+                      onClick={() => insertMention("all")}
+                      className={`flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left text-xs transition ${
+                        mentionActiveIndex === 0 ? "sapbot-active-row" : "k3-row-hover"
+                      }`}
+                    >
+                      <span className="flex min-w-0 items-center gap-2">
+                        <span className="flex h-[18px] w-[18px] items-center justify-center rounded-full bg-sky-500/20 text-sky-300">
+                          <Users className="h-3 w-3" />
+                        </span>
+                        <span className="truncate font-semibold text-sky-300">@all</span>
+                        <span className="rounded bg-sky-500/15 px-1.5 py-0.5 text-[9.5px] font-semibold text-sky-300">
+                          {t("Everyone", "Semua")}
+                        </span>
+                      </span>
+                      <span className="truncate text-[11px] text-[color:var(--k3-text-secondary)]">
+                        {t(`${memberAgents.length} members`, `${memberAgents.length} anggota`)}
+                      </span>
+                    </button>
+                  )}
+                  {mentionOptions.map((a, rawIdx) => {
+                    const idx = rawIdx + (showAllMentionOption ? 1 : 0);
                     const active = idx === mentionActiveIndex;
                     const isOwner = a.id === channel.ownerAgentId;
                     const isMember = isOwner || channel.memberAgentIds.includes(a.id);
@@ -3347,22 +3933,27 @@ export function ChannelWorkspaceView({
                   }}
                   onKeyDown={(e) => {
                     if (e.nativeEvent.isComposing) return;
-                    if (showMentionMenu && mentionOptions.length > 0) {
+                    if (showMentionMenu && mentionDropdownCount > 0) {
                       if (e.key === "ArrowDown") {
                         e.preventDefault();
-                        setMentionActiveIndex((idx) => (idx + 1) % mentionOptions.length);
+                        setMentionActiveIndex((idx) => (idx + 1) % mentionDropdownCount);
                         return;
                       }
                       if (e.key === "ArrowUp") {
                         e.preventDefault();
                         setMentionActiveIndex(
-                          (idx) => (idx - 1 + mentionOptions.length) % mentionOptions.length,
+                          (idx) => (idx - 1 + mentionDropdownCount) % mentionDropdownCount,
                         );
                         return;
                       }
                       if (e.key === "Enter" || e.key === "Tab") {
                         e.preventDefault();
-                        const chosen = mentionOptions[mentionActiveIndex];
+                        if (showAllMentionOption && mentionActiveIndex === 0) {
+                          insertMention("all");
+                          return;
+                        }
+                        const agentIdx = mentionActiveIndex - (showAllMentionOption ? 1 : 0);
+                        const chosen = mentionOptions[agentIdx];
                         if (chosen) insertMention(chosen.name);
                         return;
                       }
@@ -3625,6 +4216,64 @@ export function ChannelWorkspaceView({
                     title={t("Channel Goals", "Target Kanal")}
                     onChange={(nextGoals) => void saveChannelField({ goals: nextGoals })}
                   />
+
+                  <div className="space-y-1">
+                    <label
+                      htmlFor="channel-settings-routing"
+                      className="block px-0.5 text-[11px] font-medium text-[color:var(--k3-text-secondary)]"
+                    >
+                      {t("Collaboration Routing Mode", "Mode Routing Kolaborasi")}
+                    </label>
+                    <select
+                      id="channel-settings-routing"
+                      value={channel.routingMode ?? "lead"}
+                      onChange={(e) =>
+                        void saveChannelField({ routingMode: e.target.value as ChannelRoutingMode })
+                      }
+                      className="k3-input w-full rounded-xl px-3 py-2 text-xs"
+                    >
+                      <option value="lead">
+                        {t("Lead-First (unmentioned -> Channel Lead)", "Ketua Kanal (tanpa @ -> Ketua)")}
+                      </option>
+                      <option value="broadcast">
+                        {t("Broadcast (all members reply in parallel)", "Siaran (semua anggota paralel)")}
+                      </option>
+                      <option value="round-table">
+                        {t(
+                          "Round-Table (sequential team discussion)",
+                          "Diskusi Berantai (bergantian berurutan)",
+                        )}
+                      </option>
+                    </select>
+                  </div>
+
+                  <div className="k3-surface flex items-start justify-between gap-3 rounded-xl p-3">
+                    <div className="min-w-0">
+                      <div className="text-xs font-semibold text-[color:var(--k3-text-primary)]">
+                        {t("Mirror channel to connected bridges", "Mirror pesan kanal ke Bridge eksternal")}
+                      </div>
+                      <p className="mt-0.5 text-[10.5px] leading-snug text-[color:var(--k3-text-secondary)]">
+                        {t(
+                          "Forward channel posts and agent replies to enabled Telegram, Discord, Slack, or WhatsApp bridges targeting this channel.",
+                          "Teruskan pesan kanal & balasan agen ke bridge Telegram/Discord/Slack/WhatsApp yang mengarah ke kanal ini.",
+                        )}
+                      </p>
+                    </div>
+                    <K3Switch
+                      checked={Boolean(channel.mirrorToBridge)}
+                      ariaLabel={t(
+                        "Mirror channel to connected bridges",
+                        "Mirror pesan kanal ke Bridge eksternal",
+                      )}
+                      activeColor="#14C16F"
+                      className="mt-0.5"
+                      onChange={() =>
+                        void saveChannelField({
+                          mirrorToBridge: !channel.mirrorToBridge,
+                        })
+                      }
+                    />
+                  </div>
 
                   <div className="space-y-1">
                     <label
