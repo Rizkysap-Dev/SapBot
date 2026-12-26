@@ -88,6 +88,7 @@ const state = {
   expandedArtifactIds: {},
   notifications: [],
   unreadCount: 0,
+  inboxFilter: "all",
   interactions: [],
 };
 
@@ -2101,7 +2102,11 @@ function renderKanban() {
   );
   projFilter.value = state.selectedProjectId;
 
-  const titleInput = el("input", { type: "text", className: "input", placeholder: "New issue title..." });
+  const titleInput = el("input", {
+    type: "text",
+    className: "input kanban-title-input",
+    placeholder: "New issue title...",
+  });
   const prioritySel = el("select", { className: "input input-sm" }, [
     el("option", { value: "low", text: "Low" }),
     el("option", { value: "medium", text: "Medium" }),
@@ -2113,7 +2118,7 @@ function renderKanban() {
   const createBar = el(
     "form",
     {
-      className: "card row-gap",
+      className: "kanban-toolbar",
       onSubmit: async (ev) => {
         ev.preventDefault();
         const title = titleInput.value.trim();
@@ -2136,10 +2141,19 @@ function renderKanban() {
       },
     },
     [
-      projFilter,
-      titleInput,
-      prioritySel,
-      el("button", { type: "submit", className: "btn btn-primary btn-sm", text: "Add Issue" }),
+      el("div", { className: "row-gap" }, [
+        svgIcon("folder", 15, "ico muted"),
+        projFilter,
+      ]),
+      el("div", { className: "kanban-create-inline" }, [
+        titleInput,
+        prioritySel,
+        el(
+          "button",
+          { type: "submit", className: "btn btn-primary btn-sm" },
+          [el("span", { text: "+ Add Issue" })],
+        ),
+      ]),
     ],
   );
   panel.appendChild(createBar);
@@ -2149,19 +2163,31 @@ function renderKanban() {
       ? state.issues
       : state.issues.filter((i) => i.projectId === state.selectedProjectId);
 
-  const columns = ["backlog", "in_progress", "review", "blocked", "done"];
+  const columns = [
+    { id: "backlog", label: "BACKLOG", dot: "" },
+    { id: "in_progress", label: "IN PROGRESS", dot: "status-dot-accent" },
+    { id: "review", label: "REVIEW", dot: "status-dot-safe" },
+    { id: "blocked", label: "BLOCKED", dot: "status-dot-warn" },
+    { id: "done", label: "DONE", dot: "status-dot-safe" },
+  ];
   const grid = el("div", { className: "kanban-grid" });
-  for (const status of columns) {
-    const colIssues = visibleIssues.filter((i) => i.status === status);
+  for (const colDef of columns) {
+    const colIssues = visibleIssues.filter((i) => i.status === colDef.id);
     const col = el("div", { className: "kanban-col" }, [
-      el("div", { className: "row-between" }, [
-        el("strong", { text: status.replace("_", " ").toUpperCase() }),
-        el("span", { className: "pill pill-muted", text: String(colIssues.length) }),
+      el("div", { className: "kanban-col-head" }, [
+        el("div", { className: "row-gap" }, [
+          el("span", { className: "status-dot " + colDef.dot }),
+          el("span", { className: "eyebrow", text: colDef.label }),
+        ]),
+        el("span", { className: "pill pill-muted mono tiny", text: String(colIssues.length) }),
       ]),
     ]);
+    if (colIssues.length === 0) {
+      col.appendChild(el("div", { className: "tiny tertiary", text: "No issues" }));
+    }
     for (const issue of colIssues) {
       const sel = el("select", {
-        className: "input",
+        className: "kanban-status-select",
         onChange: async (ev) => {
           try {
             await api("PATCH", "/api/issues/" + encodeURIComponent(issue.id), { status: ev.target.value });
@@ -2172,38 +2198,52 @@ function renderKanban() {
         },
       });
       for (const opt of columns) {
-        const o = el("option", { value: opt, text: opt });
-        if (opt === issue.status) o.selected = true;
+        const o = el("option", { value: opt.id, text: opt.label.toLowerCase().replace("_", " ") });
+        if (opt.id === issue.status) o.selected = true;
         sel.appendChild(o);
       }
       const confirmingDel = state.confirmDeleteIssueId === issue.id;
+      const prio = String(issue.priority || "medium").toLowerCase();
+      const prioTone = prio === "urgent" ? "prio-urgent" : prio === "high" ? "prio-high" : prio === "low" ? "prio-low" : "prio-medium";
       col.appendChild(
         el("div", { className: "issue-card" }, [
-          el("div", { text: issue.title }),
-          el("div", { className: "row-between" }, [
-            el("span", { className: "muted tiny", text: "Priority: " + issue.priority }),
-            el("button", {
-              type: "button",
-              className: "btn btn-danger btn-xs",
-              text: confirmingDel ? "Confirm" : "Delete",
-              onClick: async () => {
-                if (!confirmingDel) {
-                  state.confirmDeleteIssueId = issue.id;
-                  renderKanban();
-                  return;
-                }
-                try {
-                  await api("DELETE", "/api/issues/" + encodeURIComponent(issue.id));
-                  state.confirmDeleteIssueId = null;
-                  showToast("Issue deleted.");
-                  await loadKanban();
-                } catch (err) {
-                  showToast(err.message);
-                }
+          el("div", { className: "issue-card-top" }, [
+            el("div", { className: "fw-600", text: issue.title }),
+            el(
+              "button",
+              {
+                type: "button",
+                className: confirmingDel ? "btn btn-danger btn-xs" : "btn btn-ghost btn-xs",
+                title: confirmingDel ? "Confirm delete" : "Delete issue",
+                onClick: async () => {
+                  if (!confirmingDel) {
+                    state.confirmDeleteIssueId = issue.id;
+                    renderKanban();
+                    return;
+                  }
+                  try {
+                    await api("DELETE", "/api/issues/" + encodeURIComponent(issue.id));
+                    state.confirmDeleteIssueId = null;
+                    showToast("Issue deleted.");
+                    await loadKanban();
+                  } catch (err) {
+                    showToast(err.message);
+                  }
+                },
               },
-            }),
+              [svgIcon("trash", 12), confirmingDel ? el("span", { text: "Confirm" }) : null],
+            ),
           ]),
-          sel,
+          el("div", { className: "issue-card-foot" }, [
+            el("span", { className: "prio-tag " + prioTone }, [
+              prioritySignalIcon(prio, 13),
+              el("span", { text: prio }),
+            ]),
+            el("div", { className: "row-gap" }, [
+              sel,
+              agentRoleAvatar(issue.assigneeName || issue.agentName || issue.title || "Agent", 22),
+            ]),
+          ]),
         ]),
       );
     }
@@ -2216,56 +2256,83 @@ function renderSwarmsAndArtifacts() {
   const panel = $("panel-swarms");
   panel.textContent = "";
 
-  const swarmCard = el("div", { className: "card stack-sm" }, [
-    el("h3", { text: "Swarm Sessions (" + state.swarms.length + ")" }),
+  const swarmCol = el("div", { className: "card stack-sm" }, [
+    el("div", { className: "row-between" }, [
+      el("div", { className: "row-gap" }, [
+        svgIcon("swarms", 16),
+        el("strong", { text: "Swarm Sessions (" + state.swarms.length + ")" }),
+      ]),
+      el("span", { className: "tiny mono muted", text: "Multi-agent runs" }),
+    ]),
   ]);
   if (state.swarms.length === 0) {
-    swarmCard.appendChild(el("p", { className: "muted", text: "No Swarm sessions yet." }));
+    swarmCol.appendChild(
+      el("div", { className: "empty-state-inline" }, [
+        svgIcon("swarms", 15),
+        el("span", { text: "No Swarm sessions yet." }),
+      ]),
+    );
   } else {
     for (const sw of state.swarms.slice(0, 15)) {
-      swarmCard.appendChild(
-        el("div", { className: "issue-card" }, [
+      const running = String(sw.status || "").toLowerCase() === "running";
+      swarmCol.appendChild(
+        el("div", { className: "swarm-item-card" }, [
           el("div", { className: "row-between" }, [
             el("strong", { text: sw.title }),
-            el("span", { className: "pill pill-muted", text: sw.status }),
+            el("span", { className: "pill tiny " + (running ? "pill-ok" : "pill-muted"), text: sw.status || "completed" }),
           ]),
-          el("div", { className: "muted tiny", text: sw.goal || "" }),
+          sw.goal ? el("div", { className: "muted tiny", text: sw.goal }) : null,
         ]),
       );
     }
   }
-  panel.appendChild(swarmCard);
 
-  const artCard = el("div", { className: "card stack-sm" }, [
-    el("h3", { text: "Canvas Artifacts (" + state.artifacts.length + ")" }),
+  const artCol = el("div", { className: "card stack-sm" }, [
+    el("div", { className: "row-between" }, [
+      el("div", { className: "row-gap" }, [
+        svgIcon("code", 16),
+        el("strong", { text: "Canvas Artifacts (" + state.artifacts.length + ")" }),
+      ]),
+      el("span", { className: "tiny mono muted", text: "Auto-synced" }),
+    ]),
   ]);
   if (state.artifacts.length === 0) {
-    artCard.appendChild(el("p", { className: "muted", text: "No Canvas artifacts created yet." }));
+    artCol.appendChild(
+      el("div", { className: "empty-state-inline" }, [
+        svgIcon("code", 15),
+        el("span", { text: "No Canvas artifacts created yet." }),
+      ]),
+    );
   } else {
     for (const art of state.artifacts.slice(0, 15)) {
       const fullContent = art.content || "";
       const isExpanded = Boolean(state.expandedArtifactIds[art.id]);
       const isLong = fullContent.length > 1000;
       const preview = isExpanded ? fullContent : fullContent.slice(0, 1000) + (isLong ? "\\n..." : "");
-      artCard.appendChild(
-        el("div", { className: "issue-card" }, [
+      artCol.appendChild(
+        el("div", { className: "artifact-item-card" }, [
           el("div", { className: "row-between" }, [
-            el("strong", { text: art.title }),
+            el("div", { className: "row-gap min-w-0" }, [
+              el("strong", { className: "truncate", text: art.title }),
+              el("span", { className: "pill pill-muted mono tiny", text: art.kind + " · v" + (art.version || 1) }),
+            ]),
             el("div", { className: "row-gap" }, [
-              el("span", { className: "pill pill-muted", text: art.kind + " · v" + (art.version || 1) }),
-              el("button", {
-                type: "button",
-                className: "btn btn-secondary btn-xs",
-                text: "Copy",
-                onClick: async () => {
-                  try {
-                    await navigator.clipboard.writeText(fullContent);
-                    showToast("Artifact copied.");
-                  } catch {
-                    showToast("Clipboard unavailable.");
-                  }
+              el(
+                "button",
+                {
+                  type: "button",
+                  className: "btn btn-secondary btn-xs",
+                  onClick: async () => {
+                    try {
+                      await navigator.clipboard.writeText(fullContent);
+                      showToast("Artifact copied.");
+                    } catch {
+                      showToast("Clipboard unavailable.");
+                    }
+                  },
                 },
-              }),
+                [svgIcon("copy", 12), el("span", { text: "Copy" })],
+              ),
               isLong
                 ? el("button", {
                     type: "button",
@@ -2286,7 +2353,7 @@ function renderSwarmsAndArtifacts() {
       );
     }
   }
-  panel.appendChild(artCard);
+  panel.appendChild(el("div", { className: "swarms-split" }, [swarmCol, artCol]));
 }
 
 function renderInbox() {
@@ -2303,40 +2370,108 @@ function renderInbox() {
       node.classList.add("hidden");
     }
   }
-  panel.appendChild(
-    el("div", { className: "card row-between" }, [
-      el("h3", { text: "Notifications (" + state.unreadCount + " unread)" }),
-      el("button", {
-        type: "button",
-        className: "btn btn-secondary btn-sm",
-        text: "Mark All Read",
-        onClick: async () => {
-          try {
-            await api("POST", "/api/notifications/read-all", {});
-            await loadInbox();
-          } catch (err) {
-            showToast(err.message);
-          }
+
+  const shell = el("div", { className: "inbox-shell" });
+  const filters = [
+    ["all", "All"],
+    ["unread", "Unread (" + state.unreadCount + ")"],
+    ["approvals", "Approvals"],
+    ["system", "System"],
+  ];
+
+  shell.appendChild(
+    el("div", { className: "row-between" }, [
+      el("div", { className: "row-gap" }, [
+        el("h3", { className: "brief-title", text: "Notifications" }),
+        el(
+          "div",
+          { className: "inbox-filter-pills" },
+          filters.map(([id, lbl]) =>
+            el("button", {
+              type: "button",
+              className: "brief-pill" + (state.inboxFilter === id ? " active" : ""),
+              text: lbl,
+              onClick: () => {
+                state.inboxFilter = id;
+                renderInbox();
+              },
+            }),
+          ),
+        ),
+      ]),
+      el(
+        "button",
+        {
+          type: "button",
+          className: "btn btn-secondary btn-sm",
+          onClick: async () => {
+            try {
+              await api("POST", "/api/notifications/read-all", {});
+              await loadInbox();
+            } catch (err) {
+              showToast(err.message);
+            }
+          },
         },
-      }),
+        [svgIcon("check", 13), el("span", { text: "Mark All Read" })],
+      ),
     ]),
   );
-  if (state.notifications.length === 0) {
-    panel.appendChild(el("div", { className: "card muted", text: "Inbox is empty." }));
-    return;
-  }
-  for (const n of state.notifications) {
-    panel.appendChild(
+
+  const pendingApprovals = state.interactions.filter((item) => item.status === "pending");
+  if (pendingApprovals.length > 0 && (state.inboxFilter === "all" || state.inboxFilter === "approvals")) {
+    shell.appendChild(
       el("div", { className: "card stack-sm" }, [
         el("div", { className: "row-between" }, [
-          el("strong", { text: n.title }),
-          el("span", { className: "pill " + (n.readAt ? "pill-muted" : "pill-warn"), text: n.readAt ? "Read" : n.severity }),
+          el("div", { className: "row-gap" }, [
+            el("span", { className: "status-dot status-dot-warn" }),
+            el("strong", { text: "Pending Approvals (" + pendingApprovals.length + " awaiting)" }),
+          ]),
+          el("span", { className: "tiny mono prio-high", text: "Action required" }),
         ]),
-        renderRichContent(n.body),
-        el("div", { className: "muted tiny", text: new Date(n.createdAt).toLocaleString() }),
+        ...pendingApprovals.slice(0, 5).map((req) => buildApprovalCard(req)),
       ]),
     );
   }
+
+  const filtered = state.notifications.filter((n) => {
+    if (state.inboxFilter === "unread") return !n.readAt;
+    if (state.inboxFilter === "approvals") return /approv|pin|permission/i.test((n.title || "") + " " + (n.body || ""));
+    if (state.inboxFilter === "system") return /brief|tls|host|system|health|backup/i.test((n.title || "") + " " + (n.body || ""));
+    return true;
+  });
+
+  if (filtered.length === 0) {
+    shell.appendChild(
+      el("div", { className: "empty-state-card" }, [
+        el("span", { className: "empty-icon-capsule" }, [svgIcon("bell", 20)]),
+        el("div", { className: "fw-600", text: state.notifications.length === 0 ? "Inbox is empty" : "No notifications match this filter" }),
+        el("div", { className: "tiny muted", text: "Alerts, brief digests, and approval requests appear here in real time." }),
+      ]),
+    );
+    panel.appendChild(shell);
+    return;
+  }
+
+  for (const n of filtered) {
+    const isUnread = !n.readAt;
+    shell.appendChild(
+      el("div", { className: "notif-card" + (isUnread ? " unread" : "") }, [
+        el("div", { className: "row-between" }, [
+          el("div", { className: "row-gap min-w-0" }, [
+            el("span", {
+              className: "pill tiny mono " + (isUnread ? (n.severity === "warn" || n.severity === "error" ? "pill-warn" : "pill-accent") : "pill-muted"),
+              text: isUnread ? (n.severity || "info") + " · unread" : "Read",
+            }),
+            el("strong", { className: "truncate", text: n.title }),
+          ]),
+          el("span", { className: "muted tiny mono", text: new Date(n.createdAt).toLocaleString() }),
+        ]),
+        renderRichContent(n.body),
+      ]),
+    );
+  }
+  panel.appendChild(shell);
 }
 
 async function selectAgent(agentId) {
@@ -2510,24 +2645,45 @@ function renderSecurityPanel() {
   if (!panel) return;
   panel.textContent = "";
 
-  const grid = el("div", { className: "stack" });
+  const shell = el("div", { className: "security-shell" });
+  shell.appendChild(
+    el("div", { className: "row-between" }, [
+      el("div", {}, [
+        el("span", { className: "eyebrow", text: "Host Governance & Credentials" }),
+        el("h3", { className: "brief-title", text: "Security & Setup" }),
+      ]),
+      el("div", { className: "row-gap" }, [
+        el("span", {
+          className: "pill pill-muted mono tiny",
+          text: (window.location.host || "localhost") + " · " + (state.hostInfo?.mode || "local").toUpperCase(),
+        }),
+        el("span", {
+          className: "pill tiny " + (state.adminPinConfigured ? "pill-ok" : "pill-warn"),
+          text: state.adminPinConfigured ? "Hardened Host" : "PIN Setup Needed",
+        }),
+      ]),
+    ]),
+  );
 
   // 1. Admin PIN setup & update card
   const pinCard = el("div", { className: "card stack-sm" });
   pinCard.appendChild(
-    el("div", { className: "row-between" }, [
-      el("strong", { text: "Remote Admin PIN" }),
+    el("div", { className: "security-card-head" }, [
+      el("div", { className: "row-gap" }, [
+        el("span", { className: "agent-avatar role-emerald" }, [svgIcon("shieldCheck", 15)]),
+        el("div", {}, [
+          el("strong", { text: "Remote Admin PIN" }),
+          el("div", {
+            className: "muted tiny",
+            text: "Required on remote VPS hosts for ESTOP, privileged approvals, Daily Brief edits, provider keys, and device management.",
+          }),
+        ]),
+      ]),
       el("span", {
-        className: "pill " + (state.adminPinConfigured ? "pill-ok" : "pill-warn"),
+        className: "pill tiny " + (state.adminPinConfigured ? "pill-ok" : "pill-warn"),
         text: state.adminPinConfigured ? "Configured" : "Not Configured",
       }),
     ]),
-  );
-  pinCard.appendChild(
-    el("div", {
-      className: "muted tiny",
-      text: "Required on remote VPS hosts for ESTOP, privileged approvals, Daily Brief edits, provider keys, and device management.",
-    }),
   );
 
   let newPinVal = "";
@@ -2574,7 +2730,7 @@ function renderSecurityPanel() {
   if (state.adminPinConfigured) {
     pinForm.appendChild(
       el("label", { className: "field" }, [
-        el("span", { text: "Current Admin PIN" }),
+        el("span", { className: "eyebrow", text: "Current Admin PIN" }),
         el("input", {
           type: "password",
           className: "input",
@@ -2587,7 +2743,7 @@ function renderSecurityPanel() {
   } else {
     pinForm.appendChild(
       el("label", { className: "field" }, [
-        el("span", { text: "Owner Password (required when signed in with Owner account)" }),
+        el("span", { className: "eyebrow", text: "Owner Password (required when signed in with Owner account)" }),
         el("input", {
           type: "password",
           className: "input",
@@ -2600,7 +2756,7 @@ function renderSecurityPanel() {
 
   pinForm.appendChild(
     el("label", { className: "field" }, [
-      el("span", { text: state.adminPinConfigured ? "New Admin PIN (4–32 chars)" : "Set Admin PIN (4–32 chars)" }),
+      el("span", { className: "eyebrow", text: state.adminPinConfigured ? "New Admin PIN (4–32 chars)" : "Set Admin PIN (4–32 chars)" }),
       el("input", {
         type: "password",
         className: "input",
@@ -2612,7 +2768,7 @@ function renderSecurityPanel() {
   );
   pinForm.appendChild(
     el("label", { className: "field" }, [
-      el("span", { text: "Confirm Admin PIN" }),
+      el("span", { className: "eyebrow", text: "Confirm Admin PIN" }),
       el("input", {
         type: "password",
         className: "input",
@@ -2624,53 +2780,79 @@ function renderSecurityPanel() {
   );
   pinForm.appendChild(
     el("div", { className: "row-gap" }, [
-      el("button", {
-        type: "submit",
-        className: "btn btn-primary btn-sm",
-        text: state.adminPinConfigured ? "Update Admin PIN" : "Set Admin PIN",
-      }),
+      el(
+        "button",
+        { type: "submit", className: "btn btn-primary btn-sm" },
+        [svgIcon("check", 13), el("span", { text: state.adminPinConfigured ? "Update Admin PIN" : "Set Admin PIN" })],
+      ),
     ]),
   );
   pinCard.appendChild(pinForm);
-  grid.appendChild(pinCard);
 
   // 2. Remote Bridge Pause / Resume card
-  const bridgeCard = el("div", { className: "card row-between" }, [
-    el("div", {}, [
-      el("strong", { text: "Remote Bridge Access" }),
-      el("div", {
-        className: "muted tiny",
-        text: state.bridgePaused
-          ? "Bridge is currently PAUSED. Remote clients are blocked until resumed."
-          : "Bridge is active and accepting authenticated clients.",
+  const bridgeCard = el("div", { className: "card stack-sm" }, [
+    el("div", { className: "security-card-head" }, [
+      el("div", { className: "row-gap" }, [
+        el("span", { className: "agent-avatar role-indigo" }, [svgIcon("link", 15)]),
+        el("div", {}, [
+          el("strong", { text: "Remote Bridge Access" }),
+          el("div", {
+            className: "muted tiny",
+            text: state.bridgePaused
+              ? "Bridge is currently PAUSED. Remote clients are blocked until resumed."
+              : "Bridge is active and accepting authenticated clients.",
+          }),
+        ]),
+      ]),
+      el("span", {
+        className: "pill tiny " + (state.bridgePaused ? "pill-danger" : "pill-ok"),
+        text: state.bridgePaused ? "Paused" : "Active",
       }),
     ]),
-    el("button", {
-      type: "button",
-      className: state.bridgePaused ? "btn btn-primary btn-sm" : "btn btn-danger btn-sm",
-      text: state.bridgePaused ? "Resume Bridge" : "Pause Bridge",
-      onClick: async () => {
-        try {
-          await api("POST", "/api/bridge/pause", { paused: !state.bridgePaused });
-          showToast(state.bridgePaused ? "Remote Bridge resumed." : "Remote Bridge paused.");
-          await loadSecurityPanel();
-        } catch (err) {
-          showToast(err.message);
-        }
-      },
-    }),
+    el("div", { className: "row-gap" }, [
+      el(
+        "button",
+        {
+          type: "button",
+          className: state.bridgePaused ? "btn btn-primary btn-sm" : "btn btn-danger btn-sm",
+          onClick: async () => {
+            try {
+              await api("POST", "/api/bridge/pause", { paused: !state.bridgePaused });
+              showToast(state.bridgePaused ? "Remote Bridge resumed." : "Remote Bridge paused.");
+              await loadSecurityPanel();
+            } catch (err) {
+              showToast(err.message);
+            }
+          },
+        },
+        [svgIcon(state.bridgePaused ? "play" : "pause", 13), el("span", { text: state.bridgePaused ? "Resume Bridge" : "Pause Bridge" })],
+      ),
+    ]),
   ]);
-  grid.appendChild(bridgeCard);
 
-  // 3. Quick Provider API Key card
+  // 3. Quick Provider API Key card + 6-provider monochrome glyph grid
   const provCard = el("div", { className: "card stack-sm" });
-  provCard.appendChild(el("strong", { text: "Quick AI Provider API Key" }));
-  provCard.appendChild(
-    el("div", {
-      className: "muted tiny",
-      text: "Save an encrypted provider API key directly to this host (requires Admin PIN on remote VPS).",
-    }),
+  const configuredIds = new Set(
+    (state.providers || [])
+      .filter((p) => p && (p.configured || p.hasApiKey || p.status === "ready" || p.connected))
+      .map((p) => String(p.id || p.providerId || "").toLowerCase()),
   );
+  provCard.appendChild(
+    el("div", { className: "security-card-head" }, [
+      el("div", { className: "row-gap" }, [
+        el("span", { className: "agent-avatar role-amber" }, [svgIcon("key", 15)]),
+        el("div", {}, [
+          el("strong", { text: "Quick AI Provider API Key" }),
+          el("div", {
+            className: "muted tiny",
+            text: "Save an encrypted provider API key directly to this host (requires Admin PIN on remote VPS).",
+          }),
+        ]),
+      ]),
+      el("span", { className: "tiny mono role-emerald", text: configuredIds.size + " active" }),
+    ]),
+  );
+
   let selectedProv = "anthropic";
   let provKeyVal = "";
   const provOptions = [
@@ -2711,9 +2893,9 @@ function renderSecurityPanel() {
       },
     },
     [
-      el("label", { className: "field" }, [el("span", { text: "Provider" }), provSelect]),
+      el("label", { className: "field" }, [el("span", { className: "eyebrow", text: "Provider" }), provSelect]),
       el("label", { className: "field" }, [
-        el("span", { text: "API Key" }),
+        el("span", { className: "eyebrow", text: "API Key" }),
         el("input", {
           type: "password",
           className: "input",
@@ -2723,70 +2905,130 @@ function renderSecurityPanel() {
         }),
       ]),
       el("div", { className: "row-gap" }, [
-        el("button", { type: "submit", className: "btn btn-primary btn-sm", text: "Save API Key" }),
+        el(
+          "button",
+          { type: "submit", className: "btn btn-primary btn-sm" },
+          [svgIcon("check", 13), el("span", { text: "Save API Key" })],
+        ),
       ]),
     ],
   );
   provCard.appendChild(provForm);
-  grid.appendChild(provCard);
 
-  // 4. Connected Devices card
-  const devCard = el("div", { className: "card stack-sm" });
-  devCard.appendChild(el("strong", { text: "Connected Devices (" + state.devices.length + ")" }));
+  const badgeProviders = [
+    ["anthropic", "Anthropic"],
+    ["openai", "OpenAI"],
+    ["gemini", "Gemini"],
+    ["xai", "xAI"],
+    ["deepseek", "DeepSeek"],
+    ["groq", "Groq"],
+  ];
+  provCard.appendChild(
+    el(
+      "div",
+      { className: "provider-pill-grid" },
+      badgeProviders.map(([pid, pname]) => {
+        const isOn = configuredIds.has(pid) || configuredIds.has(pname.toLowerCase());
+        return el("div", { className: "provider-pill" + (isOn ? " active" : "") }, [
+          el("span", { className: "row-gap" }, [providerGlyph(pid, 13), el("span", { text: pname })]),
+          el("span", { className: "status-dot " + (isOn ? "status-dot-safe" : "") }),
+        ]);
+      }),
+    ),
+  );
+
+  // 4. Connected Devices card with Laptop / Monitor / Smartphone Icons
+  const pendingDevs = state.devices.filter((d) => d.status === "pending").length;
+  const devCard = el("div", { className: "card stack-sm" }, [
+    el("div", { className: "security-card-head" }, [
+      el("div", { className: "row-gap" }, [
+        svgIcon("monitor", 16),
+        el("strong", { text: "Connected Devices (" + state.devices.length + ")" }),
+      ]),
+      pendingDevs > 0
+        ? el("span", { className: "tiny mono prio-high", text: pendingDevs + " pending approval" })
+        : el("span", { className: "tiny mono muted", text: "Paired sessions" }),
+    ]),
+  ]);
   if (state.devices.length === 0) {
-    devCard.appendChild(el("div", { className: "muted tiny", text: "No registered device sessions yet." }));
+    devCard.appendChild(
+      el("div", { className: "empty-state-inline" }, [
+        svgIcon("laptop", 15),
+        el("span", { text: "No registered device sessions yet." }),
+      ]),
+    );
   } else {
+    const devList = el("div", { className: "device-list" });
     for (const dev of state.devices) {
       const actions = [];
       if (dev.status === "pending") {
         actions.push(
-          el("button", {
-            type: "button",
-            className: "btn btn-primary btn-sm",
-            text: "Approve",
-            onClick: async () => {
-              try {
-                await api("POST", "/api/auth/devices/" + encodeURIComponent(dev.id) + "/approve", {});
-                showToast("Approved " + dev.deviceName);
-                await loadSecurityPanel();
-              } catch (err) {
-                showToast(err.message);
-              }
+          el(
+            "button",
+            {
+              type: "button",
+              className: "btn btn-primary btn-xs",
+              onClick: async () => {
+                try {
+                  await api("POST", "/api/auth/devices/" + encodeURIComponent(dev.id) + "/approve", {});
+                  showToast("Approved " + dev.deviceName);
+                  await loadSecurityPanel();
+                } catch (err) {
+                  showToast(err.message);
+                }
+              },
             },
-          }),
+            [svgIcon("check", 12), el("span", { text: "Approve" })],
+          ),
         );
       }
       if (dev.status !== "revoked" && !dev.current) {
         actions.push(
-          el("button", {
-            type: "button",
-            className: "btn btn-danger btn-sm",
-            text: "Revoke",
-            onClick: async () => {
-              try {
-                await api("POST", "/api/auth/devices/" + encodeURIComponent(dev.id) + "/revoke", {});
-                showToast("Revoked " + dev.deviceName);
-                await loadSecurityPanel();
-              } catch (err) {
-                showToast(err.message);
-              }
+          el(
+            "button",
+            {
+              type: "button",
+              className: "btn btn-danger btn-xs",
+              onClick: async () => {
+                try {
+                  await api("POST", "/api/auth/devices/" + encodeURIComponent(dev.id) + "/revoke", {});
+                  showToast("Revoked " + dev.deviceName);
+                  await loadSecurityPanel();
+                } catch (err) {
+                  showToast(err.message);
+                }
+              },
             },
-          }),
+            [svgIcon("x", 12), el("span", { text: "Revoke" })],
+          ),
         );
       }
-      devCard.appendChild(
-        el("div", { className: "row-between" }, [
-          el("div", {}, [
-            el("div", { text: dev.deviceName + (dev.current ? " (This Browser)" : "") }),
-            el("div", { className: "muted tiny mono", text: dev.status + " · " + (dev.platform || "web") }),
+      if (dev.current) {
+        actions.push(el("span", { className: "pill pill-ok tiny mono", text: "Current" }));
+      }
+      devList.appendChild(
+        el("div", { className: "device-row" + (dev.status === "pending" ? " pending" : "") }, [
+          el("div", { className: "row-gap min-w-0" }, [
+            el("span", { className: "agent-avatar" }, [deviceIcon(dev.platform || dev.deviceName, 15)]),
+            el("div", { className: "min-w-0" }, [
+              el("div", { className: "fw-600 truncate", text: dev.deviceName + (dev.current ? " (This Browser)" : "") }),
+              el("div", {
+                className: "tiny mono " + (dev.status === "pending" ? "prio-high" : dev.status === "revoked" ? "prio-urgent" : "muted"),
+                text: dev.status + " · " + (dev.platform || "web"),
+              }),
+            ]),
           ]),
           el("div", { className: "row-gap" }, actions),
         ]),
       );
     }
+    devCard.appendChild(devList);
   }
-  grid.appendChild(devCard);
-  panel.appendChild(grid);
+
+  const leftCol = el("div", { className: "security-col" }, [pinCard, bridgeCard]);
+  const rightCol = el("div", { className: "security-col" }, [provCard, devCard]);
+  shell.appendChild(el("div", { className: "security-grid" }, [leftCol, rightCol]));
+  panel.appendChild(shell);
 }
 
 async function refreshAll() {
