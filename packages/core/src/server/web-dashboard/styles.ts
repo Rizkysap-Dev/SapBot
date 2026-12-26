@@ -1674,9 +1674,199 @@ html[data-theme="light"] .alert-estop {
   flex-wrap: wrap;
 }
 
+/* Stage 3 — Kanban V2, Swarms & Canvas V2, Notifications Inbox V2, Security & Setup V2 */
+.kanban-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 12px 14px;
+  border-radius: var(--radius-card);
+  background: var(--k3-bg-pane);
+  border: 1px solid var(--k3-border-subtle);
+  box-shadow: var(--k3-specular-top);
+}
+.kanban-create-inline {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  min-width: 240px;
+  flex-wrap: wrap;
+}
+.kanban-create-inline .kanban-title-input {
+  flex: 1;
+  min-width: 180px;
+}
+.kanban-col-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--k3-border-subtle);
+}
+.issue-card-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+.issue-card-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-top: 4px;
+}
+.prio-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: capitalize;
+}
+.kanban-status-select {
+  width: auto;
+  min-width: 0;
+  padding: 3px 9px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--k3-border-strong);
+  background: var(--k3-bg-pane);
+  color: var(--k3-text-secondary);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  cursor: pointer;
+}
+
+.swarms-split {
+  display: grid;
+  grid-template-columns: minmax(280px, 40%) minmax(0, 1fr);
+  gap: 18px;
+  align-items: start;
+}
+.swarm-item-card,
+.artifact-item-card {
+  background: var(--k3-bg-surface);
+  border: 1px solid var(--k3-border-subtle);
+  border-radius: 12px;
+  padding: 13px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  box-shadow: var(--k3-specular-top);
+}
+
+.inbox-shell {
+  width: 100%;
+  max-width: 860px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.inbox-filter-pills {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px;
+  border-radius: var(--radius-pill);
+  background: var(--k3-bg-surface);
+  border: 1px solid var(--k3-border-subtle);
+  flex-wrap: wrap;
+}
+.notif-card {
+  background: var(--k3-bg-pane);
+  border: 1px solid var(--k3-border-subtle);
+  border-radius: 12px;
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  box-shadow: var(--k3-specular-top);
+}
+.notif-card.unread {
+  border-color: var(--k3-border-strong);
+}
+
+.security-shell {
+  width: 100%;
+  max-width: 1180px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+.security-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 18px;
+  align-items: start;
+}
+.security-col {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+.security-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+.provider-pill-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 6px;
+}
+.provider-pill {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 7px 10px;
+  border-radius: 9px;
+  background: var(--k3-bg-surface);
+  border: 1px solid var(--k3-border-subtle);
+  font-size: 11.5px;
+  color: var(--k3-text-secondary);
+}
+.provider-pill.active {
+  border-color: var(--k3-border-strong);
+  color: var(--k3-text-primary);
+}
+.device-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.device-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 11px 12px;
+  border-radius: 11px;
+  background: var(--k3-bg-surface);
+  border: 1px solid var(--k3-border-subtle);
+}
+.device-row.pending {
+  border-color: var(--k3-warn-border);
+  background: var(--k3-warn-bg);
+}
+
 @media (max-width: 1020px) {
-  .overview-grid {
+  .overview-grid,
+  .swarms-split,
+  .security-grid {
     grid-template-columns: minmax(0, 1fr);
+  }
+  .provider-pill-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 

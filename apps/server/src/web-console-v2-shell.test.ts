@@ -90,6 +90,13 @@ describe("Hosted Web Console — Option B V2 Shell, Icon Engine & CSP Hardening"
       "empty-state-card",
       "tool-pill",
       "channel-header",
+      "kanban-toolbar",
+      "kanban-status-select",
+      "swarms-split",
+      "inbox-filter-pills",
+      "security-grid",
+      "provider-pill-grid",
+      "device-list",
     ]) {
       assert.ok(WEB_DASHBOARD_JS.includes(fnName), `Expected client JS to include ${fnName}`);
     }
