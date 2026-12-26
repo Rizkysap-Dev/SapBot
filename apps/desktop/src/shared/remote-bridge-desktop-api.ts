@@ -63,6 +63,7 @@ import type {
   McpOAuthFlowState,
   McpPromptDescriptor,
   McpPromptGetResult,
+  McpRegistryServerItem,
   McpResourceDescriptor,
   McpResourceReadResult,
   McpServer,
@@ -1453,6 +1454,24 @@ export function createRemoteBridgeDesktopApi(transport: RemoteBridgeTransport): 
     toggleMcpServer: async (id, enabled) =>
       (await req<{ server: McpServer | null }>("PATCH", `/api/mcp/servers/${enc(id)}/toggle`, { enabled }))
         .server,
+    toggleMcpServerTool: async (id, toolName, enabled) =>
+      (
+        await req<{ server: McpServer | null }>("PATCH", `/api/mcp/servers/${enc(id)}/tools/toggle`, {
+          toolName,
+          enabled,
+        })
+      ).server,
+    searchMcpRegistry: async (params) => {
+      const qs = new URLSearchParams();
+      if (params?.query?.trim()) qs.set("q", params.query.trim());
+      if (typeof params?.limit === "number") qs.set("limit", String(params.limit));
+      if (params?.cursor?.trim()) qs.set("cursor", params.cursor.trim());
+      const suffix = qs.toString() ? `?${qs.toString()}` : "";
+      return req<{ items: McpRegistryServerItem[]; nextCursor: string | null }>(
+        "GET",
+        `/api/mcp/registry/search${suffix}`,
+      );
+    },
     deleteMcpServer: async (id) =>
       (await req<{ deleted: boolean }>("DELETE", `/api/mcp/servers/${enc(id)}`)).deleted,
     probeMcpServer: async (id) =>

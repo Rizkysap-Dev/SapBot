@@ -217,6 +217,8 @@ export const IPC_CHANNELS = {
   mcpCreateServer: "sapbot:mcp:create-server",
   mcpUpdateServer: "sapbot:mcp:update-server",
   mcpToggleServer: "sapbot:mcp:toggle-server",
+  mcpToggleServerTool: "sapbot:mcp:toggle-server-tool",
+  mcpSearchRegistry: "sapbot:mcp:search-registry",
   mcpDeleteServer: "sapbot:mcp:delete-server",
   mcpProbeServer: "sapbot:mcp:probe-server",
   mcpCallTool: "sapbot:mcp:call-tool",

@@ -1,10 +1,11 @@
-import type {
-  BitwardenConnectorStatus,
-  GitHubConnectorStatus,
-  GitHubDeviceFlowState,
-  GoogleWorkspaceConnectorStatus,
-  LinkedInConnectorStatus,
-  McpServer,
+import {
+  type BitwardenConnectorStatus,
+  type GitHubConnectorStatus,
+  type GitHubDeviceFlowState,
+  type GoogleWorkspaceConnectorStatus,
+  type LinkedInConnectorStatus,
+  type McpServer,
+  REMOTE_OAUTH_MCP_PRESETS,
 } from "@sapbot/contracts";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Linking, Text, TextInput, View } from "react-native";
@@ -24,15 +25,13 @@ interface RemoteMcpPreset {
   mode: "oauth" | "connector-sync";
 }
 
-const REMOTE_OAUTH_PRESETS: RemoteMcpPreset[] = [
-  { name: "Notion Workspace", url: "https://mcp.notion.com/mcp", mode: "oauth" },
-  { name: "Linear Issues", url: "https://mcp.linear.app/mcp", mode: "oauth" },
-  { name: "Jira & Atlassian", url: "https://mcp.atlassian.com/v2/mcp", mode: "oauth" },
-  { name: "Sentry Diagnostics", url: "https://mcp.sentry.dev/mcp", mode: "oauth" },
-  { name: "Cloudflare Workers", url: "https://mcp.cloudflare.com/mcp", mode: "oauth" },
-  { name: "Figma Design Tokens", url: "https://mcp.figma.com/mcp", mode: "oauth" },
-  { name: "GitHub MCP Connector", url: "https://api.githubcopilot.com/mcp/", mode: "connector-sync" },
-];
+const REMOTE_OAUTH_PRESETS: RemoteMcpPreset[] = REMOTE_OAUTH_MCP_PRESETS.filter((p) => Boolean(p.url)).map(
+  (p) => ({
+    name: p.name,
+    url: p.url ?? "",
+    mode: p.authMethod === "connector-sync" ? "connector-sync" : "oauth",
+  }),
+);
 
 export function McpConnectorsSection({
   client,

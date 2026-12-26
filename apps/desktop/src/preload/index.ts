@@ -264,6 +264,9 @@ const localApi: SapBotDesktopApi = {
   createMcpServer: (input) => ipcRenderer.invoke(IPC_CHANNELS.mcpCreateServer, input),
   updateMcpServer: (input) => ipcRenderer.invoke(IPC_CHANNELS.mcpUpdateServer, input),
   toggleMcpServer: (id, enabled) => ipcRenderer.invoke(IPC_CHANNELS.mcpToggleServer, id, enabled),
+  toggleMcpServerTool: (id, toolName, enabled) =>
+    ipcRenderer.invoke(IPC_CHANNELS.mcpToggleServerTool, id, toolName, enabled),
+  searchMcpRegistry: (params) => ipcRenderer.invoke(IPC_CHANNELS.mcpSearchRegistry, params),
   deleteMcpServer: (id) => ipcRenderer.invoke(IPC_CHANNELS.mcpDeleteServer, id),
   probeMcpServer: (id) => ipcRenderer.invoke(IPC_CHANNELS.mcpProbeServer, id),
   callMcpTool: (input) => ipcRenderer.invoke(IPC_CHANNELS.mcpCallTool, input),

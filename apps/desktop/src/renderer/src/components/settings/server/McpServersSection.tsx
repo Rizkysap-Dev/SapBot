@@ -1,5 +1,17 @@
-import type { McpServer } from "@sapbot/contracts";
-import { ExternalLink, Globe, Pencil, Plug, Plus, Power, RefreshCw, Trash2 } from "lucide-react";
+import { type McpRegistryServerItem, type McpServer, parseMcpServersJsonSnippet } from "@sapbot/contracts";
+import {
+  Code2,
+  ExternalLink,
+  Globe,
+  Loader2,
+  Pencil,
+  Plug,
+  Plus,
+  Power,
+  RefreshCw,
+  Search,
+  Trash2,
+} from "lucide-react";
 import type React from "react";
 import { useCallback, useEffect, useState } from "react";
 import { MARKETPLACE_APPS } from "../../../data/marketplace-catalog";
@@ -38,6 +50,16 @@ export function McpServersSection({
   const [confirmMcpId, setConfirmMcpId] = useState<string | null>(null);
   const [editingServer, setEditingServer] = useState<McpServer | null>(null);
   const [oauthBusyServerId, setOauthBusyServerId] = useState<string | null>(null);
+  const [probingServerId, setProbingServerId] = useState<string | null>(null);
+  const [expandedToolSchemaKey, setExpandedToolSchemaKey] = useState<string | null>(null);
+  const [addTab, setAddTab] = useState<"form" | "json" | "registry">("form");
+  const [jsonSnippet, setJsonSnippet] = useState("");
+  const [importingJson, setImportingJson] = useState(false);
+  const [registryQuery, setRegistryQuery] = useState("");
+  const [registryItems, setRegistryItems] = useState<McpRegistryServerItem[]>([]);
+  const [registryLoading, setRegistryLoading] = useState(false);
+  const [registryError, setRegistryError] = useState<string | null>(null);
+  const [installingRegistryId, setInstallingRegistryId] = useState<string | null>(null);
   const [pluginsSnapshot, setPluginsSnapshot] = useState<Awaited<
     ReturnType<typeof window.sapbot.listUserPlugins>
   > | null>(null);
@@ -68,140 +90,381 @@ export function McpServersSection({
 
   return (
     <div className="space-y-6">
-      <SettingsCardGroup title={t("Add MCP Server (STDIO or HTTP)", "Tambah Server MCP (STDIO atau HTTP)")}>
+      <SettingsCardGroup
+        title={t(
+          "Add MCP Server (Form, Paste JSON, or Official Registry)",
+          "Tambah Server MCP (Form, Tempel JSON, atau Registry Resmi)",
+        )}
+      >
         <div className="space-y-3 p-4">
-          <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-            <input
-              type="text"
-              aria-label={t("MCP server name", "Nama server MCP")}
-              value={mcpName}
-              onChange={(e) => setMcpName(e.target.value)}
-              placeholder={t(
-                "Server Name (e.g. Filesystem / Postgres)",
-                "Nama Server (mis. Filesystem / Postgres)",
-              )}
-              className="k3-input px-3 py-1.5 text-xs"
-            />
-            <select
-              aria-label={t("MCP transport", "Transpor MCP")}
-              value={mcpTransport}
-              onChange={(e) => setMcpTransport(e.target.value as "stdio" | "http")}
-              className="k3-input px-3 py-1.5 text-xs"
-            >
-              <option value="stdio">{t("STDIO Process", "Proses STDIO")}</option>
-              <option value="http">{t("HTTP / Streamable HTTP", "HTTP / Streamable HTTP")}</option>
-            </select>
-            {mcpTransport === "stdio" ? (
-              <input
-                type="text"
-                aria-label={t("MCP command", "Perintah MCP")}
-                value={mcpCommand}
-                onChange={(e) => setMcpCommand(e.target.value)}
-                placeholder={t("Command (e.g. npx)", "Perintah (mis. npx)")}
-                className="k3-input px-3 py-1.5 font-mono text-xs"
-              />
-            ) : (
-              <input
-                type="text"
-                aria-label={t("MCP URL", "URL MCP")}
-                value={mcpUrl}
-                onChange={(e) => setMcpUrl(e.target.value)}
-                placeholder="https://mcp.example.com/mcp"
-                className="k3-input px-3 py-1.5 font-mono text-xs"
-              />
-            )}
-          </div>
-          {mcpTransport === "stdio" ? (
-            <>
-              <input
-                type="text"
-                aria-label={t("MCP arguments", "Argumen MCP")}
-                value={mcpArgs}
-                onChange={(e) => setMcpArgs(e.target.value)}
-                placeholder={t(
-                  "Arguments space-separated (e.g. -y @modelcontextprotocol/server-filesystem ~/Workspace)",
-                  "Argumen dipisah spasi (mis. -y @modelcontextprotocol/server-filesystem ~/Workspace)",
-                )}
-                className="k3-input w-full px-3 py-1.5 font-mono text-xs"
-              />
-              <McpKeyValueEditor
-                title={t("Environment Variables / Tokens (optional)", "Variabel ENV / Token (opsional)")}
-                pairs={envPairs}
-                onChange={setEnvPairs}
-                keyPlaceholder="NOTION_TOKEN"
-                valuePlaceholder="ntn_..."
-              />
-            </>
-          ) : (
-            <McpKeyValueEditor
-              title={t("HTTP Headers / Auth Tokens (optional)", "Header HTTP / Token Auth (opsional)")}
-              pairs={headerPairs}
-              onChange={setHeaderPairs}
-              keyPlaceholder="Authorization"
-              valuePlaceholder="Bearer ntn_..."
-              treatAllValuesSecret
-            />
-          )}
-          <div className="flex justify-end">
+          <div className="flex flex-wrap items-center gap-1.5 border-b border-[var(--k3-border-subtle)] pb-2.5">
             <button
               type="button"
-              onClick={async () => {
-                if (!mcpName.trim()) {
-                  onNotify(t("Server name is required.", "Nama server wajib diisi."));
-                  return;
-                }
-                if (mcpTransport === "stdio" && !mcpCommand.trim()) {
-                  onNotify(t("Command is required for stdio MCP.", "Perintah wajib diisi untuk MCP stdio."));
-                  return;
-                }
-                if (mcpTransport === "http" && !mcpUrl.trim()) {
-                  onNotify(t("URL is required for HTTP MCP.", "URL wajib diisi untuk MCP HTTP."));
-                  return;
-                }
-                const parsedArgs = mcpTransport === "stdio" ? parseArgsString(mcpArgs) : [];
-                try {
-                  const created = await window.sapbot.createMcpServer({
-                    name: mcpName.trim(),
-                    transport: mcpTransport,
-                    command: mcpTransport === "stdio" ? mcpCommand.trim() : null,
-                    args: parsedArgs,
-                    env: mcpTransport === "stdio" ? mcpPairsToRecord(envPairs) : {},
-                    url: mcpTransport === "http" ? mcpUrl.trim() : null,
-                    headers: mcpTransport === "http" ? mcpPairsToRecord(headerPairs) : {},
-                    enabled: true,
-                  });
-                  setMcpName("");
-                  setMcpCommand("");
-                  setMcpArgs("");
-                  setMcpUrl("");
-                  setEnvPairs([]);
-                  setHeaderPairs([]);
-                  await onRefreshAutomationData();
-                  onNotify(
-                    created.status === "connected"
-                      ? t(
-                          `Connected ${created.name} (${created.tools.length} tools)!`,
-                          `${created.name} terhubung (${created.tools.length} alat)!`,
-                        )
-                      : t(
-                          `Saved ${created.name} (${created.status}): ${created.lastError ?? "check configuration"}`,
-                          `Tersimpan ${created.name} (${created.status}): ${created.lastError ?? "periksa konfigurasi"}`,
-                        ),
-                  );
-                } catch (err) {
-                  onNotify(
-                    err instanceof Error
-                      ? err.message
-                      : t("Failed to add MCP server", "Gagal menambahkan server MCP"),
-                  );
-                }
-              }}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 px-4 py-1.5 text-xs font-semibold text-[#090A0C] hover:bg-emerald-400"
+              onClick={() => setAddTab("form")}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-[11px] font-medium ${
+                addTab === "form" ? "bg-emerald-500/20 text-emerald-300" : "k3-cta-secondary"
+              }`}
             >
-              <Plus className="h-3.5 w-3.5" />
-              <span>{t("Add MCP Server", "Tambah Server MCP")}</span>
+              <Plus className="h-3 w-3" />
+              {t("Manual Form", "Form Manual")}
+            </button>
+            <button
+              type="button"
+              onClick={() => setAddTab("json")}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-[11px] font-medium ${
+                addTab === "json" ? "bg-emerald-500/20 text-emerald-300" : "k3-cta-secondary"
+              }`}
+            >
+              <Code2 className="h-3 w-3" />
+              {t("Paste mcpServers JSON", "Tempel JSON mcpServers")}
+            </button>
+            <button
+              type="button"
+              onClick={() => setAddTab("registry")}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-[11px] font-medium ${
+                addTab === "registry" ? "bg-emerald-500/20 text-emerald-300" : "k3-cta-secondary"
+              }`}
+            >
+              <Search className="h-3 w-3" />
+              {t("Official MCP Registry", "Registry MCP Resmi")}
             </button>
           </div>
+
+          {addTab === "json" ? (
+            <div className="space-y-2.5">
+              <textarea
+                rows={6}
+                value={jsonSnippet}
+                onChange={(e) => setJsonSnippet(e.target.value)}
+                placeholder={`{\n  "mcpServers": {\n    "notion": { "url": "https://mcp.notion.com/mcp" }\n  }\n}`}
+                className="k3-input w-full px-3 py-2 font-mono text-[11px]"
+              />
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] text-[var(--k3-text-tertiary)]">
+                  {t(
+                    "Supports standard mcpServers JSON for remote HTTP/OAuth and local STDIO servers.",
+                    "Mendukung JSON mcpServers standar untuk server remote HTTP/OAuth maupun STDIO lokal.",
+                  )}
+                </span>
+                <button
+                  type="button"
+                  disabled={importingJson || !jsonSnippet.trim()}
+                  onClick={async () => {
+                    setImportingJson(true);
+                    try {
+                      const parsed = parseMcpServersJsonSnippet(jsonSnippet);
+                      let count = 0;
+                      for (const srv of parsed.servers) {
+                        await window.sapbot.createMcpServer(srv);
+                        count += 1;
+                      }
+                      setJsonSnippet("");
+                      await onRefreshAutomationData();
+                      onNotify(
+                        t(
+                          `Imported ${count} MCP server${count > 1 ? "s" : ""} from JSON!`,
+                          `Berhasil mengimpor ${count} server MCP dari JSON!`,
+                        ),
+                      );
+                    } catch (err) {
+                      onNotify(
+                        err instanceof Error
+                          ? err.message
+                          : t("Failed to import MCP JSON.", "Gagal mengimpor JSON MCP."),
+                      );
+                    } finally {
+                      setImportingJson(false);
+                    }
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 px-4 py-1.5 text-xs font-semibold text-[#090A0C] hover:bg-emerald-400 disabled:opacity-50"
+                >
+                  {importingJson ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Plus className="h-3.5 w-3.5" />
+                  )}
+                  <span>{t("Import JSON", "Impor JSON")}</span>
+                </button>
+              </div>
+            </div>
+          ) : addTab === "registry" ? (
+            <div className="space-y-3">
+              <div className="flex items-center gap-2">
+                <input
+                  type="text"
+                  value={registryQuery}
+                  onChange={(e) => setRegistryQuery(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      void (async () => {
+                        if (!window.sapbot.searchMcpRegistry) return;
+                        setRegistryLoading(true);
+                        setRegistryError(null);
+                        try {
+                          const res = await window.sapbot.searchMcpRegistry({
+                            query: registryQuery.trim(),
+                            limit: 15,
+                          });
+                          setRegistryItems(res.items);
+                        } catch (err) {
+                          setRegistryError(err instanceof Error ? err.message : String(err));
+                        } finally {
+                          setRegistryLoading(false);
+                        }
+                      })();
+                    }
+                  }}
+                  placeholder={t(
+                    "Search registry.modelcontextprotocol.io (min 3 chars, e.g. github, stripe, postgres)...",
+                    "Cari di registry.modelcontextprotocol.io (min 3 huruf, mis. github, stripe, postgres)...",
+                  )}
+                  className="k3-input min-w-0 flex-1 px-3 py-1.5 text-xs"
+                />
+                <button
+                  type="button"
+                  disabled={registryLoading || !window.sapbot.searchMcpRegistry}
+                  onClick={async () => {
+                    if (!window.sapbot.searchMcpRegistry) return;
+                    setRegistryLoading(true);
+                    setRegistryError(null);
+                    try {
+                      const res = await window.sapbot.searchMcpRegistry({
+                        query: registryQuery.trim(),
+                        limit: 15,
+                      });
+                      setRegistryItems(res.items);
+                    } catch (err) {
+                      setRegistryError(err instanceof Error ? err.message : String(err));
+                    } finally {
+                      setRegistryLoading(false);
+                    }
+                  }}
+                  className="k3-cta-primary inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-semibold disabled:opacity-50"
+                >
+                  {registryLoading ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Search className="h-3.5 w-3.5" />
+                  )}
+                  <span>{t("Search", "Cari")}</span>
+                </button>
+              </div>
+              {registryError ? <p className="text-[11px] text-rose-400">{registryError}</p> : null}
+              {registryItems.length > 0 ? (
+                <div className="max-h-64 space-y-2 overflow-y-auto">
+                  {registryItems.map((item) => (
+                    <div
+                      key={item.id}
+                      className="k3-elevated flex items-start justify-between gap-2 rounded-xl p-2.5"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="text-xs font-semibold text-[var(--k3-text-primary)]">
+                            {item.title}
+                          </span>
+                          <span className="font-mono text-[10px] text-[var(--k3-text-tertiary)]">
+                            {item.name}
+                          </span>
+                          {item.suggestedConfig ? (
+                            <span className="rounded bg-sky-500/15 px-1.5 py-0.5 font-mono text-[9.5px] text-sky-300">
+                              {item.suggestedConfig.transport}
+                            </span>
+                          ) : null}
+                        </div>
+                        {item.description ? (
+                          <p className="mt-0.5 text-[11px] text-[var(--k3-text-secondary)]">
+                            {item.description}
+                          </p>
+                        ) : null}
+                      </div>
+                      {item.suggestedConfig ? (
+                        <button
+                          type="button"
+                          disabled={installingRegistryId === item.id}
+                          onClick={async () => {
+                            const cfg = item.suggestedConfig;
+                            if (!cfg) return;
+                            setInstallingRegistryId(item.id);
+                            try {
+                              await window.sapbot.createMcpServer({
+                                name: cfg.name,
+                                transport: cfg.transport,
+                                url: cfg.url ?? null,
+                                command: cfg.command ?? null,
+                                args: cfg.args ?? [],
+                                env: {},
+                                headers: {},
+                                enabled: cfg.transport !== "http",
+                              });
+                              await onRefreshAutomationData();
+                              onNotify(
+                                t(
+                                  `Added ${cfg.name} from Official MCP Registry.`,
+                                  `${cfg.name} ditambahkan dari Registry MCP Resmi.`,
+                                ),
+                              );
+                            } catch (err) {
+                              onNotify(err instanceof Error ? err.message : String(err));
+                            } finally {
+                              setInstallingRegistryId(null);
+                            }
+                          }}
+                          className="k3-cta-secondary shrink-0 rounded-lg px-2.5 py-1 text-[11px] font-medium disabled:opacity-50"
+                        >
+                          {installingRegistryId === item.id ? "..." : t("Install", "Pasang")}
+                        </button>
+                      ) : null}
+                    </div>
+                  ))}
+                </div>
+              ) : !registryLoading ? (
+                <p className="text-[11px] text-[var(--k3-text-tertiary)]">
+                  {t(
+                    "Search the Official MCP Registry to discover verified remote HTTP and npm/uvx MCP servers.",
+                    "Cari di Registry MCP Resmi untuk menemukan server MCP remote HTTP maupun npm/uvx terverifikasi.",
+                  )}
+                </p>
+              ) : null}
+            </div>
+          ) : (
+            <>
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                <input
+                  type="text"
+                  aria-label={t("MCP server name", "Nama server MCP")}
+                  value={mcpName}
+                  onChange={(e) => setMcpName(e.target.value)}
+                  placeholder={t(
+                    "Server Name (e.g. Filesystem / Postgres)",
+                    "Nama Server (mis. Filesystem / Postgres)",
+                  )}
+                  className="k3-input px-3 py-1.5 text-xs"
+                />
+                <select
+                  aria-label={t("MCP transport", "Transpor MCP")}
+                  value={mcpTransport}
+                  onChange={(e) => setMcpTransport(e.target.value as "stdio" | "http")}
+                  className="k3-input px-3 py-1.5 text-xs"
+                >
+                  <option value="stdio">{t("STDIO Process", "Proses STDIO")}</option>
+                  <option value="http">{t("HTTP / Streamable HTTP", "HTTP / Streamable HTTP")}</option>
+                </select>
+                {mcpTransport === "stdio" ? (
+                  <input
+                    type="text"
+                    aria-label={t("MCP command", "Perintah MCP")}
+                    value={mcpCommand}
+                    onChange={(e) => setMcpCommand(e.target.value)}
+                    placeholder={t("Command (e.g. npx)", "Perintah (mis. npx)")}
+                    className="k3-input px-3 py-1.5 font-mono text-xs"
+                  />
+                ) : (
+                  <input
+                    type="text"
+                    aria-label={t("MCP URL", "URL MCP")}
+                    value={mcpUrl}
+                    onChange={(e) => setMcpUrl(e.target.value)}
+                    placeholder="https://mcp.example.com/mcp"
+                    className="k3-input px-3 py-1.5 font-mono text-xs"
+                  />
+                )}
+              </div>
+              {mcpTransport === "stdio" ? (
+                <>
+                  <input
+                    type="text"
+                    aria-label={t("MCP arguments", "Argumen MCP")}
+                    value={mcpArgs}
+                    onChange={(e) => setMcpArgs(e.target.value)}
+                    placeholder={t(
+                      "Arguments space-separated (e.g. -y @modelcontextprotocol/server-filesystem ~/Workspace)",
+                      "Argumen dipisah spasi (mis. -y @modelcontextprotocol/server-filesystem ~/Workspace)",
+                    )}
+                    className="k3-input w-full px-3 py-1.5 font-mono text-xs"
+                  />
+                  <McpKeyValueEditor
+                    title={t("Environment Variables / Tokens (optional)", "Variabel ENV / Token (opsional)")}
+                    pairs={envPairs}
+                    onChange={setEnvPairs}
+                    keyPlaceholder="NOTION_TOKEN"
+                    valuePlaceholder="ntn_..."
+                  />
+                </>
+              ) : (
+                <McpKeyValueEditor
+                  title={t("HTTP Headers / Auth Tokens (optional)", "Header HTTP / Token Auth (opsional)")}
+                  pairs={headerPairs}
+                  onChange={setHeaderPairs}
+                  keyPlaceholder="Authorization"
+                  valuePlaceholder="Bearer ntn_..."
+                  treatAllValuesSecret
+                />
+              )}
+              <div className="flex justify-end">
+                <button
+                  type="button"
+                  onClick={async () => {
+                    if (!mcpName.trim()) {
+                      onNotify(t("Server name is required.", "Nama server wajib diisi."));
+                      return;
+                    }
+                    if (mcpTransport === "stdio" && !mcpCommand.trim()) {
+                      onNotify(
+                        t("Command is required for stdio MCP.", "Perintah wajib diisi untuk MCP stdio."),
+                      );
+                      return;
+                    }
+                    if (mcpTransport === "http" && !mcpUrl.trim()) {
+                      onNotify(t("URL is required for HTTP MCP.", "URL wajib diisi untuk MCP HTTP."));
+                      return;
+                    }
+                    const parsedArgs = mcpTransport === "stdio" ? parseArgsString(mcpArgs) : [];
+                    try {
+                      const created = await window.sapbot.createMcpServer({
+                        name: mcpName.trim(),
+                        transport: mcpTransport,
+                        command: mcpTransport === "stdio" ? mcpCommand.trim() : null,
+                        args: parsedArgs,
+                        env: mcpTransport === "stdio" ? mcpPairsToRecord(envPairs) : {},
+                        url: mcpTransport === "http" ? mcpUrl.trim() : null,
+                        headers: mcpTransport === "http" ? mcpPairsToRecord(headerPairs) : {},
+                        enabled: true,
+                      });
+                      setMcpName("");
+                      setMcpCommand("");
+                      setMcpArgs("");
+                      setMcpUrl("");
+                      setEnvPairs([]);
+                      setHeaderPairs([]);
+                      await onRefreshAutomationData();
+                      onNotify(
+                        created.status === "connected"
+                          ? t(
+                              `Connected ${created.name} (${created.tools.length} tools)!`,
+                              `${created.name} terhubung (${created.tools.length} alat)!`,
+                            )
+                          : t(
+                              `Saved ${created.name} (${created.status}): ${created.lastError ?? "check configuration"}`,
+                              `Tersimpan ${created.name} (${created.status}): ${created.lastError ?? "periksa konfigurasi"}`,
+                            ),
+                      );
+                    } catch (err) {
+                      onNotify(
+                        err instanceof Error
+                          ? err.message
+                          : t("Failed to add MCP server", "Gagal menambahkan server MCP"),
+                      );
+                    }
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 px-4 py-1.5 text-xs font-semibold text-[#090A0C] hover:bg-emerald-400"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  <span>{t("Add MCP Server", "Tambah Server MCP")}</span>
+                </button>
+              </div>
+            </>
+          )}
         </div>
       </SettingsCardGroup>
 
@@ -402,7 +665,9 @@ export function McpServersSection({
                     ) : null}
                     <button
                       type="button"
+                      disabled={probingServerId === srv.id}
                       onClick={async () => {
+                        setProbingServerId(srv.id);
                         try {
                           const probed = await window.sapbot.probeMcpServer(srv.id);
                           await onRefreshAutomationData();
@@ -423,11 +688,16 @@ export function McpServersSection({
                               ? err.message
                               : t("Failed to probe MCP server.", "Gagal memeriksa server MCP."),
                           );
+                        } finally {
+                          setProbingServerId(null);
                         }
                       }}
-                      className="k3-cta-secondary rounded-lg px-2.5 py-1 text-[11px]"
+                      className="k3-cta-secondary inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] disabled:opacity-50"
                     >
-                      {t("Probe", "Uji")}
+                      {probingServerId === srv.id ? <Loader2 className="h-3 w-3 animate-spin" /> : null}
+                      <span>
+                        {probingServerId === srv.id ? t("Probing...", "Menguji...") : t("Probe", "Uji")}
+                      </span>
                     </button>
                     {confirmMcpId === srv.id ? (
                       <div className="inline-flex items-center gap-1">
@@ -471,31 +741,81 @@ export function McpServersSection({
                   </div>
                 </div>
                 {isExpanded && srv.tools.length > 0 ? (
-                  <div className="mt-2.5 max-h-48 space-y-1.5 overflow-y-auto border-t border-[color:var(--k3-border-subtle)] pt-2.5">
-                    {srv.tools.map((tool, idx) => (
-                      <div
-                        key={`${srv.id}-${tool.name}`}
-                        className="k3-elevated flex items-start justify-between gap-2 rounded-lg px-2.5 py-1.5"
-                      >
-                        <div className="min-w-0 flex-1">
-                          <div className="flex items-center gap-1.5">
-                            <span className="font-mono text-[11px] font-semibold text-emerald-300">
-                              {tool.name}
-                            </span>
-                            {idx >= 8 ? (
-                              <span className="rounded bg-amber-500/15 px-1 py-0.5 font-mono text-[9px] text-amber-300">
-                                deferred
-                              </span>
-                            ) : null}
+                  <div className="mt-2.5 max-h-64 space-y-1.5 overflow-y-auto border-t border-[color:var(--k3-border-subtle)] pt-2.5">
+                    {srv.tools.map((tool) => {
+                      const isEnabled = tool.enabled !== false;
+                      const schemaKey = `${srv.id}:${tool.name}`;
+                      const showSchema = expandedToolSchemaKey === schemaKey;
+                      return (
+                        <div
+                          key={`${srv.id}-${tool.name}`}
+                          className={`k3-elevated rounded-lg px-2.5 py-1.5 ${!isEnabled ? "opacity-55" : ""}`}
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="min-w-0 flex-1">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="font-mono text-[11px] font-semibold text-emerald-300">
+                                  {tool.name}
+                                </span>
+                                {tool.annotations?.readOnlyHint ? (
+                                  <span className="rounded bg-sky-500/15 px-1 py-0.5 font-mono text-[9px] text-sky-300">
+                                    read-only
+                                  </span>
+                                ) : null}
+                                {tool.annotations?.destructiveHint ? (
+                                  <span className="rounded bg-rose-500/15 px-1 py-0.5 font-mono text-[9px] text-rose-300">
+                                    destructive
+                                  </span>
+                                ) : null}
+                              </div>
+                              {tool.description ? (
+                                <p className="mt-0.5 text-[10.5px] leading-snug text-[color:var(--k3-text-secondary)]">
+                                  {tool.description}
+                                </p>
+                              ) : null}
+                            </div>
+                            <div className="flex shrink-0 items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => setExpandedToolSchemaKey(showSchema ? null : schemaKey)}
+                                className="k3-cta-secondary rounded px-1.5 py-0.5 font-mono text-[9.5px]"
+                              >
+                                {showSchema ? t("Hide schema", "Tutup") : "JSON"}
+                              </button>
+                              {window.sapbot.toggleMcpServerTool ? (
+                                <button
+                                  type="button"
+                                  onClick={async () => {
+                                    try {
+                                      await window.sapbot.toggleMcpServerTool?.(
+                                        srv.id,
+                                        tool.name,
+                                        !isEnabled,
+                                      );
+                                      await onRefreshAutomationData();
+                                    } catch (err) {
+                                      onNotify(err instanceof Error ? err.message : String(err));
+                                    }
+                                  }}
+                                  className={`rounded px-2 py-0.5 text-[10px] font-semibold ${
+                                    isEnabled
+                                      ? "bg-emerald-500/20 text-emerald-300"
+                                      : "bg-zinc-700/40 text-zinc-400"
+                                  }`}
+                                >
+                                  {isEnabled ? t("On", "Aktif") : t("Off", "Mati")}
+                                </button>
+                              ) : null}
+                            </div>
                           </div>
-                          {tool.description ? (
-                            <p className="mt-0.5 text-[10.5px] leading-snug text-[color:var(--k3-text-secondary)]">
-                              {tool.description}
-                            </p>
+                          {showSchema ? (
+                            <pre className="mt-1.5 max-h-36 overflow-auto rounded bg-black/30 p-2 font-mono text-[10px] text-[color:var(--k3-text-secondary)]">
+                              {tool.inputSchemaJson || "{}"}
+                            </pre>
                           ) : null}
                         </div>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 ) : null}
               </div>

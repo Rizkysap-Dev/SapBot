@@ -261,7 +261,7 @@ export class McpOAuthManager {
           id: 1,
           method: "initialize",
           params: {
-            protocolVersion: "2024-11-05",
+            protocolVersion: "2025-06-18",
             capabilities: {},
             clientInfo: { name: "SapBot", version: "0.9.2" },
           },
@@ -276,6 +276,7 @@ export class McpOAuthManager {
 
     // 2. Discover Protected Resource Metadata (RFC 9728)
     let authServerIssuer = new URL(resourceUrl).origin;
+    let canonicalResourceUrl = resourceUrl;
     let prmScopes: string[] = [];
     for (const candidate of buildProtectedResourceWellKnownUrls(resourceUrl, wwwAuthHint)) {
       try {
@@ -286,6 +287,13 @@ export class McpOAuthManager {
           resource?: unknown;
         }>(candidate);
         if (res.ok && res.json) {
+          if (typeof res.json.resource === "string" && res.json.resource.trim().length > 0) {
+            try {
+              canonicalResourceUrl = validateHttpMcpUrl(res.json.resource.trim());
+            } catch {
+              // Keep original resourceUrl if PRM resource is not an http(s) URL
+            }
+          }
           if (Array.isArray(res.json.authorization_servers)) {
             const first = res.json.authorization_servers.find(
               (item): item is string => typeof item === "string" && item.trim().length > 0,
@@ -335,7 +343,7 @@ export class McpOAuthManager {
               )
             : [];
           return {
-            resourceUrl,
+            resourceUrl: canonicalResourceUrl,
             issuer:
               typeof res.json.issuer === "string" && res.json.issuer.trim().length > 0
                 ? res.json.issuer.trim()
@@ -465,7 +473,10 @@ export class McpOAuthManager {
     const createdAtMs = Date.now();
     const createdAt = new Date(createdAtMs).toISOString();
     const expiresAt = new Date(createdAtMs + FLOW_TTL_MS).toISOString();
-    const scope = metadata.scopesSupported.length > 0 ? metadata.scopesSupported.join(" ") : undefined;
+    const scope =
+      metadata.scopesSupported.length > 0 && metadata.scopesSupported.length <= 8
+        ? metadata.scopesSupported.join(" ")
+        : undefined;
 
     const authUrlObj = new URL(metadata.authorizationEndpoint);
     authUrlObj.searchParams.set("response_type", "code");
@@ -610,10 +621,15 @@ export class McpOAuthManager {
       throw new Error(flow.error);
     }
 
+    const rawExpiresIn = tokenRes.json.expires_in;
+    const parsedExpiresIn =
+      typeof rawExpiresIn === "number"
+        ? rawExpiresIn
+        : typeof rawExpiresIn === "string" && rawExpiresIn.trim().length > 0
+          ? Number(rawExpiresIn.trim())
+          : Number.NaN;
     const expiresInSec =
-      typeof tokenRes.json.expires_in === "number" && Number.isFinite(tokenRes.json.expires_in)
-        ? tokenRes.json.expires_in
-        : undefined;
+      Number.isFinite(parsedExpiresIn) && parsedExpiresIn > 0 ? parsedExpiresIn : undefined;
     const accessToken = tokenRes.json.access_token;
     const record: StoredMcpOAuthRecord = {
       serverId: flow.serverId,
@@ -764,10 +780,10 @@ export class McpOAuthManager {
         v.trim().length > 0,
     );
     const hasExplicitTokenEnv = Object.entries(server.env ?? {}).some(([, v]) => v.trim().length > 0);
-    const isGitHubServer =
+    const isGitHubConnectorOnly =
       (server.url?.toLowerCase().includes("api.githubcopilot.com") ?? false) ||
       server.args.some((arg) => arg.includes("server-github")) ||
-      server.name.toLowerCase().includes("github");
+      server.name.toLowerCase().includes("github mcp connector");
 
     if (hasExplicitTokenHeader || hasExplicitTokenEnv) {
       return {
@@ -780,7 +796,7 @@ export class McpOAuthManager {
       };
     }
 
-    if (isGitHubServer) {
+    if (isGitHubConnectorOnly) {
       return {
         ...server,
         authMode: "connector",

@@ -972,6 +972,7 @@ export class SapBotToolEngine {
       if (!srv.enabled) continue;
       const srvSlug = slugPart(srv.name);
       for (const tool of srv.tools) {
+        if (tool.enabled === false) continue;
         const baseAlias = `mcp__${srvSlug}__${slugPart(tool.name)}`.slice(0, 64);
         let alias = baseAlias;
         let suffix = 2;

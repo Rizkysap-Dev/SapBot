@@ -3310,11 +3310,30 @@ export class SapBotDatabase {
     tools: McpToolDescriptor[],
     lastError: string | null,
   ): McpServer | null {
+    // Preserve explicit per-tool `enabled: false` toggles across re-probes.
+    const existing = this.getMcpServer(id);
+    const disabledSet = new Set(
+      (existing?.tools ?? []).filter((t) => t.enabled === false).map((t) => t.name),
+    );
+    const mergedTools =
+      disabledSet.size > 0
+        ? tools.map((t) => (disabledSet.has(t.name) ? { ...t, enabled: false } : t))
+        : tools;
     this.#db
       .prepare(
         "UPDATE mcp_servers SET status = ?, tools_json = ?, last_error = ?, updated_at = ? WHERE id = ?",
       )
-      .run(status, JSON.stringify(tools), lastError, nowIso(), id);
+      .run(status, JSON.stringify(mergedTools), lastError, nowIso(), id);
+    return this.getMcpServer(id);
+  }
+
+  toggleMcpServerTool(id: string, toolName: string, enabled: boolean): McpServer | null {
+    const existing = this.getMcpServer(id);
+    if (!existing) return null;
+    const updatedTools = existing.tools.map((t) => (t.name === toolName ? { ...t, enabled } : t));
+    this.#db
+      .prepare("UPDATE mcp_servers SET tools_json = ?, updated_at = ? WHERE id = ?")
+      .run(JSON.stringify(updatedTools), nowIso(), id);
     return this.getMcpServer(id);
   }
 
