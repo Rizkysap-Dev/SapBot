@@ -40,6 +40,41 @@ export function isTurboModeActive(
   return Boolean(globalTurboModeEnabled);
 }
 
+export const EffectivePermissionSourceSchema = z.enum([
+  "global-turbo",
+  "agent-setting",
+  "guest-restricted",
+  "tools-disabled",
+]);
+export type EffectivePermissionSource = z.infer<typeof EffectivePermissionSourceSchema>;
+
+export interface EffectivePermissionDetails {
+  effectiveMode: PermissionMode;
+  configuredMode: PermissionMode;
+  source: EffectivePermissionSource;
+}
+
+/**
+ * Resolves the effective runtime permission mode AND the reason/source why it applies.
+ */
+export function resolveEffectivePermissionDetails(
+  agent: Pick<Agent, "permissionMode">,
+  serverSettings?: Pick<ServerSettings, "globalTurboModeEnabled"> | null,
+  options?: { disableTools?: boolean; isGuest?: boolean },
+): EffectivePermissionDetails {
+  const configuredMode = agent.permissionMode;
+  if (options?.disableTools) {
+    return { effectiveMode: "ask", configuredMode, source: "tools-disabled" };
+  }
+  if (options?.isGuest) {
+    return { effectiveMode: "ask", configuredMode, source: "guest-restricted" };
+  }
+  if (serverSettings?.globalTurboModeEnabled && configuredMode !== "turbo") {
+    return { effectiveMode: "turbo", configuredMode, source: "global-turbo" };
+  }
+  return { effectiveMode: configuredMode, configuredMode, source: "agent-setting" };
+}
+
 /**
  * Resolves runtime Agent permissions for a turn:
  * clamps guest / tool-disabled turns to `"ask"`, or applies Global Turbo when enabled.
@@ -49,7 +84,8 @@ export function resolveEffectiveTurnAgent(
   serverSettings?: Pick<ServerSettings, "globalTurboModeEnabled"> | null,
   options?: { disableTools?: boolean; isGuest?: boolean },
 ): Agent {
-  if (options?.disableTools || options?.isGuest) {
+  const resolved = resolveEffectivePermissionDetails(agent, serverSettings, options);
+  if (resolved.source === "tools-disabled" || resolved.source === "guest-restricted") {
     return {
       ...agent,
       permissionMode: "ask",
@@ -58,11 +94,23 @@ export function resolveEffectiveTurnAgent(
       allowAutomation: false,
     };
   }
-  if (serverSettings?.globalTurboModeEnabled && agent.permissionMode !== "turbo") {
-    return { ...agent, permissionMode: "turbo" };
+  if (resolved.effectiveMode !== agent.permissionMode) {
+    return { ...agent, permissionMode: resolved.effectiveMode };
   }
   return agent;
 }
+
+export const AccountSelectionReasonSchema = z.enum([
+  "preferred-healthy",
+  "active-healthy",
+  "round-robin",
+  "quota-failover",
+  "cooldown-failover",
+  "fallback-limited",
+  "legacy-credential",
+  "none",
+]);
+export type AccountSelectionReason = z.infer<typeof AccountSelectionReasonSchema>;
 
 export const ExecutionSandboxSchema = z.enum(["host", "docker"]);
 export type ExecutionSandbox = z.infer<typeof ExecutionSandboxSchema>;
@@ -1834,7 +1882,7 @@ export const AutomationHealthSummarySchema = z.object({
       id: z.string(),
       targetType: z.enum(["channel", "bridge", "webhook"]),
       targetId: z.string(),
-      status: z.enum(["pending", "delivered", "failed"]),
+      status: z.enum(["pending", "delivered", "failed", "uncertain"]),
       attempts: z.number().int().nonnegative(),
       maxAttempts: z.number().int().nonnegative(),
       lastError: z.string().nullable(),
@@ -3792,7 +3840,7 @@ export const OutboundDeliverySummarySchema = z.object({
   id: z.string(),
   targetType: z.enum(["channel", "bridge", "webhook"]),
   targetId: z.string(),
-  status: z.enum(["pending", "delivered", "failed"]),
+  status: z.enum(["pending", "delivered", "failed", "uncertain"]),
   attempts: z.number().int(),
   maxAttempts: z.number().int(),
   lastError: z.string().nullable(),

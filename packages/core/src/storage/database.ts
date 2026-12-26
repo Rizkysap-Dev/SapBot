@@ -3,6 +3,7 @@ import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import {
+  type AccountSelectionReason,
   type AddArtifactCommentInput,
   type AddIssueCommentInput,
   type Agent,
@@ -1687,6 +1688,8 @@ export class SapBotDatabase {
     defaultModel: string | null;
     allAccountsLimited: boolean;
     nextResetAt: string | null;
+    selectionReason: AccountSelectionReason;
+    skippedAccountCount: number;
   } {
     return this.#accountPoolStore.pickAvailableAccount(providerId, preferredAccountId, agentId, poolStrategy);
   }
@@ -3032,16 +3035,16 @@ export class SapBotDatabase {
   markDeliveryUncertain(id: string) {
     this.#db
       .prepare(
-        "UPDATE outbound_deliveries SET status='failed',in_flight=0,last_error=?,updated_at=? WHERE id=? AND status='pending'",
+        "UPDATE outbound_deliveries SET status='uncertain',in_flight=0,last_error=?,updated_at=? WHERE id=? AND status='pending'",
       )
-      .run("Delivery outcome unknown. Check the destination before retrying.", new Date().toISOString(), id);
+      .run("Delivery uncertain (timeout) — check destination before retrying.", new Date().toISOString(), id);
   }
   findOutboundByKey(key: string) {
     return this.#db
       .prepare(
         "SELECT id,status FROM outbound_deliveries WHERE json_extract(payload_json,'$.deliveryKey')=? ORDER BY rowid DESC LIMIT 1",
       )
-      .get(key) as { id: string; status: "delivered" | "failed" | "pending" } | undefined;
+      .get(key) as { id: string; status: "delivered" | "failed" | "pending" | "uncertain" } | undefined;
   }
   pendingWorkflowDeliveries() {
     return this.#db

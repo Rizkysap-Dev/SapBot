@@ -271,7 +271,7 @@ it("will not replay an acknowledged operation after losing the local receipt", a
     db.markOutboundDeliverySucceeded = original;
     await service.drainOutboundDeliveries(new Date(Date.now() + 130000));
     assert.equal(calls, 1);
-    assert.equal(db.findOutboundByKey("once")?.status, "failed");
+    assert.equal(db.findOutboundByKey("once")?.status, "uncertain");
   } finally {
     db.close();
   }

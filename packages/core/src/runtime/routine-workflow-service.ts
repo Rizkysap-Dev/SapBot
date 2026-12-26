@@ -374,7 +374,7 @@ export class RoutineWorkflowService {
 
     const pendingOrFailedDeliveries = this.deps.db
       .listRecentOutboundDeliveries(50)
-      .filter((d) => d.status === "pending" || d.status === "failed");
+      .filter((d) => d.status === "pending" || d.status === "failed" || d.status === "uncertain");
 
     return {
       generatedAt: new Date().toISOString(),
@@ -1195,7 +1195,7 @@ export class RoutineWorkflowService {
         continue;
       }
       if (delivery.id !== pending.deliveryId || delivery.status === "pending") continue;
-      const failed = delivery.status === "failed";
+      const failed = delivery.status === "failed" || delivery.status === "uncertain";
       const stamp = new Date().toISOString();
       pending.sideEffectStatus = failed ? "uncertain" : "confirmed";
       pending.status = failed ? "failed" : "completed";

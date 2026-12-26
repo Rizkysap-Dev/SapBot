@@ -1,18 +1,19 @@
-import type {
-  Agent,
-  AgentGovernanceDraft,
-  AttachmentRef,
-  Channel,
-  InteractionRequest,
-  Message,
-  PersonalSettings,
-  ProviderAccount,
-  ProviderAvailability,
-  QueueItem,
-  ReasoningEffort,
-  Thread,
-  TurnCheckpoint,
-  UpdateAgentInput,
+import {
+  type Agent,
+  type AgentGovernanceDraft,
+  type AttachmentRef,
+  type Channel,
+  type InteractionRequest,
+  type Message,
+  type PersonalSettings,
+  type ProviderAccount,
+  type ProviderAvailability,
+  type QueueItem,
+  type ReasoningEffort,
+  resolveEffectivePermissionDetails,
+  type Thread,
+  type TurnCheckpoint,
+  type UpdateAgentInput,
 } from "@sapbot/contracts";
 import {
   ArchiveRestore,
@@ -592,7 +593,7 @@ export const ChatWorkspaceView = memo(function ChatWorkspaceView({
                 "Click to toggle quick model & effort controls",
                 "Klik untuk membuka pengaturan cepat model & penalaran",
               )}
-              className="k3-cta-secondary app-no-drag inline-flex min-w-0 max-w-[230px] shrink items-center gap-2 rounded-full px-3 py-1 transition"
+              className="k3-cta-secondary app-no-drag inline-flex min-w-0 max-w-[300px] shrink items-center gap-2 rounded-full px-3 py-1 transition"
             >
               <BotAvatar
                 accent={selectedAgent.accent}
@@ -603,14 +604,63 @@ export const ChatWorkspaceView = memo(function ChatWorkspaceView({
               <span className="min-w-0 truncate text-[13px] font-semibold text-[color:var(--k3-text-primary)]">
                 {selectedAgent.name}
               </span>
-              {selectedAgent.permissionMode === "turbo" && !globalTurboEnabled && (
-                <span
-                  title={t("Per-agent Turbo Mode active", "Mode Turbo per-agen aktif")}
-                  className="text-[var(--k3-status-warn)]"
-                >
-                  <Zap className="h-3 w-3" />
-                </span>
-              )}
+              {(() => {
+                const perm = resolveEffectivePermissionDetails(selectedAgent, {
+                  globalTurboModeEnabled: globalTurboEnabled,
+                });
+                const modeLabelMap: Record<Agent["permissionMode"], string> = {
+                  ask: t("Ask", "Tanya"),
+                  "workspace-only": t("Workspace", "Workspace"),
+                  "full-access": t("Full", "Penuh"),
+                  turbo: "Turbo",
+                };
+                const effectiveLabel = modeLabelMap[perm.effectiveMode];
+                const configuredLabel = modeLabelMap[perm.configuredMode];
+                if (perm.source === "global-turbo") {
+                  return (
+                    <span
+                      data-testid="chat-header-permission-badge"
+                      data-permission-source={perm.source}
+                      title={t(
+                        `Effective permission: Turbo (Global Turbo override — agent default: ${configuredLabel})`,
+                        `Izin aktif: Turbo (override Mode Turbo Global — bawaan agen: ${configuredLabel})`,
+                      )}
+                      className="inline-flex shrink-0 items-center gap-0.5 rounded-full border border-amber-500/40 bg-amber-500/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[var(--k3-status-warn)]"
+                    >
+                      <Zap className="h-2.5 w-2.5" />
+                      <span>{t("Global", "Global")}</span>
+                    </span>
+                  );
+                }
+                if (perm.effectiveMode === "turbo") {
+                  return (
+                    <span
+                      data-testid="chat-header-permission-badge"
+                      data-permission-source={perm.source}
+                      title={t(
+                        "Effective permission: Turbo (Agent setting)",
+                        "Izin aktif: Turbo (Setelan agen)",
+                      )}
+                      className="inline-flex shrink-0 items-center gap-0.5 text-[var(--k3-status-warn)]"
+                    >
+                      <Zap className="h-3 w-3" />
+                    </span>
+                  );
+                }
+                return (
+                  <span
+                    data-testid="chat-header-permission-badge"
+                    data-permission-source={perm.source}
+                    title={t(
+                      `Effective permission: ${effectiveLabel} (Agent setting)`,
+                      `Izin aktif: ${effectiveLabel} (Setelan agen)`,
+                    )}
+                    className="hidden shrink-0 rounded-full border border-[var(--k3-border-subtle)] bg-[var(--k3-bg-surface)] px-1.5 py-0.5 font-mono text-[10px] text-[color:var(--k3-text-tertiary)] sm:inline-flex"
+                  >
+                    {effectiveLabel}
+                  </span>
+                );
+              })()}
               <ChevronDown
                 className={`h-3.5 w-3.5 shrink-0 text-[color:var(--k3-text-tertiary)] transition-transform ${
                   modelBarOpen ? "rotate-180" : ""
