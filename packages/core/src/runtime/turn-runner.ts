@@ -1700,8 +1700,11 @@ export class TurnRunner {
             const resetSuffix = pickedAccount.nextResetAt
               ? ` (next reset: ${pickedAccount.nextResetAt})`
               : "";
-            turnError = `All accounts for ${candidate.providerId} are currently in cooldown or near quota limit${resetSuffix}.`;
-            const limitedNotice = `\n[Account Pool Limited → ${candidate.providerId} has no healthy accounts right now${resetSuffix}]\n`;
+            const overrideNote = hasTurnOverride
+              ? " [model-override-no-fallback: explicit model override disables automatic provider failover]"
+              : "";
+            turnError = `All accounts for ${candidate.providerId} are currently in cooldown or near quota limit${resetSuffix}.${overrideNote}`;
+            const limitedNotice = `\n[Account Pool Limited → ${candidate.providerId} has no healthy accounts right now (${pickedAccount.selectionReason})${resetSuffix}${overrideNote}]\n`;
             reasoningContent += limitedNotice;
             this.deps.emit({
               type: "message.delta",
@@ -1711,6 +1714,24 @@ export class TurnRunner {
               reasoningDelta: limitedNotice,
             });
             break;
+          }
+          if (
+            acctAttempt === 0 &&
+            (pickedAccount.selectionReason === "quota-failover" ||
+              pickedAccount.selectionReason === "cooldown-failover")
+          ) {
+            const resetSuffix = pickedAccount.nextResetAt
+              ? ` · next reset: ${pickedAccount.nextResetAt}`
+              : "";
+            const poolSwitchNotice = `\n[Account Pool → ${candidate.providerId} routed via ${pickedAccount.selectionReason} (${pickedAccount.skippedAccountCount} account(s) skipped${resetSuffix})]\n`;
+            reasoningContent += poolSwitchNotice;
+            this.deps.emit({
+              type: "message.delta",
+              agentId: agent.id,
+              threadId: item.threadId,
+              messageId: assistantMessage.id,
+              reasoningDelta: poolSwitchNotice,
+            });
           }
           if (pickedAccount.accountId && poolStrategy === "round-robin") {
             this.deps.db.touchProviderAccountLastUsed(pickedAccount.accountId);
@@ -2524,7 +2545,13 @@ export class TurnRunner {
             const resetSuffix = pickedAccount.nextResetAt
               ? ` (next reset: ${pickedAccount.nextResetAt})`
               : "";
-            errText = `All accounts for ${candidate.providerId} are currently in cooldown or near quota limit${resetSuffix}.`;
+            const hasQuickOverride = Boolean(
+              overrides?.overrideProviderId?.trim() || overrides?.overrideModel?.trim(),
+            );
+            const overrideNote = hasQuickOverride
+              ? " [model-override-no-fallback: explicit model override disables automatic provider failover]"
+              : "";
+            errText = `All accounts for ${candidate.providerId} are currently in cooldown or near quota limit${resetSuffix}.${overrideNote}`;
             break;
           }
           if (pickedAccount.accountId && poolStrategy === "round-robin") {

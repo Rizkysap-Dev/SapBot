@@ -1683,29 +1683,43 @@ export function AutomationHubModal({
                     </button>
                   </div>
                   <div className="k3-surface max-h-56 divide-y divide-[var(--k3-border-subtle)] overflow-y-auto">
-                    {outboundDeliveries.map((item) => (
-                      <div key={item.id} className="k3-row-hover px-3 py-2 text-[11px]">
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="font-mono text-[var(--k3-text-primary)]">
-                            {item.targetType}:{item.targetId}
-                          </span>
-                          <span
-                            className={`font-mono text-[10px] ${
-                              item.status === "delivered"
-                                ? "text-[#2CE58B]"
-                                : item.status === "failed"
-                                  ? "text-[#E5484D]"
-                                  : "text-[#FF9829]"
-                            }`}
-                          >
-                            {item.status} ({item.attempts}/{item.maxAttempts})
-                          </span>
+                    {outboundDeliveries.map((item) => {
+                      const isUncertain = item.status === "uncertain";
+                      return (
+                        <div key={item.id} className="k3-row-hover px-3 py-2 text-[11px]">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-mono text-[var(--k3-text-primary)]">
+                              {item.targetType}:{item.targetId}
+                            </span>
+                            <span
+                              className={`font-mono text-[10px] ${
+                                item.status === "delivered"
+                                  ? "text-[#2CE58B]"
+                                  : item.status === "failed"
+                                    ? "text-[#E5484D]"
+                                    : "text-[#FF9829]"
+                              }`}
+                            >
+                              {isUncertain ? t("uncertain", "belum pasti") : item.status} ({item.attempts}/
+                              {item.maxAttempts})
+                            </span>
+                          </div>
+                          {isUncertain ? (
+                            <div
+                              data-testid="outbound-delivery-uncertain-warning"
+                              className="mt-1 text-[10.5px] text-[#FF9829]"
+                            >
+                              {t(
+                                "Delivery uncertain (timeout) — check destination before retrying",
+                                "Status belum pasti (timeout) — periksa tujuan dulu sebelum kirim ulang",
+                              )}
+                            </div>
+                          ) : item.lastError ? (
+                            <div className="mt-1 truncate text-[10.5px] text-[#E5484D]">{item.lastError}</div>
+                          ) : null}
                         </div>
-                        {item.lastError && (
-                          <div className="mt-1 truncate text-[10.5px] text-[#E5484D]">{item.lastError}</div>
-                        )}
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 </div>
               )}

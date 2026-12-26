@@ -55,7 +55,7 @@ export interface OutboundDeliveryRecord {
   targetType: "channel" | "bridge" | "webhook";
   targetId: string;
   payload: Record<string, unknown>;
-  status: "pending" | "delivered" | "failed";
+  status: "pending" | "delivered" | "failed" | "uncertain";
   attempts: number;
   maxAttempts: number;
   lastError: string | null;
@@ -989,7 +989,7 @@ export class AutomationStore {
       target_type: "channel" | "bridge" | "webhook";
       target_id: string;
       payload_json: string;
-      status: "pending" | "delivered" | "failed";
+      status: "pending" | "delivered" | "failed" | "uncertain";
       attempts: number;
       max_attempts: number;
       last_error: string | null;
@@ -1104,7 +1104,7 @@ export class AutomationStore {
       id: string;
       target_type: "channel" | "bridge" | "webhook";
       target_id: string;
-      status: "pending" | "delivered" | "failed";
+      status: "pending" | "delivered" | "failed" | "uncertain";
       attempts: number;
       max_attempts: number;
       last_error: string | null;

@@ -789,8 +789,8 @@ export function HostMemorySection({
         <SettingsSelectRow
           title={t("Background memory review frequency", "Frekuensi peninjauan memori latar belakang")}
           description={t(
-            "How often SapBot curates durable facts and user preferences from completed turns.",
-            "Seberapa sering SapBot mengkurasi fakta penting dan preferensi pengguna dari giliran yang selesai.",
+            "Controls scheduled curation of durable facts from turns. Auto-profile memory, browsing context, and skill learning below remain controlled independently by their own toggles.",
+            "Mengatur kurasi berkala fakta penting dari percakapan. Memori profil otomatis, konteks peramban, dan pembelajaran skill di bawah tetap diatur secara terpisah oleh tombol masing-masing.",
           )}
           value={serverSettings.memoryReviewFrequency}
           options={[
@@ -799,7 +799,7 @@ export function HostMemorySection({
             { value: "weekly", label: t("Weekly", "Mingguan") },
             {
               value: "manual",
-              label: t("Manual only (Explicit remember)", "Manual saja (Perintah ingat eksplisit)"),
+              label: t("Scheduled review off (Manual remember)", "Review berkala nonaktif (Ingat manual)"),
             },
           ]}
           onChange={(val) =>
@@ -808,6 +808,17 @@ export function HostMemorySection({
             })
           }
         />
+        {serverSettings.memoryReviewFrequency === "manual" && (
+          <div
+            data-testid="memory-review-manual-note"
+            className="border-t border-[var(--k3-border-subtle)] bg-[var(--k3-bg-surface)] px-4 py-2.5 text-[11px] text-[var(--k3-text-secondary)]"
+          >
+            {t(
+              "Scheduled turn-review is off. Explicit remember commands, auto-profile notes, and any enabled toggles below (skill learning / browsing context) still run independently.",
+              "Peninjauan berkala nonaktif. Perintah ingat manual, catatan profil otomatis, dan tombol di bawah yang masih aktif (pembelajaran skill / konteks peramban) tetap berjalan secara terpisah.",
+            )}
+          </div>
+        )}
         <SettingsSwitchRow
           title={t(
             "Automatic skill learning from memory review",

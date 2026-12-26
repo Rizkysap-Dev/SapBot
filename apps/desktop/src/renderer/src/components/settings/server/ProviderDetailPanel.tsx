@@ -635,7 +635,66 @@ export function ProviderDetailPanel({
           {accounts.length > 0 && (
             <div className="k3-surface divide-y divide-[var(--k3-border-subtle)] overflow-hidden">
               {(() => {
+                const nowIsoStr = new Date().toISOString();
+                const strategy = serverSettings?.providerPoolStrategies?.[providerId] ?? "failover";
+                let healthyCount = 0;
+                let limitedCount = 0;
+                const resetCandidates: string[] = [];
+                for (const acc of accounts) {
+                  const inCooldown = Boolean(acc.cooldownUntil && acc.cooldownUntil > nowIsoStr);
+                  const quotaResetPassed = Boolean(acc.quotaResetsAt && acc.quotaResetsAt <= nowIsoStr);
+                  const nearQuota = Boolean(
+                    acc.quotaUsedPercent != null && acc.quotaUsedPercent >= 95 && !quotaResetPassed,
+                  );
+                  if (inCooldown || nearQuota) {
+                    limitedCount += 1;
+                    if (inCooldown && acc.cooldownUntil) resetCandidates.push(acc.cooldownUntil);
+                    if (nearQuota && acc.quotaResetsAt) resetCandidates.push(acc.quotaResetsAt);
+                  } else {
+                    healthyCount += 1;
+                  }
+                }
+                const earliestReset = resetCandidates.sort()[0] ?? null;
+                const formatResetTime = (iso: string): string => {
+                  const parsed = Date.parse(iso);
+                  if (!Number.isFinite(parsed)) return iso;
+                  return new Date(parsed).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+                };
+                return (
+                  <div
+                    data-testid="provider-pool-routing-summary"
+                    className="flex flex-wrap items-center justify-between gap-2 bg-[var(--k3-bg-sidebar)] px-4 py-2 font-mono text-[10.5px] text-[var(--k3-text-secondary)]"
+                  >
+                    <span>
+                      {t("Routing:", "Rute:")}{" "}
+                      <span className="text-[var(--k3-text-primary)]">
+                        {strategy === "round-robin"
+                          ? t("round-robin", "rotasi rata")
+                          : t("failover", "failover")}
+                      </span>{" "}
+                      · {healthyCount}/{accounts.length} {t("healthy", "sehat")}
+                      {limitedCount > 0 ? (
+                        <span className="text-[#FF9829]">
+                          {" "}
+                          · {limitedCount} {t("in cooldown / near quota", "jeda / kuota penuh")}
+                        </span>
+                      ) : null}
+                    </span>
+                    {earliestReset ? (
+                      <span className="text-[#FF9829]">
+                        {t("Next reset:", "Reset berikutnya:")} {formatResetTime(earliestReset)}
+                      </span>
+                    ) : null}
+                  </div>
+                );
+              })()}
+              {(() => {
                 const usageMap = buildUsageByAccountMap(usageSummary);
+                const formatResetClock = (iso: string): string => {
+                  const parsed = Date.parse(iso);
+                  if (!Number.isFinite(parsed)) return iso;
+                  return new Date(parsed).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+                };
                 return accounts.map((acc) => {
                   const stats = getAccountUsageBreakdown(acc, usageMap);
                   const primaryEmail = getAccountPrimaryName(acc);
@@ -698,7 +757,15 @@ export function ProviderDetailPanel({
                             </span>
                           )}
                           {acc.cooldownUntil ? (
-                            <span className="text-[#FF9829]">· {t("cooldown", "jeda")}</span>
+                            <span className="text-[#FF9829]">
+                              · {t("cooldown until", "jeda hingga")} {formatResetClock(acc.cooldownUntil)}
+                            </span>
+                          ) : acc.quotaResetsAt &&
+                            acc.quotaUsedPercent != null &&
+                            acc.quotaUsedPercent >= 95 ? (
+                            <span className="text-[#FF9829]">
+                              · {t("quota resets", "kuota reset")} {formatResetClock(acc.quotaResetsAt)}
+                            </span>
                           ) : null}
                         </div>
                       </div>

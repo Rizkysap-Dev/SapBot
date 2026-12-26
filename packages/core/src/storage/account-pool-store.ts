@@ -3,6 +3,7 @@ import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import type {
+  AccountSelectionReason,
   CreateProviderAccountInput,
   ProviderAccount,
   ProviderCredentialInput,
@@ -709,6 +710,8 @@ export class AccountPoolStore {
     defaultModel: string | null;
     allAccountsLimited: boolean;
     nextResetAt: string | null;
+    selectionReason: AccountSelectionReason;
+    skippedAccountCount: number;
   } {
     const now = nowIso();
     const pref = preferredAccountId?.trim() || null;
@@ -772,6 +775,8 @@ export class AccountPoolStore {
         tier,
         healthy: tier === 0,
         rateLimited: inCooldown || nearQuotaLimit,
+        inCooldown,
+        nearQuotaLimit,
         isPreferred: Boolean(pref && row.id === pref),
         lastUsedMs: row.last_used_at ? Date.parse(row.last_used_at) || 0 : 0,
         resetAt,
@@ -780,12 +785,13 @@ export class AccountPoolStore {
 
     const usable = scored.filter((entry) => entry.tier < 3);
     const allAccountsLimited = usable.length > 0 && usable.every((entry) => entry.rateLimited);
-    const nextResetAt = allAccountsLimited
-      ? (usable
-          .map((s) => s.resetAt)
-          .filter((ts): ts is string => typeof ts === "string")
-          .sort()[0] ?? null)
-      : null;
+    const earliestResetAt =
+      usable
+        .map((s) => s.resetAt)
+        .filter((ts): ts is string => typeof ts === "string")
+        .sort()[0] ?? null;
+    const skippedAccountCount = scored.filter((entry) => !entry.healthy).length;
+    const nextResetAt = allAccountsLimited || skippedAccountCount > 0 ? earliestResetAt : null;
 
     scored.sort((a, b) => {
       if (a.tier !== b.tier) return a.tier - b.tier;
@@ -796,8 +802,31 @@ export class AccountPoolStore {
       return a.idx - b.idx;
     });
 
-    const chosen = scored[0]?.row;
-    if (chosen) {
+    const chosenEntry = scored[0];
+    const chosen = chosenEntry?.row;
+    if (chosen && chosenEntry) {
+      let selectionReason: AccountSelectionReason;
+      if (allAccountsLimited || !chosenEntry.healthy) {
+        selectionReason = "fallback-limited";
+      } else if (chosenEntry.isPreferred) {
+        selectionReason = "preferred-healthy";
+      } else {
+        const prefEntry = pref ? scored.find((e) => e.isPreferred) : undefined;
+        if (prefEntry && !prefEntry.healthy) {
+          selectionReason = prefEntry.nearQuotaLimit ? "quota-failover" : "cooldown-failover";
+        } else if (poolStrategy === "round-robin") {
+          selectionReason = "round-robin";
+        } else {
+          const skippedAhead = scored.filter((e) => e.idx < chosenEntry.idx && !e.healthy);
+          if (skippedAhead.length > 0) {
+            selectionReason = skippedAhead.some((e) => e.nearQuotaLimit)
+              ? "quota-failover"
+              : "cooldown-failover";
+          } else {
+            selectionReason = "active-healthy";
+          }
+        }
+      }
       return {
         accountId: chosen.id,
         label: chosen.label,
@@ -814,6 +843,8 @@ export class AccountPoolStore {
         defaultModel: chosen.default_model,
         allAccountsLimited,
         nextResetAt,
+        selectionReason,
+        skippedAccountCount,
       };
     }
 
@@ -829,6 +860,8 @@ export class AccountPoolStore {
       defaultModel: legacy?.defaultModel ?? null,
       allAccountsLimited: false,
       nextResetAt: null,
+      selectionReason: legacy ? "legacy-credential" : "none",
+      skippedAccountCount: 0,
     };
   }
 
