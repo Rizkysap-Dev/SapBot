@@ -35,6 +35,7 @@ interface AgentModalProps {
   onUpdated: (agent: Agent) => void;
   onDeleted: (agentId: string) => void;
   onRefreshProviders?: (forceRefresh?: boolean) => Promise<void> | void;
+  onOpenManageProviders?: () => void;
 }
 
 export function AgentModal({
@@ -53,6 +54,7 @@ export function AgentModal({
   onUpdated,
   onDeleted,
   onRefreshProviders,
+  onOpenManageProviders,
 }: AgentModalProps) {
   const { language, t } = useI18n();
   const providers = listProviders();
@@ -307,6 +309,7 @@ export function AgentModal({
               accounts={accounts}
               selectedAccountId={preferredAccountId}
               onRefreshProviders={onRefreshProviders}
+              onOpenManageProviders={onOpenManageProviders}
               onSelect={(nextProviderId, nextModelId) => {
                 if (nextProviderId !== providerId) {
                   setPreferredAccountId(null);

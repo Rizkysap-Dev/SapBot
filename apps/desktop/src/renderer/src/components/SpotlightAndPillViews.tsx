@@ -561,6 +561,23 @@ export function QuickSpotlightHud() {
               </div>
             ) : null}
 
+            {agents.length === 0 ? (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
+                <span>
+                  {isId
+                    ? "Belum ada agen di workspace ini. Buat agen pertama di jendela utama SapBot dulu."
+                    : "No agents in this workspace yet. Create your first agent in the main SapBot window."}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => void window.sapbot.focusMainWindow()}
+                  className="k3-cta-primary shrink-0 rounded-lg px-2.5 py-1 text-[11px] font-semibold"
+                >
+                  {isId ? "Buka SapBot →" : "Open SapBot →"}
+                </button>
+              </div>
+            ) : null}
+
             <div className="flex flex-wrap items-center gap-1.5">
               <span className="text-[10px] font-semibold uppercase tracking-wider text-[var(--k3-text-tertiary)]">
                 {isId ? "Aksi Cepat:" : "Quick Actions:"}
@@ -615,7 +632,7 @@ export function QuickSpotlightHud() {
               <button
                 type="button"
                 onClick={() => void handleSendQuickPrompt()}
-                disabled={sending || (!prompt.trim() && !capturedContext)}
+                disabled={sending || !selectedAgentId || (!prompt.trim() && !capturedContext)}
                 className="flex h-10 items-center gap-1 rounded-xl bg-sky-500 px-3 text-xs font-semibold text-[#05060A] transition hover:bg-sky-400 disabled:opacity-40"
               >
                 {sending ? (
@@ -963,8 +980,8 @@ export function NonFocusStatusPillHud() {
                   .releaseEmergencyStop()
                   .then(() => sync())
                   .catch(() => {
-                    // Release failed (e.g. Admin PIN required on VPS): bring up Spotlight/main UI for PIN entry
-                    void window.sapbot.spotlightShow("pill", "chat").catch(() => {});
+                    // Release failed (e.g. Admin PIN required on VPS): focus main window for PIN entry
+                    void window.sapbot.focusMainWindow(primaryRunning?.id).catch(() => {});
                   });
               }}
               className="inline-flex items-center gap-1 rounded-full bg-rose-500/20 px-2 py-0.5 text-[10px] font-semibold text-rose-200 hover:bg-rose-500/35"

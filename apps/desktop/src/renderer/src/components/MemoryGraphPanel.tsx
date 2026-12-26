@@ -337,8 +337,8 @@ export function MemoryGraphPanel({ agents }: MemoryGraphPanelProps): React.JSX.E
         <div className="flex items-center gap-2">
           {graph ? (
             <span className="k3-surface px-2.5 py-1 font-mono text-[11px] text-[var(--k3-text-secondary)]">
-              {graph.usedWalSideReader ? "WAL Side Reader" : "Primary DB"} · {visibleNodes.length}{" "}
-              {t("nodes", "node")} · {visibleEdges.length} {t("edges", "relasi")}
+              {graph.usedWalSideReader ? t("Live Reader", "Pembaca Langsung") : t("Primary DB", "DB Utama")} ·{" "}
+              {visibleNodes.length} {t("nodes", "node")} · {visibleEdges.length} {t("edges", "relasi")}
             </span>
           ) : null}
 

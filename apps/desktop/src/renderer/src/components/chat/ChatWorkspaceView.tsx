@@ -19,6 +19,7 @@ import {
   ArrowDown,
   ArrowUp,
   Check,
+  ChevronDown,
   Copy,
   Edit3,
   Eraser,
@@ -591,7 +592,7 @@ export const ChatWorkspaceView = memo(function ChatWorkspaceView({
                 "Click to toggle quick model & effort controls",
                 "Klik untuk membuka pengaturan cepat model & penalaran",
               )}
-              className="k3-cta-secondary app-no-drag inline-flex min-w-0 max-w-[180px] shrink items-center gap-2 rounded-full px-3 py-1 transition"
+              className="k3-cta-secondary app-no-drag inline-flex min-w-0 max-w-[230px] shrink items-center gap-2 rounded-full px-3 py-1 transition"
             >
               <BotAvatar
                 accent={selectedAgent.accent}
@@ -610,6 +611,11 @@ export const ChatWorkspaceView = memo(function ChatWorkspaceView({
                   <Zap className="h-3 w-3" />
                 </span>
               )}
+              <ChevronDown
+                className={`h-3.5 w-3.5 shrink-0 text-[color:var(--k3-text-tertiary)] transition-transform ${
+                  modelBarOpen ? "rotate-180" : ""
+                }`}
+              />
             </button>
 
             <div className="app-no-drag relative flex shrink-0 items-center justify-end gap-1.5">
@@ -665,7 +671,7 @@ export const ChatWorkspaceView = memo(function ChatWorkspaceView({
                         className="k3-row-hover flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-left text-[color:var(--k3-text-primary)]"
                       >
                         <HelpCircle className="h-3.5 w-3.5 text-[#8F59F9]" />
-                        <span>{t("Ephemeral side question", "Tanya sampingan cepat")}</span>
+                        <span>{t("Quick side question", "Tanya sampingan cepat")}</span>
                       </button>
                       <button
                         type="button"
@@ -1787,6 +1793,28 @@ export const ChatWorkspaceView = memo(function ChatWorkspaceView({
                 </div>
               )}
 
+              {(() => {
+                const agentProv = providers.find((p) => p.id === selectedAgent.providerId);
+                const provReady = Boolean(agentProv?.configured || agentProv?.available);
+                if (providers.length === 0 || provReady) return null;
+                return (
+                  <div className="mb-2 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
+                    <span>
+                      {t(
+                        `Provider "${agentProv?.displayName ?? selectedAgent.providerId}" is not connected yet. Add an API key or sign in before sending a message.`,
+                        `Penyedia "${agentProv?.displayName ?? selectedAgent.providerId}" belum terhubung. Tambahkan Kunci API atau masuk terlebih dahulu sebelum mengirim pesan.`,
+                      )}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={onOpenManageProviders}
+                      className="k3-cta-primary shrink-0 rounded-lg px-2.5 py-1 text-[11px] font-semibold"
+                    >
+                      {t("Connect Provider →", "Hubungkan Penyedia →")}
+                    </button>
+                  </div>
+                );
+              })()}
               {retryNotice}
               <ChatComposer
                 key={serverId}
