@@ -710,41 +710,44 @@ async function resolveInteraction(interactionId, payload, toastLabel) {
   }
 }
 
-function renderApprovalsStrip() {
-  const strip = $("approvals-strip");
-  if (!strip) return;
-  strip.textContent = "";
-  const pending = state.interactions.filter((item) => item.status === "pending");
-  if (pending.length === 0) {
-    strip.classList.add("hidden");
-    return;
-  }
-  strip.classList.remove("hidden");
+function buildApprovalCard(req) {
+  const summary = req.actionSummary || req.summary || req.description || req.title || req.toolName || req.kind;
+  const kindIconName =
+    req.kind === "connect_service"
+      ? "link"
+      : req.kind === "request_api_key"
+        ? "key"
+        : req.kind === "ask_user" || req.kind === "ask_ui"
+          ? "helpCircle"
+          : "shieldAlert";
 
-  for (const req of pending.slice(0, 5)) {
-    const summary = req.actionSummary || req.summary || req.description || req.title || req.toolName || req.kind;
-    const card = el("div", { className: "approval-card" }, [
-      el("div", { className: "approval-row" }, [
-        el("div", {}, [
-          el("strong", { text: "Action Required (" + req.kind + "): " }),
-          el("span", { text: summary }),
-        ]),
+  const head = el("div", { className: "approval-head" }, [
+    el("span", { className: "agent-avatar role-amber" }, [svgIcon(kindIconName, 14)]),
+    el("div", { className: "min-w-0 stack-sm" }, [
+      el("div", { className: "row-gap" }, [
+        el("span", { className: "approval-kind-badge", text: req.kind || "permission" }),
+        req.agentName ? el("span", { className: "tiny muted mono", text: req.agentName }) : null,
       ]),
-    ]);
+      el("div", { className: "fw-600", text: summary }),
+    ]),
+  ]);
 
-    if (req.kind === "request_api_key") {
-      const secretInput = el("input", {
-        type: "password",
-        className: "input",
-        placeholder: "Enter " + (req.keyName || "API key / secret") + "...",
-      });
-      card.appendChild(
-        el("div", { className: "row-gap" }, [
-          secretInput,
-          el("button", {
+  const card = el("div", { className: "approval-card" }, [head]);
+
+  if (req.kind === "request_api_key") {
+    const secretInput = el("input", {
+      type: "password",
+      className: "input",
+      placeholder: "Enter " + (req.keyName || "API key / secret") + "...",
+    });
+    card.appendChild(
+      el("div", { className: "row-gap" }, [
+        secretInput,
+        el(
+          "button",
+          {
             type: "button",
             className: "btn btn-primary btn-sm",
-            text: "Save & Approve",
             onClick: () => {
               const secretValue = secretInput.value.trim();
               if (!secretValue) {
@@ -753,176 +756,364 @@ function renderApprovalsStrip() {
               }
               void resolveInteraction(req.id, { approved: true, secretValue }, "Secret submitted.");
             },
-          }),
-          el("button", {
+          },
+          [svgIcon("check", 13), el("span", { text: "Save & Approve" })],
+        ),
+        el(
+          "button",
+          {
             type: "button",
             className: "btn btn-danger btn-sm",
-            text: "Deny",
             onClick: () => void resolveInteraction(req.id, { approved: false }, "Secret request denied."),
-          }),
-        ]),
-      );
-    } else if (req.kind === "ask_user") {
-      const answers = {};
-      const qBox = el("div", { className: "stack-sm" });
-      for (const q of req.questions || []) {
-        const qKey = q.id || q.question || "answer";
-        const qInput =
-          Array.isArray(q.options) && q.options.length > 0
-            ? el(
-                "select",
-                {
-                  className: "input",
-                  onChange: (ev) => {
-                    answers[qKey] = ev.target.value;
-                  },
-                },
-                q.options.map((opt, idx) => {
-                  const val = typeof opt === "object" && opt !== null ? String(opt.value ?? opt.label ?? "") : String(opt);
-                  const lbl = typeof opt === "object" && opt !== null ? String(opt.label ?? opt.value ?? "") : String(opt);
-                  if (idx === 0) answers[qKey] = val;
-                  return el("option", { value: val, text: lbl });
-                }),
-              )
-            : el("input", {
-                type: "text",
+          },
+          [svgIcon("x", 13), el("span", { text: "Deny" })],
+        ),
+      ]),
+    );
+  } else if (req.kind === "ask_user") {
+    const answers = {};
+    const qBox = el("div", { className: "stack-sm" });
+    for (const q of req.questions || []) {
+      const qKey = q.id || q.question || "answer";
+      const qInput =
+        Array.isArray(q.options) && q.options.length > 0
+          ? el(
+              "select",
+              {
                 className: "input",
-                placeholder: "Type your answer...",
-                onInput: (ev) => {
+                onChange: (ev) => {
                   answers[qKey] = ev.target.value;
                 },
-              });
-        qBox.appendChild(el("label", { className: "field" }, [el("span", { text: q.question || q.header || qKey }), qInput]));
-      }
-      card.appendChild(qBox);
-      card.appendChild(
-        el("div", { className: "row-gap" }, [
-          el("button", {
+              },
+              q.options.map((opt, idx) => {
+                const val = typeof opt === "object" && opt !== null ? String(opt.value ?? opt.label ?? "") : String(opt);
+                const lbl = typeof opt === "object" && opt !== null ? String(opt.label ?? opt.value ?? "") : String(opt);
+                if (idx === 0) answers[qKey] = val;
+                return el("option", { value: val, text: lbl });
+              }),
+            )
+          : el("input", {
+              type: "text",
+              className: "input",
+              placeholder: "Type your answer...",
+              onInput: (ev) => {
+                answers[qKey] = ev.target.value;
+              },
+            });
+      qBox.appendChild(el("label", { className: "field" }, [el("span", { text: q.question || q.header || qKey }), qInput]));
+    }
+    card.appendChild(qBox);
+    card.appendChild(
+      el("div", { className: "row-gap" }, [
+        el(
+          "button",
+          {
             type: "button",
             className: "btn btn-primary btn-sm",
-            text: "Submit Answers",
             onClick: () => void resolveInteraction(req.id, { approved: true, answers }, "Answers submitted."),
-          }),
-          el("button", {
+          },
+          [svgIcon("check", 13), el("span", { text: "Submit Answers" })],
+        ),
+        el(
+          "button",
+          {
             type: "button",
             className: "btn btn-danger btn-sm",
-            text: "Cancel",
             onClick: () => void resolveInteraction(req.id, { approved: false }, "Question cancelled."),
-          }),
-        ]),
-      );
-    } else if (req.kind === "ask_ui") {
-      const answers = {};
-      const fBox = el("div", { className: "stack-sm" });
-      for (const f of req.fields || []) {
-        const fKey = f.name || f.id || f.label || "value";
-        answers[fKey] = f.defaultValue ?? "";
-        const fInput = el("input", {
-          type: f.type === "password" ? "password" : "text",
-          className: "input",
-          value: String(answers[fKey]),
-          placeholder: f.placeholder || "",
-          onInput: (ev) => {
-            answers[fKey] = ev.target.value;
           },
-        });
-        fBox.appendChild(el("label", { className: "field" }, [el("span", { text: f.label || fKey }), fInput]));
-      }
-      card.appendChild(fBox);
-      card.appendChild(
-        el("div", { className: "row-gap" }, [
-          el("button", {
+          [svgIcon("x", 13), el("span", { text: "Cancel" })],
+        ),
+      ]),
+    );
+  } else if (req.kind === "ask_ui") {
+    const answers = {};
+    const fBox = el("div", { className: "stack-sm" });
+    for (const f of req.fields || []) {
+      const fKey = f.name || f.id || f.label || "value";
+      answers[fKey] = f.defaultValue ?? "";
+      const fInput = el("input", {
+        type: f.type === "password" ? "password" : "text",
+        className: "input",
+        value: String(answers[fKey]),
+        placeholder: f.placeholder || "",
+        onInput: (ev) => {
+          answers[fKey] = ev.target.value;
+        },
+      });
+      fBox.appendChild(el("label", { className: "field" }, [el("span", { text: f.label || fKey }), fInput]));
+    }
+    card.appendChild(fBox);
+    card.appendChild(
+      el("div", { className: "row-gap" }, [
+        el(
+          "button",
+          {
             type: "button",
             className: "btn btn-primary btn-sm",
-            text: req.submitLabel || "Submit",
             onClick: () => void resolveInteraction(req.id, { approved: true, answers }, "Form submitted."),
-          }),
-          el("button", {
+          },
+          [svgIcon("check", 13), el("span", { text: req.submitLabel || "Submit" })],
+        ),
+        el(
+          "button",
+          {
             type: "button",
             className: "btn btn-danger btn-sm",
-            text: "Cancel",
             onClick: () => void resolveInteraction(req.id, { approved: false }, "Form cancelled."),
-          }),
-        ]),
-      );
-    } else if (req.kind === "connect_service") {
-      let secretVal = "";
-      const cBox = el("div", { className: "stack-sm" });
-      if (req.authorizeUrl && isSafeHref(req.authorizeUrl)) {
-        cBox.appendChild(
-          el("a", {
+          },
+          [svgIcon("x", 13), el("span", { text: "Cancel" })],
+        ),
+      ]),
+    );
+  } else if (req.kind === "connect_service") {
+    let secretVal = "";
+    const cBox = el("div", { className: "stack-sm" });
+    if (req.authorizeUrl && isSafeHref(req.authorizeUrl)) {
+      cBox.appendChild(
+        el(
+          "a",
+          {
             href: req.authorizeUrl,
             target: "_blank",
             rel: "noopener noreferrer",
             className: "btn btn-secondary btn-sm",
-            text: "Open Authorization Link",
-          }),
-        );
-      }
-      cBox.appendChild(
-        el("input", {
-          type: "password",
-          className: "input",
-          placeholder: req.secretLabel || "Optional access token / API key",
-          onInput: (ev) => {
-            secretVal = ev.target.value;
           },
-        }),
+          [svgIcon("link", 13), el("span", { text: "Open Authorization Link" })],
+        ),
       );
-      card.appendChild(cBox);
-      card.appendChild(
-        el("div", { className: "row-gap" }, [
-          el("button", {
+    }
+    cBox.appendChild(
+      el("input", {
+        type: "password",
+        className: "input",
+        placeholder: req.secretLabel || "Optional access token / API key",
+        onInput: (ev) => {
+          secretVal = ev.target.value;
+        },
+      }),
+    );
+    card.appendChild(cBox);
+    card.appendChild(
+      el("div", { className: "row-gap" }, [
+        el(
+          "button",
+          {
             type: "button",
             className: "btn btn-primary btn-sm",
-            text: req.confirmLabel || "Connect Service",
             onClick: () =>
               void resolveInteraction(
                 req.id,
                 { approved: true, ...(secretVal.trim() ? { secretValue: secretVal.trim() } : {}) },
                 "Service connection submitted.",
               ),
-          }),
-          el("button", {
+          },
+          [svgIcon("check", 13), el("span", { text: req.confirmLabel || "Connect Service" })],
+        ),
+        el(
+          "button",
+          {
             type: "button",
             className: "btn btn-danger btn-sm",
-            text: req.cancelLabel || "Cancel",
             onClick: () => void resolveInteraction(req.id, { approved: false }, "Connection cancelled."),
-          }),
-        ]),
-      );
-    } else {
-      const actions = [
-        el("button", {
+          },
+          [svgIcon("x", 13), el("span", { text: req.cancelLabel || "Cancel" })],
+        ),
+      ]),
+    );
+  } else {
+    const actions = [
+      el(
+        "button",
+        {
           type: "button",
           className: "btn btn-primary btn-sm",
-          text: req.confirmLabel || "Approve",
           onClick: () => void resolveInteraction(req.id, { approved: true }, "Approved."),
-        }),
-      ];
-      if (req.kind === "permission" && req.allowAlways !== false) {
-        actions.push(
-          el("button", {
+        },
+        [svgIcon("check", 13), el("span", { text: req.confirmLabel || "Approve" })],
+      ),
+    ];
+    if (req.kind === "permission" && req.allowAlways !== false) {
+      actions.push(
+        el(
+          "button",
+          {
             type: "button",
             className: "btn btn-secondary btn-sm",
-            text: "Always Allow",
             onClick: () => void resolveInteraction(req.id, { approved: true, alwaysAllow: true }, "Approved (Always Allow)."),
-          }),
-        );
-      }
-      actions.push(
-        el("button", {
+          },
+          [svgIcon("shieldCheck", 13), el("span", { text: "Always Allow" })],
+        ),
+      );
+    }
+    actions.push(
+      el(
+        "button",
+        {
           type: "button",
           className: "btn btn-danger btn-sm",
-          text: req.cancelLabel || "Deny",
           onClick: () => void resolveInteraction(req.id, { approved: false }, "Denied."),
-        }),
-      );
-      card.appendChild(el("div", { className: "row-gap" }, actions));
-    }
-
-    strip.appendChild(card);
+        },
+        [svgIcon("x", 13), el("span", { text: req.cancelLabel || "Deny" })],
+      ),
+    );
+    card.appendChild(el("div", { className: "row-gap" }, actions));
   }
+
+  return card;
+}
+
+function renderApprovalsStrip() {
+  const strip = $("approvals-strip");
+  if (!strip) return;
+  strip.textContent = "";
+  const pending = state.interactions.filter((item) => item.status === "pending");
+  if (pending.length === 0 || state.activeNav === "overview") {
+    strip.classList.add("hidden");
+    return;
+  }
+  strip.classList.remove("hidden");
+  for (const req of pending.slice(0, 5)) {
+    strip.appendChild(buildApprovalCard(req));
+  }
+}
+
+function buildScheduleDrawer() {
+  const cfg = state.briefConfig || {
+    enabled: true,
+    hour: 8,
+    minute: 0,
+    eveningEnabled: false,
+    eveningHour: 18,
+    eveningMinute: 0,
+    timezone: "local",
+    language: "en",
+    deliverToInbox: true,
+  };
+  let selectedLang = cfg.language === "id" ? "id" : "en";
+  const enabledChk = el("input", { type: "checkbox", checked: Boolean(cfg.enabled) });
+  const eveningChk = el("input", { type: "checkbox", checked: Boolean(cfg.eveningEnabled) });
+  const inboxChk = el("input", { type: "checkbox", checked: cfg.deliverToInbox !== false });
+  const morningHour = el("input", { type: "number", min: 0, max: 23, className: "input", value: cfg.hour ?? 8 });
+  const morningMin = el("input", { type: "number", min: 0, max: 59, className: "input", value: cfg.minute ?? 0 });
+  const eveningHour = el("input", { type: "number", min: 0, max: 23, className: "input", value: cfg.eveningHour ?? 18 });
+  const eveningMin = el("input", { type: "number", min: 0, max: 59, className: "input", value: cfg.eveningMinute ?? 0 });
+  const tzInput = el("input", { type: "text", className: "input", value: cfg.timezone || "local", placeholder: "Asia/Jakarta or local" });
+
+  const enBtn = el("button", { type: "button", className: "tab-btn" + (selectedLang === "en" ? " active" : ""), text: "English (en)" });
+  const idBtn = el("button", { type: "button", className: "tab-btn" + (selectedLang === "id" ? " active" : ""), text: "Indonesian (id)" });
+  enBtn.addEventListener("click", () => {
+    selectedLang = "en";
+    enBtn.classList.add("active");
+    idBtn.classList.remove("active");
+  });
+  idBtn.addEventListener("click", () => {
+    selectedLang = "id";
+    idBtn.classList.add("active");
+    enBtn.classList.remove("active");
+  });
+
+  const closeDrawer = () => {
+    state.briefConfigOpen = false;
+    renderOverview();
+  };
+
+  const form = el(
+    "form",
+    {
+      className: "schedule-drawer",
+      role: "dialog",
+      onSubmit: async (ev) => {
+        ev.preventDefault();
+        try {
+          const res = await api("PUT", "/api/briefs/config", {
+            enabled: enabledChk.checked,
+            hour: Number(morningHour.value) || 0,
+            minute: Number(morningMin.value) || 0,
+            eveningEnabled: eveningChk.checked,
+            eveningHour: Number(eveningHour.value) || 0,
+            eveningMinute: Number(eveningMin.value) || 0,
+            timezone: tzInput.value.trim() || "local",
+            language: selectedLang,
+            deliverToInbox: inboxChk.checked,
+          });
+          state.briefConfig = res.config || state.briefConfig;
+          state.briefConfigOpen = false;
+          showToast("Daily Brief schedule saved.");
+          renderOverview();
+        } catch (err) {
+          showToast(err.message);
+        }
+      },
+    },
+    [
+      el("div", { className: "drawer-head" }, [
+        el("div", { className: "row-gap" }, [
+          el("span", { className: "agent-avatar role-indigo" }, [svgIcon("clock", 15)]),
+          el("div", {}, [
+            el("div", { className: "fw-600", text: "Brief Schedule Settings" }),
+            el("div", { className: "tiny mono muted", text: "Chief of Staff · Automated Synthesis" }),
+          ]),
+        ]),
+        el(
+          "button",
+          { type: "button", className: "btn btn-icon btn-secondary", onClick: closeDrawer },
+          [svgIcon("x", 14)],
+        ),
+      ]),
+      el("div", { className: "drawer-body" }, [
+        el("label", { className: "toggle-card" }, [
+          el("div", {}, [
+            el("div", { className: "fw-600", text: "Enable Morning Brief" }),
+            el("div", { className: "tiny muted", text: "Synthesize overnight runs & blockers" }),
+          ]),
+          enabledChk,
+        ]),
+        el("label", { className: "toggle-card" }, [
+          el("div", {}, [
+            el("div", { className: "fw-600", text: "Enable Evening Recap" }),
+            el("div", { className: "tiny muted", text: "Daily spend summary & Kanban velocity" }),
+          ]),
+          eveningChk,
+        ]),
+        el("label", { className: "toggle-card" }, [
+          el("div", {}, [
+            el("div", { className: "fw-600", text: "Deliver to Notifications Inbox" }),
+            el("div", { className: "tiny muted", text: "Push brief digest alert to console & mobile" }),
+          ]),
+          inboxChk,
+        ]),
+        el("div", { className: "time-grid" }, [
+          el("div", { className: "field" }, [
+            el("span", { className: "eyebrow", text: "Morning Time" }),
+            el("div", { className: "time-inputs" }, [morningHour, el("span", { className: "mono muted", text: ":" }), morningMin]),
+          ]),
+          el("div", { className: "field" }, [
+            el("span", { className: "eyebrow", text: "Evening Time" }),
+            el("div", { className: "time-inputs" }, [eveningHour, el("span", { className: "mono muted", text: ":" }), eveningMin]),
+          ]),
+        ]),
+        el("label", { className: "field" }, [
+          el("span", { className: "eyebrow", text: "IANA Timezone" }),
+          tzInput,
+        ]),
+        el("div", { className: "field" }, [
+          el("span", { className: "eyebrow", text: "Brief Language" }),
+          el("div", { className: "tab-strip" }, [enBtn, idBtn]),
+        ]),
+      ]),
+      el("div", { className: "drawer-foot" }, [
+        el("button", { type: "button", className: "btn btn-secondary btn-sm", text: "Cancel", onClick: closeDrawer }),
+        el(
+          "button",
+          { type: "submit", className: "btn btn-primary btn-sm" },
+          [svgIcon("check", 14), el("span", { text: "Save Schedule" })],
+        ),
+      ]),
+    ],
+  );
+
+  const backdrop = el("div", { className: "drawer-backdrop", onClick: closeDrawer });
+  return el("div", { id: "brief-schedule-drawer-root" }, [backdrop, form]);
 }
 
 function renderOverview() {
@@ -930,9 +1121,12 @@ function renderOverview() {
   panel.textContent = "";
   const ov = state.overview;
   const ovAgents = Array.isArray(ov?.agents) ? ov.agents : state.agents;
-  const runningCount = ovAgents.filter((a) => a.status === "running").length;
-  const pendingCount = state.interactions.filter((i) => i.status === "pending").length;
-  const openIssues = state.issues.filter((i) => i.status !== "done").length;
+  const runningCount = state.estopEngaged ? 0 : ovAgents.filter((a) => a.status === "running").length;
+  const pendingItems = state.interactions.filter((i) => i.status === "pending");
+  const pendingCount = pendingItems.length;
+  const totalIssues = state.issues.length;
+  const doneIssues = state.issues.filter((i) => i.status === "done").length;
+  const openIssues = totalIssues - doneIssues;
 
   const selectedBrief =
     state.briefs.find((b) => b.id === state.selectedBriefId) || state.briefs[0] || null;
@@ -941,192 +1135,319 @@ function renderOverview() {
   }
 
   const spend30d = Number(ov?.budget?.spentUsd ?? selectedBrief?.stats?.spend30dUsd ?? 0);
+  const budgetCap = Number(ov?.budget?.monthlyLimitUsd ?? ov?.budget?.limitUsd ?? 100);
+  const spendPct = budgetCap > 0 ? Math.min(100, Math.round((spend30d / budgetCap) * 100)) : 0;
   const spend24h = selectedBrief ? Number(selectedBrief.stats?.spend24hUsd || 0) : null;
+  const issuePct = totalIssues > 0 ? Math.min(100, Math.round((doneIssues / totalIssues) * 100)) : 0;
 
-  panel.appendChild(
-    el("div", { className: "kpi-grid" }, [
-      el("div", { className: "card" }, [
-        el("div", { className: "kpi-label", text: "Agents (Running / Total)" }),
-        el("div", { className: "kpi-value", text: runningCount + " / " + ovAgents.length }),
-      ]),
-      el("div", { className: "card" }, [
-        el("div", { className: "kpi-label", text: "Pending Approvals" }),
-        el("div", { className: "kpi-value", text: String(pendingCount) }),
-      ]),
-      el("div", { className: "card" }, [
-        el("div", { className: "kpi-label", text: "Open Kanban Issues" }),
-        el("div", { className: "kpi-value", text: String(openIssues) }),
-      ]),
-      el("div", { className: "card" }, [
-        el("div", { className: "kpi-label", text: "Monthly Budget Spend" }),
-        el("div", { className: "kpi-value", text: "$" + spend30d.toFixed(2) }),
-        spend24h !== null
-          ? el("div", { className: "kpi-sub", text: "Last 24h: $" + spend24h.toFixed(2) })
-          : null,
-      ]),
-    ]),
-  );
+  const generateBriefNow = async () => {
+    try {
+      const res = await api("POST", "/api/briefs/generate", { kind: "manual", deliver: true });
+      if (res.brief?.id) state.selectedBriefId = res.brief.id;
+      showToast("Daily Brief generated.");
+      await loadOverviewAndBriefs();
+    } catch (err) {
+      showToast(err.message);
+    }
+  };
 
-  const briefControls = [
-    el("button", {
-      type: "button",
-      className: "btn btn-secondary btn-sm",
-      text: state.briefConfigOpen ? "Hide Schedule" : "Schedule Settings",
-      onClick: () => {
-        state.briefConfigOpen = !state.briefConfigOpen;
-        renderOverview();
-      },
-    }),
-    el("button", {
-      type: "button",
-      className: "btn btn-primary btn-sm",
-      text: "Generate Brief Now",
-      onClick: async () => {
-        try {
-          const res = await api("POST", "/api/briefs/generate", { kind: "manual", deliver: true });
-          if (res.brief?.id) state.selectedBriefId = res.brief.id;
-          showToast("Daily Brief generated.");
-          await loadOverviewAndBriefs();
-        } catch (err) {
-          showToast(err.message);
-        }
-      },
-    }),
-  ];
+  // Editorial Center Column
+  const mainCol = el("div", { className: "overview-main" });
 
-  const briefCard = el("div", { className: "card stack-sm" }, [
-    el("div", { className: "row-between" }, [
-      el("h3", { text: selectedBrief ? selectedBrief.title : "Chief-of-Staff Daily Brief" }),
-      el("div", { className: "row-gap" }, briefControls),
+  // Brief Top Eyebrow + History Pills + Inspector Reopen Button
+  const topMetaRow = el("div", { className: "row-between" }, [
+    el("span", { className: "eyebrow", text: "Chief-of-Staff Daily Brief" }),
+    el("div", { className: "row-gap" }, [
+      state.briefs.length > 0
+        ? el(
+            "div",
+            { className: "brief-history-pills" },
+            state.briefs.slice(0, 3).map((b) =>
+              el("button", {
+                type: "button",
+                className: "brief-pill" + (selectedBrief && b.id === selectedBrief.id ? " active" : ""),
+                text: new Date(b.createdAt).toLocaleDateString(undefined, { month: "short", day: "numeric" }) + " · " + (b.kind || "brief"),
+                onClick: () => {
+                  state.selectedBriefId = b.id;
+                  state.confirmDeleteBriefId = null;
+                  renderOverview();
+                },
+              }),
+            ),
+          )
+        : null,
+      state.inspectorCollapsed
+        ? el(
+            "button",
+            {
+              type: "button",
+              className: "btn btn-secondary btn-sm",
+              onClick: () => {
+                state.inspectorCollapsed = false;
+                renderOverview();
+              },
+            },
+            [svgIcon("panelClose", 14), el("span", { text: "Show Inspector" })],
+          )
+        : null,
     ]),
   ]);
 
-  if (state.briefConfigOpen && state.briefConfig) {
-    const cfg = state.briefConfig;
-    const enabledChk = el("input", { type: "checkbox", checked: Boolean(cfg.enabled) });
-    const eveningChk = el("input", { type: "checkbox", checked: Boolean(cfg.eveningEnabled) });
-    const inboxChk = el("input", { type: "checkbox", checked: cfg.deliverToInbox !== false });
-    const morningHour = el("input", { type: "number", min: 0, max: 23, className: "input", value: cfg.hour ?? 8 });
-    const morningMin = el("input", { type: "number", min: 0, max: 59, className: "input", value: cfg.minute ?? 0 });
-    const eveningHour = el("input", { type: "number", min: 0, max: 23, className: "input", value: cfg.eveningHour ?? 18 });
-    const eveningMin = el("input", { type: "number", min: 0, max: 59, className: "input", value: cfg.eveningMinute ?? 0 });
-    const tzInput = el("input", { type: "text", className: "input", value: cfg.timezone || "local", placeholder: "Asia/Jakarta or local" });
-    const langSel = el("select", { className: "input" }, [
-      el("option", { value: "en", text: "English (en)" }),
-      el("option", { value: "id", text: "Indonesian (id)" }),
-    ]);
-    langSel.value = cfg.language === "id" ? "id" : "en";
-
-    const configForm = el(
-      "form",
+  const isConfirmingDel = selectedBrief && state.confirmDeleteBriefId === selectedBrief.id;
+  const briefActions = el("div", { className: "row-gap" }, [
+    selectedBrief
+      ? el(
+          "button",
+          {
+            type: "button",
+            className: isConfirmingDel ? "btn btn-danger btn-sm" : "btn btn-secondary btn-sm",
+            title: isConfirmingDel ? "Click again to confirm deletion" : "Delete this brief",
+            onClick: async () => {
+              if (!isConfirmingDel) {
+                state.confirmDeleteBriefId = selectedBrief.id;
+                renderOverview();
+                return;
+              }
+              try {
+                await api("DELETE", "/api/briefs/" + encodeURIComponent(selectedBrief.id));
+                state.confirmDeleteBriefId = null;
+                state.selectedBriefId = null;
+                showToast("Brief deleted.");
+                await loadOverviewAndBriefs();
+              } catch (err) {
+                showToast(err.message);
+              }
+            },
+          },
+          [svgIcon("trash", 14), isConfirmingDel ? el("span", { text: "Confirm Delete" }) : null],
+        )
+      : null,
+    el(
+      "button",
       {
-        className: "stack-sm",
-        onSubmit: async (ev) => {
-          ev.preventDefault();
-          try {
-            const res = await api("PUT", "/api/briefs/config", {
-              enabled: enabledChk.checked,
-              hour: Number(morningHour.value) || 0,
-              minute: Number(morningMin.value) || 0,
-              eveningEnabled: eveningChk.checked,
-              eveningHour: Number(eveningHour.value) || 0,
-              eveningMinute: Number(eveningMin.value) || 0,
-              timezone: tzInput.value.trim() || "local",
-              language: langSel.value,
-              deliverToInbox: inboxChk.checked,
-            });
-            state.briefConfig = res.config || state.briefConfig;
-            showToast("Daily Brief schedule saved.");
-            renderOverview();
-          } catch (err) {
-            showToast(err.message);
-          }
-        },
-      },
-      [
-        el("div", { className: "brief-config-grid" }, [
-          el("label", { className: "field-inline" }, [enabledChk, el("span", { text: "Enable Morning Brief" })]),
-          el("label", { className: "field-inline" }, [eveningChk, el("span", { text: "Enable Evening Recap" })]),
-          el("label", { className: "field-inline" }, [inboxChk, el("span", { text: "Deliver to Inbox" })]),
-          el("label", { className: "field" }, [el("span", { text: "Morning Hour (0-23)" }), morningHour]),
-          el("label", { className: "field" }, [el("span", { text: "Morning Minute (0-59)" }), morningMin]),
-          el("label", { className: "field" }, [el("span", { text: "Evening Hour (0-23)" }), eveningHour]),
-          el("label", { className: "field" }, [el("span", { text: "Evening Minute (0-59)" }), eveningMin]),
-          el("label", { className: "field" }, [el("span", { text: "Timezone (IANA / local)" }), tzInput]),
-          el("label", { className: "field" }, [el("span", { text: "Brief Language" }), langSel]),
-        ]),
-        el("div", { className: "row-gap" }, [
-          el("button", { type: "submit", className: "btn btn-primary btn-sm", text: "Save Schedule" }),
-        ]),
-      ],
-    );
-    briefCard.appendChild(configForm);
-  }
-
-  if (state.briefs.length > 0) {
-    const historySel = el(
-      "select",
-      {
-        className: "input input-sm",
-        onChange: (ev) => {
-          state.selectedBriefId = ev.target.value;
-          state.confirmDeleteBriefId = null;
+        type: "button",
+        className: "btn btn-secondary btn-sm btn-pill",
+        onClick: () => {
+          state.briefConfigOpen = !state.briefConfigOpen;
           renderOverview();
         },
       },
-      state.briefs.map((b) => {
-        const opt = el("option", {
-          value: b.id,
-          text: new Date(b.createdAt).toLocaleString() + " · " + b.kind + " · " + b.title,
-        });
-        if (selectedBrief && b.id === selectedBrief.id) opt.selected = true;
-        return opt;
-      }),
-    );
+      [svgIcon("clock", 14), el("span", { text: "Schedule" })],
+    ),
+    el(
+      "button",
+      {
+        type: "button",
+        className: "btn btn-primary btn-sm btn-pill",
+        onClick: () => void generateBriefNow(),
+      },
+      [svgIcon("sparkles", 14), el("span", { text: "Generate Now" })],
+    ),
+  ]);
 
-    const isConfirming = selectedBrief && state.confirmDeleteBriefId === selectedBrief.id;
-    briefCard.appendChild(
-      el("div", { className: "row-between" }, [
-        historySel,
-        selectedBrief
-          ? el("button", {
+  if (selectedBrief) {
+    mainCol.appendChild(
+      el("div", { className: "brief-header" }, [
+        topMetaRow,
+        el("h2", { className: "brief-title", text: selectedBrief.title || "Daily Executive Brief" }),
+        el("div", { className: "row-between" }, [
+          el("div", {
+            className: "tiny mono muted",
+            text:
+              new Date(selectedBrief.createdAt).toLocaleString() +
+              (spend24h !== null ? " · 24h spend $" + spend24h.toFixed(2) : ""),
+          }),
+          briefActions,
+        ]),
+      ]),
+    );
+    mainCol.appendChild(el("div", { className: "brief-reader-card" }, [renderRichContent(selectedBrief.markdown)]));
+  } else {
+    mainCol.appendChild(topMetaRow);
+    mainCol.appendChild(
+      el("div", { className: "empty-state-card" }, [
+        el("span", { className: "empty-icon-capsule" }, [svgIcon("compass", 20)]),
+        el("span", { className: "eyebrow", text: "Chief-of-Staff Daily Brief" }),
+        el("h3", { text: "No Daily Brief generated yet" }),
+        el("p", {
+          className: "muted tiny",
+          text: "Your Chief of Staff hasn't synthesized a brief on this host yet. Configure a provider key or generate your first executive snapshot.",
+        }),
+        el("div", { className: "row-gap" }, [
+          el(
+            "button",
+            { type: "button", className: "btn btn-primary btn-sm btn-pill", onClick: () => void generateBriefNow() },
+            [svgIcon("sparkles", 14), el("span", { text: "Generate First Brief" })],
+          ),
+          el(
+            "button",
+            {
               type: "button",
-              className: "btn btn-danger btn-sm",
-              text: isConfirming ? "Confirm Delete Brief" : "Delete Brief",
-              onClick: async () => {
-                if (!isConfirming) {
-                  state.confirmDeleteBriefId = selectedBrief.id;
-                  renderOverview();
-                  return;
-                }
-                try {
-                  await api("DELETE", "/api/briefs/" + encodeURIComponent(selectedBrief.id));
-                  state.confirmDeleteBriefId = null;
-                  state.selectedBriefId = null;
-                  showToast("Brief deleted.");
-                  await loadOverviewAndBriefs();
-                } catch (err) {
-                  showToast(err.message);
-                }
+              className: "btn btn-secondary btn-sm btn-pill",
+              onClick: () => {
+                state.briefConfigOpen = true;
+                renderOverview();
               },
-            })
-          : null,
+            },
+            [svgIcon("clock", 14), el("span", { text: "Configure Schedule" })],
+          ),
+        ]),
       ]),
     );
   }
 
-  if (selectedBrief) {
-    briefCard.appendChild(el("div", { className: "muted tiny", text: new Date(selectedBrief.createdAt).toLocaleString() }));
-    briefCard.appendChild(renderRichContent(selectedBrief.markdown));
-  } else {
-    briefCard.appendChild(
-      el("p", {
-        className: "muted",
-        text: "No Daily Brief generated yet. Click Generate Brief Now for an instant executive snapshot.",
+  // Right Collapsible Live Inspector Rail
+  const rail = el("aside", { className: "overview-rail", id: "overview-live-inspector" });
+  rail.appendChild(
+    el("div", { className: "row-between" }, [
+      el("span", {
+        className: state.estopEngaged ? "eyebrow prio-urgent" : "eyebrow",
+        text: state.estopEngaged ? "ESTOP Active" : "Live Inspector",
       }),
+      el(
+        "button",
+        {
+          type: "button",
+          className: "btn btn-secondary btn-xs",
+          onClick: () => {
+            state.inspectorCollapsed = true;
+            renderOverview();
+          },
+        },
+        [svgIcon("panelClose", 13), el("span", { text: "Collapse" })],
+      ),
+    ]),
+  );
+
+  // 2x2 Hairline Telemetry Grid with 3px Micro-Progress Bars
+  const kpiGrid = el("div", { className: "inspector-kpi-grid" }, [
+    el("div", { className: "inspector-kpi-cell" }, [
+      el("span", { className: "kpi-label", text: "Active Agents" }),
+      el("div", { className: "inspector-kpi-val", text: runningCount + " / " + ovAgents.length }),
+      el("span", {
+        className: "tiny mono " + (state.estopEngaged ? "prio-urgent" : runningCount > 0 ? "role-emerald" : "muted"),
+        text: state.estopEngaged ? "halted" : runningCount > 0 ? "running" : "idle",
+      }),
+    ]),
+    el("div", { className: "inspector-kpi-cell" }, [
+      el("div", { className: "row-between" }, [
+        el("span", { className: "kpi-label", text: "Monthly Spend" }),
+        el("span", { className: "tiny mono muted", text: spendPct + "%" }),
+      ]),
+      el("div", { className: "inspector-kpi-val", text: "$" + spend30d.toFixed(2) }),
+      el("progress", {
+        className: "k3-progress" + (spendPct >= 80 ? " k3-progress-warn" : ""),
+        max: "100",
+        value: String(spendPct),
+      }),
+    ]),
+    el("div", { className: "inspector-kpi-cell" }, [
+      el("span", { className: "kpi-label", text: "Pending Approvals" }),
+      el("div", { className: "inspector-kpi-val" + (pendingCount > 0 ? " prio-high" : ""), text: String(pendingCount) }),
+      el("span", { className: "tiny mono muted", text: pendingCount > 0 ? "awaiting" : "all clear" }),
+    ]),
+    el("div", { className: "inspector-kpi-cell" }, [
+      el("div", { className: "row-between" }, [
+        el("span", { className: "kpi-label", text: "Open Issues" }),
+        el("span", { className: "tiny mono muted", text: issuePct + "%" }),
+      ]),
+      el("div", { className: "inspector-kpi-val", text: String(openIssues) }),
+      el("progress", {
+        className: "k3-progress k3-progress-safe",
+        max: "100",
+        value: String(issuePct),
+      }),
+    ]),
+  ]);
+  rail.appendChild(kpiGrid);
+
+  // Inspector Pending Approvals
+  rail.appendChild(
+    el("div", { className: "stack-sm" }, [
+      el("div", { className: "row-between" }, [
+        el("strong", { text: "Pending Approvals" }),
+        el("span", { className: "tiny mono " + (pendingCount > 0 ? "prio-high" : "muted"), text: pendingCount + " awaiting" }),
+      ]),
+      ...(pendingCount > 0
+        ? pendingItems.slice(0, 4).map((req) => buildApprovalCard(req))
+        : [
+            el("div", { className: "empty-state-inline" }, [
+              svgIcon("check", 15, "ico role-emerald"),
+              el("span", { text: "All clear — no actions awaiting approval" }),
+            ]),
+          ]),
+    ]),
+  );
+
+  // Inspector Live Agent Fleet with Role Avatar Badges
+  const fleetList = el("div", { className: "fleet-list" });
+  if (ovAgents.length === 0) {
+    fleetList.appendChild(
+      el("div", { className: "stack-sm" }, [
+        el("div", { className: "empty-state-inline" }, [
+          svgIcon("compass", 15),
+          el("span", { text: "No agents deployed yet" }),
+        ]),
+        el(
+          "button",
+          { type: "button", className: "btn btn-primary btn-sm btn-pill", onClick: () => switchNav("security") },
+          [svgIcon("shieldCheck", 14), el("span", { text: "Open Security & Setup" })],
+        ),
+      ]),
     );
+  } else {
+    for (const ag of ovAgents.slice(0, 8)) {
+      const isRunning = !state.estopEngaged && ag.status === "running";
+      const dotCls = state.estopEngaged ? "halted" : isRunning ? "running" : "";
+      fleetList.appendChild(
+        el("div", { className: "fleet-row" }, [
+          el("div", { className: "fleet-identity" }, [
+            el("span", { className: "fleet-avatar-wrap" }, [
+              agentRoleAvatar(ag, 28),
+              el("span", { className: "fleet-live-dot " + dotCls }),
+            ]),
+            el("div", { className: "min-w-0" }, [
+              el("div", { className: "fw-600 truncate", text: ag.name }),
+              el("div", { className: "tiny mono muted truncate", text: ag.model || "default" }),
+            ]),
+          ]),
+          state.estopEngaged
+            ? el("span", { className: "tiny mono prio-urgent", text: "Halted" })
+            : el(
+                "button",
+                {
+                  type: "button",
+                  className: "btn btn-secondary btn-xs",
+                  onClick: () => {
+                    switchNav("chat");
+                    void selectAgent(ag.id);
+                  },
+                },
+                [el("span", { text: "Open Chat" }), svgIcon("arrowRight", 12)],
+              ),
+        ]),
+      );
+    }
   }
-  panel.appendChild(briefCard);
+  rail.appendChild(
+    el("div", { className: "stack-sm" }, [
+      el("div", { className: "row-between" }, [
+        el("strong", { text: "Live Agent Fleet" }),
+        el("span", { className: "tiny mono muted", text: runningCount + " / " + ovAgents.length + " running" }),
+      ]),
+      fleetList,
+    ]),
+  );
+
+  const grid = el("div", { className: "overview-grid" + (state.inspectorCollapsed ? " inspector-collapsed" : "") }, [
+    mainCol,
+    state.inspectorCollapsed ? null : rail,
+  ]);
+  panel.appendChild(grid);
+
+  if (state.briefConfigOpen) {
+    panel.appendChild(buildScheduleDrawer());
+  }
 }
 
 function buildMessageAttachmentsNode(attachments) {
@@ -1198,6 +1519,39 @@ function renderChatToolbarStatus() {
   }
 }
 
+function buildToolCallPills(msg) {
+  const calls = Array.isArray(msg?.toolCalls)
+    ? msg.toolCalls
+    : Array.isArray(msg?.metadata?.toolCalls)
+      ? msg.metadata.toolCalls
+      : [];
+  if (calls.length === 0) return null;
+  const wrap = el("div", { className: "stack-sm" });
+  for (const tc of calls.slice(0, 6)) {
+    const label = String(tc.name || tc.toolName || "tool");
+    const target = tc.summary || tc.path || tc.command || "";
+    const ms = tc.durationMs ? String(tc.durationMs) + "ms" : "";
+    const det = el("details", { className: "tool-pill" }, [
+      el("summary", {}, [
+        el("span", { className: "row-gap" }, [
+          svgIcon(tc.error ? "x" : "check", 13, tc.error ? "ico prio-urgent" : "ico role-emerald"),
+          el("span", { text: label + (target ? " · " + target : "") }),
+        ]),
+        el("span", { className: "row-gap" }, [
+          ms ? el("span", { className: "tertiary", text: ms }) : null,
+          svgIcon("chevronDown", 13),
+        ]),
+      ]),
+      el("div", {
+        className: "tool-pill-body",
+        text: typeof tc.output === "string" ? tc.output.slice(0, 1200) : JSON.stringify(tc.input ?? tc, null, 2),
+      }),
+    ]);
+    wrap.appendChild(det);
+  }
+  return wrap;
+}
+
 function renderChatMessagesOnly() {
   const msgBox = $("chat-messages-box");
   if (!msgBox) {
@@ -1207,14 +1561,27 @@ function renderChatMessagesOnly() {
   const nearBottom = msgBox.scrollHeight - msgBox.scrollTop - msgBox.clientHeight < 120;
   msgBox.textContent = "";
 
+  const activeAgent = state.agents.find((a) => a.id === state.selectedAgentId) || null;
   if (!state.selectedAgentId) {
-    msgBox.appendChild(el("div", { className: "muted", text: "Select an agent to start chatting." }));
+    msgBox.appendChild(
+      el("div", { className: "empty-state-card" }, [
+        el("span", { className: "empty-icon-capsule" }, [svgIcon("chat", 20)]),
+        el("div", { className: "fw-600", text: "Select an agent to start chatting" }),
+        el("div", { className: "tiny muted", text: "Choose any live agent from the rail to inspect threads or send a prompt." }),
+      ]),
+    );
     renderChatToolbarStatus();
     return;
   }
 
   if (state.messages.length === 0) {
-    msgBox.appendChild(el("div", { className: "muted", text: "No messages in this thread yet. Send a prompt below." }));
+    msgBox.appendChild(
+      el("div", { className: "empty-state-card" }, [
+        agentRoleAvatar(activeAgent || "Agent", 28),
+        el("div", { className: "fw-600", text: "Start a conversation with " + (activeAgent?.name || "this agent") }),
+        el("div", { className: "tiny muted", text: "Messages stream live over WebSocket with Markdown, code blocks, and A2UI action cards." }),
+      ]),
+    );
   }
 
   const handleUiAction = async (payload) => {
@@ -1222,12 +1589,50 @@ function renderChatMessagesOnly() {
   };
 
   for (const msg of state.messages) {
-    const bubble = el("div", { className: "msg" + (msg.role === "user" ? " user" : "") }, [
-      el("div", { className: "msg-meta", text: msg.role + " · " + new Date(msg.createdAt).toLocaleTimeString() }),
-      renderRichContent(msg.content || "", handleUiAction),
+    const isUser = msg.role === "user";
+    const head = el("div", { className: "msg-head" }, [
+      el("div", { className: "msg-author" }, [
+        isUser ? svgIcon("user", 14) : agentRoleAvatar(activeAgent || "Assistant", 22),
+        el("span", { text: isUser ? "You" : activeAgent?.name || "Assistant" }),
+        !isUser && activeAgent?.model ? el("span", { className: "msg-model-chip", text: activeAgent.model }) : null,
+      ]),
+      el("span", { className: "tiny mono tertiary", text: new Date(msg.createdAt).toLocaleTimeString() }),
     ]);
+
+    const bubble = el("div", { className: "msg" + (isUser ? " user" : "") }, [head]);
+    const toolPills = !isUser ? buildToolCallPills(msg) : null;
+    if (toolPills) bubble.appendChild(toolPills);
+    bubble.appendChild(renderRichContent(msg.content || "", handleUiAction));
+
     const attNode = buildMessageAttachmentsNode(msg.attachments);
     if (attNode) bubble.appendChild(attNode);
+
+    if (!isUser && msg.content) {
+      const tokens = msg.usage?.totalTokens || msg.tokensUsed || null;
+      const cost = typeof msg.costUsd === "number" ? "$" + msg.costUsd.toFixed(4) : null;
+      const metaText = [tokens ? tokens + " tokens" : null, cost].filter(Boolean).join(" · ");
+      bubble.appendChild(
+        el("div", { className: "msg-footer" }, [
+          el("span", { text: metaText || "Response complete" }),
+          el(
+            "button",
+            {
+              type: "button",
+              className: "btn btn-ghost btn-xs",
+              onClick: async () => {
+                try {
+                  await navigator.clipboard.writeText(msg.content || "");
+                  showToast("Response copied.");
+                } catch {
+                  showToast("Clipboard unavailable.");
+                }
+              },
+            },
+            [svgIcon("copy", 12), el("span", { text: "Copy" })],
+          ),
+        ]),
+      );
+    }
     msgBox.appendChild(bubble);
   }
 
@@ -1236,7 +1641,13 @@ function renderChatMessagesOnly() {
     if (!draft) continue;
     msgBox.appendChild(
       el("div", { className: "msg" }, [
-        el("div", { className: "msg-meta", text: "assistant · streaming..." }),
+        el("div", { className: "msg-head" }, [
+          el("div", { className: "msg-author" }, [
+            agentRoleAvatar(activeAgent || "Assistant", 22),
+            el("span", { text: activeAgent?.name || "Assistant" }),
+            el("span", { className: "pill pill-accent tiny", text: "Streaming" }),
+          ]),
+        ]),
         renderRichContent(draft, handleUiAction),
       ]),
     );
@@ -1255,15 +1666,18 @@ function renderStagedAttachmentsStrip() {
   strip.classList.toggle("hidden", state.stagedAttachments.length === 0);
   for (const att of state.stagedAttachments) {
     strip.appendChild(
-      el("button", {
-        type: "button",
-        className: "att-chip",
-        text: att.fileName + " ×",
-        onClick: () => {
-          state.stagedAttachments = state.stagedAttachments.filter((item) => item.filePath !== att.filePath);
-          renderStagedAttachmentsStrip();
+      el(
+        "button",
+        {
+          type: "button",
+          className: "att-chip",
+          onClick: () => {
+            state.stagedAttachments = state.stagedAttachments.filter((item) => item.filePath !== att.filePath);
+            renderStagedAttachmentsStrip();
+          },
         },
-      }),
+        [svgIcon("paperclip", 12), el("span", { text: att.fileName + " ×" })],
+      ),
     );
   }
 }
@@ -1275,11 +1689,18 @@ function renderChat() {
   const hadFocus = prevInput && document.activeElement === prevInput;
 
   panel.textContent = "";
-  const left = el("div", { className: "list-col" });
+  const onlineCount = state.agents.filter((a) => a.status === "running").length;
+  const left = el("div", { className: "list-col" }, [
+    el("div", { className: "rail-head" }, [
+      el("span", { className: "eyebrow", text: "Live Agents" }),
+      el("span", { className: "tiny mono role-emerald", text: onlineCount + " online" }),
+    ]),
+  ]);
   if (state.agents.length === 0) {
-    left.appendChild(el("div", { className: "card muted", text: "No agents configured yet." }));
+    left.appendChild(el("div", { className: "empty-state-inline", text: "No agents configured yet." }));
   }
   for (const ag of state.agents) {
+    const isRunning = !state.estopEngaged && ag.status === "running";
     left.appendChild(
       el(
         "button",
@@ -1289,8 +1710,16 @@ function renderChat() {
           onClick: () => void selectAgent(ag.id),
         },
         [
-          el("div", { text: ag.name }),
-          el("div", { className: "muted tiny", text: ag.model + " · " + ag.status }),
+          el("div", { className: "agent-list-row" }, [
+            el("span", { className: "fleet-avatar-wrap" }, [
+              agentRoleAvatar(ag, 28),
+              el("span", { className: "fleet-live-dot " + (state.estopEngaged ? "halted" : isRunning ? "running" : "") }),
+            ]),
+            el("div", { className: "min-w-0" }, [
+              el("div", { className: "fw-600 truncate", text: ag.name }),
+              el("div", { className: "muted tiny mono truncate", text: ag.model || "default" }),
+            ]),
+          ]),
         ],
       ),
     );
@@ -1345,48 +1774,54 @@ function renderChat() {
         },
       }),
       state.selectedThreadId
-        ? el("button", {
-            type: "button",
-            className: "btn btn-danger btn-sm",
-            text: confirmingDel ? "Confirm Delete" : "Delete Thread",
-            onClick: async () => {
-              if (!confirmingDel) {
-                state.confirmDeleteThreadId = state.selectedThreadId;
-                renderChat();
-                return;
-              }
-              try {
-                await api("DELETE", "/api/threads/" + encodeURIComponent(state.selectedThreadId));
-                state.confirmDeleteThreadId = null;
-                showToast("Thread deleted.");
-                await selectAgent(state.selectedAgentId);
-              } catch (err) {
-                showToast(err.message);
-              }
+        ? el(
+            "button",
+            {
+              type: "button",
+              className: "btn btn-danger btn-sm",
+              onClick: async () => {
+                if (!confirmingDel) {
+                  state.confirmDeleteThreadId = state.selectedThreadId;
+                  renderChat();
+                  return;
+                }
+                try {
+                  await api("DELETE", "/api/threads/" + encodeURIComponent(state.selectedThreadId));
+                  state.confirmDeleteThreadId = null;
+                  showToast("Thread deleted.");
+                  await selectAgent(state.selectedAgentId);
+                } catch (err) {
+                  showToast(err.message);
+                }
+              },
             },
-          })
+            [svgIcon("trash", 13), el("span", { text: confirmingDel ? "Confirm Delete" : "Delete" })],
+          )
         : null,
     ]),
     el("div", { className: "row-gap" }, [
       el("span", { id: "chat-stream-pill", className: "pill pill-muted", text: "Ready" }),
-      el("button", {
-        id: "chat-stop-btn",
-        type: "button",
-        className: "btn btn-danger btn-sm hidden",
-        text: "Stop",
-        onClick: async () => {
-          if (!state.selectedAgentId) return;
-          try {
-            await api("POST", "/api/agents/" + encodeURIComponent(state.selectedAgentId) + "/abort", {});
-            if (state.selectedThreadId) delete state.streamingByThread[state.selectedThreadId];
-            state.sendingChat = false;
-            showToast("Aborted agent run.");
-            renderChatMessagesOnly();
-          } catch (err) {
-            showToast(err.message);
-          }
+      el(
+        "button",
+        {
+          id: "chat-stop-btn",
+          type: "button",
+          className: "btn btn-danger btn-sm hidden",
+          onClick: async () => {
+            if (!state.selectedAgentId) return;
+            try {
+              await api("POST", "/api/agents/" + encodeURIComponent(state.selectedAgentId) + "/abort", {});
+              if (state.selectedThreadId) delete state.streamingByThread[state.selectedThreadId];
+              state.sendingChat = false;
+              showToast("Aborted agent run.");
+              renderChatMessagesOnly();
+            } catch (err) {
+              showToast(err.message);
+            }
+          },
         },
-      }),
+        [svgIcon("pause", 12), el("span", { text: "Stop" })],
+      ),
     ]),
   ]);
 
@@ -1433,12 +1868,13 @@ function renderChat() {
     },
   });
 
+  const activeAgent = state.agents.find((a) => a.id === state.selectedAgentId);
   const input = el("input", {
     id: "chat-composer-input",
     type: "text",
     className: "input",
     value: preservedDraft,
-    placeholder: state.selectedAgentId ? "Send a message to this agent..." : "Select an agent first",
+    placeholder: activeAgent ? "Send a message to " + activeAgent.name + "..." : "Select an agent first",
   });
 
   const sendForm = el(
@@ -1458,15 +1894,22 @@ function renderChat() {
     },
     [
       fileInput,
-      el("button", {
-        type: "button",
-        className: "btn btn-secondary btn-sm",
-        text: "Attach",
-        disabled: !state.selectedAgentId,
-        onClick: () => fileInput.click(),
-      }),
+      el(
+        "button",
+        {
+          type: "button",
+          className: "btn btn-secondary btn-sm",
+          disabled: !state.selectedAgentId,
+          onClick: () => fileInput.click(),
+        },
+        [svgIcon("paperclip", 14), el("span", { text: "Attach" })],
+      ),
       input,
-      el("button", { type: "submit", className: "btn btn-primary btn-sm", text: "Send" }),
+      el(
+        "button",
+        { type: "submit", className: "btn btn-primary btn-sm" },
+        [el("span", { text: "Send" }), svgIcon("send", 13)],
+      ),
     ],
   );
 
@@ -1504,11 +1947,26 @@ function renderChannelMessagesOnly() {
   };
 
   if (state.channelMessages.length === 0) {
-    msgBox.appendChild(el("div", { className: "muted", text: "No messages in this channel yet." }));
+    msgBox.appendChild(
+      el("div", { className: "empty-state-card" }, [
+        el("span", { className: "empty-icon-capsule" }, [svgIcon("hash", 20)]),
+        el("div", { className: "fw-600", text: "No messages in this channel yet" }),
+        el("div", { className: "tiny muted", text: "Mention agents with @AgentName to coordinate multi-agent tasks." }),
+      ]),
+    );
   }
   for (const msg of state.channelMessages) {
-    const bubble = el("div", { className: "msg" + (msg.senderType === "user" ? " user" : "") }, [
-      el("div", { className: "msg-meta", text: msg.senderName + " · " + new Date(msg.createdAt).toLocaleTimeString() }),
+    const isUser = msg.senderType === "user";
+    const head = el("div", { className: "msg-head" }, [
+      el("div", { className: "msg-author" }, [
+        isUser ? svgIcon("user", 14) : agentRoleAvatar(msg.senderName || "Agent", 22),
+        el("span", { text: msg.senderName || (isUser ? "Owner" : "Agent") }),
+        isUser ? el("span", { className: "msg-model-chip", text: "Owner" }) : null,
+      ]),
+      el("span", { className: "tiny mono tertiary", text: new Date(msg.createdAt).toLocaleTimeString() }),
+    ]);
+    const bubble = el("div", { className: "msg" + (isUser ? " user" : "") }, [
+      head,
       renderRichContent(msg.content || "", handleUiAction),
     ]);
     const attNode = buildMessageAttachmentsNode(msg.attachments);
@@ -1527,9 +1985,14 @@ function renderChannels() {
   const hadFocus = prevInput && document.activeElement === prevInput;
 
   panel.textContent = "";
-  const left = el("div", { className: "list-col" });
+  const left = el("div", { className: "list-col" }, [
+    el("div", { className: "rail-head" }, [
+      el("span", { className: "eyebrow", text: "Channels" }),
+      el("span", { className: "tiny mono muted", text: state.channels.length + " active" }),
+    ]),
+  ]);
   if (state.channels.length === 0) {
-    left.appendChild(el("div", { className: "card muted", text: "No collaboration channels yet." }));
+    left.appendChild(el("div", { className: "empty-state-inline", text: "No collaboration channels yet." }));
   }
   for (const ch of state.channels) {
     left.appendChild(
@@ -1541,12 +2004,34 @@ function renderChannels() {
           onClick: () => void selectChannel(ch.id),
         },
         [
-          el("div", { text: "#" + ch.name }),
-          el("div", { className: "muted tiny", text: ch.topic || ch.status }),
+          el("div", { className: "row-gap" }, [
+            svgIcon("hash", 13, "ico muted"),
+            el("span", { className: "fw-600 truncate", text: ch.name }),
+          ]),
+          el("div", { className: "muted tiny truncate", text: ch.topic || ch.status || "Channel" }),
         ],
       ),
     );
   }
+
+  const activeCh = state.channels.find((c) => c.id === state.selectedChannelId) || null;
+  const header = el("div", { className: "channel-header" }, [
+    el("div", { className: "row-gap min-w-0" }, [
+      svgIcon("hash", 16),
+      el("strong", { text: activeCh ? activeCh.name : "Select a channel" }),
+      activeCh?.topic ? el("span", { className: "tiny muted truncate", text: activeCh.topic }) : null,
+    ]),
+    el(
+      "div",
+      { className: "participant-pills" },
+      state.agents.slice(0, 4).map((ag) =>
+        el("span", { className: "pill pill-muted tiny" }, [
+          el("span", { className: "status-dot status-dot-safe" }),
+          el("span", { text: ag.name }),
+        ]),
+      ),
+    ),
+  ]);
 
   const msgBox = el("div", { id: "channel-messages-box", className: "chat-messages" });
 
@@ -1555,7 +2040,7 @@ function renderChannels() {
     type: "text",
     className: "input",
     value: preservedDraft,
-    placeholder: state.selectedChannelId ? "Message #channel (use @AgentName)..." : "Select a channel first",
+    placeholder: activeCh ? "Message #" + activeCh.name + " (use @AgentName)..." : "Select a channel first",
   });
   const sendForm = el(
     "form",
@@ -1578,11 +2063,19 @@ function renderChannels() {
     },
     [
       input,
-      el("button", { type: "submit", className: "btn btn-primary btn-sm", text: "Send" }),
+      el(
+        "button",
+        { type: "submit", className: "btn btn-primary btn-sm" },
+        [el("span", { text: "Send" }), svgIcon("send", 13)],
+      ),
     ],
   );
 
-  const right = el("div", { className: "chat-shell" }, [msgBox, el("div", { className: "composer-wrap" }, [sendForm])]);
+  const right = el("div", { className: "chat-shell" }, [
+    header,
+    msgBox,
+    el("div", { className: "composer-wrap" }, [sendForm]),
+  ]);
   panel.appendChild(el("div", { className: "split-grid" }, [left, right]));
   renderChannelMessagesOnly();
   if (hadFocus) input.focus();
@@ -2362,6 +2855,7 @@ function switchNav(navId) {
     const panelEl = $("panel-" + id);
     if (panelEl) panelEl.classList.toggle("hidden", id !== navId);
   }
+  renderApprovalsStrip();
 }
 
 async function toggleEstopAction(forceRelease = false) {
@@ -2572,6 +3066,10 @@ function wireEvents() {
     if (ev.key === "Escape") {
       closePinPromptModal();
       setDrawerOpen(false);
+      if (state.briefConfigOpen) {
+        state.briefConfigOpen = false;
+        renderOverview();
+      }
       return;
     }
     if (!state.token || ev.metaKey || ev.ctrlKey || ev.altKey) return;
