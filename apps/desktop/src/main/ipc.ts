@@ -1553,6 +1553,55 @@ export function registerIpcHandlers(options: RegisterIpcOptions): RegisteredIpcC
     const emoji = z.string().min(1).max(16).parse(rawEmoji);
     return orchestrator.toggleChannelMessageReaction(msgId, emoji, "user");
   });
+  handleTrusted(IPC_CHANNELS.channelsEditMessage, (_ev, rawMsgId: unknown, rawContent: unknown) => {
+    const msgId = z.string().min(1).parse(rawMsgId);
+    const content = z.string().max(50_000).parse(rawContent);
+    return orchestrator.editChannelMessage(msgId, content);
+  });
+  handleTrusted(IPC_CHANNELS.channelsDeleteMessage, (_ev, rawMsgId: unknown) => {
+    const msgId = z.string().min(1).parse(rawMsgId);
+    return orchestrator.deleteChannelMessage(msgId);
+  });
+  handleTrusted(IPC_CHANNELS.channelsTogglePinMessage, (_ev, rawMsgId: unknown) => {
+    const msgId = z.string().min(1).parse(rawMsgId);
+    return orchestrator.toggleChannelMessagePin(msgId);
+  });
+  handleTrusted(IPC_CHANNELS.channelsListPinnedMessages, (_ev, rawChannelId: unknown, rawLimit?: unknown) => {
+    const channelId = z.string().min(1).parse(rawChannelId);
+    const limit = z.number().int().min(1).max(200).optional().parse(rawLimit);
+    return orchestrator.listPinnedChannelMessages(channelId, limit);
+  });
+  handleTrusted(IPC_CHANNELS.channelsRegenerateMessage, (_ev, rawMsgId: unknown) => {
+    const msgId = z.string().min(1).parse(rawMsgId);
+    return orchestrator.regenerateChannelMessage(msgId, { ownerAuthenticated: true });
+  });
+  handleTrusted(
+    IPC_CHANNELS.channelsSearchMessages,
+    (_ev, rawChannelId: unknown, rawQuery: unknown, rawLimit?: unknown) => {
+      const channelId = z.string().min(1).parse(rawChannelId);
+      const query = z.string().max(500).parse(rawQuery);
+      const limit = z.number().int().min(1).max(100).optional().parse(rawLimit);
+      return orchestrator.searchChannelMessages(channelId, query, limit);
+    },
+  );
+  handleTrusted(
+    IPC_CHANNELS.channelsReadMessageWindow,
+    (_ev, rawChannelId: unknown, rawAround: unknown, rawBefore?: unknown, rawAfter?: unknown) => {
+      const channelId = z.string().min(1).parse(rawChannelId);
+      const around = z.string().min(1).parse(rawAround);
+      const before = z.number().int().min(0).max(100).optional().parse(rawBefore);
+      const after = z.number().int().min(0).max(100).optional().parse(rawAfter);
+      return orchestrator.readChannelMessageWindow(channelId, around, before, after);
+    },
+  );
+  handleTrusted(IPC_CHANNELS.channelsMarkRead, (_ev, rawChannelId: unknown) => {
+    const channelId = z.string().min(1).parse(rawChannelId);
+    return orchestrator.markChannelRead(channelId);
+  });
+  handleTrusted(IPC_CHANNELS.channelsExportMarkdown, (_ev, rawChannelId: unknown) => {
+    const channelId = z.string().min(1).parse(rawChannelId);
+    return orchestrator.exportChannelMarkdown(channelId);
+  });
 
   handleTrusted(IPC_CHANNELS.mailboxList, (_ev, rawAgentId: unknown) => {
     const agentId = z.string().optional().parse(rawAgentId);

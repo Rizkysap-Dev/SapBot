@@ -565,6 +565,22 @@ export class RoutineWorkflowService {
     markStatus("running", `${triggerLabel} trigger`);
 
     try {
+      const targetChannel = routine.targetChannelId ? this.deps.db.getChannel(routine.targetChannelId) : null;
+      const postRoutineOutputToChannel = async (content: string) => {
+        if (targetChannel?.status !== "active" || !content.trim()) return;
+        await this.deps.sendChannelMessage(
+          {
+            channelId: targetChannel.id,
+            senderType: "agent",
+            senderId: routineAgent.id,
+            senderName: routineAgent.name,
+            content: `[${triggerLabel} Routine: ${routine.name}]\n\n${content.trim()}`,
+            attachmentPaths: [],
+          },
+          { nonInteractive: true },
+        );
+      };
+
       if (links.length > 0) {
         const primaryOutput = await this.deps.runQuickPrompt(
           routine.agentId,
@@ -572,6 +588,9 @@ export class RoutineWorkflowService {
           [],
           { nonInteractive: true, triggerOrigin: "routine" },
         );
+        if (targetChannel) {
+          await postRoutineOutputToChannel(primaryOutput);
+        }
 
         const queue = [{ fromAgentId: routine.agentId, payload: primaryOutput }];
         const visited = new Set<string>([routine.agentId]);
@@ -616,6 +635,14 @@ export class RoutineWorkflowService {
         } else {
           markStatus("completed", primaryOutput.slice(0, 180) || "Completed");
         }
+      } else if (targetChannel) {
+        const prompt = `[${triggerLabel} Routine: ${routine.name}]\n${routine.prompt}${notepadSection}${waitSection}`;
+        const output = await this.deps.runQuickPrompt(routine.agentId, prompt, [], {
+          nonInteractive: true,
+          triggerOrigin: "routine",
+        });
+        await postRoutineOutputToChannel(output);
+        markStatus("completed", output.trim().slice(0, 180) || "Completed");
       } else {
         const prompt = `[${triggerLabel} Routine: ${routine.name}]\n${routine.prompt}${notepadSection}${waitSection}`;
         const outcome = await new Promise<{ ok: boolean; summary: string }>((resolveOutcome) => {

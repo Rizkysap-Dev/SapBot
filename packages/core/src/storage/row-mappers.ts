@@ -278,6 +278,7 @@ export interface MemoryRow {
 export interface RoutineRow {
   id: string;
   agent_id: string;
+  target_channel_id?: string | null;
   name: string;
   prompt: string;
   interval_minutes: number;
@@ -325,10 +326,14 @@ export interface ChannelRow {
   owner_agent_id: string | null;
   member_agent_ids_json: string;
   status: ChannelStatus;
+  routing_mode?: "lead" | "broadcast" | "round-table";
+  mirror_to_bridge?: number;
   browser_policy?: "shared" | "unrestricted" | "restricted";
   keep_memories_in_channel?: number;
   goals_json?: string;
   compacted_summary?: string;
+  last_read_at?: string | null;
+  unread_count?: number | null;
   created_at: string;
   updated_at: string;
 }
@@ -344,6 +349,8 @@ export interface ChannelMessageRow {
   mentions_json: string;
   reactions_json: string;
   attachments_json: string;
+  pinned?: number;
+  edited_at?: string | null;
   created_at: string;
 }
 
@@ -845,6 +852,7 @@ export function mapRoutineRow(row: RoutineRow): RoutineItem {
   return {
     id: row.id,
     agentId: row.agent_id,
+    targetChannelId: row.target_channel_id ?? null,
     name: row.name,
     prompt: row.prompt,
     intervalMinutes: row.interval_minutes,
@@ -885,6 +893,8 @@ export function mapChannelRow(row: ChannelRow): Channel {
     .map((g) => GoalItemSchema.safeParse(g))
     .filter((res) => res.success)
     .map((res) => res.data);
+  const routingMode =
+    row.routing_mode === "broadcast" || row.routing_mode === "round-table" ? row.routing_mode : "lead";
   return {
     id: row.id,
     name: row.name,
@@ -893,10 +903,14 @@ export function mapChannelRow(row: ChannelRow): Channel {
     ownerAgentId: row.owner_agent_id,
     memberAgentIds: parseJsonArray<string>(row.member_agent_ids_json),
     status: row.status,
+    routingMode,
+    mirrorToBridge: row.mirror_to_bridge === 1,
     browserPolicy: row.browser_policy ?? "shared",
     keepMemoriesInChannel: row.keep_memories_in_channel !== 0,
     goals: parsedGoals,
     compactedSummary: row.compacted_summary ?? "",
+    lastReadAt: row.last_read_at ?? null,
+    unreadCount: Math.max(0, Number(row.unread_count ?? 0) || 0),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -914,6 +928,8 @@ export function mapChannelMessageRow(row: ChannelMessageRow): ChannelMessage {
     mentions: parseJsonArray<string>(row.mentions_json),
     reactions: parseJsonObject<Record<string, string[]>>(row.reactions_json, {}),
     attachments: parseJsonArray<AttachmentRef>(row.attachments_json),
+    pinned: row.pinned === 1,
+    editedAt: row.edited_at ?? null,
     createdAt: row.created_at,
   };
 }

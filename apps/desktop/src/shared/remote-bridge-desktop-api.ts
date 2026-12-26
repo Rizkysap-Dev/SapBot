@@ -1571,6 +1571,47 @@ export function createRemoteBridgeDesktopApi(transport: RemoteBridgeTransport): 
           { emoji, actor: "user" },
         )
       ).message,
+    editChannelMessage: async (messageId, content) =>
+      (
+        await req<{ message: ChannelMessage | null }>("PATCH", `/api/channel-messages/${enc(messageId)}`, {
+          content,
+        })
+      ).message,
+    deleteChannelMessage: async (messageId) =>
+      (await req<{ deleted: boolean }>("DELETE", `/api/channel-messages/${enc(messageId)}`)).deleted,
+    toggleChannelMessagePin: async (messageId) =>
+      (await req<{ message: ChannelMessage | null }>("POST", `/api/channel-messages/${enc(messageId)}/pin`))
+        .message,
+    listPinnedChannelMessages: async (channelId, limit = 50) =>
+      (
+        await req<{ messages: ChannelMessage[] }>(
+          "GET",
+          `/api/channels/${enc(channelId)}/pinned?limit=${encodeURIComponent(String(limit))}`,
+        )
+      ).messages,
+    regenerateChannelMessage: async (messageId) =>
+      await req<{ regenerated: boolean; channelId: string; agentId: string }>(
+        "POST",
+        `/api/channel-messages/${enc(messageId)}/regenerate`,
+      ),
+    searchChannelMessages: async (channelId, query, limit = 40) =>
+      (
+        await req<{ hits: import("@sapbot/contracts").ChannelMessageSearchHit[] }>(
+          "GET",
+          `/api/channels/${enc(channelId)}/messages/search?q=${encodeURIComponent(query)}&limit=${encodeURIComponent(String(limit))}`,
+        )
+      ).hits,
+    readChannelMessageWindow: async (channelId, aroundMessageId, before = 15, after = 15) =>
+      (
+        await req<{ messages: ChannelMessage[] }>(
+          "GET",
+          `/api/channels/${enc(channelId)}/messages/window?around=${encodeURIComponent(aroundMessageId)}&before=${encodeURIComponent(String(before))}&after=${encodeURIComponent(String(after))}`,
+        )
+      ).messages,
+    markChannelRead: async (channelId) =>
+      (await req<{ channel: Channel | null }>("POST", `/api/channels/${enc(channelId)}/read`)).channel,
+    exportChannelMarkdown: async (channelId) =>
+      await req<{ fileName: string; markdown: string }>("GET", `/api/channels/${enc(channelId)}/export`),
 
     listMailbox: async (agentId) =>
       (

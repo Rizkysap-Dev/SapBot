@@ -119,16 +119,18 @@ export class AutomationStore {
     const tz = this.#deps.getTimezone();
     const nextRun = input.enabled ? computeNextRunIso(cron, input.intervalMinutes, now, tz) : null;
     const catchUpMissed = input.catchUpMissed === false ? 0 : 1;
+    const targetChannelId = input.targetChannelId?.trim() || null;
     this.#db
       .prepare(
         `INSERT INTO routines (
-          id, agent_id, name, prompt, interval_minutes, cron_expression,
+          id, agent_id, target_channel_id, name, prompt, interval_minutes, cron_expression,
           enabled, catch_up_missed, last_run_at, next_run_at, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)`,
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)`,
       )
       .run(
         id,
         input.agentId,
+        targetChannelId,
         input.name,
         input.prompt,
         input.intervalMinutes,
@@ -169,6 +171,10 @@ export class AutomationStore {
       if (nextAgentId !== existing.agentId && !this.#deps.hasAgent(nextAgentId)) {
         throw new Error(`Agent not found: ${nextAgentId}`);
       }
+      const nextTargetChannelId =
+        input.targetChannelId !== undefined
+          ? input.targetChannelId?.trim() || null
+          : (existing.targetChannelId ?? null);
       const nextName = input.name ?? existing.name;
       const nextPrompt = input.prompt ?? existing.prompt;
       const nextIntervalMinutes = input.intervalMinutes ?? existing.intervalMinutes;
@@ -193,12 +199,13 @@ export class AutomationStore {
       this.#db
         .prepare(
           `UPDATE routines
-           SET agent_id = ?, name = ?, prompt = ?, interval_minutes = ?,
+           SET agent_id = ?, target_channel_id = ?, name = ?, prompt = ?, interval_minutes = ?,
                cron_expression = ?, enabled = ?, catch_up_missed = ?, next_run_at = ?
            WHERE id = ?`,
         )
         .run(
           nextAgentId,
+          nextTargetChannelId,
           nextName,
           nextPrompt,
           nextIntervalMinutes,

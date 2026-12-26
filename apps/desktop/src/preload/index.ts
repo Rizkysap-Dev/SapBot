@@ -294,6 +294,21 @@ const localApi: SapBotDesktopApi = {
     ipcRenderer.invoke(IPC_CHANNELS.channelsStopDispatch, channelId, processId),
   reactChannelMessage: (messageId, emoji) =>
     ipcRenderer.invoke(IPC_CHANNELS.channelsReactMessage, messageId, emoji),
+  editChannelMessage: (messageId, content) =>
+    ipcRenderer.invoke(IPC_CHANNELS.channelsEditMessage, messageId, content),
+  deleteChannelMessage: (messageId) => ipcRenderer.invoke(IPC_CHANNELS.channelsDeleteMessage, messageId),
+  toggleChannelMessagePin: (messageId) =>
+    ipcRenderer.invoke(IPC_CHANNELS.channelsTogglePinMessage, messageId),
+  listPinnedChannelMessages: (channelId, limit) =>
+    ipcRenderer.invoke(IPC_CHANNELS.channelsListPinnedMessages, channelId, limit),
+  regenerateChannelMessage: (messageId) =>
+    ipcRenderer.invoke(IPC_CHANNELS.channelsRegenerateMessage, messageId),
+  searchChannelMessages: (channelId, query, limit) =>
+    ipcRenderer.invoke(IPC_CHANNELS.channelsSearchMessages, channelId, query, limit),
+  readChannelMessageWindow: (channelId, aroundMessageId, before, after) =>
+    ipcRenderer.invoke(IPC_CHANNELS.channelsReadMessageWindow, channelId, aroundMessageId, before, after),
+  markChannelRead: (channelId) => ipcRenderer.invoke(IPC_CHANNELS.channelsMarkRead, channelId),
+  exportChannelMarkdown: (channelId) => ipcRenderer.invoke(IPC_CHANNELS.channelsExportMarkdown, channelId),
 
   listMailbox: (agentId) => ipcRenderer.invoke(IPC_CHANNELS.mailboxList, agentId),
   sendMailbox: (input) => ipcRenderer.invoke(IPC_CHANNELS.mailboxSend, input),

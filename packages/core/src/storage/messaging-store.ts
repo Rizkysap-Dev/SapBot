@@ -1002,13 +1002,41 @@ export class MessagingStore {
 
   listChannels(): Channel[] {
     const rows = this.#db
-      .prepare("SELECT * FROM channels ORDER BY updated_at DESC")
+      .prepare(
+        `SELECT c.*,
+                CASE
+                  WHEN c.last_read_at IS NULL THEN 0
+                  ELSE (
+                    SELECT COUNT(*) FROM channel_messages m
+                    WHERE m.channel_id = c.id
+                      AND m.sender_type != 'user'
+                      AND m.created_at > c.last_read_at
+                  )
+                END AS unread_count
+         FROM channels c
+         ORDER BY c.updated_at DESC`,
+      )
       .all() as unknown as ChannelRow[];
     return rows.map(mapChannelRow);
   }
 
   getChannel(id: string): Channel | null {
-    const row = this.#db.prepare("SELECT * FROM channels WHERE id = ?").get(id) as ChannelRow | undefined;
+    const row = this.#db
+      .prepare(
+        `SELECT c.*,
+                CASE
+                  WHEN c.last_read_at IS NULL THEN 0
+                  ELSE (
+                    SELECT COUNT(*) FROM channel_messages m
+                    WHERE m.channel_id = c.id
+                      AND m.sender_type != 'user'
+                      AND m.created_at > c.last_read_at
+                  )
+                END AS unread_count
+         FROM channels c
+         WHERE c.id = ?`,
+      )
+      .get(id) as ChannelRow | undefined;
     return row ? mapChannelRow(row) : null;
   }
 
@@ -1022,8 +1050,9 @@ export class MessagingStore {
       .prepare(
         `INSERT INTO channels (
           id, name, topic, instructions, owner_agent_id, member_agent_ids_json,
-          status, browser_policy, keep_memories_in_channel, goals_json, compacted_summary, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, '', ?, ?)`,
+          status, routing_mode, mirror_to_bridge, browser_policy, keep_memories_in_channel,
+          goals_json, compacted_summary, last_read_at, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?, ?, '', ?, ?, ?)`,
       )
       .run(
         id,
@@ -1032,9 +1061,12 @@ export class MessagingStore {
         input.instructions ?? "",
         input.ownerAgentId ?? null,
         JSON.stringify(members),
+        input.routingMode ?? "lead",
+        input.mirrorToBridge ? 1 : 0,
         input.browserPolicy ?? "shared",
         input.keepMemoriesInChannel === false ? 0 : 1,
         JSON.stringify(input.goals ?? []),
+        now,
         now,
         now,
       );
@@ -1059,6 +1091,9 @@ export class MessagingStore {
         nextOwner = nextMembers[0] ?? null;
       }
       const nextStatus = input.status ?? existing.status;
+      const nextRoutingMode = input.routingMode ?? existing.routingMode ?? "lead";
+      const nextMirrorToBridge =
+        input.mirrorToBridge !== undefined ? input.mirrorToBridge : Boolean(existing.mirrorToBridge);
       const nextInstructions = input.instructions !== undefined ? input.instructions : existing.instructions;
       const nextBrowserPolicy =
         input.browserPolicy !== undefined ? input.browserPolicy : existing.browserPolicy;
@@ -1072,7 +1107,7 @@ export class MessagingStore {
         .prepare(
           `UPDATE channels
            SET name = ?, topic = ?, instructions = ?, owner_agent_id = ?, member_agent_ids_json = ?,
-               status = ?, browser_policy = ?, keep_memories_in_channel = ?, goals_json = ?, updated_at = ?
+               status = ?, routing_mode = ?, mirror_to_bridge = ?, browser_policy = ?, keep_memories_in_channel = ?, goals_json = ?, updated_at = ?
            WHERE id = ?`,
         )
         .run(
@@ -1082,6 +1117,8 @@ export class MessagingStore {
           nextOwner,
           JSON.stringify(nextMembers),
           nextStatus,
+          nextRoutingMode,
+          nextMirrorToBridge ? 1 : 0,
           nextBrowserPolicy,
           nextKeepMemories ? 1 : 0,
           JSON.stringify(nextGoals),
@@ -1090,6 +1127,21 @@ export class MessagingStore {
         );
       return this.getChannel(input.id) ?? existing;
     });
+  }
+
+  markChannelRead(channelId: string, timestamp?: string): Channel | null {
+    const existing = this.getChannel(channelId);
+    if (!existing) return null;
+    const readAt = timestamp?.trim() || nowIso();
+    this.#db.prepare("UPDATE channels SET last_read_at = ? WHERE id = ?").run(readAt, channelId);
+    return this.getChannel(channelId);
+  }
+
+  countActiveChannelMessages(channelId: string): number {
+    const row = this.#db
+      .prepare("SELECT COUNT(*) AS cnt FROM channel_messages WHERE channel_id = ? AND archived = 0")
+      .get(channelId) as { cnt: number } | undefined;
+    return Number(row?.cnt ?? 0);
   }
 
   deleteChannel(id: string): boolean {
@@ -1151,7 +1203,10 @@ export class MessagingStore {
       return channel;
     }
 
-    const toCompact = allMessages.slice(0, allMessages.length - keepRecentCount);
+    const toCompact = allMessages.slice(0, allMessages.length - keepRecentCount).filter((m) => !m.pinned);
+    if (toCompact.length === 0) {
+      return channel;
+    }
     const bulletLines = toCompact.map((m) => {
       const preview = m.content.replace(/\s+/g, " ").trim().slice(0, 220);
       return `- [${m.senderName}]: ${preview}`;
@@ -1286,6 +1341,237 @@ export class MessagingStore {
         | undefined;
       return updated ? mapChannelMessageRow(updated) : null;
     });
+  }
+
+  getChannelMessage(messageId: string): ChannelMessage | null {
+    const row = this.#db.prepare("SELECT * FROM channel_messages WHERE id = ?").get(messageId) as
+      | ChannelMessageRow
+      | undefined;
+    return row ? mapChannelMessageRow(row) : null;
+  }
+
+  updateChannelMessage(messageId: string, content: string): ChannelMessage | null {
+    return this.#withTransaction(() => {
+      const existing = this.getChannelMessage(messageId);
+      if (!existing) return null;
+      const trimmed = content.trim();
+      if (!trimmed && existing.attachments.length === 0) {
+        throw new Error("Message content cannot be empty.");
+      }
+      const now = nowIso();
+      this.#db
+        .prepare("UPDATE channel_messages SET content = ?, edited_at = ? WHERE id = ?")
+        .run(trimmed, now, messageId);
+      this.#db.prepare("UPDATE channels SET updated_at = ? WHERE id = ?").run(now, existing.channelId);
+      return this.getChannelMessage(messageId);
+    });
+  }
+
+  deleteChannelMessage(messageId: string): ChannelMessage | null {
+    return this.#withTransaction(() => {
+      const existing = this.getChannelMessage(messageId);
+      if (!existing) return null;
+      const res = this.#db.prepare("DELETE FROM channel_messages WHERE id = ?").run(messageId);
+      if (res.changes === 0) return null;
+      this.#db.prepare("UPDATE channels SET updated_at = ? WHERE id = ?").run(nowIso(), existing.channelId);
+      return existing;
+    });
+  }
+
+  toggleChannelMessagePin(messageId: string): ChannelMessage | null {
+    return this.#withTransaction(() => {
+      const existing = this.getChannelMessage(messageId);
+      if (!existing) return null;
+      const nextPinned = existing.pinned ? 0 : 1;
+      this.#db.prepare("UPDATE channel_messages SET pinned = ? WHERE id = ?").run(nextPinned, messageId);
+      return this.getChannelMessage(messageId);
+    });
+  }
+
+  listPinnedChannelMessages(channelId: string, limit = 50): ChannelMessage[] {
+    const safeLimit = Math.max(1, Math.min(200, Math.floor(limit) || 50));
+    const rows = this.#db
+      .prepare(
+        "SELECT * FROM channel_messages WHERE channel_id = ? AND pinned = 1 ORDER BY created_at DESC LIMIT ?",
+      )
+      .all(channelId, safeLimit) as unknown as ChannelMessageRow[];
+    return rows.map(mapChannelMessageRow);
+  }
+
+  readChannelMessageWindow(
+    channelId: string,
+    aroundMessageId: string,
+    before = 15,
+    after = 15,
+  ): ChannelMessage[] {
+    const target = this.#db
+      .prepare(
+        "SELECT rowid AS _rowid, created_at FROM channel_messages WHERE channel_id = ? AND id = ? LIMIT 1",
+      )
+      .get(channelId, aroundMessageId) as { _rowid: number; created_at: string } | undefined;
+    if (!target) return [];
+    const safeBefore = Math.max(0, Math.min(100, Math.floor(before)));
+    const safeAfter = Math.max(0, Math.min(100, Math.floor(after)));
+    const beforeRows = (
+      this.#db
+        .prepare(
+          `SELECT * FROM channel_messages
+           WHERE channel_id = ? AND (created_at < ? OR (created_at = ? AND rowid <= ?))
+           ORDER BY created_at DESC, rowid DESC LIMIT ?`,
+        )
+        .all(
+          channelId,
+          target.created_at,
+          target.created_at,
+          target._rowid,
+          safeBefore + 1,
+        ) as unknown as ChannelMessageRow[]
+    ).reverse();
+    const afterRows =
+      safeAfter > 0
+        ? (this.#db
+            .prepare(
+              `SELECT * FROM channel_messages
+               WHERE channel_id = ? AND (created_at > ? OR (created_at = ? AND rowid > ?))
+               ORDER BY created_at ASC, rowid ASC LIMIT ?`,
+            )
+            .all(
+              channelId,
+              target.created_at,
+              target.created_at,
+              target._rowid,
+              safeAfter,
+            ) as unknown as ChannelMessageRow[])
+        : [];
+    return [...beforeRows, ...afterRows].map(mapChannelMessageRow);
+  }
+
+  searchChannelMessagesFts(
+    channelId: string,
+    query: string,
+    limit = 40,
+  ): Array<{
+    messageId: string;
+    channelId: string;
+    senderType: "user" | "agent" | "system";
+    senderId: string;
+    senderName: string;
+    createdAt: string;
+    snippet: string;
+    score: number;
+    pinned: boolean;
+  }> {
+    const rawQuery = query.trim();
+    const safeLimit = Math.max(1, Math.min(100, Math.floor(limit) || 40));
+    if (!rawQuery) return [];
+
+    const ftsQuery = buildSafeFtsQuery(rawQuery);
+    const results: Array<{
+      messageId: string;
+      channelId: string;
+      senderType: "user" | "agent" | "system";
+      senderId: string;
+      senderName: string;
+      createdAt: string;
+      snippet: string;
+      score: number;
+      pinned: boolean;
+    }> = [];
+    const seenIds = new Set<string>();
+
+    if (ftsQuery) {
+      try {
+        const rows = this.#db
+          .prepare(
+            `SELECT
+               m.id AS message_id,
+               m.channel_id,
+               m.sender_type,
+               m.sender_id,
+               m.sender_name,
+               m.created_at,
+               m.content,
+               m.pinned,
+               bm25(channel_messages_fts, 0.0, 0.0, 1.0, 2.0) AS rank_score
+             FROM channel_messages_fts
+             JOIN channel_messages m ON m.id = channel_messages_fts.message_id
+             WHERE channel_messages_fts MATCH ? AND m.channel_id = ?
+             ORDER BY rank_score ASC, m.created_at DESC
+             LIMIT ?`,
+          )
+          .all(ftsQuery, channelId, safeLimit) as Array<{
+          message_id: string;
+          channel_id: string;
+          sender_type: "user" | "agent" | "system";
+          sender_id: string;
+          sender_name: string;
+          created_at: string;
+          content: string;
+          pinned?: number;
+          rank_score: number;
+        }>;
+
+        for (const row of rows) {
+          seenIds.add(row.message_id);
+          results.push({
+            messageId: row.message_id,
+            channelId: row.channel_id,
+            senderType: row.sender_type,
+            senderId: row.sender_id,
+            senderName: row.sender_name,
+            createdAt: row.created_at,
+            snippet: buildMatchSnippet(row.content, rawQuery, 260),
+            score: Number.isFinite(row.rank_score) ? Math.round(Math.abs(row.rank_score) * 1000) / 1000 : 1,
+            pinned: row.pinned === 1,
+          });
+        }
+      } catch {
+        // Fall through to deterministic LIKE fallback
+      }
+    }
+
+    if (results.length < safeLimit) {
+      const remaining = safeLimit - results.length;
+      const likePattern = `%${rawQuery.replace(/[\\%_]/g, "\\$&")}%`;
+      const likeRows = this.#db
+        .prepare(
+          `SELECT id AS message_id, channel_id, sender_type, sender_id, sender_name, created_at, content, pinned
+           FROM channel_messages
+           WHERE channel_id = ?
+             AND (LOWER(content) LIKE LOWER(?) ESCAPE '\\' OR LOWER(sender_name) LIKE LOWER(?) ESCAPE '\\')
+           ORDER BY created_at DESC
+           LIMIT ?`,
+        )
+        .all(channelId, likePattern, likePattern, remaining + seenIds.size) as Array<{
+        message_id: string;
+        channel_id: string;
+        sender_type: "user" | "agent" | "system";
+        sender_id: string;
+        sender_name: string;
+        created_at: string;
+        content: string;
+        pinned?: number;
+      }>;
+
+      for (const row of likeRows) {
+        if (seenIds.has(row.message_id)) continue;
+        seenIds.add(row.message_id);
+        results.push({
+          messageId: row.message_id,
+          channelId: row.channel_id,
+          senderType: row.sender_type,
+          senderId: row.sender_id,
+          senderName: row.sender_name,
+          createdAt: row.created_at,
+          snippet: buildMatchSnippet(row.content, rawQuery, 260),
+          score: 0.25,
+          pinned: row.pinned === 1,
+        });
+        if (results.length >= safeLimit) break;
+      }
+    }
+
+    return results;
   }
 
   listAgentMail(toAgentId?: string): AgentMailItem[] {

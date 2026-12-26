@@ -649,6 +649,26 @@ export interface SapBotDesktopApi {
   compactChannel(channelId: string): Promise<Channel>;
   stopChannelDispatch(channelId: string, processId?: string): Promise<number>;
   reactChannelMessage(messageId: string, emoji: string): Promise<ChannelMessage | null>;
+  editChannelMessage(messageId: string, content: string): Promise<ChannelMessage | null>;
+  deleteChannelMessage(messageId: string): Promise<boolean>;
+  toggleChannelMessagePin(messageId: string): Promise<ChannelMessage | null>;
+  listPinnedChannelMessages(channelId: string, limit?: number): Promise<ChannelMessage[]>;
+  regenerateChannelMessage(
+    messageId: string,
+  ): Promise<{ regenerated: boolean; channelId: string; agentId: string } | null>;
+  searchChannelMessages(
+    channelId: string,
+    query: string,
+    limit?: number,
+  ): Promise<import("@sapbot/contracts").ChannelMessageSearchHit[]>;
+  readChannelMessageWindow(
+    channelId: string,
+    aroundMessageId: string,
+    before?: number,
+    after?: number,
+  ): Promise<ChannelMessage[]>;
+  markChannelRead(channelId: string): Promise<Channel | null>;
+  exportChannelMarkdown(channelId: string): Promise<{ fileName: string; markdown: string }>;
 
   listMailbox(agentId?: string): Promise<AgentMailItem[]>;
   sendMailbox(input: SendAgentMailInput): Promise<AgentMailItem>;

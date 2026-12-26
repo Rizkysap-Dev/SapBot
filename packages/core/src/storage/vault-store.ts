@@ -404,7 +404,7 @@ export class VaultStore {
     try {
       snapshotDb.prepare("DELETE FROM settings WHERE key = ?").run(VAULT_MASTER_KEY_SEALED_SETTING);
       snapshotDb.prepare("DELETE FROM settings WHERE key = ?").run(VAULT_MASTER_KEY_HEX_SETTING);
-      for (const ftsTable of ["messages_fts", "memories_fts"]) {
+      for (const ftsTable of ["messages_fts", "memories_fts", "channel_messages_fts"]) {
         const exists = snapshotDb
           .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ? LIMIT 1")
           .get(ftsTable);
