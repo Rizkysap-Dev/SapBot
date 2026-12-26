@@ -190,14 +190,19 @@ export function MeetingsPageView({
           ? note.actionItems.map((item, i) => `${i + 1}. ${item}`).join("\n")
           : note.summary || note.transcript.slice(0, 1500);
       const prompt = [
-        `Tolong tindak lanjuti hasil rapat **"${note.title}"** (${new Date(note.createdAt).toLocaleString()}):`,
+        t(
+          `Please follow up on the meeting notes **"${note.title}"** (${new Date(note.createdAt).toLocaleString()}):`,
+          `Tolong tindak lanjuti hasil rapat **"${note.title}"** (${new Date(note.createdAt).toLocaleString()}):`,
+        ),
         "",
-        "### Ringkasan",
-        note.summary || "(Lihat transkrip)",
+        `### ${t("Summary", "Ringkasan")}`,
+        note.summary || t("(See transcript)", "(Lihat transkrip)"),
         "",
         "### Action Items",
         itemsText,
-        note.markdownPath ? `\nBerkas catatan rapat: \`${note.markdownPath}\`` : "",
+        note.markdownPath
+          ? `\n${t("Meeting note file:", "Berkas catatan rapat:")} \`${note.markdownPath}\``
+          : "",
       ]
         .filter(Boolean)
         .join("\n");

@@ -158,6 +158,7 @@ export function App() {
   const [usageSummary, setUsageSummary] = useState<UsageSummary | null>(null);
   const [bridgeInfo, setBridgeInfo] = useState<HostBridgeInfo | null>(null);
   const [estopStatus, setEstopStatus] = useState<EstopStatus | null>(null);
+  const [confirmHeaderEstop, setConfirmHeaderEstop] = useState(false);
   const [appInfo, setAppInfo] = useState<AppInfo | null>(null);
 
   const [themes, setThemes] = useState<ThemePalette[]>([]);
@@ -2664,33 +2665,60 @@ export function App() {
                   </div>
                 );
               })()}
-              <button
-                type="button"
-                onClick={() => {
-                  void handleToggleEstop();
-                }}
-                title={
-                  estopStatus?.engaged
-                    ? t("Release Emergency Stop (Resume)", "Nonaktifkan Emergency Stop (Lanjutkan)")
-                    : t(
-                        "Emergency Stop (Pause All Agents & Automations)",
-                        "Emergency Stop (Hentikan Semua Agen & Otomasi)",
-                      )
-                }
-                aria-label={t("Emergency Stop", "Emergency Stop")}
-                className={`flex h-8 items-center gap-1.5 rounded-full border px-2.5 text-[11px] font-semibold transition ${
-                  estopStatus?.engaged
-                    ? "border-rose-400/70 bg-rose-500/20 text-rose-200 hover:bg-rose-500/30"
-                    : "k3-cta-secondary hover:border-rose-400/50 hover:text-rose-400"
-                }`}
-              >
-                <span
-                  className={`h-2 w-2 rounded-full ${
-                    estopStatus?.engaged ? "animate-pulse bg-rose-400" : "bg-rose-500/70"
+              {confirmHeaderEstop && !estopStatus?.engaged ? (
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setConfirmHeaderEstop(false);
+                      void handleToggleEstop();
+                    }}
+                    className="flex h-8 items-center gap-1 rounded-full border border-rose-400/70 bg-rose-500/25 px-2.5 text-[11px] font-semibold text-rose-100 transition hover:bg-rose-500/35"
+                  >
+                    <span>{t("Confirm ESTOP?", "Yakin ESTOP?")}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmHeaderEstop(false)}
+                    className="k3-cta-secondary flex h-8 items-center rounded-full px-2 text-[11px]"
+                  >
+                    {t("Cancel", "Batal")}
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (estopStatus?.engaged) {
+                      void handleToggleEstop();
+                    } else {
+                      setConfirmHeaderEstop(true);
+                      window.setTimeout(() => setConfirmHeaderEstop(false), 5000);
+                    }
+                  }}
+                  title={
+                    estopStatus?.engaged
+                      ? t("Release Emergency Stop (Resume)", "Nonaktifkan Emergency Stop (Lanjutkan)")
+                      : t(
+                          "Emergency Stop (Pause All Agents & Automations)",
+                          "Emergency Stop (Hentikan Semua Agen & Otomasi)",
+                        )
+                  }
+                  aria-label={t("Emergency Stop", "Emergency Stop")}
+                  className={`flex h-8 items-center gap-1.5 rounded-full border px-2.5 text-[11px] font-semibold transition ${
+                    estopStatus?.engaged
+                      ? "border-rose-400/70 bg-rose-500/20 text-rose-200 hover:bg-rose-500/30"
+                      : "k3-cta-secondary hover:border-rose-400/50 hover:text-rose-400"
                   }`}
-                />
-                <span>{estopStatus?.engaged ? t("ESTOP ON", "ESTOP AKTIF") : "ESTOP"}</span>
-              </button>
+                >
+                  <span
+                    className={`h-2 w-2 rounded-full ${
+                      estopStatus?.engaged ? "animate-pulse bg-rose-400" : "bg-rose-500/70"
+                    }`}
+                  />
+                  <span>{estopStatus?.engaged ? t("ESTOP ON", "ESTOP AKTIF") : "ESTOP"}</span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => setGlobalSearchOpen(true)}
@@ -2945,14 +2973,29 @@ export function App() {
               className="flex items-center justify-between gap-3 rounded-2xl border border-rose-500/40 bg-rose-950/75 px-4 py-2 text-xs text-rose-100 shadow-lg"
             >
               <span>{bannerError}</span>
-              <button
-                type="button"
-                aria-label={t("Dismiss error", "Tutup galat")}
-                onClick={() => setBannerError(null)}
-                className="shrink-0 rounded-lg p-1 text-rose-200 transition hover:bg-rose-900/60 hover:text-white"
-              >
-                <X className="h-3.5 w-3.5" />
-              </button>
+              <div className="flex shrink-0 items-center gap-1.5">
+                {/admin pin is not configured/i.test(bannerError) ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setBannerError(null);
+                      setSettingsInitialServerSection("security");
+                      setActivePage("server-settings");
+                    }}
+                    className="rounded-lg border border-rose-300/40 bg-rose-500/20 px-2.5 py-1 text-[11px] font-semibold text-rose-50 transition hover:bg-rose-500/35"
+                  >
+                    {t("Set Admin PIN →", "Atur PIN Admin →")}
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  aria-label={t("Dismiss error", "Tutup galat")}
+                  onClick={() => setBannerError(null)}
+                  className="shrink-0 rounded-lg p-1 text-rose-200 transition hover:bg-rose-900/60 hover:text-white"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
             </div>
           )}
 
@@ -3713,17 +3756,11 @@ export function App() {
             </K3Tooltip>
             <button
               type="button"
-              onClick={() => {
-                if (remoteState && remoteState.activeServerId !== "local") {
-                  setServerSwitcherOpen(true);
-                } else {
-                  setPairModalOpen(true);
-                }
-              }}
+              onClick={() => setServerSwitcherOpen(true)}
               title={
                 remoteState && remoteState.activeServerId !== "local"
                   ? t("VPS Host & Server Switcher", "Host VPS & Pemilihan Server")
-                  : t("Mac Host & Pair iPhone QR", "Host Mac & Tautkan iPhone QR")
+                  : t("Local Host & Server Switcher", "Host Lokal & Pemilihan Server")
               }
               className="k3-cta-secondary inline-flex items-center gap-2 rounded-full px-3 py-1.5 text-xs font-medium transition"
             >
@@ -3796,6 +3833,7 @@ export function App() {
             }
           }}
           onRefreshProviders={refreshProviders}
+          onOpenManageProviders={() => setProvidersModalOpen(true)}
         />
 
         <ProvidersModal

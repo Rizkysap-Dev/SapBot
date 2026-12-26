@@ -1331,7 +1331,7 @@ export function MessageCard({
                             <span>
                               {checkpoint.restoredSafetyCheckpointId
                                 ? t("Undo restore", "Batalkan pemulihan")
-                                : t("Undo Turn", "Undo Turn")}
+                                : t("Undo Turn", "Batalkan Perubahan")}
                             </span>
                           </button>
                         )}

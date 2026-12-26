@@ -1039,72 +1039,75 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
         </div>
       )}
 
+      {/* Always-accessible Sort & Section bar */}
+      <div className="flex items-center justify-between border-b border-[color:var(--k3-border-subtle)] px-3 py-1.5 text-[10px] text-[color:var(--k3-text-secondary)]">
+        <button
+          type="button"
+          onClick={cycleSortMode}
+          className="k3-row-hover rounded px-1.5 py-0.5 hover:text-[color:var(--k3-text-primary)]"
+        >
+          {t("Sort:", "Urut:")}{" "}
+          {sortMode === "recent"
+            ? t("Recent", "Terbaru")
+            : sortMode === "alphabetical"
+              ? "A–Z"
+              : t("Manual", "Manual")}
+        </button>
+        <button
+          type="button"
+          onClick={() => setCreatingSection((v) => !v)}
+          className="k3-row-hover inline-flex items-center gap-1 rounded px-1.5 py-0.5 hover:text-[color:var(--k3-text-primary)]"
+        >
+          <FolderPlus className="h-3 w-3" />
+          <span>{t("Section", "Bagian")}</span>
+        </button>
+      </div>
+
       {/* Expandable Filter & Section Controls */}
       {(searchOpen || sidebarSearch || creatingSection) && (
         <div className="border-b border-[color:var(--k3-border-subtle)] px-3 py-2.5">
-          <div className="flex items-center gap-1.5">
-            <div className="k3-input flex min-w-0 flex-1 items-center gap-1.5 rounded-xl px-2.5 py-1.5">
-              <Search className="h-3.5 w-3.5 text-[color:var(--k3-text-tertiary)]" />
-              <input
-                value={sidebarSearch}
-                onChange={(e) => setSidebarSearch(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Escape") {
-                    if (sidebarSearch) {
-                      setSidebarSearch("");
-                    } else {
-                      setSearchOpen(false);
+          {(searchOpen || sidebarSearch) && (
+            <div className="flex items-center gap-1.5">
+              <div className="k3-input flex min-w-0 flex-1 items-center gap-1.5 rounded-xl px-2.5 py-1.5">
+                <Search className="h-3.5 w-3.5 text-[color:var(--k3-text-tertiary)]" />
+                <input
+                  value={sidebarSearch}
+                  onChange={(e) => setSidebarSearch(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Escape") {
+                      if (sidebarSearch) {
+                        setSidebarSearch("");
+                      } else {
+                        setSearchOpen(false);
+                      }
                     }
-                  }
-                }}
-                placeholder={t("Filter agents...", "Saring agen...")}
-                aria-label={t("Filter agents", "Saring agen")}
-                className="min-w-0 flex-1 bg-transparent text-xs text-[color:var(--k3-text-primary)] placeholder:text-[color:var(--k3-text-tertiary)] focus:outline-none"
-              />
-              {sidebarSearch ? (
-                <button
-                  type="button"
-                  onClick={() => setSidebarSearch("")}
-                  aria-label={t("Clear agent filter", "Hapus filter agen")}
-                  className="text-[color:var(--k3-text-tertiary)] hover:text-[color:var(--k3-text-primary)]"
-                >
-                  <X className="h-3 w-3" />
-                </button>
-              ) : null}
+                  }}
+                  placeholder={t("Filter agents...", "Saring agen...")}
+                  aria-label={t("Filter agents", "Saring agen")}
+                  className="min-w-0 flex-1 bg-transparent text-xs text-[color:var(--k3-text-primary)] placeholder:text-[color:var(--k3-text-tertiary)] focus:outline-none"
+                />
+                {sidebarSearch ? (
+                  <button
+                    type="button"
+                    onClick={() => setSidebarSearch("")}
+                    aria-label={t("Clear agent filter", "Hapus filter agen")}
+                    className="text-[color:var(--k3-text-tertiary)] hover:text-[color:var(--k3-text-primary)]"
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                ) : null}
+              </div>
+              <button
+                type="button"
+                onClick={onOpenNewAgentModal}
+                title={t("New Agent", "Agen Baru")}
+                className="k3-cta-secondary inline-flex shrink-0 items-center gap-1 rounded-xl px-2 py-1.5 text-[11px] font-semibold"
+              >
+                <Plus className="h-3 w-3" />
+                <span>{t("New", "Baru")}</span>
+              </button>
             </div>
-            <button
-              type="button"
-              onClick={onOpenNewAgentModal}
-              title={t("New Agent", "Agen Baru")}
-              className="k3-cta-secondary inline-flex shrink-0 items-center gap-1 rounded-xl px-2 py-1.5 text-[11px] font-semibold"
-            >
-              <Plus className="h-3 w-3" />
-              <span>{t("New", "Baru")}</span>
-            </button>
-          </div>
-
-          <div className="mt-1.5 flex items-center justify-between px-1 text-[10px] text-[color:var(--k3-text-secondary)]">
-            <button
-              type="button"
-              onClick={cycleSortMode}
-              className="k3-row-hover rounded px-1.5 py-0.5 hover:text-[color:var(--k3-text-primary)]"
-            >
-              {t("Sort:", "Urut:")}{" "}
-              {sortMode === "recent"
-                ? t("Recent", "Terbaru")
-                : sortMode === "alphabetical"
-                  ? "A–Z"
-                  : t("Manual", "Manual")}
-            </button>
-            <button
-              type="button"
-              onClick={() => setCreatingSection((v) => !v)}
-              className="k3-row-hover inline-flex items-center gap-1 rounded px-1.5 py-0.5 hover:text-[color:var(--k3-text-primary)]"
-            >
-              <FolderPlus className="h-3 w-3" />
-              <span>{t("Section", "Bagian")}</span>
-            </button>
-          </div>
+          )}
 
           {creatingSection && (
             <div className="mt-1.5 space-y-1 px-0.5">

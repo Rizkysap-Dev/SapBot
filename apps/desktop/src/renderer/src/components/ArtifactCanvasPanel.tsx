@@ -233,6 +233,10 @@ export function ArtifactCanvasPanel({
         setDraftSummary("");
         setMode("preview");
       }
+    } catch (err) {
+      showNotice(
+        err instanceof Error ? err.message : t("Failed to save artifact.", "Gagal menyimpan artifak."),
+      );
     } finally {
       setBusy(false);
     }
@@ -258,6 +262,10 @@ export function ArtifactCanvasPanel({
         );
       }
       setMode("preview");
+    } catch (err) {
+      showNotice(
+        err instanceof Error ? err.message : t("Failed to restore version.", "Gagal memulihkan versi."),
+      );
     } finally {
       setBusy(false);
     }
@@ -271,6 +279,10 @@ export function ArtifactCanvasPanel({
       await onArtifactsChanged();
       onSelectArtifact(null);
       showNotice(t("Deleted artifact", "Artifak dihapus"));
+    } catch (err) {
+      showNotice(
+        err instanceof Error ? err.message : t("Failed to delete artifact.", "Gagal menghapus artifak."),
+      );
     } finally {
       setBusy(false);
     }
@@ -294,6 +306,10 @@ export function ArtifactCanvasPanel({
       setCommentLineStart(null);
       await Promise.all([loadVersionsAndComments(activeArtifact.id), onArtifactsChanged()]);
       showNotice(t("Added inline comment", "Komentar inline ditambahkan"));
+    } catch (err) {
+      showNotice(
+        err instanceof Error ? err.message : t("Failed to add comment.", "Gagal menambahkan komentar."),
+      );
     } finally {
       setBusy(false);
     }
@@ -515,8 +531,8 @@ export function ArtifactCanvasPanel({
               </div>
               <p className="text-xs text-[var(--k3-text-secondary)]">
                 {t(
-                  "Create a persistent document, plan, code file, or HTML preview — or ask your agent to call create_artifact.",
-                  "Buat dokumen, rencana, kode, atau pratinjau HTML persisten — atau minta agen memanggil create_artifact.",
+                  "Create a persistent document, plan, code file, or HTML preview — or ask your agent to create a document or preview.",
+                  "Buat dokumen, rencana, kode, atau pratinjau HTML persisten — atau minta agen membuat dokumen atau pratinjau.",
                 )}
               </p>
             </div>

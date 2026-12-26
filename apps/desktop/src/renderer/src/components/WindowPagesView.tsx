@@ -101,7 +101,7 @@ export function WindowPagesView({
   onBackToAgents,
 }: WindowPagesViewProps): React.JSX.Element {
   const { t } = useI18n();
-  const [statusMsg, setStatusMsg] = useState<string | null>(null);
+  const [statusMsg, setStatusMsg] = useState<{ text: string; tone: "success" | "error" } | null>(null);
   const [metrics, setMetrics] = useState<SystemMetrics | null>(null);
   const [usageSummary, setUsageSummary] = useState<UsageSummary | null>(null);
   const [usageDays, setUsageDays] = useState<number>(30);
@@ -403,13 +403,23 @@ export function WindowPagesView({
     };
   }, [page, librarySourceTab, agentIdsKey]);
 
-  const flash = (msg: string) => {
-    setStatusMsg(msg);
+  const flash = (msg: string, tone?: "success" | "error") => {
+    const inferredTone: "success" | "error" =
+      tone ??
+      (/failed|error|denied|invalid|required|must|cannot|unable|timeout|assign an agent|create an agent|gagal|ditolak|salah|tidak valid|wajib|harus|tidak dapat|pilih agen|buat agen/i.test(
+        msg,
+      )
+        ? "error"
+        : "success");
+    const next = { text: msg, tone: inferredTone };
+    setStatusMsg(next);
     if (flashTimerRef.current !== null) window.clearTimeout(flashTimerRef.current);
-    flashTimerRef.current = window.setTimeout(
-      () => setStatusMsg((prev) => (prev === msg ? null : prev)),
-      3000,
-    );
+    if (inferredTone !== "error") {
+      flashTimerRef.current = window.setTimeout(
+        () => setStatusMsg((prev) => (prev?.text === msg && prev?.tone === inferredTone ? null : prev)),
+        3600,
+      );
+    }
   };
 
   const handleExportRoutinesIcs = async () => {
@@ -490,8 +500,8 @@ export function WindowPagesView({
               <p className="text-xs text-[color:var(--k3-text-secondary)]">
                 {page === "command-center" &&
                   t(
-                    "Unified fleet cockpit, non-blocking WAL telemetry, task leases, and interactive memory graph.",
-                    "Kokpit terpadu armada agen, telemetri WAL non-blocking, task lease, dan peta relasi memori.",
+                    "Unified fleet cockpit, live host health, active task locks, and interactive memory graph.",
+                    "Kokpit terpadu armada agen, kesehatan host langsung, kunci tugas aktif, dan peta relasi memori.",
                   )}
                 {page === "routines" &&
                   t(
@@ -537,8 +547,23 @@ export function WindowPagesView({
             </div>
           </div>
           {statusMsg ? (
-            <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/15 px-3 py-1.5 text-xs font-medium text-emerald-300">
-              {statusMsg}
+            <div
+              role={statusMsg.tone === "error" ? "alert" : "status"}
+              className={`flex max-w-md items-center gap-2 rounded-xl border px-3 py-1.5 text-xs font-medium ${
+                statusMsg.tone === "error"
+                  ? "border-rose-500/40 bg-rose-500/15 text-rose-200"
+                  : "border-emerald-500/30 bg-emerald-500/15 text-emerald-300"
+              }`}
+            >
+              <span className="min-w-0 flex-1 break-words">{statusMsg.text}</span>
+              <button
+                type="button"
+                onClick={() => setStatusMsg(null)}
+                aria-label={t("Dismiss message", "Tutup pesan")}
+                className="shrink-0 rounded p-0.5 opacity-80 transition hover:opacity-100"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
             </div>
           ) : null}
         </header>

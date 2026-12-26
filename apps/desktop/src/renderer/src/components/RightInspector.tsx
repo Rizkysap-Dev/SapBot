@@ -362,24 +362,6 @@ export const RightInspector = memo(function RightInspector({
     void loadSharedData();
     void loadAgentDataTables();
     void window.sapbot
-      .listVaultItems()
-      .then((items) => {
-        if (cancelled) return;
-        setVaultItems(items);
-        const firstItem = items[0];
-        if (firstItem) setSelectedVaultId((prev) => prev || firstItem.id);
-      })
-      .catch(() => {});
-    void window.sapbot
-      .listCombinedVaultLogins()
-      .then((combined) => {
-        if (cancelled) return;
-        setCombinedVaultItems(combined);
-        const firstCombined = combined[0];
-        if (firstCombined) setSelectedVaultId((prev) => prev || firstCombined.id);
-      })
-      .catch(() => {});
-    void window.sapbot
       .browserGetState()
       .then((st) => {
         if (cancelled) return;
@@ -402,6 +384,35 @@ export const RightInspector = memo(function RightInspector({
     loadSharedData,
     loadAgentDataTables,
   ]);
+
+  // Lazy-load Vault credentials only when the user actually enters the Browser subpage
+  // so opening the Inspector on a Remote VPS never triggers an unexpected Admin PIN modal.
+  useEffect(() => {
+    void activeServerId;
+    if (!open || !agentId || page !== "browser") return;
+    let cancelled = false;
+    void window.sapbot
+      .listVaultItems()
+      .then((items) => {
+        if (cancelled) return;
+        setVaultItems(items);
+        const firstItem = items[0];
+        if (firstItem) setSelectedVaultId((prev) => prev || firstItem.id);
+      })
+      .catch(() => {});
+    void window.sapbot
+      .listCombinedVaultLogins()
+      .then((combined) => {
+        if (cancelled) return;
+        setCombinedVaultItems(combined);
+        const firstCombined = combined[0];
+        if (firstCombined) setSelectedVaultId((prev) => prev || firstCombined.id);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [activeServerId, open, agentId, page]);
 
   useEffect(() => {
     return window.sapbot.onBrowserState((state) => {

@@ -20,6 +20,37 @@ export interface AdminPinUnlockModalProps {
   onResolve: (result: { pin: string; saveToProfile: boolean } | null) => void;
 }
 
+function describeProtectedAction(
+  method: string,
+  path: string,
+  t: (en: string, id: string) => string,
+): string {
+  const m = method.toUpperCase();
+  if (path.startsWith("/api/vault")) return t("Access Encrypted Vault", "Akses Brankas Terenkripsi");
+  if (path.startsWith("/api/providers")) return t("Configure AI Provider", "Atur Penyedia AI");
+  if (path.startsWith("/api/estop")) {
+    return m === "DELETE"
+      ? t("Release Emergency Stop", "Nonaktifkan Emergency Stop")
+      : t("Engage Emergency Stop", "Aktifkan Emergency Stop");
+  }
+  if (path.startsWith("/api/briefs")) return t("Manage Daily Brief", "Kelola Ringkasan Harian");
+  if (path.startsWith("/api/plugins")) return t("Reload User Plugins", "Muat Ulang Plugin");
+  if (path.startsWith("/api/bridge")) return t("Update Remote Bridge Access", "Ubah Akses Bridge Remote");
+  if (path.startsWith("/api/auth/devices"))
+    return t("Manage Connected Devices", "Kelola Perangkat Terhubung");
+  if (path.startsWith("/api/agents")) return t("Update Agent Configuration", "Ubah Konfigurasi Agen");
+  if (path.startsWith("/api/channels")) return t("Manage Team Channel", "Kelola Channel Tim");
+  if (path.startsWith("/api/mcp") || path.startsWith("/api/connectors")) {
+    return t("Manage MCP & Connectors", "Kelola MCP & Konektor");
+  }
+  if (path.startsWith("/api/interactions/resolve")) {
+    return t("Approve Protected Action", "Setujui Aksi Sensitif");
+  }
+  if (path.startsWith("/api/settings")) return t("Update Host Settings", "Ubah Pengaturan Host");
+  if (path.startsWith("/api/audit")) return t("Manage Audit Log", "Kelola Log Audit");
+  return t("Protected Host Action", "Aksi Host Terlindungi");
+}
+
 export function AdminPinUnlockModal({ request, onResolve }: AdminPinUnlockModalProps) {
   const { t } = useI18n();
   const [pin, setPin] = useState("");
@@ -76,8 +107,8 @@ export function AdminPinUnlockModal({ request, onResolve }: AdminPinUnlockModalP
                 </h2>
                 <p className="text-[11px] text-[var(--k3-text-secondary)]">
                   {request.profileName} ·{" "}
-                  <span className="font-mono">
-                    {request.method} {request.path}
+                  <span className="font-medium text-[var(--k3-text-primary)]">
+                    {describeProtectedAction(request.method, request.path, t)}
                   </span>
                 </p>
               </div>

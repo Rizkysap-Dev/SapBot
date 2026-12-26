@@ -18,6 +18,7 @@ export function NotificationCenterInboxPanel({
 }: NotificationCenterInboxPanelProps) {
   const { t } = useI18n();
   const [summary, setSummary] = useState<NotificationInboxSummary | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [quietHoursOpen, setQuietHoursOpen] = useState(false);
   const [startHourDraft, setStartHourDraft] = useState(22);
@@ -26,22 +27,41 @@ export function NotificationCenterInboxPanel({
 
   const load = useCallback(async () => {
     try {
+      setLoadError(null);
       const res = await window.sapbot.listNotifications({ limit: 15 });
       setSummary(res);
       setStartHourDraft(res.preferences.dndStartHour);
       setEndHourDraft(res.preferences.dndEndHour);
       setEscalateMinsDraft(res.preferences.escalateApprovalMinutes);
       onUnreadCountChange?.(res.unreadCount);
-    } catch {
-      // Ignore if host session is not ready
+    } catch (err) {
+      setLoadError(
+        err instanceof Error
+          ? err.message
+          : t("Failed to load inbox history.", "Gagal memuat riwayat notifikasi."),
+      );
     }
-  }, [onUnreadCountChange]);
+  }, [onUnreadCountChange, t]);
 
   useEffect(() => {
     void load();
   }, [load]);
 
-  if (!summary) return null;
+  if (!summary) {
+    if (!loadError) return null;
+    return (
+      <div className="mt-2.5 flex items-center justify-between gap-2 rounded-lg border border-rose-500/30 bg-rose-500/10 px-2.5 py-2 text-[11px] text-rose-200">
+        <span className="min-w-0 flex-1 truncate">{loadError}</span>
+        <button
+          type="button"
+          onClick={() => void load()}
+          className="shrink-0 rounded-md border border-rose-400/40 px-2 py-0.5 text-[10px] font-semibold hover:bg-rose-500/20"
+        >
+          {t("Retry", "Coba Lagi")}
+        </button>
+      </div>
+    );
+  }
 
   return (
     <div className="mt-2.5 border-t border-[color:var(--k3-border-subtle)] pt-2.5">

@@ -295,9 +295,12 @@ export function ProjectKanbanBoard({
         setIssues((prev) => prev.map((i) => (i.id === updated.id ? updated : i)));
       }
       const prompt = [
-        `Tolong kerjakan tiket Kanban berikut (Issue ID: \`${issue.id}\`):`,
-        `**${issue.title}** (Prioritas: ${issue.priority})`,
-        issue.description ? `\n### Deskripsi\n${issue.description}` : "",
+        t(
+          `Please work on the following Kanban issue (Issue ID: \`${issue.id}\`):`,
+          `Tolong kerjakan tiket Kanban berikut (Issue ID: \`${issue.id}\`):`,
+        ),
+        `**${issue.title}** (${t("Priority", "Prioritas")}: ${issue.priority})`,
+        issue.description ? `\n### ${t("Description", "Deskripsi")}\n${issue.description}` : "",
         issue.acceptanceCriteria ? `\n### Kriteria Selesai\n${issue.acceptanceCriteria}` : "",
         `\nPerbarui status tiket lewat \`update_issue\` (pindahkan ke \`review\` atau \`done\`) dan tambahkan catatan hasil kerja saat selesai.`,
       ]
@@ -1001,22 +1004,35 @@ export function ProjectKanbanBoard({
                   )}
                 </div>
                 <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
-                  {linkedArtifacts.slice(0, 6).map((art) => (
-                    <div
-                      key={art.id}
-                      className="k3-surface flex items-center justify-between gap-2 rounded-lg border border-[var(--k3-border-subtle)] px-2.5 py-1.5 text-xs"
-                    >
-                      <div className="flex min-w-0 items-center gap-1.5">
-                        <FileText className="h-3.5 w-3.5 shrink-0 text-sky-400" />
-                        <span className="truncate font-medium text-[var(--k3-text-primary)]">
-                          {art.title}
+                  {linkedArtifacts.slice(0, 6).map((art) => {
+                    const targetAgentId = art.agentId ?? activeIssue.assigneeAgentId ?? agents[0]?.id;
+                    return (
+                      <button
+                        key={art.id}
+                        type="button"
+                        onClick={() => {
+                          if (targetAgentId) {
+                            onOpenAgentChat(targetAgentId);
+                          }
+                        }}
+                        title={t(
+                          "Open linked artifact in agent workspace",
+                          "Buka artifak terkait di ruang kerja agen",
+                        )}
+                        className="k3-surface k3-row-hover flex w-full items-center justify-between gap-2 rounded-lg border border-[var(--k3-border-subtle)] px-2.5 py-1.5 text-left text-xs transition"
+                      >
+                        <div className="flex min-w-0 items-center gap-1.5">
+                          <FileText className="h-3.5 w-3.5 shrink-0 text-sky-400" />
+                          <span className="truncate font-medium text-[var(--k3-text-primary)]">
+                            {art.title}
+                          </span>
+                        </div>
+                        <span className="shrink-0 rounded bg-[var(--k3-surface-2)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--k3-text-tertiary)]">
+                          {art.kind} · v{art.version}
                         </span>
-                      </div>
-                      <span className="shrink-0 rounded bg-[var(--k3-surface-2)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--k3-text-tertiary)]">
-                        {art.kind} · v{art.version}
-                      </span>
-                    </div>
-                  ))}
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
             )}
