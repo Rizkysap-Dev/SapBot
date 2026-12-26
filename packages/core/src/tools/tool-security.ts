@@ -610,6 +610,10 @@ export function classifyToolActionCategories(params: {
     lowerTool === "github_list_repos" ||
     lowerTool === "github_list_issues" ||
     lowerTool === "github_get_issue" ||
+    lowerTool === "github_list_prs" ||
+    lowerTool === "github_get_pr" ||
+    lowerTool === "github_search_code" ||
+    lowerTool === "apple_app" ||
     lowerTool === "composio_list_actions";
   const isExternalWriteConnectorTool =
     lowerTool === "gmail_create_draft" ||
@@ -620,6 +624,7 @@ export function classifyToolActionCategories(params: {
     lowerTool === "linkedin_create_post" ||
     lowerTool === "linkedin_delete_post" ||
     lowerTool === "github_create_issue" ||
+    lowerTool === "github_create_comment" ||
     lowerTool === "composio_execute_action";
   const isReadOnlyMacNode =
     lowerTool === "mac_node_status" ||
@@ -841,6 +846,9 @@ export function classifyToolRiskTier(params: {
   } else if (lowerTool === "github_create_issue") {
     requiresExplicitExternalWriteConfirmation = true;
     externalWriteTarget = "GitHub Issue";
+  } else if (lowerTool === "github_create_comment") {
+    requiresExplicitExternalWriteConfirmation = true;
+    externalWriteTarget = "GitHub Comment";
   } else if (lowerTool === "composio_execute_action") {
     requiresExplicitExternalWriteConfirmation = true;
     externalWriteTarget =

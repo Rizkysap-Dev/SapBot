@@ -314,7 +314,9 @@ export class McpBridgeServer {
     if (method === "tools/list") {
       notifyActivity("touch");
       const liveAgent = runEntry.getLiveAgent?.() ?? runEntry.context.agent;
-      const tools = this.#engine.listAuthorizedMcpToolSpecs(liveAgent);
+      const tools = this.#engine.listAuthorizedMcpToolSpecs(liveAgent, {
+        threadId: runEntry.context.threadId,
+      });
       this.#sendJsonRpc(res, id, { tools });
       return;
     }

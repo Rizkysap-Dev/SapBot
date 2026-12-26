@@ -131,7 +131,7 @@ const LOGO_COLOR_HEX: Record<PersonalSettings["logoColor"], string> = {
 export function App() {
   const [activePage, setActivePage] = useState<RailPageId>("agents");
   const [settingsInitialServerSection, setSettingsInitialServerSection] = useState<
-    "general" | "transfer" | "agents" | "memory" | "security"
+    "general" | "transfer" | "agents" | "memory" | "security" | "connectors" | "mcp"
   >("general");
   const [settingsInitialPersonalTab, setSettingsInitialPersonalTab] = useState<"general" | "mobile-connect">(
     "general",
@@ -3150,6 +3150,14 @@ export function App() {
                         setActivePage("agents");
                       }}
                       onOpenServerSwitcher={() => setServerSwitcherOpen(true)}
+                      onOpenConnectorsSettings={() => {
+                        setSettingsInitialServerSection("connectors");
+                        setActivePage("server-settings");
+                      }}
+                      onOpenMcpSettings={() => {
+                        setSettingsInitialServerSection("mcp");
+                        setActivePage("server-settings");
+                      }}
                       onBackToAgents={() => setActivePage("agents")}
                     />
                   </div>
