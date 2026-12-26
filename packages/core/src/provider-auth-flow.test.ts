@@ -9,6 +9,7 @@ import { afterEach, describe, it } from "node:test";
 import {
   formatProviderDisplayTitle,
   getProviderCapabilities,
+  getProviderDescriptor,
   PROVIDER_IDS,
   supportsTerminalSubscriptionLogin,
 } from "@sapbot/contracts";
@@ -517,6 +518,7 @@ setTimeout(() => {}, 10000);
     const mgr = new ProviderAuthFlowManager();
     try {
       const acpRes = await mgr.startSignInFlow("antigravity", "browser", {
+        authMethodId: "oauth-personal",
         openBrowser: false,
         useBrowserCaptureShim: true,
         executablePathOverride: mockAcpScript,
@@ -574,6 +576,150 @@ setTimeout(() => {}, 10000);
     } finally {
       if (prevDataDir === undefined) delete process.env.SAPBOT_DATA_DIR;
       else process.env.SAPBOT_DATA_DIR = prevDataDir;
+    }
+  });
+
+  it("routes default Antigravity browser login via `acp --login`, accepts callback/code on stdin, and shims wslview + gio", async () => {
+    const workDir = fs.mkdtempSync(path.join(os.tmpdir(), "sapbot-agy-login-"));
+    tempDirs.push(workDir);
+    const profileDir = path.join(workDir, "agy-profile");
+    fs.mkdirSync(profileDir, { recursive: true });
+
+    assert.equal(getProviderDescriptor("antigravity")?.loginCommand, "antigravity acp --login");
+
+    // 1) Mock `antigravity acp --login`: asserts expected flags, prints Google OAuth URL with public
+    //    https://antigravity.google/oauth-callback redirect, reads callback URL/code from stdin, writes token.
+    const mockAgyLogin = path.join(workDir, "mock-agy-login.js");
+    fs.writeFileSync(
+      mockAgyLogin,
+      `#!/usr/bin/env node
+const fs = require("node:fs");
+const path = require("node:path");
+const readline = require("node:readline");
+const args = process.argv.slice(2);
+if (args[0] !== "acp" || args[1] !== "--login") {
+  console.error("Unexpected args:", args.join(" "));
+  process.exit(2);
+}
+const geminiIdx = args.indexOf("--gemini-dir");
+const appDataIdx = args.indexOf("--app-data-dir");
+const geminiDir = geminiIdx >= 0 ? args[geminiIdx + 1] : process.env.GEMINI_CLI_HOME;
+const appDataDir = appDataIdx >= 0 ? args[appDataIdx + 1] : "antigravity-acp";
+process.stdout.write(
+  "Open this link in a browser to log in with Google:\\n" +
+  "  https://accounts.google.com/o/oauth2/auth?access_type=offline&client_id=1071006060591&redirect_uri=https%3A%2F%2Fantigravity.google%2Foauth-callback&response_type=code&state=st_agy\\n" +
+  "Then paste the authorization code, or the full URL of the page you land on, and press Enter:\\n"
+);
+const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+rl.once("line", (line) => {
+  if (!line.includes("code=agy_ok_123")) {
+    console.error("Invalid auth code");
+    process.exit(3);
+  }
+  const tokenDir = path.join(geminiDir, appDataDir);
+  fs.mkdirSync(tokenDir, { recursive: true });
+  fs.writeFileSync(
+    path.join(tokenDir, "antigravity-oauth-token"),
+    JSON.stringify({
+      token: {
+        access_token: "ya29.test-agy",
+        token_type: "Bearer",
+        refresh_token: "1//test-refresh",
+        expiry: new Date(Date.now() + 3600_000).toISOString(),
+      },
+      auth_method: "oauth-personal",
+      id_token_email: "agy-browser@example.com",
+    })
+  );
+  process.stdout.write("Login successful!\\n");
+  rl.close();
+  process.exit(0);
+});
+`,
+      { mode: 0o755 },
+    );
+
+    // 2) Mock Linux CLI that invokes `wslview <url>` or `gio open <url>` (common when WSL_DISTRO_NAME/GLib is detected).
+    const mockWslviewCli = path.join(workDir, "mock-wslview-cli.js");
+    fs.writeFileSync(
+      mockWslviewCli,
+      `#!/usr/bin/env node
+const { spawn } = require("node:child_process");
+spawn("wslview", ["https://accounts.google.com/o/oauth2/auth?client_id=wsl_test&state=1"], { stdio: "ignore" });
+setTimeout(() => {}, 10000);
+`,
+      { mode: 0o755 },
+    );
+    const mockGioCli = path.join(workDir, "mock-gio-cli.js");
+    fs.writeFileSync(
+      mockGioCli,
+      `#!/usr/bin/env node
+const { spawn } = require("node:child_process");
+spawn("gio", ["open", "https://auth.example.com/authorize?client_id=gio_test&state=2"], { stdio: "ignore" });
+setTimeout(() => {}, 10000);
+`,
+      { mode: 0o755 },
+    );
+
+    const mgr = new ProviderAuthFlowManager();
+    try {
+      const startRes = await mgr.startSignInFlow("antigravity", "browser", {
+        profileDir,
+        openBrowser: false,
+        useBrowserCaptureShim: true,
+        executablePathOverride: mockAgyLogin,
+      });
+      assert.equal(startRes.ok, true);
+      assert.equal(startRes.flow?.phase, "waiting_browser");
+      assert.ok(
+        startRes.flow?.authorizationUrl?.startsWith("https://accounts.google.com/o/oauth2/auth"),
+        `Expected Google OAuth URL, got: ${startRes.flow?.authorizationUrl}`,
+      );
+      assert.equal(startRes.flow?.acceptsInput, true);
+      assert.equal(startRes.flow?.acceptsCallbackUrl, false);
+      assert.ok(startRes.flow?.message.includes("paste the authorization code or callback URL"));
+
+      const submitRes = await mgr.submitCallbackOrCode(
+        startRes.flow.flowId,
+        "https://antigravity.google/oauth-callback?code=agy_ok_123&state=st_agy",
+      );
+      assert.equal(submitRes.ok, true);
+
+      const deadline = Date.now() + 5000;
+      let flow = mgr.getFlowState("antigravity");
+      while (flow && flow.phase !== "succeeded" && flow.phase !== "failed" && Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 50));
+        flow = mgr.getFlowState("antigravity");
+      }
+      assert.equal(flow?.phase, "succeeded");
+      assert.equal(flow?.verifiedAccountEmail, "agy-browser@example.com");
+
+      // Verify `wslview` and `gio open` shims capture URLs cleanly
+      const wslRes = await mgr.startSignInFlow("claude", "browser", {
+        openBrowser: false,
+        useBrowserCaptureShim: true,
+        executablePathOverride: mockWslviewCli,
+      });
+      assert.equal(wslRes.ok, true);
+      assert.equal(
+        wslRes.flow?.authorizationUrl,
+        "https://accounts.google.com/o/oauth2/auth?client_id=wsl_test&state=1",
+      );
+      if (wslRes.flow) mgr.cancelFlow(wslRes.flow.flowId);
+
+      const gioRes = await mgr.startSignInFlow("claude", "browser", {
+        openBrowser: false,
+        useBrowserCaptureShim: true,
+        executablePathOverride: mockGioCli,
+      });
+      assert.equal(gioRes.ok, true);
+      assert.equal(
+        gioRes.flow?.authorizationUrl,
+        "https://auth.example.com/authorize?client_id=gio_test&state=2",
+      );
+      if (gioRes.flow) mgr.cancelFlow(gioRes.flow.flowId);
+    } finally {
+      mgr.dispose();
     }
   });
 });

@@ -48,6 +48,16 @@ export function ProviderAuthFlowCard({
   const codeTimerRef = useRef<number | null>(null);
   const urlTimerRef = useRef<number | null>(null);
   const autoOpenedUrlRef = useRef<string | null>(null);
+  const cardRef = useRef<HTMLDivElement | null>(null);
+  const scrolledFlowIdRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (!flow || flow.phase === "idle" || scrolledFlowIdRef.current === flow.flowId) {
+      return;
+    }
+    scrolledFlowIdRef.current = flow.flowId;
+    cardRef.current?.scrollIntoView?.({ behavior: "smooth", block: "nearest" });
+  }, [flow?.flowId, flow?.phase]);
 
   useEffect(() => {
     return () => {
@@ -279,7 +289,10 @@ export function ProviderAuthFlowCard({
   const targetUrl = flow.verificationUri ?? flow.authorizationUrl;
 
   return (
-    <div className={`k3-surface mt-2.5 text-xs text-[var(--k3-text-primary)] ${compact ? "p-3" : "p-3.5"}`}>
+    <div
+      ref={cardRef}
+      className={`k3-surface mt-2.5 text-xs text-[var(--k3-text-primary)] ${compact ? "p-3" : "p-3.5"}`}
+    >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
           {phaseBadge()}
@@ -393,6 +406,23 @@ export function ProviderAuthFlowCard({
         </div>
       )}
 
+      {/* Waiting for OAuth URL notice */}
+      {!targetUrl &&
+        !flow.userCode &&
+        isRunning &&
+        flow.mode === "browser" &&
+        flow.phase === "waiting_browser" && (
+          <div className="mt-2 flex items-center gap-2 rounded-lg border border-[var(--k3-border-subtle)] bg-[var(--k3-bg-sidebar)] px-2.5 py-1.5 text-[10.5px] text-[var(--k3-text-secondary)]">
+            <Loader2 className="h-3 w-3 shrink-0 animate-spin text-sky-400" />
+            <span>
+              {t(
+                "Waiting for sign-in link from CLI. If nothing opens after a few seconds, check CLI Output below or cancel and retry.",
+                "Menunggu tautan login dari CLI. Jika belum terbuka setelah beberapa detik, cek Output CLI di bawah atau batalkan lalu coba lagi.",
+              )}
+            </span>
+          </div>
+        )}
+
       {/* OAuth Authorization URL Actions */}
       {targetUrl && !flow.userCode && isRunning && (
         <div className="mt-2 flex flex-wrap items-center gap-2 rounded-lg border border-[var(--k3-border-subtle)] bg-[var(--k3-bg-sidebar)] px-2.5 py-1.5">
@@ -443,10 +473,17 @@ export function ProviderAuthFlowCard({
                   void handleSubmitCallback();
                 }
               }}
-              placeholder={t(
-                "http://localhost:.../auth/callback?code=... or auth code",
-                "http://localhost:.../auth/callback?code=... atau kode otorisasi",
-              )}
+              placeholder={
+                flow.acceptsInput && !flow.acceptsCallbackUrl
+                  ? t(
+                      "Paste authorization code or callback URL (https://...)",
+                      "Tempel kode otorisasi atau URL callback (https://...)",
+                    )
+                  : t(
+                      "http://localhost:.../auth/callback?code=... or auth code",
+                      "http://localhost:.../auth/callback?code=... atau kode otorisasi",
+                    )
+              }
               className="k3-input min-w-0 flex-1 px-2.5 py-1.5 font-mono text-[11px]"
             />
             <button

@@ -542,7 +542,7 @@ export const PROVIDER_CATALOG: Record<ProviderId, ProviderDescriptor> = {
     transport: "acp",
     authType: "subscription-or-key",
     subscriptionLabel: "Google AI Pro / Ultra Plan",
-    loginCommand: null,
+    loginCommand: "antigravity acp --login",
     logoutCommand: null,
     installCommand: "managed:google-antigravity/antigravity-cli",
     cliBinary: "agy",
