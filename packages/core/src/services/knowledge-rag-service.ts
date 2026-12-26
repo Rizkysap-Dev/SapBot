@@ -331,18 +331,29 @@ export function chunkDocumentText(rawText: string, fileExt = ".md"): TextChunk[]
   return chunks;
 }
 
-function discoverFilesInRoot(params: {
+interface DiscoverRootResult {
+  files: DiscoveredFile[];
+  truncated: boolean;
+  skippedOverflowFiles: number;
+}
+
+const MAX_OVERFLOW_COUNT = 5_000;
+
+export function discoverFilesInRoot(params: {
   rootDir: string;
   sourceKind: KnowledgeSourceKind;
   sharedRoot: string;
   maxFiles: number;
-}): DiscoveredFile[] {
+}): DiscoverRootResult {
   const { rootDir, sourceKind, sharedRoot, maxFiles } = params;
-  if (!existsSync(rootDir)) return [];
+  if (!existsSync(rootDir)) return { files: [], truncated: false, skippedOverflowFiles: 0 };
 
   const out: DiscoveredFile[] = [];
+  let truncated = false;
+  let skippedOverflowFiles = 0;
+
   const walk = (dir: string) => {
-    if (out.length >= maxFiles) return;
+    if (skippedOverflowFiles >= MAX_OVERFLOW_COUNT) return;
     let entries: Dirent[];
     try {
       entries = readdirSync(dir, { withFileTypes: true });
@@ -350,7 +361,7 @@ function discoverFilesInRoot(params: {
       return;
     }
     for (const entry of entries) {
-      if (out.length >= maxFiles) break;
+      if (skippedOverflowFiles >= MAX_OVERFLOW_COUNT) break;
       if (entry.isSymbolicLink()) continue;
       const name = String(entry.name);
       if (entry.isDirectory()) {
@@ -378,6 +389,11 @@ function discoverFilesInRoot(params: {
         if (st.size <= 0 || st.size > MAX_FILE_BYTES) continue;
         const rel = path.relative(rootDir, absPath).replaceAll("\\", "/");
         if (rel.includes(".conflict-")) continue;
+        if (out.length >= maxFiles) {
+          truncated = true;
+          skippedOverflowFiles += 1;
+          continue;
+        }
         out.push({
           sourceKind,
           absPath,
@@ -394,7 +410,7 @@ function discoverFilesInRoot(params: {
   };
 
   walk(rootDir);
-  return out;
+  return { files: out, truncated, skippedOverflowFiles };
 }
 
 function sha256Buffer(buf: Buffer): string {
@@ -410,33 +426,49 @@ export async function reindexKnowledgeBase(params: {
   workspaceManager: WorkspaceManager;
   force?: boolean;
   embeddingConfig?: EmbeddingProviderConfig;
+  maxFilesPerScan?: number;
 }): Promise<KnowledgeRagIndexResult> {
   const startedAt = Date.now();
   const { db, workspaceManager, force = false } = params;
+  const scanLimit = Math.max(1, params.maxFilesPerScan ?? MAX_FILES_PER_SCAN);
   const config = db.getKnowledgeSyncConfig();
   const warnings: string[] = [];
 
   const discovered: DiscoveredFile[] = [];
-  if (config.obsidianVaultPath && existsSync(config.obsidianVaultPath)) {
-    discovered.push(
-      ...discoverFilesInRoot({
-        rootDir: config.obsidianVaultPath,
-        sourceKind: "obsidian",
-        sharedRoot: workspaceManager.sharedRoot,
-        maxFiles: MAX_FILES_PER_SCAN,
-      }),
-    );
+  let truncated = false;
+  let skippedOverflowFiles = 0;
+
+  const obsidianConfiguredAndPresent = Boolean(
+    config.obsidianVaultPath && existsSync(config.obsidianVaultPath),
+  );
+  if (obsidianConfiguredAndPresent && config.obsidianVaultPath) {
+    const obsRes = discoverFilesInRoot({
+      rootDir: config.obsidianVaultPath,
+      sourceKind: "obsidian",
+      sharedRoot: workspaceManager.sharedRoot,
+      maxFiles: scanLimit,
+    });
+    discovered.push(...obsRes.files);
+    if (obsRes.truncated) truncated = true;
+    skippedOverflowFiles += obsRes.skippedOverflowFiles;
   }
   const sharedDocsDir = path.join(workspaceManager.sharedRoot, "Shared");
   const effectiveSharedRoot = existsSync(sharedDocsDir) ? sharedDocsDir : workspaceManager.sharedRoot;
-  discovered.push(
-    ...discoverFilesInRoot({
-      rootDir: effectiveSharedRoot,
-      sourceKind: "shared",
-      sharedRoot: workspaceManager.sharedRoot,
-      maxFiles: Math.max(0, MAX_FILES_PER_SCAN - discovered.length),
-    }),
-  );
+  const sharedRes = discoverFilesInRoot({
+    rootDir: effectiveSharedRoot,
+    sourceKind: "shared",
+    sharedRoot: workspaceManager.sharedRoot,
+    maxFiles: Math.max(0, scanLimit - discovered.length),
+  });
+  discovered.push(...sharedRes.files);
+  if (sharedRes.truncated) truncated = true;
+  skippedOverflowFiles += sharedRes.skippedOverflowFiles;
+
+  if (truncated) {
+    warnings.push(
+      `Partial scan: reached ${scanLimit}-file limit (${skippedOverflowFiles} additional file(s) deferred; existing index entries still present on disk were preserved).`,
+    );
+  }
 
   // Deduplicate by resolved absolute path (e.g. if Obsidian vault sits inside Shared)
   const uniqueByPath = new Map<string, DiscoveredFile>();
@@ -549,12 +581,21 @@ export async function reindexKnowledgeBase(params: {
     }
   }
 
-  // Prune documents removed from disk
+  // Prune documents removed from disk (when scan is partial/truncated, never prune files that still exist on disk under active roots)
   const stalePaths: string[] = [];
   for (const doc of existingDocs) {
-    if (!uniqueByPath.has(doc.filePath)) {
-      stalePaths.push(doc.filePath);
+    if (uniqueByPath.has(doc.filePath)) continue;
+    if (truncated) {
+      const sourceRevoked =
+        (doc.sourceKind === "obsidian" && !obsidianConfiguredAndPresent) ||
+        (doc.sourceKind === "obsidian" &&
+          config.obsidianVaultPath &&
+          !isWithinDir(doc.filePath, config.obsidianVaultPath));
+      if (!sourceRevoked && existsSync(doc.filePath)) {
+        continue;
+      }
     }
+    stalePaths.push(doc.filePath);
   }
   const removedFiles = db.knowledgeRag.deleteDocumentsByPaths(stalePaths);
 
@@ -566,6 +607,8 @@ export async function reindexKnowledgeBase(params: {
     removedFiles,
     totalChunksIndexed,
     durationMs: Math.max(0, Date.now() - startedAt),
+    truncated,
+    skippedOverflowFiles,
     warnings,
     status,
   };

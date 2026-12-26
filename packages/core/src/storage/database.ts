@@ -278,6 +278,7 @@ export class SapBotDatabase {
   #projectIssueStore!: ProjectIssueStore;
   #heartbeatStore!: HeartbeatStore;
   #artifactStore!: ArtifactStore;
+  #salvagedRawHashes = new Set<string>();
   #checkpointStore!: CheckpointStore;
   #knowledgeRagStore!: KnowledgeRagStore;
   #notificationStore!: NotificationStore;
@@ -767,14 +768,86 @@ export class SapBotDatabase {
       .run(key, value, nowIso());
   }
 
+  #salvageSettings<T extends Record<string, unknown>>(params: {
+    settingKey: "personal_settings" | "server_settings";
+    raw: string;
+    schema: {
+      parse: (v: unknown) => T;
+      shape: Record<string, { safeParse: (v: unknown) => { success: boolean; data?: unknown } }>;
+    };
+    defaults: T;
+  }): T {
+    const { settingKey, raw, schema, defaults } = params;
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(raw);
+    } catch {
+      this.#backupCorruptSettingOnce(settingKey, raw, "Invalid JSON syntax");
+      return defaults;
+    }
+
+    try {
+      return schema.parse(parsed);
+    } catch {
+      const invalidKeys: string[] = [];
+      const salvaged: Record<string, unknown> = { ...defaults };
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        const record = parsed as Record<string, unknown>;
+        for (const [fieldKey, fieldSchema] of Object.entries(schema.shape)) {
+          if (!(fieldKey in record)) continue;
+          const res = fieldSchema.safeParse(record[fieldKey]);
+          if (res.success) {
+            salvaged[fieldKey] = res.data;
+          } else {
+            invalidKeys.push(fieldKey);
+          }
+        }
+      }
+      this.#backupCorruptSettingOnce(
+        settingKey,
+        raw,
+        invalidKeys.length > 0
+          ? `Salvaged valid fields; reset invalid key(s): ${invalidKeys.join(", ")}`
+          : "Root payload failed schema validation; fell back to defaults",
+      );
+      try {
+        return schema.parse(salvaged);
+      } catch {
+        return defaults;
+      }
+    }
+  }
+
+  #backupCorruptSettingOnce(settingKey: string, raw: string, detail: string): void {
+    const fingerprint = `${settingKey}:${raw.length}:${raw.slice(0, 64)}`;
+    if (this.#salvagedRawHashes.has(fingerprint)) return;
+    this.#salvagedRawHashes.add(fingerprint);
+    try {
+      this.setSetting(`${settingKey}_corrupt_backup`, raw);
+      this.setSetting(`${settingKey}_corrupt_backup_at`, nowIso());
+      this.#auditStore?.append({
+        actor: "system",
+        category: "security",
+        action: "settings.salvage",
+        detail: `${settingKey}: ${detail}. Raw backup stored under ${settingKey}_corrupt_backup.`,
+      });
+    } catch {
+      // Never block settings read on backup/audit write failure
+    }
+  }
+
   getPersonalSettings(): PersonalSettings {
     const raw = this.getSetting("personal_settings");
     if (!raw) return DEFAULT_PERSONAL_SETTINGS;
-    try {
-      return PersonalSettingsSchema.parse(JSON.parse(raw));
-    } catch {
-      return DEFAULT_PERSONAL_SETTINGS;
-    }
+    return this.#salvageSettings({
+      settingKey: "personal_settings",
+      raw,
+      schema: PersonalSettingsSchema as unknown as {
+        parse: (v: unknown) => PersonalSettings;
+        shape: Record<string, { safeParse: (v: unknown) => { success: boolean; data?: unknown } }>;
+      },
+      defaults: DEFAULT_PERSONAL_SETTINGS,
+    });
   }
 
   updatePersonalSettings(patch: Partial<PersonalSettings>): PersonalSettings {
@@ -788,16 +861,17 @@ export class SapBotDatabase {
 
   getServerSettings(): ServerSettings {
     const raw = this.getSetting("server_settings");
-    let base: ServerSettings;
-    if (!raw) {
-      base = DEFAULT_SERVER_SETTINGS;
-    } else {
-      try {
-        base = ServerSettingsSchema.parse(JSON.parse(raw));
-      } catch {
-        base = DEFAULT_SERVER_SETTINGS;
-      }
-    }
+    const base = raw
+      ? this.#salvageSettings({
+          settingKey: "server_settings",
+          raw,
+          schema: ServerSettingsSchema as unknown as {
+            parse: (v: unknown) => ServerSettings;
+            shape: Record<string, { safeParse: (v: unknown) => { success: boolean; data?: unknown } }>;
+          },
+          defaults: DEFAULT_SERVER_SETTINGS,
+        })
+      : DEFAULT_SERVER_SETTINGS;
     return {
       ...base,
       auditLogs: this.#auditStore.list({ limit: 200 }).logs,

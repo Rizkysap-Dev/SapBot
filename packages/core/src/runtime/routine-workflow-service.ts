@@ -891,6 +891,19 @@ export class RoutineWorkflowService {
       return { ok: false, message: "Invalid webhook secret" };
     }
 
+    if (this.deps.isEstopEngaged?.()) {
+      this.deps.db.appendAuditLog({
+        actor: "webhook",
+        category: "security",
+        action: "webhook.blocked_estop",
+        detail: `Webhook "${hook.name}" (${hook.slug}) blocked by Emergency Stop (ESTOP) without consuming replay ID.`,
+      });
+      return {
+        ok: false,
+        message: "Emergency Stop (ESTOP) is active; webhook blocked without consuming replay ID.",
+      };
+    }
+
     if (standardWebhookId) {
       const nowMs = Date.now();
       this.#pruneWebhookReplayCache(nowMs);
@@ -903,9 +916,6 @@ export class RoutineWorkflowService {
     }
 
     this.deps.db.recordWebhookTrigger(hook.id);
-    if (this.deps.isEstopEngaged?.()) {
-      return { ok: false, message: "Emergency Stop (ESTOP) is active; webhook trigger paused." };
-    }
     const rendered = hook.promptTemplate.replaceAll("{{payload}}", payloadText);
     this.deps.onHeartbeatEvent?.("webhook.received", {
       sourceId: hook.slug,

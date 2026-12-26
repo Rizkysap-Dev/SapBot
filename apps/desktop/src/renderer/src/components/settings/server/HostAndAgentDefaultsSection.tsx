@@ -1108,11 +1108,17 @@ export function HostMemorySection({
                 try {
                   const res = await window.sapbot.reindexKnowledgeBase({ force: false });
                   setRagStatus(res.status);
+                  const partialSuffix = res.truncated
+                    ? t(
+                        ` Partial scan: ${res.skippedOverflowFiles} additional file(s) deferred; existing index preserved.`,
+                        ` Pemindaian parsial: ${res.skippedOverflowFiles} berkas lain ditunda; indeks lama dipertahankan.`,
+                      )
+                    : "";
                   setRagNotice(
                     t(
                       `Indexed ${res.indexedFiles} changed file(s), skipped ${res.unchangedFiles} unchanged, removed ${res.removedFiles} deleted (${res.durationMs}ms).`,
                       `Mengindeks ${res.indexedFiles} berkas baru/berubah, melewati ${res.unchangedFiles} tetap, menghapus ${res.removedFiles} usang (${res.durationMs}ms).`,
-                    ),
+                    ) + partialSuffix,
                   );
                 } catch (err) {
                   setRagNotice(
