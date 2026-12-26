@@ -67,16 +67,23 @@ export function McpConfigModal({
   const [oauthStatusMsg, setOauthStatusMsg] = useState<string | null>(null);
   const [ghStatus, setGhStatus] = useState<GitHubConnectorStatus | null>(null);
   const [errorText, setErrorText] = useState<string | null>(null);
+  const [maskedEnvKeys, setMaskedEnvKeys] = useState<Record<string, boolean>>({});
+  const [maskedHeaderKeys, setMaskedHeaderKeys] = useState<Record<string, boolean>>({});
   const oauthAbortRef = useRef<AbortController | null>(null);
+  const draftServerRef = useRef<McpServer | null>(null);
 
   useEffect(() => {
     if (!open) {
       oauthAbortRef.current?.abort();
       oauthAbortRef.current = null;
+      draftServerRef.current = null;
       return;
     }
+    draftServerRef.current = existingServer ?? null;
     setErrorText(existingServer?.lastError ?? null);
     setRevealedKeys({});
+    setMaskedEnvKeys({});
+    setMaskedHeaderKeys({});
     setSaving(false);
     setOauthBusy(false);
     setOauthStatusMsg(null);
@@ -173,9 +180,9 @@ export function McpConfigModal({
   );
   const supportsBrowserOAuth = Boolean(
     !isLegacyStdioForOAuthPreset &&
-      (appEntry?.authMethod === "oauth" ||
-        (transport === "http" && url.trim().length > 0 && appEntry?.authMethod !== "connector-sync")),
+      (appEntry?.authMethod === "oauth" || (!appEntry && transport === "http" && url.trim().length > 0)),
   );
+  const isOAuthPrimaryPreset = Boolean(appEntry?.authMethod === "oauth" && !isLegacyStdioForOAuthPreset);
   const isConnectorSync = Boolean(
     appEntry?.authMethod === "connector-sync" || existingServer?.authMode === "connector",
   );
@@ -198,7 +205,7 @@ export function McpConfigModal({
         throw new Error(t("Endpoint URL is required for OAuth.", "URL endpoint wajib diisi untuk OAuth."));
       }
 
-      let server = existingServer ?? null;
+      let server = existingServer ?? draftServerRef.current ?? null;
       if (upgradeLegacyStdio && server) {
         server = await window.sapbot.updateMcpServer({
           id: server.id,
@@ -224,6 +231,7 @@ export function McpConfigModal({
           headers: {},
           enabled: false,
         });
+        draftServerRef.current = server;
       }
 
       if (!server) {
@@ -326,7 +334,10 @@ export function McpConfigModal({
           } else if (val) {
             builtArgs.push(reqArg.flag, val);
           }
-        } else if (builtArgs.length > 0) {
+        } else if (
+          builtArgs.length > 0 &&
+          (builtArgs[builtArgs.length - 1] === "." || builtArgs[builtArgs.length - 1]?.startsWith("/"))
+        ) {
           builtArgs[builtArgs.length - 1] = val;
         } else if (val) {
           builtArgs.push(val);
@@ -681,10 +692,21 @@ export function McpConfigModal({
                         value={rawVal}
                         onFocus={() => {
                           if (rawVal === MCP_SECRET_MASK) {
+                            setMaskedEnvKeys((prev) => ({ ...prev, [req.key]: true }));
                             setReqEnvValues((prev) => ({ ...prev, [req.key]: "" }));
                           }
                         }}
-                        onChange={(e) => setReqEnvValues((prev) => ({ ...prev, [req.key]: e.target.value }))}
+                        onBlur={() => {
+                          if (maskedEnvKeys[req.key] && !(reqEnvValues[req.key] ?? "").trim()) {
+                            setReqEnvValues((prev) => ({ ...prev, [req.key]: MCP_SECRET_MASK }));
+                          }
+                        }}
+                        onChange={(e) => {
+                          if (e.target.value.trim()) {
+                            setMaskedEnvKeys((prev) => ({ ...prev, [req.key]: false }));
+                          }
+                          setReqEnvValues((prev) => ({ ...prev, [req.key]: e.target.value }));
+                        }}
                         placeholder={
                           isMasked
                             ? t("Saved secret (click to replace)", "Rahasia tersimpan (klik untuk ganti)")
@@ -739,12 +761,21 @@ export function McpConfigModal({
                         value={rawVal}
                         onFocus={() => {
                           if (rawVal === MCP_SECRET_MASK) {
+                            setMaskedHeaderKeys((prev) => ({ ...prev, [req.key]: true }));
                             setReqHeaderValues((prev) => ({ ...prev, [req.key]: "" }));
                           }
                         }}
-                        onChange={(e) =>
-                          setReqHeaderValues((prev) => ({ ...prev, [req.key]: e.target.value }))
-                        }
+                        onBlur={() => {
+                          if (maskedHeaderKeys[req.key] && !(reqHeaderValues[req.key] ?? "").trim()) {
+                            setReqHeaderValues((prev) => ({ ...prev, [req.key]: MCP_SECRET_MASK }));
+                          }
+                        }}
+                        onChange={(e) => {
+                          if (e.target.value.trim()) {
+                            setMaskedHeaderKeys((prev) => ({ ...prev, [req.key]: false }));
+                          }
+                          setReqHeaderValues((prev) => ({ ...prev, [req.key]: e.target.value }));
+                        }}
                         placeholder={
                           isMasked
                             ? t("Saved header (click to replace)", "Header tersimpan (klik untuk ganti)")
@@ -906,7 +937,7 @@ export function McpConfigModal({
             {t("Cancel", "Batal")}
           </button>
           {appEntry && (supportsBrowserOAuth || isConnectorSync) ? null : null}
-          {!supportsBrowserOAuth || isEditing || showAdvanced ? (
+          {!isOAuthPrimaryPreset || isEditing || showAdvanced ? (
             <button
               type="submit"
               disabled={saving || oauthBusy}

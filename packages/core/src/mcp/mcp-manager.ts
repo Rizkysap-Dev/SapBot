@@ -10,9 +10,11 @@ import { StringDecoder } from "node:string_decoder";
 import type {
   McpPromptDescriptor,
   McpPromptGetResult,
+  McpRegistryServerItem,
   McpResourceDescriptor,
   McpResourceReadResult,
   McpServer,
+  McpToolAnnotations,
   McpToolDescriptor,
 } from "@sapbot/contracts";
 import { buildAugmentedEnv, resolveExecutable } from "../providers/cli-discovery.js";
@@ -109,14 +111,52 @@ async function resolveSafeMcpRecords(parsed: URL): Promise<ResolvedPublicAddress
 }
 
 export interface HttpMcpRequestOptions {
-  method?: "GET" | "POST";
+  method?: "GET" | "POST" | "DELETE";
   headers?: Record<string, string>;
   body?: string;
   signal: AbortSignal;
+  maxRedirects?: number;
 }
+
+const DEFAULT_MAX_MCP_REDIRECTS = 3;
 
 export async function safeHttpMcpRequest(
   rawUrl: string | null | undefined,
+  options: HttpMcpRequestOptions,
+): Promise<Response> {
+  let currentUrl = validateHttpMcpUrl(rawUrl);
+  let currentMethod = options.method ?? "GET";
+  let currentBody = options.body;
+  const maxRedirects = Math.max(0, Math.min(5, options.maxRedirects ?? DEFAULT_MAX_MCP_REDIRECTS));
+
+  for (let hop = 0; hop <= maxRedirects; hop += 1) {
+    const res = await executeSingleSafeHttpMcpRequest(currentUrl, {
+      ...options,
+      method: currentMethod,
+      body: currentBody,
+    });
+    if (res.status >= 300 && res.status < 400) {
+      const location = res.headers.get("location")?.trim();
+      await res.body?.cancel().catch(() => {});
+      if (!location || hop >= maxRedirects) {
+        throw new Error(`HTTP MCP unexpected redirect (${res.status})`);
+      }
+      const nextUrl = new URL(location, currentUrl).toString();
+      currentUrl = validateHttpMcpUrl(nextUrl);
+      if (res.status === 303 || ((res.status === 301 || res.status === 302) && currentMethod === "POST")) {
+        currentMethod = "GET";
+        currentBody = undefined;
+      }
+      continue;
+    }
+    return res;
+  }
+
+  throw new Error("HTTP MCP exceeded maximum redirects");
+}
+
+async function executeSingleSafeHttpMcpRequest(
+  rawUrl: string,
   options: HttpMcpRequestOptions,
 ): Promise<Response> {
   const endpoint = validateHttpMcpUrl(rawUrl);
@@ -133,7 +173,7 @@ export async function safeHttpMcpRequest(
       method,
       headers: mergedHeaders,
       ...(bodyStr !== undefined ? { body: bodyStr } : {}),
-      redirect: "error",
+      redirect: "manual",
       signal: options.signal,
     });
   }
@@ -191,11 +231,6 @@ export async function safeHttpMcpRequest(
       },
       (res) => {
         const status = res.statusCode ?? 200;
-        if (status >= 300 && status < 400) {
-          res.resume();
-          reject(new Error(`HTTP MCP unexpected redirect (${status})`));
-          return;
-        }
         const resHeaders = new Headers();
         for (const [key, val] of Object.entries(res.headers)) {
           if (Array.isArray(val)) {
@@ -223,12 +258,15 @@ export async function safeHttpMcpRequest(
   });
 }
 
+const MCP_SUPPORTED_PROTOCOL_VERSION = "2025-06-18";
+
 async function postHttpMcpJsonRpc(
   rawUrl: string | null | undefined,
   headers: Record<string, string>,
   payload: Record<string, unknown>,
   signal: AbortSignal,
   sessionId?: string,
+  protocolVersion?: string,
 ): Promise<Response> {
   return safeHttpMcpRequest(rawUrl, {
     method: "POST",
@@ -236,6 +274,7 @@ async function postHttpMcpJsonRpc(
       "Content-Type": "application/json",
       Accept: "application/json, text/event-stream",
       ...(sessionId ? { "Mcp-Session-Id": sessionId } : {}),
+      ...(protocolVersion ? { "MCP-Protocol-Version": protocolVersion } : {}),
       ...headers,
     },
     body: JSON.stringify(payload),
@@ -590,6 +629,10 @@ class PooledStdioConnection {
     return !this.closed && this.child.exitCode === null;
   }
 
+  get stderrTail(): string {
+    return this.stderrBuf.trim();
+  }
+
   request(
     method: string,
     params: Record<string, unknown>,
@@ -607,11 +650,11 @@ class PooledStdioConnection {
             1,
             "initialize",
             {
-              protocolVersion: "2024-11-05",
+              protocolVersion: MCP_SUPPORTED_PROTOCOL_VERSION,
               capabilities: { sampling: {}, elicitation: {} },
               clientInfo: { name: "SapBot", version: "0.9.2" },
             },
-            12_000,
+            45_000,
             signal,
           );
           if (!safeWriteJsonLine(this.child, { jsonrpc: "2.0", method: "notifications/initialized" })) {
@@ -839,7 +882,10 @@ export interface McpManagerOptions {
 
 interface CachedHttpMcpSession {
   configHash: string;
+  url: string;
+  headers: Record<string, string>;
   sessionId?: string;
+  protocolVersion?: string;
   initialized: boolean;
 }
 
@@ -849,6 +895,7 @@ export class McpManager {
   private connectorEnvResolver?: McpConnectorEnvResolver;
   private readonly stdioPool = new Map<string, PooledStdioConnection>();
   private readonly httpSessions = new Map<string, CachedHttpMcpSession>();
+  private nextHttpRpcId = 2;
 
   constructor(options?: McpManagerOptions) {
     this.defaultCwd = options?.defaultCwd?.trim() || undefined;
@@ -907,13 +954,36 @@ export class McpManager {
     return headers;
   }
 
+  private terminateHttpSessionBestEffort(session: CachedHttpMcpSession | undefined): void {
+    if (!session?.sessionId || !session.url) return;
+    void safeHttpMcpRequest(session.url, {
+      method: "DELETE",
+      headers: {
+        ...session.headers,
+        "Mcp-Session-Id": session.sessionId,
+        ...(session.protocolVersion ? { "MCP-Protocol-Version": session.protocolVersion } : {}),
+      },
+      signal: AbortSignal.timeout(3_000),
+    })
+      .then((res) => res.body?.cancel().catch(() => {}))
+      .catch(() => {});
+  }
+
+  getStderrTail(serverId: string): string {
+    return this.stdioPool.get(serverId)?.stderrTail ?? "";
+  }
+
   evictServer(serverId: string): void {
     const conn = this.stdioPool.get(serverId);
     if (conn) {
       conn.close();
       this.stdioPool.delete(serverId);
     }
-    this.httpSessions.delete(serverId);
+    const httpSess = this.httpSessions.get(serverId);
+    if (httpSess) {
+      this.terminateHttpSessionBestEffort(httpSess);
+      this.httpSessions.delete(serverId);
+    }
   }
 
   dispose(): void {
@@ -921,6 +991,9 @@ export class McpManager {
       conn.close();
     }
     this.stdioPool.clear();
+    for (const sess of Array.from(this.httpSessions.values())) {
+      this.terminateHttpSessionBestEffort(sess);
+    }
     this.httpSessions.clear();
   }
 
@@ -968,19 +1041,31 @@ export class McpManager {
     return this.callStdioTool(server, toolName, parsedArgs, signal);
   }
 
-  /** Lists MCP resources (`resources/list`) across HTTP or Stdio servers. */
+  /** Lists MCP resources (`resources/list`) across HTTP or Stdio servers with cursor pagination. */
   async listResources(server: McpServer, signal?: AbortSignal): Promise<McpResourceDescriptor[]> {
-    const result = await this.invokeMcpMethod(server, "resources/list", {}, signal);
-    const raw = Array.isArray(result?.resources) ? result.resources : [];
-    return raw
-      .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === "object"))
-      .map((item) => ({
-        uri: String(item.uri ?? ""),
-        name: String(item.name ?? item.uri ?? "resource"),
-        ...(typeof item.description === "string" ? { description: item.description } : {}),
-        ...(typeof item.mimeType === "string" ? { mimeType: item.mimeType } : {}),
-      }))
-      .filter((r) => r.uri.length > 0);
+    const out: McpResourceDescriptor[] = [];
+    let cursor: string | undefined;
+    for (let page = 0; page < 10; page += 1) {
+      const result = await this.invokeMcpMethod(server, "resources/list", cursor ? { cursor } : {}, signal);
+      const raw = Array.isArray(result?.resources) ? result.resources : [];
+      for (const item of raw) {
+        if (!item || typeof item !== "object") continue;
+        const rec = item as Record<string, unknown>;
+        const uri = String(rec.uri ?? "");
+        if (!uri) continue;
+        out.push({
+          uri,
+          name: String(rec.name ?? uri ?? "resource"),
+          ...(typeof rec.description === "string" ? { description: rec.description } : {}),
+          ...(typeof rec.mimeType === "string" ? { mimeType: rec.mimeType } : {}),
+        });
+      }
+      const next =
+        typeof result?.nextCursor === "string" && result.nextCursor.trim() ? result.nextCursor : undefined;
+      if (!next || next === cursor) break;
+      cursor = next;
+    }
+    return out;
   }
 
   /** Reads an MCP resource (`resources/read`) by URI across HTTP or Stdio servers. */
@@ -997,27 +1082,39 @@ export class McpManager {
       }));
   }
 
-  /** Lists MCP prompt templates (`prompts/list`) across HTTP or Stdio servers. */
+  /** Lists MCP prompt templates (`prompts/list`) across HTTP or Stdio servers with cursor pagination. */
   async listPrompts(server: McpServer, signal?: AbortSignal): Promise<McpPromptDescriptor[]> {
-    const result = await this.invokeMcpMethod(server, "prompts/list", {}, signal);
-    const raw = Array.isArray(result?.prompts) ? result.prompts : [];
-    return raw
-      .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === "object"))
-      .map((item) => ({
-        name: String(item.name ?? ""),
-        ...(typeof item.description === "string" ? { description: item.description } : {}),
-        arguments: Array.isArray(item.arguments)
-          ? item.arguments
-              .filter((a): a is Record<string, unknown> => Boolean(a && typeof a === "object"))
-              .map((a) => ({
-                name: String(a.name ?? ""),
-                ...(typeof a.description === "string" ? { description: a.description } : {}),
-                ...(typeof a.required === "boolean" ? { required: a.required } : {}),
-              }))
-              .filter((a) => a.name.length > 0)
-          : [],
-      }))
-      .filter((p) => p.name.length > 0);
+    const out: McpPromptDescriptor[] = [];
+    let cursor: string | undefined;
+    for (let page = 0; page < 10; page += 1) {
+      const result = await this.invokeMcpMethod(server, "prompts/list", cursor ? { cursor } : {}, signal);
+      const raw = Array.isArray(result?.prompts) ? result.prompts : [];
+      for (const item of raw) {
+        if (!item || typeof item !== "object") continue;
+        const rec = item as Record<string, unknown>;
+        const name = String(rec.name ?? "");
+        if (!name) continue;
+        out.push({
+          name,
+          ...(typeof rec.description === "string" ? { description: rec.description } : {}),
+          arguments: Array.isArray(rec.arguments)
+            ? rec.arguments
+                .filter((a): a is Record<string, unknown> => Boolean(a && typeof a === "object"))
+                .map((a) => ({
+                  name: String(a.name ?? ""),
+                  ...(typeof a.description === "string" ? { description: a.description } : {}),
+                  ...(typeof a.required === "boolean" ? { required: a.required } : {}),
+                }))
+                .filter((a) => a.name.length > 0)
+            : [],
+        });
+      }
+      const next =
+        typeof result?.nextCursor === "string" && result.nextCursor.trim() ? result.nextCursor : undefined;
+      if (!next || next === cursor) break;
+      cursor = next;
+    }
+    return out;
   }
 
   /** Resolves an MCP prompt (`prompts/get`) with optional template arguments. */
@@ -1098,7 +1195,7 @@ export class McpManager {
         id: 1,
         method: "initialize",
         params: {
-          protocolVersion: "2024-11-05",
+          protocolVersion: MCP_SUPPORTED_PROTOCOL_VERSION,
           capabilities: { sampling: {}, elicitation: {} },
           clientInfo: { name: "SapBot", version: "0.9.2" },
         },
@@ -1128,7 +1225,12 @@ export class McpManager {
 
     if (initRes.status === 404 || initRes.status === 405) {
       await initRes.body?.cancel().catch(() => {});
-      const legacySession: CachedHttpMcpSession = { configHash, initialized: true };
+      const legacySession: CachedHttpMcpSession = {
+        configHash,
+        url: server.url ?? "",
+        headers: resolvedHeaders,
+        initialized: true,
+      };
       this.httpSessions.set(server.id, legacySession);
       return { session: legacySession, headers: resolvedHeaders };
     }
@@ -1143,12 +1245,22 @@ export class McpManager {
     if (initRpc.error) {
       if (initRpc.error.code === -32601) {
         // Legacy stateless HTTP MCP server that does not implement initialize
-        const legacySession: CachedHttpMcpSession = { configHash, initialized: true };
+        const legacySession: CachedHttpMcpSession = {
+          configHash,
+          url: server.url ?? "",
+          headers: resolvedHeaders,
+          initialized: true,
+        };
         this.httpSessions.set(server.id, legacySession);
         return { session: legacySession, headers: resolvedHeaders };
       }
       throw new Error(initRpc.error.message ?? "MCP initialize error");
     }
+
+    const negotiatedVersion =
+      typeof initRpc.result?.protocolVersion === "string" && initRpc.result.protocolVersion.trim().length > 0
+        ? initRpc.result.protocolVersion.trim()
+        : MCP_SUPPORTED_PROTOCOL_VERSION;
 
     const notifyRes = await postHttpMcpJsonRpc(
       server.url,
@@ -1159,10 +1271,18 @@ export class McpManager {
       },
       signal,
       sessionId,
+      negotiatedVersion,
     ).catch(() => null);
     await notifyRes?.body?.cancel().catch(() => {});
 
-    const session: CachedHttpMcpSession = { configHash, sessionId, initialized: true };
+    const session: CachedHttpMcpSession = {
+      configHash,
+      url: server.url ?? "",
+      headers: resolvedHeaders,
+      sessionId,
+      protocolVersion: negotiatedVersion,
+      initialized: true,
+    };
     this.httpSessions.set(server.id, session);
     return { session, headers: resolvedHeaders };
   }
@@ -1173,7 +1293,14 @@ export class McpManager {
     signal: AbortSignal,
   ): Promise<JsonRpcResponse> {
     let { session, headers } = await this.ensureHttpSession(server, signal, false);
-    let res = await postHttpMcpJsonRpc(server.url, headers, payload, signal, session.sessionId);
+    let res = await postHttpMcpJsonRpc(
+      server.url,
+      headers,
+      payload,
+      signal,
+      session.sessionId,
+      session.protocolVersion,
+    );
 
     if (res.status === 401 && this.oauthTokenResolver) {
       const refreshedHeaders = await this.resolveHttpHeaders(server, true);
@@ -1182,17 +1309,31 @@ export class McpManager {
         const reinit = await this.ensureHttpSession(server, signal, true, refreshedHeaders);
         session = reinit.session;
         headers = reinit.headers;
-        res = await postHttpMcpJsonRpc(server.url, headers, payload, signal, session.sessionId);
+        res = await postHttpMcpJsonRpc(
+          server.url,
+          headers,
+          payload,
+          signal,
+          session.sessionId,
+          session.protocolVersion,
+        );
       }
     }
 
-    // Retry once with a fresh initialize handshake if the remote server expired Mcp-Session-Id.
-    if ((res.status === 404 || res.status === 410 || res.status === 400) && session.sessionId) {
+    // Retry once with a fresh initialize handshake if the remote server expired Mcp-Session-Id (404/410 only).
+    if ((res.status === 404 || res.status === 410) && session.sessionId) {
       await res.body?.cancel().catch(() => {});
       const reinit = await this.ensureHttpSession(server, signal, true, headers);
       session = reinit.session;
       headers = reinit.headers;
-      res = await postHttpMcpJsonRpc(server.url, headers, payload, signal, session.sessionId);
+      res = await postHttpMcpJsonRpc(
+        server.url,
+        headers,
+        payload,
+        signal,
+        session.sessionId,
+        session.protocolVersion,
+      );
     }
 
     if (!res.ok) {
@@ -1209,20 +1350,31 @@ export class McpManager {
   }
 
   private async listHttpTools(server: McpServer): Promise<McpToolDescriptor[]> {
-    const data = await this.runHttpRpc(
-      server,
-      {
-        jsonrpc: "2.0",
-        id: 2,
-        method: "tools/list",
-        params: {},
-      },
-      AbortSignal.timeout(15_000),
-    );
-    if (data.error) {
-      throw new Error(data.error.message ?? "MCP RPC error");
+    const tools: McpToolDescriptor[] = [];
+    let cursor: string | undefined;
+    for (let page = 0; page < 10; page += 1) {
+      const data = await this.runHttpRpc(
+        server,
+        {
+          jsonrpc: "2.0",
+          id: this.nextHttpRpcId++,
+          method: "tools/list",
+          params: cursor ? { cursor } : {},
+        },
+        AbortSignal.timeout(20_000),
+      );
+      if (data.error) {
+        throw new Error(data.error.message ?? "MCP RPC error");
+      }
+      tools.push(...extractTools(data.result));
+      const next =
+        typeof data.result?.nextCursor === "string" && data.result.nextCursor.trim()
+          ? data.result.nextCursor
+          : undefined;
+      if (!next || next === cursor) break;
+      cursor = next;
     }
-    return extractTools(data.result);
+    return tools;
   }
 
   private async callHttpTool(
@@ -1235,11 +1387,11 @@ export class McpManager {
       server,
       {
         jsonrpc: "2.0",
-        id: 3,
+        id: this.nextHttpRpcId++,
         method: "tools/call",
         params: { name: toolName, arguments: args },
       },
-      combineSignals(signal, 30_000),
+      combineSignals(signal, 60_000),
     );
     if (data.error) {
       return { content: data.error.message ?? "MCP error", isError: true };
@@ -1248,13 +1400,22 @@ export class McpManager {
   }
 
   private async listStdioTools(server: McpServer): Promise<McpToolDescriptor[]> {
-    const result = await this.runStdioSession(server, {
-      jsonrpc: "2.0",
-      id: 2,
-      method: "tools/list",
-      params: {},
-    });
-    return extractTools(result);
+    const tools: McpToolDescriptor[] = [];
+    let cursor: string | undefined;
+    for (let page = 0; page < 10; page += 1) {
+      const result = await this.runStdioSession(server, {
+        jsonrpc: "2.0",
+        id: 2 + page,
+        method: "tools/list",
+        params: cursor ? { cursor } : {},
+      });
+      tools.push(...extractTools(result));
+      const next =
+        typeof result?.nextCursor === "string" && result.nextCursor.trim() ? result.nextCursor : undefined;
+      if (!next || next === cursor) break;
+      cursor = next;
+    }
+    return tools;
   }
 
   private async callStdioTool(
@@ -1295,7 +1456,7 @@ export class McpManager {
     }
     const resolved = (await resolveExecutable(binary)) ?? binary;
     const allArgs = [...inlineArgs, ...server.args];
-    const timeoutMs = request.method === "tools/call" ? 30_000 : 12_000;
+    const timeoutMs = request.method === "tools/call" ? 60_000 : 45_000;
     const rawEnv: Record<string, string> = { ...server.env };
     if (this.connectorEnvResolver) {
       const overrides = await this.connectorEnvResolver.resolveServerAuthOverrides(server).catch(() => null);
@@ -1362,11 +1523,161 @@ function extractTools(result: Record<string, unknown> | undefined): McpToolDescr
   const rawTools = Array.isArray(result?.tools) ? result.tools : [];
   return rawTools
     .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === "object"))
-    .map((item) => ({
-      name: String(item.name ?? "unnamed_tool"),
-      description: String(item.description ?? ""),
-      inputSchemaJson: JSON.stringify(item.inputSchema ?? {}),
-    }));
+    .map((item) => {
+      const rawAnn =
+        item.annotations && typeof item.annotations === "object"
+          ? (item.annotations as Record<string, unknown>)
+          : null;
+      const annotations: McpToolAnnotations | undefined = rawAnn
+        ? {
+            ...(typeof rawAnn.readOnlyHint === "boolean" ? { readOnlyHint: rawAnn.readOnlyHint } : {}),
+            ...(typeof rawAnn.destructiveHint === "boolean"
+              ? { destructiveHint: rawAnn.destructiveHint }
+              : {}),
+            ...(typeof rawAnn.idempotentHint === "boolean" ? { idempotentHint: rawAnn.idempotentHint } : {}),
+            ...(typeof rawAnn.openWorldHint === "boolean" ? { openWorldHint: rawAnn.openWorldHint } : {}),
+          }
+        : undefined;
+      return {
+        name: String(item.name ?? "unnamed_tool"),
+        description: String(item.description ?? ""),
+        inputSchemaJson: JSON.stringify(item.inputSchema ?? {}),
+        ...(annotations && Object.keys(annotations).length > 0 ? { annotations } : {}),
+      };
+    });
+}
+
+/**
+ * Queries the Official MCP Registry (`https://registry.modelcontextprotocol.io/v0/servers`)
+ * and normalizes server definitions into ready-to-install SapBot MCP configurations.
+ */
+export async function searchOfficialMcpRegistry(params: {
+  query?: string;
+  limit?: number;
+  cursor?: string;
+  signal?: AbortSignal;
+}): Promise<{ items: McpRegistryServerItem[]; nextCursor: string | null }> {
+  const limit = Math.max(1, Math.min(30, Math.floor(params.limit ?? 15)));
+  const url = new URL("https://registry.modelcontextprotocol.io/v0/servers");
+  url.searchParams.set("limit", String(limit));
+  const cleanQuery = params.query?.trim() ?? "";
+  if (cleanQuery.length >= 3) {
+    url.searchParams.set("search", cleanQuery);
+  }
+  if (params.cursor?.trim()) {
+    url.searchParams.set("cursor", params.cursor.trim());
+  }
+
+  const res = await safeHttpMcpRequest(url.toString(), {
+    method: "GET",
+    headers: { Accept: "application/json", "User-Agent": "SapBot-MCP-Client/0.9.2" },
+    signal: params.signal ?? AbortSignal.timeout(12_000),
+  });
+  if (!res.ok) {
+    const detail = await readHttpErrorDetail(res);
+    throw new Error(`Official MCP Registry HTTP ${res.status}${detail ? `: ${detail}` : ""}`);
+  }
+  const body = (await res.json()) as {
+    servers?: Array<Record<string, unknown>>;
+    metadata?: { nextCursor?: unknown };
+  };
+  const rawList = Array.isArray(body.servers) ? body.servers : [];
+  const items: McpRegistryServerItem[] = [];
+
+  for (const wrapper of rawList) {
+    const srv =
+      wrapper.server && typeof wrapper.server === "object"
+        ? (wrapper.server as Record<string, unknown>)
+        : wrapper;
+    const name = typeof srv.name === "string" ? srv.name.trim() : "";
+    if (!name) continue;
+    const title =
+      typeof srv.title === "string" && srv.title.trim() ? srv.title.trim() : name.split("/").pop() || name;
+    const description = typeof srv.description === "string" ? srv.description.trim() : "";
+    const version = typeof srv.version === "string" ? srv.version.trim() : null;
+    const websiteUrl = typeof srv.websiteUrl === "string" ? srv.websiteUrl.trim() : null;
+    const repoObj =
+      srv.repository && typeof srv.repository === "object"
+        ? (srv.repository as Record<string, unknown>)
+        : null;
+    const repositoryUrl = typeof repoObj?.url === "string" ? repoObj.url.trim() : null;
+
+    let suggestedConfig: McpRegistryServerItem["suggestedConfig"] = null;
+    const remotes = Array.isArray(srv.remotes) ? srv.remotes : [];
+    const firstRemote = remotes.find((r): r is Record<string, unknown> =>
+      Boolean(r && typeof r === "object" && typeof (r as Record<string, unknown>).url === "string"),
+    );
+    if (firstRemote && typeof firstRemote.url === "string" && /^https?:\/\//i.test(firstRemote.url)) {
+      suggestedConfig = {
+        name: title.slice(0, 120),
+        transport: "http",
+        url: firstRemote.url.trim(),
+        command: null,
+        args: [],
+      };
+    } else {
+      const packages = Array.isArray(srv.packages) ? srv.packages : [];
+      const npmPkg = packages.find((p): p is Record<string, unknown> =>
+        Boolean(
+          p &&
+            typeof p === "object" &&
+            (p as Record<string, unknown>).registryType === "npm" &&
+            typeof (p as Record<string, unknown>).identifier === "string",
+        ),
+      );
+      const pypiPkg = packages.find((p): p is Record<string, unknown> =>
+        Boolean(
+          p &&
+            typeof p === "object" &&
+            (p as Record<string, unknown>).registryType === "pypi" &&
+            typeof (p as Record<string, unknown>).identifier === "string",
+        ),
+      );
+      if (npmPkg && typeof npmPkg.identifier === "string") {
+        suggestedConfig = {
+          name: title.slice(0, 120),
+          transport: "stdio",
+          url: null,
+          command: "npx",
+          args: ["-y", npmPkg.identifier.trim()],
+        };
+      } else if (pypiPkg && typeof pypiPkg.identifier === "string") {
+        suggestedConfig = {
+          name: title.slice(0, 120),
+          transport: "stdio",
+          url: null,
+          command: "uvx",
+          args: [pypiPkg.identifier.trim()],
+        };
+      }
+    }
+
+    if (
+      cleanQuery.length > 0 &&
+      cleanQuery.length < 3 &&
+      !`${name} ${title} ${description}`.toLowerCase().includes(cleanQuery.toLowerCase())
+    ) {
+      continue;
+    }
+
+    items.push({
+      id: `${name}@${version ?? "latest"}`,
+      name,
+      title,
+      description,
+      version,
+      websiteUrl,
+      repositoryUrl,
+      suggestedConfig,
+    });
+  }
+
+  const nextCursor =
+    typeof body.metadata?.nextCursor === "string" && body.metadata.nextCursor.trim()
+      ? body.metadata.nextCursor.trim()
+      : null;
+
+  return { items, nextCursor };
 }
 
 function formatToolResult(result: Record<string, unknown> | undefined): {

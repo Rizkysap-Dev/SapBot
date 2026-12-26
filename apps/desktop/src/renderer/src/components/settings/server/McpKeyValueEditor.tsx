@@ -90,6 +90,7 @@ export function McpKeyValueEditor({
 }: McpKeyValueEditorProps): React.JSX.Element {
   const { t } = useI18n();
   const [revealedIds, setRevealedIds] = useState<Record<string, boolean>>({});
+  const [maskedOriginalIds, setMaskedOriginalIds] = useState<Record<string, boolean>>({});
 
   const inputClass = "k3-input px-2.5 py-1.5 font-mono text-xs";
 
@@ -139,16 +140,29 @@ export function McpKeyValueEditor({
                       value={row.value}
                       onFocus={() => {
                         if (row.value === MCP_SECRET_MASK) {
+                          setMaskedOriginalIds((prev) => ({ ...prev, [row.id]: true }));
                           onChange(pairs.map((item) => (item.id === row.id ? { ...item, value: "" } : item)));
                         }
                       }}
-                      onChange={(e) =>
+                      onBlur={() => {
+                        if (maskedOriginalIds[row.id] && !row.value.trim()) {
+                          onChange(
+                            pairs.map((item) =>
+                              item.id === row.id ? { ...item, value: MCP_SECRET_MASK } : item,
+                            ),
+                          );
+                        }
+                      }}
+                      onChange={(e) => {
+                        if (e.target.value.trim()) {
+                          setMaskedOriginalIds((prev) => ({ ...prev, [row.id]: false }));
+                        }
                         onChange(
                           pairs.map((item) =>
                             item.id === row.id ? { ...item, value: e.target.value } : item,
                           ),
-                        )
-                      }
+                        );
+                      }}
                       placeholder={
                         isMaskedPlaceholder
                           ? t("Saved secret (click to replace)", "Rahasia tersimpan (klik untuk ganti)")

@@ -50,6 +50,34 @@ export async function handleConnectorsMacNodeRoutes(ctx: RouteContext): Promise<
     return true;
   }
 
+  if (pathname === "/api/mcp/registry/search" && method === "GET") {
+    const q = url.searchParams.get("q") ?? undefined;
+    const cursor = url.searchParams.get("cursor") ?? undefined;
+    const limitRaw = url.searchParams.get("limit");
+    const limit = limitRaw ? Number(limitRaw) : undefined;
+    const result = await orchestrator.searchOfficialMcpRegistry({
+      query: q,
+      cursor,
+      limit: Number.isFinite(limit) ? limit : undefined,
+    });
+    writeJson(res, 200, result);
+    return true;
+  }
+
+  const mcpToolToggleMatch = pathname.match(/^\/api\/mcp\/servers\/([^/]+)\/tools\/toggle$/);
+  if (mcpToolToggleMatch && method === "PATCH") {
+    const id = decodeRouteParam(mcpToolToggleMatch[1], "serverId");
+    const body = z
+      .object({ toolName: z.string().min(1), enabled: z.boolean() })
+      .parse(await readJsonBody(req));
+    if (!auth.requireAdminPinHttp(req, res, `Toggle MCP tool "${body.toolName}" on "${id}"`)) {
+      return true;
+    }
+    const server = orchestrator.toggleMcpServerTool(id, body.toolName, body.enabled);
+    writeJson(res, server ? 200 : 404, { server });
+    return true;
+  }
+
   const mcpToggleMatch = pathname.match(/^\/api\/mcp\/servers\/([^/]+)\/toggle$/);
   if (mcpToggleMatch && method === "PATCH") {
     const id = decodeRouteParam(mcpToggleMatch[1], "serverId");

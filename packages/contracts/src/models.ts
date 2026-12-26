@@ -1210,12 +1210,43 @@ export type ComputerUseResult = z.infer<typeof ComputerUseResultSchema>;
 
 // ---- 2. MCP Server Manager & Gateway ----
 
+export const McpToolAnnotationsSchema = z.object({
+  readOnlyHint: z.boolean().optional(),
+  destructiveHint: z.boolean().optional(),
+  idempotentHint: z.boolean().optional(),
+  openWorldHint: z.boolean().optional(),
+});
+export type McpToolAnnotations = z.infer<typeof McpToolAnnotationsSchema>;
+
 export const McpToolDescriptorSchema = z.object({
   name: z.string(),
   description: z.string(),
   inputSchemaJson: z.string().default("{}"),
+  enabled: z.boolean().optional(),
+  annotations: McpToolAnnotationsSchema.optional(),
 });
 export type McpToolDescriptor = z.infer<typeof McpToolDescriptorSchema>;
+
+export const McpRegistryServerItemSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  title: z.string(),
+  description: z.string(),
+  version: z.string().nullable().optional(),
+  websiteUrl: z.string().nullable().optional(),
+  repositoryUrl: z.string().nullable().optional(),
+  suggestedConfig: z
+    .object({
+      name: z.string(),
+      transport: z.enum(["stdio", "http"]),
+      url: z.string().nullable().optional(),
+      command: z.string().nullable().optional(),
+      args: z.array(z.string()).default([]),
+    })
+    .nullable()
+    .optional(),
+});
+export type McpRegistryServerItem = z.infer<typeof McpRegistryServerItemSchema>;
 
 export const McpTransportSchema = z.enum(["stdio", "http"]);
 export type McpTransport = z.infer<typeof McpTransportSchema>;

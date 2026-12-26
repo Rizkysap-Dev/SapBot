@@ -1416,6 +1416,26 @@ export function registerIpcHandlers(options: RegisterIpcOptions): RegisteredIpcC
     const enabled = z.boolean().parse(rawEnabled);
     return orchestrator.toggleMcpServer(id, enabled);
   });
+  handleTrusted(
+    IPC_CHANNELS.mcpToggleServerTool,
+    (_ev, rawId: unknown, rawToolName: unknown, rawEnabled: unknown) => {
+      const id = z.string().min(1).parse(rawId);
+      const toolName = z.string().min(1).parse(rawToolName);
+      const enabled = z.boolean().parse(rawEnabled);
+      return orchestrator.toggleMcpServerTool(id, toolName, enabled);
+    },
+  );
+  handleTrusted(IPC_CHANNELS.mcpSearchRegistry, (_ev, rawParams: unknown) => {
+    const parsed = z
+      .object({
+        query: z.string().optional(),
+        limit: z.number().int().min(1).max(30).optional(),
+        cursor: z.string().optional(),
+      })
+      .optional()
+      .parse(rawParams);
+    return orchestrator.searchOfficialMcpRegistry(parsed ?? {});
+  });
   handleTrusted(IPC_CHANNELS.mcpDeleteServer, (_ev, rawId: unknown) => {
     const id = z.string().min(1).parse(rawId);
     return orchestrator.deleteMcpServer(id);

@@ -3,6 +3,7 @@ export {
   McpManager,
   type McpServerLifecycleSummary,
   safeHttpMcpRequest,
+  searchOfficialMcpRegistry,
   summarizeMcpServerLifecycle,
   validateHttpMcpUrl,
   validateProposedMcpConfig,

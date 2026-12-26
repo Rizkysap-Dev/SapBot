@@ -82,6 +82,7 @@ ENV NODE_ENV=production \
     HOME=/home/sapbot \
     BUN_INSTALL=/data/sapbot/.bun \
     NPM_CONFIG_PREFIX=/data/sapbot/.npm-global \
+    NPM_CONFIG_CACHE=/data/sapbot/.cache/npm \
     UV_CACHE_DIR=/data/sapbot/.cache/uv \
     UV_TOOL_DIR=/data/sapbot/.local/share/uv/tools \
     UV_TOOL_BIN_DIR=/data/sapbot/.local/bin \

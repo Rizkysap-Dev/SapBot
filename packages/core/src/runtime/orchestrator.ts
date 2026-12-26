@@ -241,7 +241,7 @@ import {
   type IncomingBridgeAttachment,
   MessagingBridgeManager,
 } from "../bridges/messaging-bridge-manager.js";
-import { McpManager } from "../mcp/mcp-manager.js";
+import { McpManager, searchOfficialMcpRegistry } from "../mcp/mcp-manager.js";
 import { McpOAuthManager } from "../mcp/mcp-oauth.js";
 import {
   allocateProviderProfileDir,
@@ -2967,8 +2967,24 @@ export class SapBotOrchestrator {
     input: CompleteMcpOAuthInput,
   ): Promise<{ flow: McpOAuthFlowState; server: McpServer | null }> {
     const flow = await this.mcpOAuth.completeFlow(input);
+    const existing = this.db.getMcpServer(flow.serverId);
+    if (existing && !existing.enabled) {
+      this.db.toggleMcpServer(flow.serverId, true);
+    }
     const updatedServer = await this.probeMcpServer(flow.serverId);
     return { flow, server: updatedServer };
+  }
+
+  toggleMcpServerTool(serverId: string, toolName: string, enabled: boolean): McpServer | null {
+    const updated = this.db.toggleMcpServerTool(serverId, toolName, enabled);
+    if (!updated) return null;
+    const safeUpdated = this.enrichMcpServer(updated);
+    this.emit({ type: "mcp.updated", server: safeUpdated });
+    return safeUpdated;
+  }
+
+  async searchOfficialMcpRegistry(params: { query?: string; limit?: number; cursor?: string }) {
+    return searchOfficialMcpRegistry(params);
   }
 
   async disconnectMcpOAuth(serverId: string): Promise<McpServer | null> {

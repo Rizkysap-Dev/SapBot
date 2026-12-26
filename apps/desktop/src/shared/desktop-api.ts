@@ -111,6 +111,7 @@ import type {
   McpOAuthFlowState,
   McpPromptDescriptor,
   McpPromptGetResult,
+  McpRegistryServerItem,
   McpResourceDescriptor,
   McpResourceReadResult,
   McpServer,
@@ -616,6 +617,12 @@ export interface SapBotDesktopApi {
   createMcpServer(input: CreateMcpServerInput): Promise<McpServer>;
   updateMcpServer(input: UpdateMcpServerInput): Promise<McpServer | null>;
   toggleMcpServer(id: string, enabled: boolean): Promise<McpServer | null>;
+  toggleMcpServerTool?(id: string, toolName: string, enabled: boolean): Promise<McpServer | null>;
+  searchMcpRegistry?(params: {
+    query?: string;
+    limit?: number;
+    cursor?: string;
+  }): Promise<{ items: McpRegistryServerItem[]; nextCursor: string | null }>;
   deleteMcpServer(id: string): Promise<boolean>;
   probeMcpServer(id: string): Promise<McpServer | null>;
   callMcpTool(input: CallMcpToolInput): Promise<{ content: string; isError: boolean }>;
