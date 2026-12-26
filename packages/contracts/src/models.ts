@@ -3271,7 +3271,10 @@ export const VoiceTranscribeResultSchema = z.object({
   ok: z.boolean(),
   transcript: z.string(),
   engine: z.string(),
+  model: z.string().optional(),
   detectedLanguage: z.enum(["id", "en"]).optional(),
+  usedFallback: z.boolean().optional(),
+  fallbackReason: z.string().nullable().optional(),
   error: z.string().nullable().default(null),
 });
 export type VoiceTranscribeResult = z.infer<typeof VoiceTranscribeResultSchema>;
@@ -3279,8 +3282,11 @@ export type VoiceTranscribeResult = z.infer<typeof VoiceTranscribeResultSchema>;
 export const VoiceSpeakResultSchema = z.object({
   ok: z.boolean(),
   engine: z.string().default("macos-say"),
+  requestedEngine: z.string().optional(),
   detectedLanguage: z.enum(["id", "en"]).optional(),
   voice: z.string().optional(),
+  usedFallback: z.boolean().optional(),
+  fallbackReason: z.string().nullable().optional(),
   error: z.string().nullable().default(null),
 });
 export type VoiceSpeakResult = z.infer<typeof VoiceSpeakResultSchema>;
@@ -3288,11 +3294,14 @@ export type VoiceSpeakResult = z.infer<typeof VoiceSpeakResultSchema>;
 export const VoiceSynthesizeResultSchema = z.object({
   ok: z.boolean(),
   engine: z.string().default("macos-say"),
+  requestedEngine: z.string().optional(),
   audioBase64: z.string().nullable().default(null),
   mimeType: z.string().nullable().default(null),
   spokenText: z.string().default(""),
   detectedLanguage: z.enum(["id", "en"]).optional(),
   voice: z.string().optional(),
+  usedFallback: z.boolean().optional(),
+  fallbackReason: z.string().nullable().optional(),
   error: z.string().nullable().default(null),
 });
 export type VoiceSynthesizeResult = z.infer<typeof VoiceSynthesizeResultSchema>;

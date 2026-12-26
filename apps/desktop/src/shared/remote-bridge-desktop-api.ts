@@ -1855,9 +1855,14 @@ export function createRemoteBridgeDesktopApi(transport: RemoteBridgeTransport): 
       if (resolvedSpeechModel) {
         cachedSpeechModel = resolvedSpeechModel;
       }
-      const preferCloudTts = resolvedSpeechModel === "elevenlabs-flash-v2.5" || !transport.voiceFallback;
+      const preferRemoteHostTts =
+        resolvedSpeechModel === "elevenlabs-flash-v2.5" ||
+        resolvedSpeechModel === "piper-local" ||
+        resolvedSpeechModel === "kokoro-local" ||
+        !transport.voiceFallback;
 
-      if (preferCloudTts) {
+      let remoteFallbackReason: string | null = null;
+      if (preferRemoteHostTts) {
         const synth = await req<VoiceSynthesizeResult>("POST", "/api/voice/synthesize", { text }).catch(
           () => null,
         );
@@ -1866,17 +1871,26 @@ export function createRemoteBridgeDesktopApi(transport: RemoteBridgeTransport): 
           return {
             ok: true,
             engine: synth.engine,
+            requestedEngine: synth.requestedEngine ?? resolvedSpeechModel ?? undefined,
             detectedLanguage: synth.detectedLanguage,
             voice: synth.voice,
+            usedFallback: synth.usedFallback ?? false,
+            fallbackReason: synth.fallbackReason ?? null,
             error: null,
           };
         }
+        remoteFallbackReason =
+          synth?.error ??
+          `Remote host ${resolvedSpeechModel ?? "TTS"} unavailable; fell back to local Mac voice.`;
         if (!transport.voiceFallback && synth) {
           return {
             ok: synth.ok,
             engine: synth.engine,
+            requestedEngine: synth.requestedEngine ?? resolvedSpeechModel ?? undefined,
             detectedLanguage: synth.detectedLanguage,
             voice: synth.voice,
+            usedFallback: synth.usedFallback,
+            fallbackReason: synth.fallbackReason ?? null,
             error: synth.error,
           };
         }
@@ -1890,6 +1904,14 @@ export function createRemoteBridgeDesktopApi(transport: RemoteBridgeTransport): 
           localRes.engine === "elevenlabs-flash-v2.5" ||
           /mute|0%|cancelled/i.test(localRes.error ?? "")
         ) {
+          if (remoteFallbackReason && localRes.ok) {
+            return {
+              ...localRes,
+              requestedEngine: resolvedSpeechModel ?? localRes.requestedEngine,
+              usedFallback: true,
+              fallbackReason: remoteFallbackReason,
+            };
+          }
           return localRes;
         }
       }
@@ -1898,8 +1920,11 @@ export function createRemoteBridgeDesktopApi(transport: RemoteBridgeTransport): 
       return {
         ok: synth.ok,
         engine: synth.engine,
+        requestedEngine: synth.requestedEngine ?? resolvedSpeechModel ?? undefined,
         detectedLanguage: synth.detectedLanguage,
         voice: synth.voice,
+        usedFallback: synth.usedFallback,
+        fallbackReason: synth.fallbackReason ?? null,
         error: synth.error,
       };
     },

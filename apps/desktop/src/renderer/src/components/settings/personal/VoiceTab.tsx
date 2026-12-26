@@ -71,6 +71,18 @@ export function VoiceTab({
   const [syncVoiceKeyToProvider, setSyncVoiceKeyToProvider] = useState(false);
   const [savingVoiceKey, setSavingVoiceKey] = useState(false);
   const [voiceWakePhraseDraft, setVoiceWakePhraseDraft] = useState("");
+  const [voiceVaultTargetBySlot, setVoiceVaultTargetBySlot] = useState<Record<string, string>>({});
+  const [testedTtsEngine, setTestedTtsEngine] = useState<string | null>(null);
+  const [lastVoicePreview, setLastVoicePreview] = useState<{
+    ok: boolean;
+    lang: "id" | "en";
+    engine: string;
+    requestedEngine?: string;
+    voice?: string;
+    usedFallback?: boolean;
+    fallbackReason?: string | null;
+    error?: string | null;
+  } | null>(null);
 
   const coordinatorAgent =
     (personalSettings.voiceCoordinatorAgentId
@@ -138,6 +150,34 @@ export function VoiceTab({
     },
   };
 
+  const getMatchingVaultItems = (vendor: CloudVoiceVendor) =>
+    vaultItems.filter(
+      (item) =>
+        item.itemType === "api-key" &&
+        (item.label.toLowerCase().includes(vendor) || item.domain.toLowerCase().includes(vendor)),
+    );
+
+  const resolveDefaultVaultTargetId = (vendor: CloudVoiceVendor): string => {
+    const meta = cloudVendorMeta[vendor];
+    const matches = getMatchingVaultItems(vendor);
+    const exactVoiceItem = matches.find(
+      (item) => item.label.trim().toLowerCase() === meta.vaultLabel.trim().toLowerCase(),
+    );
+    // Default to updating ONLY an exact dedicated Voice item; otherwise create a new Voice-scoped item
+    // so unrelated integration keys in Vault are never overwritten accidentally.
+    return exactVoiceItem ? exactVoiceItem.id : "__new__";
+  };
+
+  const getSelectedVaultTargetId = (slot: "stt" | "tts", vendor: CloudVoiceVendor): string => {
+    const key = `${slot}:${vendor}`;
+    const chosen = voiceVaultTargetBySlot[key];
+    if (chosen === "__new__") return "__new__";
+    if (chosen && getMatchingVaultItems(vendor).some((item) => item.id === chosen)) {
+      return chosen;
+    }
+    return resolveDefaultVaultTargetId(vendor);
+  };
+
   const isCloudVendorConfigured = (vendor: CloudVoiceVendor): boolean => {
     const hasVault = vaultItems.some(
       (item) =>
@@ -158,6 +198,7 @@ export function VoiceTab({
     vendor: CloudVoiceVendor,
     rawKey: string,
     clearDraft: () => void,
+    targetVaultId: string,
   ) => {
     const trimmed = rawKey.trim();
     if (!trimmed) {
@@ -167,14 +208,13 @@ export function VoiceTab({
     const meta = cloudVendorMeta[vendor];
     setSavingVoiceKey(true);
     try {
-      const existingVault = vaultItems.find(
-        (item) =>
-          item.itemType === "api-key" &&
-          (item.label.toLowerCase().includes(vendor) || item.domain.toLowerCase().includes(vendor)),
-      );
-      if (existingVault) {
+      const targetExisting =
+        targetVaultId && targetVaultId !== "__new__"
+          ? getMatchingVaultItems(vendor).find((item) => item.id === targetVaultId)
+          : undefined;
+      if (targetExisting) {
         await window.sapbot.updateVaultItem({
-          id: existingVault.id,
+          id: targetExisting.id,
           secret: trimmed,
           itemType: "api-key",
         });
@@ -197,10 +237,14 @@ export function VoiceTab({
       await onRefreshAutomationData();
       clearDraft();
       setSyncVoiceKeyToProvider(false);
+      if (vendor === "elevenlabs") {
+        setTestedTtsEngine(null);
+      }
+      const targetName = targetExisting ? targetExisting.label : meta.vaultLabel;
       onNotify(
         t(
-          `${meta.name} API key saved and ready for voice!`,
-          `Kunci API ${meta.name} berhasil disimpan dan siap digunakan untuk suara!`,
+          `${meta.name} API key saved to Vault item "${targetName}". Run a voice test to verify live connectivity.`,
+          `Kunci API ${meta.name} disimpan ke item Vault "${targetName}". Jalankan uji suara untuk memverifikasi koneksi.`,
         ),
       );
     } catch (err) {
@@ -583,17 +627,17 @@ export function VoiceTab({
             {
               value: "gemini-audio",
               label: t(
-                "Google Gemini 2.5 Flash Audio (Cloud · Smart Mixed ID/EN)",
-                "Google Gemini 2.5 Flash Audio (Cloud · Pintar Bahasa Campuran)",
+                "Google Gemini Flash Audio (Cloud · Smart Mixed ID/EN)",
+                "Google Gemini Flash Audio (Cloud · Pintar Bahasa Campuran)",
               ),
             },
             {
               value: "openai-whisper",
-              label: "OpenAI Whisper-1 (Cloud)",
+              label: "OpenAI GPT-4o Mini Transcribe (Cloud)",
             },
             {
               value: "elevenlabs-scribe",
-              label: "ElevenLabs Scribe v1 (Cloud)",
+              label: "ElevenLabs Scribe v2 (Cloud)",
             },
           ]}
           onChange={(val) =>
@@ -633,6 +677,8 @@ export function VoiceTab({
           (() => {
             const meta = cloudVendorMeta[sttCloudVendor];
             const configured = isCloudVendorConfigured(sttCloudVendor);
+            const matchingItems = getMatchingVaultItems(sttCloudVendor);
+            const selectedTargetId = getSelectedVaultTargetId("stt", sttCloudVendor);
             return (
               <div className="k3-surface space-y-3 border-t border-[var(--k3-border-subtle)] p-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -646,9 +692,12 @@ export function VoiceTab({
                     </span>
                   </div>
                   {configured ? (
-                    <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-medium text-emerald-300">
+                    <span
+                      data-testid="voice-stt-key-status-saved"
+                      className="inline-flex items-center gap-1 rounded-full border border-sky-500/40 bg-sky-500/15 px-2.5 py-0.5 text-[11px] font-medium text-sky-300"
+                    >
                       <ShieldCheck className="h-3.5 w-3.5" />
-                      {t("Ready (API Key Configured)", "Siap Digunakan (Kunci API Terpasang)")}
+                      {t("Key Saved (Not Tested Yet)", "Kunci Tersimpan (Belum Diuji)")}
                     </span>
                   ) : (
                     <span className="inline-flex items-center gap-1 rounded-full border border-amber-500/40 bg-amber-500/15 px-2.5 py-0.5 text-[11px] font-medium text-amber-300">
@@ -663,14 +712,48 @@ export function VoiceTab({
                 <p className="text-[11px] text-[var(--k3-text-tertiary)]">
                   {configured
                     ? t(
-                        `Your ${meta.name} API key is saved in Vault. Enter a new key below anytime if you want to update it.`,
-                        `Kunci API ${meta.name} Anda sudah tersimpan aman di Brankas. Masukkan kunci baru di bawah jika ingin memperbaruinya.`,
+                        `A ${meta.name} API key is stored in Vault. Dictation will verify it live on the next recording (or fall back to local Whisper if unavailable).`,
+                        `Kunci API ${meta.name} tersimpan di Brankas. Dikte akan mengujinya langsung saat rekaman berikutnya (atau fallback ke Whisper lokal bila gagal).`,
                       )
                     : t(
-                        `Paste your ${meta.name} API key directly here. Until configured, SapBot automatically falls back to local Whisper on your ${hostLabelEn} so dictation never fails.`,
-                        `Tempel Kunci API ${meta.name} Anda langsung di sini. Sebelum diatur, SapBot otomatis memakai Whisper Lokal di ${hostLabelId} Anda agar dikte tetap berjalan lancar.`,
+                        `Paste your ${meta.name} API key directly here. Until configured, SapBot automatically falls back to local Whisper on your ${hostLabelEn} if installed.`,
+                        `Tempel Kunci API ${meta.name} Anda langsung di sini. Sebelum diatur, SapBot otomatis memakai Whisper Lokal di ${hostLabelId} Anda jika tersedia.`,
                       )}
                 </p>
+                {matchingItems.length > 0 && (
+                  <label className="block space-y-1 text-[11px]">
+                    <span className="font-medium text-[var(--k3-text-secondary)]">
+                      {t(
+                        "Vault save target (existing secrets never shown)",
+                        "Tujuan simpan di Vault (isi rahasia tidak ditampilkan)",
+                      )}
+                    </span>
+                    <select
+                      data-testid="voice-vault-target-stt"
+                      value={selectedTargetId}
+                      onChange={(e) =>
+                        setVoiceVaultTargetBySlot((prev) => ({
+                          ...prev,
+                          [`stt:${sttCloudVendor}`]: e.target.value,
+                        }))
+                      }
+                      className="k3-input w-full rounded-lg px-2.5 py-1.5 text-xs"
+                    >
+                      <option value="__new__">
+                        {t(
+                          `Create new Vault item: "${meta.vaultLabel}"`,
+                          `Buat item Vault baru: "${meta.vaultLabel}"`,
+                        )}
+                      </option>
+                      {matchingItems.map((item) => (
+                        <option key={item.id} value={item.id}>
+                          {t("Update existing:", "Perbarui item yang ada:")} {item.label}
+                          {item.domain ? ` (${item.domain})` : ""}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
                 <div className="flex flex-wrap items-center gap-2">
                   <PasswordInput
                     wrapperClassName="min-w-[220px] flex-1"
@@ -694,8 +777,11 @@ export function VoiceTab({
                     type="button"
                     disabled={savingVoiceKey || !voiceSttKeyDraft.trim()}
                     onClick={() =>
-                      void handleSaveCloudVoiceKey(sttCloudVendor, voiceSttKeyDraft, () =>
-                        setVoiceSttKeyDraft(""),
+                      void handleSaveCloudVoiceKey(
+                        sttCloudVendor,
+                        voiceSttKeyDraft,
+                        () => setVoiceSttKeyDraft(""),
+                        selectedTargetId,
                       )
                     }
                     className="k3-cta-primary inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold disabled:opacity-50"
@@ -772,8 +858,8 @@ export function VoiceTab({
         <SettingsSwitchRow
           title={t("Live Voice Two-Way Loop", "Mode Live Voice Dua Arah")}
           description={t(
-            "Speak replies and re-arm microphone only for Live Voice turns (typed chat stays text-only).",
-            "Bacakan balasan dan aktifkan ulang mikrofon khusus giliran Live Voice (chat ketik tetap teks saja).",
+            "Warning: while active, clicking the chat microphone sends transcripts immediately (without entering the draft box), speaks replies aloud, and re-arms the mic.",
+            "Perhatian: saat aktif, tombol mikrofon di chat langsung mengirim hasil dikte (tanpa masuk kotak draf), membacakan balasan, lalu mengaktifkan ulang mikrofon.",
           )}
           checked={personalSettings.liveVoiceMode}
           onChange={(checked) => void onUpdatePersonal({ liveVoiceMode: checked })}
@@ -853,6 +939,9 @@ export function VoiceTab({
           (() => {
             const meta = cloudVendorMeta.elevenlabs;
             const configured = isCloudVendorConfigured("elevenlabs");
+            const verifiedLive = testedTtsEngine === "elevenlabs-flash-v2.5";
+            const matchingItems = getMatchingVaultItems("elevenlabs");
+            const selectedTargetId = getSelectedVaultTargetId("tts", "elevenlabs");
             return (
               <div className="k3-surface space-y-3 border-t border-[var(--k3-border-subtle)] p-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -862,10 +951,21 @@ export function VoiceTab({
                       {t("ElevenLabs Cloud TTS Setup", "Pengaturan Kunci API Suara Cloud (ElevenLabs)")}
                     </span>
                   </div>
-                  {configured ? (
-                    <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-medium text-emerald-300">
+                  {verifiedLive ? (
+                    <span
+                      data-testid="voice-tts-key-status-verified"
+                      className="inline-flex items-center gap-1 rounded-full border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-medium text-emerald-300"
+                    >
                       <ShieldCheck className="h-3.5 w-3.5" />
-                      {t("Ready (ElevenLabs Key Configured)", "Siap Digunakan (Kunci API Terpasang)")}
+                      {t("Verified Live (ElevenLabs)", "Teruji Langsung (ElevenLabs)")}
+                    </span>
+                  ) : configured ? (
+                    <span
+                      data-testid="voice-tts-key-status-saved"
+                      className="inline-flex items-center gap-1 rounded-full border border-sky-500/40 bg-sky-500/15 px-2.5 py-0.5 text-[11px] font-medium text-sky-300"
+                    >
+                      <ShieldCheck className="h-3.5 w-3.5" />
+                      {t("Key Saved (Not Tested Yet)", "Kunci Tersimpan (Belum Diuji)")}
                     </span>
                   ) : (
                     <span className="inline-flex items-center gap-1 rounded-full border border-amber-500/40 bg-amber-500/15 px-2.5 py-0.5 text-[11px] font-medium text-amber-300">
@@ -880,14 +980,48 @@ export function VoiceTab({
                 <p className="text-[11px] text-[var(--k3-text-tertiary)]">
                   {configured
                     ? t(
-                        "Your ElevenLabs API key is active. Replies will use ElevenLabs Flash v2.5 Multilingual (and automatically fall back to macOS voice if offline).",
-                        "Kunci API ElevenLabs Anda sudah aktif. Balasan suara akan memakai ElevenLabs Flash v2.5 Multilingual (dan otomatis kembali ke suara lokal Mac jika sedang offline).",
+                        "An ElevenLabs API key is stored in Vault. Click Test ID/EN Voice below to verify live ElevenLabs playback (falls back to macOS voice if offline or key is rejected).",
+                        "Kunci API ElevenLabs tersimpan di Brankas. Klik Uji Suara ID/EN di bawah untuk memastikan pemutaran langsung ElevenLabs (akan fallback ke suara Mac jika offline atau kunci ditolak).",
                       )
                     : t(
                         "Paste your ElevenLabs API key directly below. Until saved, SapBot automatically speaks using your macOS system voice (Damayanti / Samantha) so voice replies always work.",
                         "Tempel Kunci API ElevenLabs Anda langsung di bawah ini. Sebelum disimpan, SapBot otomatis membacakan jawaban memakai suara lokal Mac (Damayanti / Samantha) agar suara balik tidak pernah gagal.",
                       )}
                 </p>
+                {matchingItems.length > 0 && (
+                  <label className="block space-y-1 text-[11px]">
+                    <span className="font-medium text-[var(--k3-text-secondary)]">
+                      {t(
+                        "Vault save target (existing secrets never shown)",
+                        "Tujuan simpan di Vault (isi rahasia tidak ditampilkan)",
+                      )}
+                    </span>
+                    <select
+                      data-testid="voice-vault-target-tts"
+                      value={selectedTargetId}
+                      onChange={(e) =>
+                        setVoiceVaultTargetBySlot((prev) => ({
+                          ...prev,
+                          "tts:elevenlabs": e.target.value,
+                        }))
+                      }
+                      className="k3-input w-full rounded-lg px-2.5 py-1.5 text-xs"
+                    >
+                      <option value="__new__">
+                        {t(
+                          `Create new Vault item: "${meta.vaultLabel}"`,
+                          `Buat item Vault baru: "${meta.vaultLabel}"`,
+                        )}
+                      </option>
+                      {matchingItems.map((item) => (
+                        <option key={item.id} value={item.id}>
+                          {t("Update existing:", "Perbarui item yang ada:")} {item.label}
+                          {item.domain ? ` (${item.domain})` : ""}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
                 <div className="flex flex-wrap items-center gap-2">
                   <PasswordInput
                     wrapperClassName="min-w-[220px] flex-1"
@@ -905,8 +1039,11 @@ export function VoiceTab({
                     type="button"
                     disabled={savingVoiceKey || !voiceTtsKeyDraft.trim()}
                     onClick={() =>
-                      void handleSaveCloudVoiceKey("elevenlabs", voiceTtsKeyDraft, () =>
-                        setVoiceTtsKeyDraft(""),
+                      void handleSaveCloudVoiceKey(
+                        "elevenlabs",
+                        voiceTtsKeyDraft,
+                        () => setVoiceTtsKeyDraft(""),
+                        selectedTargetId,
                       )
                     }
                     className="k3-cta-primary inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold disabled:opacity-50"
@@ -942,144 +1079,300 @@ export function VoiceTab({
             </div>
           </div>
         )}
-        <SettingsSelectRow
-          title={t("Indonesian Voice (Bahasa Indonesia)", "Suara Bahasa Indonesia")}
-          description={t(
-            "Voice used automatically when the spoken reply is detected as Indonesian.",
-            "Suara yang otomatis digunakan ketika balasan lisan terdeteksi berbahasa Indonesia.",
-          )}
-          value={personalSettings.speechVoiceId || "Damayanti"}
-          options={[
-            {
-              value: "Damayanti",
-              label: t(
-                "Damayanti (Indonesian Female · Default)",
-                "Damayanti (Wanita · Bahasa Indonesia · Bawaan)",
-              ),
-            },
-            { value: "Samantha", label: "Samantha" },
-            { value: "Victoria", label: "Victoria" },
-            { value: "Alex", label: "Alex" },
-            { value: "Daniel", label: "Daniel" },
-          ]}
-          onChange={(val) => void onUpdatePersonal({ speechVoiceId: val })}
-        />
-        <SettingsSelectRow
-          title={t("English Voice", "Suara Bahasa Inggris")}
-          description={t(
-            "Voice used automatically when the spoken reply is detected as English.",
-            "Suara yang otomatis digunakan ketika balasan lisan terdeteksi berbahasa Inggris.",
-          )}
-          value={personalSettings.speechVoiceEn || "Samantha"}
-          options={[
-            {
-              value: "Samantha",
-              label: t("Samantha (English Female 1 · Default)", "Samantha (Wanita · Inggris 1 · Bawaan)"),
-            },
-            {
-              value: "Victoria",
-              label: t("Victoria (English Female 2)", "Victoria (Wanita · Inggris 2)"),
-            },
-            { value: "Alex", label: t("Alex (English Male 1)", "Alex (Pria · Inggris 1)") },
-            {
-              value: "Daniel",
-              label: t("Daniel (English Male 2)", "Daniel (Pria · Inggris 2)"),
-            },
-            { value: "Damayanti", label: "Damayanti" },
-          ]}
-          onChange={(val) => void onUpdatePersonal({ speechVoiceEn: val })}
-        />
-        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--k3-border-subtle)] p-4">
-          <div>
-            <div className="text-xs font-semibold text-[var(--k3-text-primary)]">
-              {t("Test Bilingual Voice Output", "Uji Keluaran Suara 2 Bahasa")}
+        {personalSettings.speechModel === "elevenlabs-flash-v2.5" ? (
+          <>
+            <SettingsSelectRow
+              title={t("Indonesian ElevenLabs Voice", "Suara ElevenLabs (Bahasa Indonesia)")}
+              description={t(
+                "Distinct ElevenLabs voice preset used when replies are detected as Indonesian (or paste a custom Voice ID below).",
+                "Preset suara ElevenLabs unik saat balasan berbahasa Indonesia (atau tempel Voice ID kustom di bawah).",
+              )}
+              value={
+                ["Charlotte", "Sarah", "Rachel", "Elli", "Dorothy", "Daniel", "Josh", "Adam"].includes(
+                  personalSettings.speechVoiceId || "",
+                )
+                  ? personalSettings.speechVoiceId
+                  : "Charlotte"
+              }
+              options={[
+                { value: "Charlotte", label: "Charlotte (Multilingual Female · Default ID)" },
+                { value: "Sarah", label: "Sarah (Natural Female)" },
+                { value: "Rachel", label: "Rachel (Warm Female)" },
+                { value: "Elli", label: "Elli (Bright Female)" },
+                { value: "Dorothy", label: "Dorothy (Soft Female)" },
+                { value: "Daniel", label: "Daniel (Male)" },
+                { value: "Josh", label: "Josh (Male)" },
+                { value: "Adam", label: "Adam (Deep Male)" },
+              ]}
+              onChange={(val) => void onUpdatePersonal({ speechVoiceId: val })}
+            />
+            <SettingsSelectRow
+              title={t("English ElevenLabs Voice", "Suara ElevenLabs (Bahasa Inggris)")}
+              description={t(
+                "Distinct ElevenLabs voice preset used when replies are detected as English.",
+                "Preset suara ElevenLabs unik saat balasan berbahasa Inggris.",
+              )}
+              value={
+                ["Sarah", "Rachel", "Charlotte", "Elli", "Dorothy", "Daniel", "Josh", "Adam"].includes(
+                  personalSettings.speechVoiceEn || "",
+                )
+                  ? personalSettings.speechVoiceEn
+                  : "Sarah"
+              }
+              options={[
+                { value: "Sarah", label: "Sarah (Natural Female · Default EN)" },
+                { value: "Rachel", label: "Rachel (Warm Female)" },
+                { value: "Charlotte", label: "Charlotte (Multilingual Female)" },
+                { value: "Elli", label: "Elli (Bright Female)" },
+                { value: "Dorothy", label: "Dorothy (Soft Female)" },
+                { value: "Daniel", label: "Daniel (Male)" },
+                { value: "Josh", label: "Josh (Male)" },
+                { value: "Adam", label: "Adam (Deep Male)" },
+              ]}
+              onChange={(val) => void onUpdatePersonal({ speechVoiceEn: val })}
+            />
+            <div className="k3-surface grid grid-cols-1 gap-3 border-t border-[var(--k3-border-subtle)] p-4 sm:grid-cols-2">
+              <label className="block space-y-1 text-xs">
+                <span className="font-medium text-[var(--k3-text-primary)]">
+                  {t("Custom ElevenLabs Voice ID (Indonesian)", "Voice ID Kustom ElevenLabs (Indonesia)")}
+                </span>
+                <input
+                  data-testid="voice-custom-elevenlabs-id"
+                  type="text"
+                  value={personalSettings.speechVoiceId || ""}
+                  onChange={(e) => void onUpdatePersonal({ speechVoiceId: e.target.value })}
+                  placeholder="XB0fDUnXU5powFXDhCwa"
+                  className="k3-input w-full px-3 py-1.5 font-mono text-xs"
+                />
+              </label>
+              <label className="block space-y-1 text-xs">
+                <span className="font-medium text-[var(--k3-text-primary)]">
+                  {t("Custom ElevenLabs Voice ID (English)", "Voice ID Kustom ElevenLabs (Inggris)")}
+                </span>
+                <input
+                  type="text"
+                  value={personalSettings.speechVoiceEn || ""}
+                  onChange={(e) => void onUpdatePersonal({ speechVoiceEn: e.target.value })}
+                  placeholder="EXAVITQu4vr4xnSDxMaL"
+                  className="k3-input w-full px-3 py-1.5 font-mono text-xs"
+                />
+              </label>
             </div>
-            <div className="text-[11px] text-[var(--k3-text-tertiary)]">
-              {t(
-                "Preview Indonesian and English automatic voice selection.",
-                "Uji pemilihan suara otomatis Bahasa Indonesia dan Bahasa Inggris.",
+          </>
+        ) : (
+          <>
+            <SettingsSelectRow
+              title={t("Indonesian Voice (Bahasa Indonesia)", "Suara Bahasa Indonesia")}
+              description={t(
+                "Local macOS voice used when replies are detected as Indonesian (supports Enhanced voices installed in macOS Accessibility → Spoken Content).",
+                "Suara lokal macOS saat balasan berbahasa Indonesia (mendukung suara Enhanced yang terpasang di macOS Accessibility → Spoken Content).",
+              )}
+              value={personalSettings.speechVoiceId || "Damayanti"}
+              options={[
+                {
+                  value: "Damayanti",
+                  label: t(
+                    "Damayanti (Indonesian Female · Default)",
+                    "Damayanti (Wanita · Bahasa Indonesia · Bawaan)",
+                  ),
+                },
+                { value: "Samantha", label: "Samantha" },
+                { value: "Victoria", label: "Victoria" },
+                { value: "Alex", label: "Alex" },
+                { value: "Daniel", label: "Daniel" },
+              ]}
+              onChange={(val) => void onUpdatePersonal({ speechVoiceId: val })}
+            />
+            <SettingsSelectRow
+              title={t("English Voice", "Suara Bahasa Inggris")}
+              description={t(
+                "Local macOS voice used automatically when replies are detected as English.",
+                "Suara lokal macOS yang otomatis digunakan ketika balasan lisan terdeteksi berbahasa Inggris.",
+              )}
+              value={personalSettings.speechVoiceEn || "Samantha"}
+              options={[
+                {
+                  value: "Samantha",
+                  label: t("Samantha (English Female 1 · Default)", "Samantha (Wanita · Inggris 1 · Bawaan)"),
+                },
+                {
+                  value: "Victoria",
+                  label: t("Victoria (English Female 2)", "Victoria (Wanita · Inggris 2)"),
+                },
+                { value: "Alex", label: t("Alex (English Male 1)", "Alex (Pria · Inggris 1)") },
+                {
+                  value: "Daniel",
+                  label: t("Daniel (English Male 2)", "Daniel (Pria · Inggris 2)"),
+                },
+                { value: "Damayanti", label: "Damayanti" },
+              ]}
+              onChange={(val) => void onUpdatePersonal({ speechVoiceEn: val })}
+            />
+          </>
+        )}
+        <div className="space-y-3 border-t border-[var(--k3-border-subtle)] p-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <div className="text-xs font-semibold text-[var(--k3-text-primary)]">
+                {t("Test Bilingual Voice Output", "Uji Keluaran Suara 2 Bahasa")}
+              </div>
+              <div className="text-[11px] text-[var(--k3-text-tertiary)]">
+                {t(
+                  "Preview selected engine and display the actual engine, voice, host, and any fallback reason.",
+                  "Uji mesin terpilih dan tampilkan mesin aktual, suara, host, serta alasan fallback bila terjadi.",
+                )}
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={async () => {
+                  const sampleId =
+                    "Halo, saya Hai Sap. Saya siap membantu mengoordinasikan agen dan pekerjaan Anda hari ini.";
+                  try {
+                    const res = await speakWithSafeFallback(window.sapbot, sampleId, {
+                      language: "id",
+                      speechSpeed: personalSettings.speechSpeed,
+                    });
+                    setLastVoicePreview({
+                      ok: res.ok,
+                      lang: "id",
+                      engine: res.engine,
+                      requestedEngine: res.requestedEngine ?? personalSettings.speechModel,
+                      voice: res.voice,
+                      usedFallback: res.usedFallback,
+                      fallbackReason: res.fallbackReason,
+                      error: res.error,
+                    });
+                    if (res.ok && !res.usedFallback) {
+                      setTestedTtsEngine(res.engine);
+                    }
+                    if (res.ok) {
+                      const fbNote = res.usedFallback
+                        ? t(
+                            ` · Fallback: ${res.fallbackReason ?? "selected engine unavailable"}`,
+                            ` · Fallback: ${res.fallbackReason ?? "mesin pilihan tidak tersedia"}`,
+                          )
+                        : "";
+                      onNotify(
+                        t(
+                          `Played via ${res.engine} (${res.voice ?? "default"})${fbNote}`,
+                          `Diputar via ${res.engine} (${res.voice ?? "bawaan"})${fbNote}`,
+                        ),
+                      );
+                    } else {
+                      onNotify(res.error ?? t("Voice playback failed.", "Gagal memutar suara."));
+                    }
+                  } catch (err) {
+                    onNotify(
+                      err instanceof Error
+                        ? err.message
+                        : t("Voice playback failed.", "Gagal memutar suara."),
+                    );
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500/20 px-3 py-1.5 text-xs font-semibold text-emerald-300 hover:bg-emerald-500/30"
+              >
+                <Play className="h-3.5 w-3.5" />
+                <span>{t("Test ID Voice", "Uji Suara ID")}</span>
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  const sampleEn =
+                    "Hello, I am Hai Sap. I am ready to coordinate your agents and workflows today.";
+                  try {
+                    const res = await speakWithSafeFallback(window.sapbot, sampleEn, {
+                      language: "en",
+                      speechSpeed: personalSettings.speechSpeed,
+                    });
+                    setLastVoicePreview({
+                      ok: res.ok,
+                      lang: "en",
+                      engine: res.engine,
+                      requestedEngine: res.requestedEngine ?? personalSettings.speechModel,
+                      voice: res.voice,
+                      usedFallback: res.usedFallback,
+                      fallbackReason: res.fallbackReason,
+                      error: res.error,
+                    });
+                    if (res.ok && !res.usedFallback) {
+                      setTestedTtsEngine(res.engine);
+                    }
+                    if (res.ok) {
+                      const fbNote = res.usedFallback
+                        ? t(
+                            ` · Fallback: ${res.fallbackReason ?? "selected engine unavailable"}`,
+                            ` · Fallback: ${res.fallbackReason ?? "mesin pilihan tidak tersedia"}`,
+                          )
+                        : "";
+                      onNotify(
+                        t(
+                          `Played via ${res.engine} (${res.voice ?? "default"})${fbNote}`,
+                          `Diputar via ${res.engine} (${res.voice ?? "bawaan"})${fbNote}`,
+                        ),
+                      );
+                    } else {
+                      onNotify(res.error ?? t("Voice playback failed.", "Gagal memutar suara."));
+                    }
+                  } catch (err) {
+                    onNotify(
+                      err instanceof Error
+                        ? err.message
+                        : t("Voice playback failed.", "Gagal memutar suara."),
+                    );
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-sky-500/20 px-3 py-1.5 text-xs font-semibold text-sky-300 hover:bg-sky-500/30"
+              >
+                <Play className="h-3.5 w-3.5" />
+                <span>{t("Test EN Voice", "Uji Suara EN")}</span>
+              </button>
+              <button
+                type="button"
+                title={t("Stop speaking", "Hentikan suara")}
+                onClick={() => {
+                  if (typeof window.speechSynthesis !== "undefined") {
+                    window.speechSynthesis.cancel();
+                  }
+                  void window.sapbot.voiceStopSpeaking().catch(() => {});
+                  onNotify(t("Stopped voice playback.", "Pemutaran suara dihentikan."));
+                }}
+                className="k3-cta-secondary inline-flex items-center gap-1 rounded-xl px-2.5 py-1.5 text-xs"
+              >
+                <VolumeX className="h-3.5 w-3.5" />
+                <span>{t("Stop", "Hentikan")}</span>
+              </button>
+            </div>
+          </div>
+          {lastVoicePreview && (
+            <div
+              data-testid="voice-preview-result"
+              className={`rounded-xl border px-3 py-2 font-mono text-[11px] ${
+                !lastVoicePreview.ok
+                  ? "border-rose-500/40 bg-rose-950/30 text-rose-200"
+                  : lastVoicePreview.usedFallback
+                    ? "border-amber-500/40 bg-amber-950/30 text-amber-200"
+                    : "border-emerald-500/30 bg-emerald-950/20 text-emerald-200"
+              }`}
+            >
+              <div>
+                {t("Actual engine:", "Mesin aktual:")} <strong>{lastVoicePreview.engine}</strong> ·{" "}
+                {t("Voice:", "Suara:")} <strong>{lastVoicePreview.voice ?? "default"}</strong> ·{" "}
+                {t("Host:", "Host:")} <strong>{hostLabelEn}</strong>
+              </div>
+              {lastVoicePreview.usedFallback && (
+                <div className="mt-0.5 text-[10.5px] text-amber-300">
+                  {t("Fallback active:", "Fallback aktif:")}{" "}
+                  {lastVoicePreview.fallbackReason ??
+                    t("Selected engine was unavailable.", "Mesin pilihan tidak tersedia.")}
+                </div>
+              )}
+              {!lastVoicePreview.ok && lastVoicePreview.error && (
+                <div className="mt-0.5 text-[10.5px] text-rose-300">{lastVoicePreview.error}</div>
               )}
             </div>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={async () => {
-                const sampleId =
-                  "Halo, saya Hai Sap. Saya siap membantu mengoordinasikan agen dan pekerjaan Anda hari ini.";
-                try {
-                  const res = await speakWithSafeFallback(window.sapbot, sampleId, {
-                    language: "id",
-                    speechSpeed: personalSettings.speechSpeed,
-                  });
-                  if (res.ok) {
-                    onNotify(
-                      t(
-                        `Playing Indonesian preview (${res.voice ?? "Damayanti"})...`,
-                        `Memutar pratinjau Indonesia (${res.voice ?? "Damayanti"})...`,
-                      ),
-                    );
-                  } else {
-                    onNotify(res.error ?? t("Voice playback failed.", "Gagal memutar suara."));
-                  }
-                } catch (err) {
-                  onNotify(
-                    err instanceof Error ? err.message : t("Voice playback failed.", "Gagal memutar suara."),
-                  );
-                }
-              }}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500/20 px-3 py-1.5 text-xs font-semibold text-emerald-300 hover:bg-emerald-500/30"
-            >
-              <Play className="h-3.5 w-3.5" />
-              <span>{t("Test ID Voice", "Uji Suara ID")}</span>
-            </button>
-            <button
-              type="button"
-              onClick={async () => {
-                const sampleEn =
-                  "Hello, I am Hai Sap. I am ready to coordinate your agents and workflows today.";
-                try {
-                  const res = await speakWithSafeFallback(window.sapbot, sampleEn, {
-                    language: "en",
-                    speechSpeed: personalSettings.speechSpeed,
-                  });
-                  if (res.ok) {
-                    onNotify(
-                      t(
-                        `Playing English preview (${res.voice ?? "Samantha"})...`,
-                        `Memutar pratinjau Inggris (${res.voice ?? "Samantha"})...`,
-                      ),
-                    );
-                  } else {
-                    onNotify(res.error ?? t("Voice playback failed.", "Gagal memutar suara."));
-                  }
-                } catch (err) {
-                  onNotify(
-                    err instanceof Error ? err.message : t("Voice playback failed.", "Gagal memutar suara."),
-                  );
-                }
-              }}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-sky-500/20 px-3 py-1.5 text-xs font-semibold text-sky-300 hover:bg-sky-500/30"
-            >
-              <Play className="h-3.5 w-3.5" />
-              <span>{t("Test EN Voice", "Uji Suara EN")}</span>
-            </button>
-            <button
-              type="button"
-              title={t("Stop speaking", "Hentikan suara")}
-              onClick={() => {
-                if (typeof window.speechSynthesis !== "undefined") {
-                  window.speechSynthesis.cancel();
-                }
-                void window.sapbot.voiceStopSpeaking().catch(() => {});
-                onNotify(t("Stopped voice playback.", "Pemutaran suara dihentikan."));
-              }}
-              className="k3-cta-secondary inline-flex items-center gap-1 rounded-xl px-2.5 py-1.5 text-xs"
-            >
-              <VolumeX className="h-3.5 w-3.5" />
-              <span>{t("Stop", "Hentikan")}</span>
-            </button>
-          </div>
+          )}
         </div>
         <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--k3-border-subtle)] p-4">
           <div>

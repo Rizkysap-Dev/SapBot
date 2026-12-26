@@ -931,6 +931,18 @@ export const ChatComposer = forwardRef<ChatComposerHandle, ChatComposerProps>(fu
                     ? t("Listening for voice command...", "Mendengarkan perintah suara...")
                     : t("Transcribing speech to text...", "Memproses suara ke teks...")}
                 </span>
+                <span
+                  data-testid="chat-dictation-mode-pill"
+                  className={`shrink-0 rounded-full border px-2 py-0.5 font-mono text-[10px] font-semibold ${
+                    personalSettings.liveVoiceMode
+                      ? "border-amber-400/50 bg-amber-500/15 text-amber-300"
+                      : "border-cyan-400/35 bg-cyan-500/10 text-cyan-200"
+                  }`}
+                >
+                  {personalSettings.liveVoiceMode
+                    ? t("Auto-send", "Langsung kirim")
+                    : t("Into draft", "Masuk draf")}
+                </span>
               </div>
               {dictating ? (
                 <button
@@ -939,7 +951,11 @@ export const ChatComposer = forwardRef<ChatComposerHandle, ChatComposerProps>(fu
                   className="sapbot-linear-cta inline-flex shrink-0 items-center gap-1 rounded-full px-3.5 py-1 text-[11px] font-semibold transition"
                 >
                   <Check className="h-3.5 w-3.5" />
-                  <span>{t("Use Text", "Pakai Teks")}</span>
+                  <span>
+                    {personalSettings.liveVoiceMode
+                      ? t("Send Now", "Kirim Langsung")
+                      : t("Use Text", "Pakai Teks")}
+                  </span>
                 </button>
               ) : null}
             </div>
@@ -1226,36 +1242,55 @@ export const ChatComposer = forwardRef<ChatComposerHandle, ChatComposerProps>(fu
                   onToggleDictation();
                 }
               }}
+              data-testid="chat-mic-button"
+              data-mic-mode={personalSettings.liveVoiceMode ? "auto-send" : "draft"}
               aria-label={
                 dictating
                   ? t("Stop voice dictation", "Hentikan dikte suara")
                   : transcribing
                     ? t("Transcribing voice...", "Sedang memproses suara...")
-                    : t(
-                        "Voice dictation (click or hold to talk)",
-                        "Dikte suara (klik atau tahan untuk bicara)",
-                      )
+                    : personalSettings.liveVoiceMode
+                      ? t(
+                          "Live Voice (sends immediately after speaking)",
+                          "Live Voice (langsung kirim setelah bicara)",
+                        )
+                      : t(
+                          "Voice dictation (inserts into draft — click or hold to talk)",
+                          "Dikte suara (masuk draf — klik atau tahan untuk bicara)",
+                        )
               }
               title={
                 dictating
                   ? t("Click to finish speaking", "Klik untuk selesai bicara")
                   : transcribing
                     ? t("Transcribing voice...", "Sedang memproses suara...")
-                    : t(
-                        "Voice dictation (click or hold to talk)",
-                        "Dikte suara (klik atau tahan untuk bicara)",
-                      )
+                    : personalSettings.liveVoiceMode
+                      ? t(
+                          "Live Voice active → Sends immediately after speaking (no draft review)",
+                          "Live Voice aktif → Langsung kirim setelah bicara (tanpa masuk draf)",
+                        )
+                      : t(
+                          "Voice dictation → Inserts into draft (click or hold to talk)",
+                          "Dikte suara → Masuk ke draf (klik atau tahan untuk bicara)",
+                        )
               }
               className={`sapbot-press relative flex h-8 w-8 shrink-0 items-center justify-center rounded-full border transition ${
                 dictating
                   ? "border-rose-400/50 bg-rose-500/20 text-rose-300"
                   : transcribing
                     ? "cursor-wait border-amber-400/40 bg-amber-500/15 text-amber-300"
-                    : "k3-cta-secondary text-[var(--k3-text-secondary)] hover:text-[var(--k3-text-primary)]"
+                    : personalSettings.liveVoiceMode
+                      ? "border-amber-400/45 bg-amber-500/10 text-amber-300 hover:bg-amber-500/20"
+                      : "k3-cta-secondary text-[var(--k3-text-secondary)] hover:text-[var(--k3-text-primary)]"
               }`}
             >
               {dictating ? (
                 <span className="sapbot-live-ring pointer-events-none absolute inset-0 rounded-full bg-rose-500/35" />
+              ) : personalSettings.liveVoiceMode && !transcribing ? (
+                <span
+                  data-testid="chat-mic-autosend-dot"
+                  className="pointer-events-none absolute -right-0.5 -top-0.5 h-2 w-2 rounded-full bg-amber-400"
+                />
               ) : null}
               {transcribing ? (
                 <Loader2 className="relative z-10 h-4 w-4 animate-spin" />

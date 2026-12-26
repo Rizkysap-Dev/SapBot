@@ -19,6 +19,42 @@ import { assertSafePublicUrl } from "../tools/network-security.js";
 
 const execFileAsync = promisify(execFile);
 
+export const ELEVENLABS_STT_MODEL = "scribe_v2";
+export const OPENAI_STT_MODEL = "gpt-4o-mini-transcribe";
+export const GEMINI_STT_MODEL_CANDIDATES = [
+  "gemini-3.5-flash-lite",
+  "gemini-2.5-flash-lite",
+  "gemini-2.5-flash",
+] as const;
+
+export const ELEVENLABS_VOICE_PRESET_MAP: Record<string, string> = {
+  damayanti: "XB0fDUnXU5powFXDhCwa",
+  charlotte: "XB0fDUnXU5powFXDhCwa",
+  samantha: "EXAVITQu4vr4xnSDxMaL",
+  sarah: "EXAVITQu4vr4xnSDxMaL",
+  rachel: "21m00Tcm4TlvDq8ikWAM",
+  victoria: "MF3mGyEYCl7XYWbV9V6O",
+  elli: "MF3mGyEYCl7XYWbV9V6O",
+  bella: "ThT5KcBeYPX3keUQqHPh",
+  dorothy: "ThT5KcBeYPX3keUQqHPh",
+  daniel: "onwK4e9ZLuTAKqWW03F9",
+  alex: "TxGEqnHWrfWFTfGW9XjX",
+  josh: "TxGEqnHWrfWFTfGW9XjX",
+  adam: "pNInz6obpgDQGcFmaJgB",
+};
+
+/**
+ * Resolves an ElevenLabs Voice ID from either an explicit 15+ char Voice ID
+ * or a distinct preset voice name (never aliasing Damayanti/Samantha/Rachel to the same ID).
+ */
+export function resolveElevenLabsVoiceId(speechVoice: string): string {
+  const trimmed = speechVoice.trim();
+  if (/^[a-zA-Z0-9]{15,}$/.test(trimmed)) {
+    return trimmed;
+  }
+  return ELEVENLABS_VOICE_PRESET_MAP[trimmed.toLowerCase()] ?? "21m00Tcm4TlvDq8ikWAM";
+}
+
 function readdirSyncRecursiveBins(dir: string, depth: number): string[] {
   if (depth < 0 || !existsSync(dir)) return [];
   const found: string[] = [];
@@ -883,6 +919,7 @@ export class VoiceService {
     const configuredEnVoice = (settings.speechVoiceEn || "Samantha").trim() || "Samantha";
     const primaryVoice = detectedLanguage === "id" ? configuredIdVoice : configuredEnVoice;
 
+    let fallbackReason: string | null = null;
     this.#setSpeakingState(true);
     try {
       if (settings.speechModel === "elevenlabs-flash-v2.5") {
@@ -900,10 +937,50 @@ export class VoiceService {
             detectedLanguage,
           );
           if (elevenRes.ok || elevenRes.error === "Speech cancelled.") {
-            return elevenRes;
+            return {
+              ...elevenRes,
+              requestedEngine: settings.speechModel,
+              usedFallback: false,
+              fallbackReason: null,
+            };
+          }
+          fallbackReason = elevenRes.error ?? "ElevenLabs TTS failed; fell back to macOS voice.";
+        } else {
+          fallbackReason = "ElevenLabs API key not configured; fell back to macOS voice.";
+        }
+      } else if (settings.speechModel === "kokoro-local" || settings.speechModel === "piper-local") {
+        const synth = await this.synthesizeAudio(text, settings);
+        if (synth.ok && synth.audioBase64 && synth.engine === settings.speechModel) {
+          const tmpDir = await mkdtemp(path.join(os.tmpdir(), "sapbot-local-tts-"));
+          const ext = synth.mimeType?.includes("wav") ? "wav" : "mp3";
+          const outFile = path.join(tmpDir, `speech.${ext}`);
+          try {
+            await writeFile(outFile, Buffer.from(synth.audioBase64, "base64"));
+            await new Promise<void>((resolve) => {
+              const child = execFile("/usr/bin/afplay", [outFile], { timeout: 90_000 }, () => {
+                if (child.pid === this.activeSpeechPid) {
+                  this.activeSpeechPid = null;
+                }
+                resolve();
+              });
+              this.activeSpeechPid = child.pid ?? null;
+            });
+            return {
+              ok: true,
+              engine: synth.engine,
+              requestedEngine: settings.speechModel,
+              detectedLanguage,
+              voice: synth.voice ?? primaryVoice,
+              usedFallback: false,
+              fallbackReason: null,
+              error: null,
+            };
+          } finally {
+            await rm(tmpDir, { recursive: true, force: true }).catch(() => {});
           }
         }
-        // Graceful fallback to local macOS voice when ElevenLabs key is not configured or fails
+        fallbackReason =
+          synth.error ?? `${settings.speechModel} is not ready on this host; fell back to macOS voice.`;
       }
 
       const runSay = (voiceArg: string | null) =>
@@ -956,13 +1033,26 @@ export class VoiceService {
           error: "Speech cancelled.",
         };
       }
+      const usedFallback = Boolean(fallbackReason);
       return ok
-        ? { ok: true, engine: "macos-say", detectedLanguage, voice: usedVoice, error: null }
+        ? {
+            ok: true,
+            engine: "macos-say",
+            requestedEngine: settings.speechModel,
+            detectedLanguage,
+            voice: usedVoice,
+            usedFallback,
+            fallbackReason,
+            error: null,
+          }
         : {
             ok: false,
             engine: "macos-say",
+            requestedEngine: settings.speechModel,
             detectedLanguage,
             voice: usedVoice,
+            usedFallback,
+            fallbackReason,
             error: "macOS say command failed.",
           };
     } finally {
@@ -973,21 +1063,7 @@ export class VoiceService {
   }
 
   #resolveElevenLabsVoiceId(speechVoice: string): string {
-    const trimmed = speechVoice.trim();
-    if (/^[a-zA-Z0-9]{15,}$/.test(trimmed)) {
-      return trimmed;
-    }
-    const presetMap: Record<string, string> = {
-      damayanti: "21m00Tcm4TlvDq8ikWAM",
-      samantha: "21m00Tcm4TlvDq8ikWAM",
-      rachel: "21m00Tcm4TlvDq8ikWAM",
-      daniel: "onwK4e9ZLuTAKqWW03F9",
-      alex: "pNInz6obpgDQGcFmaJgB",
-      adam: "pNInz6obpgDQGcFmaJgB",
-      victoria: "EXAVITQu4vr4xnSDxMaL",
-      bella: "EXAVITQu4vr4xnSDxMaL",
-    };
-    return presetMap[trimmed.toLowerCase()] ?? "21m00Tcm4TlvDq8ikWAM";
+    return resolveElevenLabsVoiceId(speechVoice);
   }
 
   async #speakElevenLabs(
@@ -1545,11 +1621,18 @@ export class VoiceService {
         lastCloudError = res.error ?? "Groq transcription failed";
       }
       const localFallback = await tryLocalWhisper("turbo");
-      if (localFallback?.ok) return localFallback;
+      if (localFallback?.ok) {
+        return {
+          ...localFallback,
+          usedFallback: true,
+          fallbackReason: lastCloudError ?? "Groq API key not configured; fell back to local Whisper.",
+        };
+      }
       return {
         ok: false,
         transcript: "",
         engine: "groq-whisper",
+        model: "whisper-large-v3-turbo",
         error:
           lastCloudError ??
           "Groq API key is not configured. Enter your Groq API key in Settings → Voice & Speech, or select the Local Whisper model.",
@@ -1564,11 +1647,18 @@ export class VoiceService {
         lastCloudError = res.error ?? "ElevenLabs Scribe transcription failed";
       }
       const localFallback = await tryLocalWhisper("turbo");
-      if (localFallback?.ok) return localFallback;
+      if (localFallback?.ok) {
+        return {
+          ...localFallback,
+          usedFallback: true,
+          fallbackReason: lastCloudError ?? "ElevenLabs API key not configured; fell back to local Whisper.",
+        };
+      }
       return {
         ok: false,
         transcript: "",
         engine: "elevenlabs-scribe",
+        model: ELEVENLABS_STT_MODEL,
         error:
           lastCloudError ??
           "ElevenLabs API key is not configured. Enter your ElevenLabs API key in Settings → Voice & Speech, or select the Local Whisper model.",
@@ -1589,11 +1679,18 @@ export class VoiceService {
         lastCloudError = res.error ?? "Gemini audio transcription failed";
       }
       const localFallback = await tryLocalWhisper("turbo");
-      if (localFallback?.ok) return localFallback;
+      if (localFallback?.ok) {
+        return {
+          ...localFallback,
+          usedFallback: true,
+          fallbackReason: lastCloudError ?? "Gemini API key not configured; fell back to local Whisper.",
+        };
+      }
       return {
         ok: false,
         transcript: "",
         engine: "gemini-audio",
+        model: GEMINI_STT_MODEL_CANDIDATES[0],
         error:
           lastCloudError ??
           "Gemini API key is not configured. Enter your Gemini API key in Settings → Voice & Speech, or select the Local Whisper model.",
@@ -1604,28 +1701,49 @@ export class VoiceService {
       let lastCloudError: string | null = null;
       if (openaiKey) {
         try {
-          const res = await this.#transcribeOpenAiCompat(
-            await resolveOpenAiAudioEndpoint(openaiCred?.baseUrl),
+          const endpoint = await resolveOpenAiAudioEndpoint(openaiCred?.baseUrl);
+          const isCustomEndpoint = Boolean(openaiCred?.baseUrl?.trim());
+          let res = await this.#transcribeOpenAiCompat(
+            endpoint,
             openaiKey,
-            "whisper-1",
+            OPENAI_STT_MODEL,
             audioBuffer,
             input.mimeType,
             language,
             "openai-whisper",
             vocabularyPrompt,
           );
+          if (!res.ok && isCustomEndpoint && /HTTP 40[04]/.test(res.error ?? "")) {
+            res = await this.#transcribeOpenAiCompat(
+              endpoint,
+              openaiKey,
+              "whisper-1",
+              audioBuffer,
+              input.mimeType,
+              language,
+              "openai-whisper",
+              vocabularyPrompt,
+            );
+          }
           if (res.ok) return decorateResult(res);
-          lastCloudError = res.error ?? "OpenAI Whisper transcription failed";
+          lastCloudError = res.error ?? "OpenAI transcription failed";
         } catch (err) {
           lastCloudError = err instanceof Error ? err.message : String(err);
         }
       }
       const localFallback = await tryLocalWhisper("turbo");
-      if (localFallback?.ok) return localFallback;
+      if (localFallback?.ok) {
+        return {
+          ...localFallback,
+          usedFallback: true,
+          fallbackReason: lastCloudError ?? "OpenAI API key not configured; fell back to local Whisper.",
+        };
+      }
       return {
         ok: false,
         transcript: "",
         engine: "openai-whisper",
+        model: OPENAI_STT_MODEL,
         error:
           lastCloudError ??
           "OpenAI API key is not configured. Enter your OpenAI API key in Settings → Voice & Speech, or select the Local Whisper model.",
@@ -1663,16 +1781,30 @@ export class VoiceService {
 
     if (openaiKey) {
       try {
-        const res = await this.#transcribeOpenAiCompat(
-          await resolveOpenAiAudioEndpoint(openaiCred?.baseUrl),
+        const endpoint = await resolveOpenAiAudioEndpoint(openaiCred?.baseUrl);
+        const isCustomEndpoint = Boolean(openaiCred?.baseUrl?.trim());
+        let res = await this.#transcribeOpenAiCompat(
+          endpoint,
           openaiKey,
-          "whisper-1",
+          OPENAI_STT_MODEL,
           audioBuffer,
           input.mimeType,
           language,
           "openai-whisper",
           vocabularyPrompt,
         );
+        if (!res.ok && isCustomEndpoint && /HTTP 40[04]/.test(res.error ?? "")) {
+          res = await this.#transcribeOpenAiCompat(
+            endpoint,
+            openaiKey,
+            "whisper-1",
+            audioBuffer,
+            input.mimeType,
+            language,
+            "openai-whisper",
+            vocabularyPrompt,
+          );
+        }
         if (res.ok) return decorateResult(res);
         cloudErrors.push(`OpenAI: ${res.error ?? "failed"}`);
       } catch (err) {
@@ -1761,72 +1893,95 @@ export class VoiceService {
     language: string,
     vocabularyPrompt?: string,
   ): Promise<VoiceTranscribeResult> {
-    try {
-      const cleanMime = (mimeType || "audio/webm").split(";")[0]?.trim() || "audio/webm";
-      const langHint =
-        language && language !== "auto"
-          ? ` Transcribe accurately in language code "${language}".`
-          : " Transcribe accurately in Indonesian, English, or mixed Indonesian-English as spoken.";
-      const vocabHint = vocabularyPrompt ? ` Known vocabulary & names: ${vocabularyPrompt}` : "";
-      const response = await fetch(
-        "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent",
-        {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            "x-goog-api-key": apiKey,
-          },
-          body: JSON.stringify({
-            contents: [
-              {
-                parts: [
-                  {
-                    text: `Transcribe the following spoken audio verbatim. Return ONLY the spoken words without commentary or quotes.${langHint}${vocabHint}`,
-                  },
-                  {
-                    inlineData: {
-                      mimeType: cleanMime,
-                      data: audioBuffer.toString("base64"),
+    const envOverride = process.env.SAPBOT_GEMINI_STT_MODEL?.trim();
+    const candidates = envOverride
+      ? [envOverride, ...GEMINI_STT_MODEL_CANDIDATES.filter((m) => m !== envOverride)]
+      : [...GEMINI_STT_MODEL_CANDIDATES];
+    const cleanMime = (mimeType || "audio/webm").split(";")[0]?.trim() || "audio/webm";
+    const langHint =
+      language && language !== "auto"
+        ? ` Transcribe accurately in language code "${language}".`
+        : " Transcribe accurately in Indonesian, English, or mixed Indonesian-English as spoken.";
+    const vocabHint = vocabularyPrompt ? ` Known vocabulary & names: ${vocabularyPrompt}` : "";
+    const errors: string[] = [];
+
+    for (const modelId of candidates) {
+      try {
+        const response = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelId)}:generateContent`,
+          {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              "x-goog-api-key": apiKey,
+            },
+            body: JSON.stringify({
+              contents: [
+                {
+                  parts: [
+                    {
+                      text: `Transcribe the following spoken audio verbatim. Return ONLY the spoken words without commentary or quotes.${langHint}${vocabHint}`,
                     },
-                  },
-                ],
-              },
-            ],
-          }),
-          signal: AbortSignal.timeout(30_000),
-        },
-      );
-      if (!response.ok) {
-        await response.body?.cancel().catch(() => {});
+                    {
+                      inlineData: {
+                        mimeType: cleanMime,
+                        data: audioBuffer.toString("base64"),
+                      },
+                    },
+                  ],
+                },
+              ],
+            }),
+            signal: AbortSignal.timeout(30_000),
+          },
+        );
+        if (!response.ok) {
+          await response.body?.cancel().catch(() => {});
+          errors.push(`${modelId}: HTTP ${response.status}`);
+          if (response.status === 404 || response.status === 400) {
+            continue;
+          }
+          return {
+            ok: false,
+            transcript: "",
+            engine: "gemini-audio",
+            model: modelId,
+            error: `Gemini STT (${modelId}) HTTP ${response.status}`,
+          };
+        }
+        const data = (await response.json()) as {
+          candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+        };
+        const text =
+          data.candidates?.[0]?.content?.parts
+            ?.map((p) => p.text ?? "")
+            .join(" ")
+            .trim() ?? "";
+        return {
+          ok: true,
+          transcript: text,
+          engine: "gemini-audio",
+          model: modelId,
+          error: null,
+        };
+      } catch (err) {
         return {
           ok: false,
           transcript: "",
           engine: "gemini-audio",
-          error: `Gemini STT HTTP ${response.status}`,
+          model: modelId,
+          error: `Gemini STT (${modelId}): ${err instanceof Error ? err.message : String(err)}`,
         };
       }
-      const data = (await response.json()) as {
-        candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
-      };
-      const text =
-        data.candidates?.[0]?.content?.parts
-          ?.map((p) => p.text ?? "")
-          .join(" ")
-          .trim() ?? "";
-      return {
-        ok: true,
-        transcript: text,
-        engine: "gemini-audio",
-        error: null,
-      };
-    } catch (err) {
-      return {
-        ok: false,
-        transcript: "",
-        engine: "gemini-audio",
-        error: err instanceof Error ? err.message : String(err),
-      };
     }
+
+    return {
+      ok: false,
+      transcript: "",
+      engine: "gemini-audio",
+      model: candidates[0],
+      error: `Gemini STT failed across models (${errors.join(", ")})`,
+    };
   }
 
   async #transcribeElevenLabsScribe(
@@ -1840,7 +1995,7 @@ export class VoiceService {
       const form = new FormData();
       const blob = new Blob([new Uint8Array(audioBuffer)], { type: mimeType || "audio/webm" });
       form.append("file", blob, `dictation.${ext}`);
-      form.append("model_id", "scribe_v1");
+      form.append("model_id", ELEVENLABS_STT_MODEL);
       if (language && language !== "auto") {
         form.append("language_code", language);
       }
@@ -1856,7 +2011,8 @@ export class VoiceService {
           ok: false,
           transcript: "",
           engine: "elevenlabs-scribe",
-          error: `ElevenLabs STT HTTP ${response.status}: ${msg.slice(0, 200)}`,
+          model: ELEVENLABS_STT_MODEL,
+          error: `ElevenLabs STT (${ELEVENLABS_STT_MODEL}) HTTP ${response.status}: ${msg.slice(0, 200)}`,
         };
       }
       const data = (await response.json()) as { text?: string };
@@ -1864,6 +2020,7 @@ export class VoiceService {
         ok: true,
         transcript: (data.text ?? "").trim(),
         engine: "elevenlabs-scribe",
+        model: ELEVENLABS_STT_MODEL,
         error: null,
       };
     } catch (err) {
@@ -1914,7 +2071,8 @@ export class VoiceService {
           ok: false,
           transcript: "",
           engine: engineName,
-          error: `Transcription HTTP ${response.status}`,
+          model,
+          error: `Transcription (${model}) HTTP ${response.status}`,
         };
       }
       const data = (await response.json()) as { text?: string };
@@ -1922,6 +2080,7 @@ export class VoiceService {
         ok: true,
         transcript: (data.text ?? "").trim(),
         engine: engineName,
+        model,
         error: null,
       };
     } catch (err) {
@@ -1929,6 +2088,7 @@ export class VoiceService {
         ok: false,
         transcript: "",
         engine: engineName,
+        model,
         error: err instanceof Error ? err.message : String(err),
       };
     }

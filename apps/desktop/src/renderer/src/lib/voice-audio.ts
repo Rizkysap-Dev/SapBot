@@ -243,7 +243,11 @@ export async function speakWithSafeFallback(
       return {
         ok: true,
         engine: "browser-speech-synthesis",
+        requestedEngine: res.requestedEngine ?? res.engine,
         detectedLanguage: options?.language ?? "id",
+        voice: "browser-speech-synthesis",
+        usedFallback: true,
+        fallbackReason: res.error ?? "Host TTS unavailable; fell back to browser speech synthesis.",
         error: null,
       };
     } catch (err) {
