@@ -274,6 +274,7 @@ rl.on("line", (line) => {
     try {
       const startRes = await mgr.startSignInFlow("antigravity", "browser", {
         profileDir,
+        authMethodId: "oauth-personal",
         openBrowser: false,
         executablePathOverride: mockAcpOk,
         onComplete: () => {

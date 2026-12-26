@@ -67,11 +67,15 @@ function isLikelyOAuthOrVerificationUrl(candidate: string): boolean {
     }
     const host = parsed.hostname.toLowerCase();
     if (host === "localhost" || host === "127.0.0.1" || host === "::1" || host === "[::1]") {
-      // Loopback URLs are only authorization URLs if they have a non-callback login path
+      // Loopback URLs are only authorization URLs if they have a non-callback login path.
+      // Allow /onboarding and /oauth on local macOS where loopback is reachable by the host browser,
+      // while keeping container-local onboarding URLs blocked on headless Linux hosts.
       return (
         parsed.pathname.includes("login") ||
         parsed.pathname.includes("authorize") ||
-        parsed.pathname.includes("device")
+        parsed.pathname.includes("device") ||
+        (process.platform === "darwin" &&
+          (parsed.pathname.includes("onboarding") || parsed.pathname.includes("oauth")))
       );
     }
     return true;
@@ -469,7 +473,7 @@ function createBrowserCaptureShim(
 
     writeFileSync(xdgOpenPath, scriptBody, { encoding: "utf8", mode: 0o755 });
     chmodSync(xdgOpenPath, 0o755);
-    for (const alias of ["sensible-browser", "x-www-browser"]) {
+    for (const alias of ["sensible-browser", "x-www-browser", "wslview", "gio"]) {
       try {
         symlinkSync(xdgOpenPath, path.join(shimDir, alias));
       } catch {
@@ -806,13 +810,18 @@ export class ProviderAuthFlowManager {
       };
     }
 
-    // For ACP providers when native ACP auth is primary (antigravity, gemini, mistral, cursor, cline, devin) or requested
+    // For ACP providers when native ACP auth is primary (gemini, mistral, cursor, cline, devin) or explicitly requested.
+    // Antigravity's default browser OAuth routes through `antigravity acp --login` instead of ACP `authenticate`,
+    // because ACP `authenticate` opens a host-local `127.0.0.1:<port>/onboarding` page that is unreachable from remote
+    // browsers, whereas `acp --login` emits Google's public OAuth URL with `https://antigravity.google/oauth-callback`.
     const preferCliFallbackForDevice =
       Boolean(options?.preferDeviceCode) && (providerId === "cursor" || providerId === "cline");
+    const preferAntigravityCliLogin = providerId === "antigravity" && !options?.authMethodId;
     if (
       descriptor.transport === "acp" &&
       resolved &&
       !preferCliFallbackForDevice &&
+      !preferAntigravityCliLogin &&
       (options?.authMethodId || caps.authStrategy === "acp" || !descriptor.loginCommand)
     ) {
       return this.#runAcpProtocolAuthFlow(record, descriptor, resolved, procCfg, {
@@ -838,7 +847,7 @@ export class ProviderAuthFlowManager {
       copilot: options?.preferDeviceCode || headlessPlatform ? ["login", "--device-code"] : ["login"],
       kimi: ["login"],
       devin: ["auth", "login"],
-      antigravity: options?.preferDeviceCode ? ["acp", "--login"] : ["acp"],
+      antigravity: ["acp", "--login"],
       gemini: ["--experimental-acp"],
       hermes:
         options?.preferDeviceCode || headlessPlatform
@@ -1025,7 +1034,9 @@ export class ProviderAuthFlowManager {
     const nextMessage = signals.userCode
       ? `Enter code ${signals.userCode} in your browser${signals.verificationUri ? ` (${signals.verificationUri})` : ""} to connect ${descriptor.displayName}.`
       : signals.authorizationUrl
-        ? `Complete ${descriptor.displayName} sign-in in your browser. If redirected to localhost on another browser, paste the callback URL below.`
+        ? signals.acceptsInput && !signals.acceptsCallbackUrl
+          ? `Complete ${descriptor.displayName} sign-in in your browser, then paste the authorization code or callback URL below.`
+          : `Complete ${descriptor.displayName} sign-in in your browser. If redirected to localhost on another browser, paste the callback URL below.`
         : record.state.message || `Waiting for ${descriptor.displayName} browser sign-in...`;
 
     let openedOnHost = record.state.browserOpenedOnHost ?? false;
@@ -1195,7 +1206,7 @@ export class ProviderAuthFlowManager {
         })();
       });
 
-      await this.#waitForInitialFlowSignal(record, 1200);
+      await this.#waitForInitialFlowSignal(record, 4000);
 
       if (record.state.phase === "starting") {
         this.#updateState(record, {
@@ -1540,8 +1551,8 @@ export class ProviderAuthFlowManager {
             });
           });
 
-        // Give ACP authenticate a brief window to emit elicitation or trigger our xdg-open shim
-        await this.#waitForInitialFlowSignal(record, 1500);
+        // Give ACP authenticate a brief window to emit elicitation or trigger our browser capture shim
+        await this.#waitForInitialFlowSignal(record, 4000);
       } else {
         this.#startAccountVerificationPolling(record, descriptor);
         this.#updateState(record, {
