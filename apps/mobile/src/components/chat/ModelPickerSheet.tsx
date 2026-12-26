@@ -12,7 +12,7 @@ import type { ChatStyles } from "../../styles/chatStyles";
 import type { HorizonPalette } from "../../theme";
 import { BiometricRemotePinButton } from "../BiometricRemotePinButton";
 import { KeyboardSheetModal } from "../KeyboardSheetModal";
-import { MobileBotAvatar } from "../MobileBotAvatar";
+import { MobileBrandIcon } from "../MobileBrandIcon";
 import { MobileIcon } from "../MobileIcons";
 
 export function ModelPickerSheet({
@@ -157,10 +157,12 @@ export function ModelPickerSheet({
               style={[styles.providerRow, selected && styles.providerRowSelected]}
             >
               <View style={{ flexDirection: "row", alignItems: "center", gap: 10, flex: 1 }}>
-                <MobileBotAvatar
-                  shape={agent?.avatarShape ?? "bulat"}
-                  color={selected ? agentColor : palette.textMuted}
-                  size={26}
+                <MobileBrandIcon
+                  name={p.id}
+                  size={28}
+                  variant="badge"
+                  tone={selected ? "color" : "mono"}
+                  fallbackColor={selected ? agentColor : palette.textMuted}
                 />
                 <View style={{ flex: 1 }}>
                   <Text style={styles.providerName}>

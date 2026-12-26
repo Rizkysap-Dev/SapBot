@@ -1,3 +1,5 @@
+import { BRAND_ICON_REGISTRY, type BrandIconSpec } from "@sapbot/contracts";
+
 /**
  * Self-hosted inline SVG brand mark & monochrome vector icon kit for the
  * SapBot Hosted Web Console (Option B — Horizon Matte K3 V2).
@@ -224,29 +226,6 @@ export const ICON_DEFS: Record<string, IconPathDef[]> = {
     { tag: "path", d: "M3 7a2 2 0 0 1 2-2h4.2l2 2H19a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z" },
   ],
   zap: [{ tag: "path", d: "M13 2L4.5 13h6.5L10 22l9.5-11H13V2z" }],
-  anthropic: [
-    { tag: "path", d: "M14.5 5l5.5 14" },
-    { tag: "path", d: "M9.5 5L4 19" },
-    { tag: "path", d: "M9.5 5l5.5 14" },
-    { tag: "line", x1: "6.4", y1: "14.2", x2: "12.6", y2: "14.2" },
-  ],
-  openai: [
-    { tag: "circle", cx: "12", cy: "12", r: "8.5" },
-    { tag: "path", d: "M12 3.5v17" },
-    { tag: "path", d: "M4.6 7.8l14.8 8.4" },
-    { tag: "path", d: "M19.4 7.8L4.6 16.2" },
-  ],
-  gemini: [
-    { tag: "path", d: "M12 3c.7 4.8 4.2 8.3 9 9-4.8.7-8.3 4.2-9 9-.7-4.8-4.2-8.3-9-9 4.8-.7 8.3-4.2 9-9z" },
-  ],
-  xai: [
-    { tag: "line", x1: "5", y1: "5", x2: "19", y2: "19" },
-    { tag: "line", x1: "19", y1: "5", x2: "5", y2: "19" },
-  ],
-  deepseek: [
-    { tag: "path", d: "M4 10.5c2.2-2.2 5.8-2.2 8 0s5.8 2.2 8 0" },
-    { tag: "path", d: "M4 15c2.2-2.2 5.8-2.2 8 0s5.8 2.2 8 0" },
-  ],
   signalLow: [
     { tag: "line", x1: "6", y1: "18", x2: "6", y2: "15" },
     { tag: "line", x1: "12", y1: "18", x2: "12", y2: "17.5" },
@@ -290,11 +269,103 @@ export function staticIcon(name: keyof typeof ICON_DEFS, size = 16, cls = "ico")
   return `<svg class="${cls}" viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${inner}</svg>`;
 }
 
+const WEB_CONSOLE_BRAND_IDS = new Set([
+  "claude",
+  "anthropic",
+  "openai",
+  "antigravity",
+  "gemini",
+  "grok",
+  "deepseek",
+  "mistral",
+  "ollama",
+  "lmstudio",
+  "openrouter",
+  "copilot",
+  "cursor",
+  "cline",
+  "opencode",
+  "kimi",
+  "devin",
+  "pi",
+  "muse",
+  "inception",
+  "hermes",
+  "acp",
+  "groq",
+  "qwen",
+  "perplexity",
+  "github",
+  "google",
+  "gmail",
+  "google-drive",
+  "google-calendar",
+  "slack",
+  "discord",
+  "telegram",
+  "whatsapp",
+  "notion",
+  "linear",
+  "figma",
+  "vercel",
+  "cloudflare",
+  "supabase",
+  "stripe",
+  "sentry",
+  "linkedin",
+]);
+
+const WEB_BRAND_SPECS: BrandIconSpec[] = BRAND_ICON_REGISTRY.filter((s) => WEB_CONSOLE_BRAND_IDS.has(s.id));
+
 /**
  * Zero-`innerHTML` client-side SVG icon factory injected into `WEB_DASHBOARD_JS`.
  */
 export const CLIENT_ICON_ENGINE_JS = `const SVG_NS = "http://www.w3.org/2000/svg";
 const ICON_REGISTRY = ${JSON.stringify(ICON_DEFS)};
+const BRAND_ICON_SPECS = ${JSON.stringify(WEB_BRAND_SPECS)};
+
+function resolveWebBrandSpec(rawName) {
+  const lower = String(rawName || "").trim().toLowerCase();
+  if (!lower) return null;
+  for (const spec of BRAND_ICON_SPECS) {
+    if (spec.id === lower || spec.aliases.includes(lower)) return spec;
+  }
+  for (const spec of BRAND_ICON_SPECS) {
+    for (const alias of spec.aliases) {
+      if (alias.length <= 2) {
+        const re = new RegExp("(?:^|[^a-z0-9])" + alias + "(?:$|[^a-z0-9])", "i");
+        if (re.test(lower)) return spec;
+      } else if (lower.includes(alias)) {
+        return spec;
+      }
+    }
+  }
+  return null;
+}
+
+function brandSvgIcon(rawName, size = 14, tone = "color", className = "ico") {
+  const spec = resolveWebBrandSpec(rawName);
+  if (!spec) return null;
+  const svg = document.createElementNS(SVG_NS, "svg");
+  svg.setAttribute("viewBox", spec.viewBox || "0 0 24 24");
+  svg.setAttribute("width", String(size));
+  svg.setAttribute("height", String(size));
+  svg.setAttribute("fill", "none");
+  svg.setAttribute("aria-hidden", "true");
+  if (className) svg.setAttribute("class", className);
+  const useMono = tone === "mono" || Boolean(spec.mono);
+  for (const shape of spec.shapes) {
+    const node = document.createElementNS(SVG_NS, shape.tag);
+    for (const [k, v] of Object.entries(shape)) {
+      if (k === "tag" || k === "fill" || v === undefined) continue;
+      const attr = k === "fillRule" ? "fill-rule" : k;
+      node.setAttribute(attr, String(v));
+    }
+    node.setAttribute("fill", useMono ? "currentColor" : (shape.fill || spec.color || "currentColor"));
+    svg.appendChild(node);
+  }
+  return svg;
+}
 
 function svgIcon(name, size = 16, className = "ico") {
   const svg = document.createElementNS(SVG_NS, "svg");
@@ -339,15 +410,8 @@ function agentRoleAvatar(agentOrName, size = 28) {
   return box;
 }
 
-function providerGlyph(providerId, size = 14) {
-  const id = String(providerId || "").toLowerCase();
-  if (id.includes("anthropic") || id.includes("claude")) return svgIcon("anthropic", size);
-  if (id.includes("openai") || id.includes("gpt") || id.includes("codex")) return svgIcon("openai", size);
-  if (id.includes("gemini") || id.includes("google")) return svgIcon("gemini", size);
-  if (id.includes("xai") || id.includes("grok")) return svgIcon("xai", size);
-  if (id.includes("deepseek")) return svgIcon("deepseek", size);
-  if (id.includes("groq")) return svgIcon("zap", size);
-  return svgIcon("key", size);
+function providerGlyph(providerId, size = 14, tone = "color") {
+  return brandSvgIcon(providerId, size, tone, "ico") || svgIcon("key", size);
 }
 
 function deviceIcon(platform, size = 16) {

@@ -6,6 +6,7 @@ import { useI18n } from "../../i18n";
 import type { HorizonPalette } from "../../theme";
 import { isAdminPinRequiredError } from "../agents/shared";
 import { BiometricRemotePinButton } from "../BiometricRemotePinButton";
+import { MobileBrandIcon } from "../MobileBrandIcon";
 import { MobileIcon } from "../MobileIcons";
 import { MotionPressable } from "../MobileMotion";
 
@@ -245,11 +246,15 @@ export function ProvidersVaultSection({
               style={[
                 localStyles.chip,
                 {
+                  flexDirection: "row",
+                  alignItems: "center",
+                  gap: 6,
                   borderColor: active ? palette.accent : palette.border,
                   backgroundColor: active ? palette.accentSoft : palette.card,
                 },
               ]}
             >
+              <MobileBrandIcon name={p.id} size={14} variant="glyph" tone={active ? "color" : "mono"} />
               <Text style={[localStyles.chipText, { color: palette.text }]}>
                 {p.label}
                 {configured ? " ✓" : ""}

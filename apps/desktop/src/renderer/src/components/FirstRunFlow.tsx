@@ -30,7 +30,6 @@ import {
   Server,
   ShieldCheck,
   Sparkles,
-  Terminal,
   Upload,
   XCircle,
   Zap,
@@ -39,6 +38,7 @@ import { useRef, useState } from "react";
 import { diagnoseRemoteConnectionError } from "../../../shared/pairing-diagnostics.js";
 import { useI18n } from "../i18n.js";
 import { BotAvatar, BotShapeAndColorPicker } from "./BotAvatar.js";
+import { BrandIcon } from "./BrandIcon.js";
 import { ExpandablePromptEditor } from "./ExpandablePromptEditor.js";
 import { K3Checkbox } from "./K3Primitives.js";
 import { MotionDialog } from "./MotionPrimitives.js";
@@ -1014,9 +1014,9 @@ export function FirstRunFlow({
                       }`}
                     >
                       <div className="min-w-0">
-                        <div className="flex items-center gap-1.5 font-medium text-[var(--k3-text-primary)]">
+                        <div className="flex items-center gap-2 font-medium text-[var(--k3-text-primary)]">
                           <K3StatusDot tone={isConnected ? "healthy" : "muted"} />
-                          <Terminal className="h-3.5 w-3.5 text-[var(--k3-text-secondary)]" />
+                          <BrandIcon name={prov.id} size="xs" variant="badge" />
                           <span className="truncate">
                             {formatProviderDisplayTitle(prov.id, prov.displayName)}
                           </span>

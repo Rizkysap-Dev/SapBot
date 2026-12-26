@@ -40,6 +40,7 @@ import {
   getAccountPrimaryName,
   getAccountUsageBreakdown,
 } from "../../../utils/account-format.js";
+import { BrandIcon } from "../../BrandIcon.js";
 import { PasswordInput } from "../../PasswordInput.js";
 import { ProviderAuthFlowCard } from "../../ProviderAuthFlowCard.js";
 import { K3EqualizerBar, K3MetricStrip, K3SegmentControl, K3StatusDot } from "../../ui/HorizonPrimitives.js";
@@ -278,6 +279,7 @@ export function ProviderDetailPanel({
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div className="min-w-0 flex-1 space-y-1">
           <div className="flex flex-wrap items-center gap-2.5">
+            <BrandIcon name={providerId} size="md" variant="badge" tone="color" />
             <h3 className="text-base font-bold text-[var(--k3-text-primary)]">
               {formatProviderDisplayTitle(providerId, availability?.displayName)}
             </h3>

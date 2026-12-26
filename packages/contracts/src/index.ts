@@ -1,3 +1,4 @@
+export * from "./brand-icons";
 export * from "./mcp-catalog";
 export * from "./models";
 export * from "./protocol";

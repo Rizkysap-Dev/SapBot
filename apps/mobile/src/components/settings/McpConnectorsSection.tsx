@@ -17,6 +17,7 @@ import type { HorizonPalette } from "../../theme";
 import { useOptionalAppPinLock } from "../AppPinLockGate";
 import { isAdminPinRequiredError } from "../agents/shared";
 import { BiometricRemotePinButton } from "../BiometricRemotePinButton";
+import { MobileBrandIcon } from "../MobileBrandIcon";
 import { MotionPressable } from "../MobileMotion";
 
 interface RemoteMcpPreset {
@@ -531,8 +532,13 @@ export function McpConnectorsSection({
               haptic="light"
               disabled={busyId !== null}
               onPress={() => void handlePresetTap(preset)}
-              style={[styles.pillBtn, busyId !== null && styles.disabled]}
+              style={[
+                styles.pillBtn,
+                { flexDirection: "row", alignItems: "center", gap: 6 },
+                busyId !== null && styles.disabled,
+              ]}
             >
+              <MobileBrandIcon name={preset.name} size={14} variant="glyph" tone="color" />
               <Text style={styles.pillBtnText}>
                 {busyId === preset.name ? t("Preparing...", "Menyiapkan...") : `+ ${preset.name}`}
               </Text>
@@ -554,7 +560,10 @@ export function McpConnectorsSection({
             return (
               <View key={srv.id} style={styles.accountRow}>
                 <View style={styles.rowBetween}>
-                  <Text style={styles.accountEmail}>{srv.name}</Text>
+                  <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flex: 1 }}>
+                    <MobileBrandIcon name={srv.name} size={24} variant="badge" tone="color" />
+                    <Text style={styles.accountEmail}>{srv.name}</Text>
+                  </View>
                   <Text
                     style={{
                       fontSize: 11,
