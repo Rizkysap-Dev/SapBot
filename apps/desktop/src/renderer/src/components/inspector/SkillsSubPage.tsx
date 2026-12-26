@@ -1,6 +1,6 @@
 import type { Agent, SkillSummary } from "@sapbot/contracts";
-import { BookOpen, Pencil, Plus } from "lucide-react";
-import { useState } from "react";
+import { BookOpen, Pencil, Plus, Search, Trash2 } from "lucide-react";
+import { useMemo, useState } from "react";
 import { useI18n } from "../../i18n";
 import { SkillStudioModal } from "../SkillStudioModal.js";
 
@@ -15,10 +15,35 @@ export function SkillsSubPage({ skills, agentId, allAgents = [], onReloadSkills 
   const { t } = useI18n();
   const [studioOpen, setStudioOpen] = useState(false);
   const [studioSkillPath, setStudioSkillPath] = useState<string | null>(null);
+  const [query, setQuery] = useState("");
+  const [confirmDeletePath, setConfirmDeletePath] = useState<string | null>(null);
+  const [deletingPath, setDeletingPath] = useState<string | null>(null);
+
+  const filteredSkills = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return skills;
+    return skills.filter(
+      (sk) =>
+        sk.name.toLowerCase().includes(q) ||
+        sk.description.toLowerCase().includes(q) ||
+        (sk.category ?? "").toLowerCase().includes(q),
+    );
+  }, [skills, query]);
+
+  const handleDeleteSkill = async (skillPath: string) => {
+    setDeletingPath(skillPath);
+    try {
+      await window.sapbot.deleteSkill(skillPath);
+      setConfirmDeletePath(null);
+      await onReloadSkills?.();
+    } finally {
+      setDeletingPath(null);
+    }
+  };
 
   return (
     <div className="space-y-2.5">
-      <div className="flex items-center justify-between">
+      <div className="flex items-center justify-between gap-2">
         <span className="text-[11px] text-[var(--k3-text-tertiary)]">
           {t(
             "Click a skill to inspect, edit, or test in Skill Studio.",
@@ -37,6 +62,19 @@ export function SkillsSubPage({ skills, agentId, allAgents = [], onReloadSkills 
           {t("New Skill", "Skill Baru")}
         </button>
       </div>
+
+      {skills.length > 3 ? (
+        <div className="relative">
+          <Search className="pointer-events-none absolute top-2 left-2.5 h-3.5 w-3.5 text-[var(--k3-text-tertiary)]" />
+          <input
+            type="text"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder={t("Filter skills...", "Filter skill...")}
+            className="k3-input w-full rounded-lg py-1.5 pr-2.5 pl-8 text-xs"
+          />
+        </div>
+      ) : null}
 
       {skills.length === 0 ? (
         <div className="k3-surface rounded-xl p-4 text-center">
@@ -64,31 +102,81 @@ export function SkillsSubPage({ skills, agentId, allAgents = [], onReloadSkills 
         </div>
       ) : null}
 
-      {skills.map((skill) => (
-        <button
-          key={skill.path}
-          type="button"
-          onClick={() => {
-            setStudioSkillPath(skill.path);
-            setStudioOpen(true);
-          }}
-          className="k3-surface k3-row-hover w-full rounded-xl p-3 text-left transition hover:border-amber-500/40"
-        >
-          <div className="flex items-center justify-between gap-2">
-            <span className="flex min-w-0 flex-1 items-center gap-1.5 text-xs font-semibold text-[var(--k3-text-primary)]">
-              <BookOpen className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
-              <span className="truncate">{skill.name}</span>
-            </span>
-            <div className="flex shrink-0 items-center gap-1.5">
-              <Pencil className="h-3 w-3 text-[var(--k3-text-tertiary)]" />
-              <span className="rounded-full border border-[var(--k3-border-subtle)] bg-[var(--k3-bg-elevated)] px-2 py-0.5 text-[10px] uppercase text-[var(--k3-text-tertiary)]">
-                {skill.scope}
-              </span>
+      {filteredSkills.map((skill) => {
+        const isConfirming = confirmDeletePath === skill.path;
+        return (
+          <div
+            key={skill.path}
+            className="k3-surface k3-row-hover rounded-xl p-3 transition hover:border-amber-500/40"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setStudioSkillPath(skill.path);
+                  setStudioOpen(true);
+                }}
+                className="flex min-w-0 flex-1 items-center gap-1.5 text-left text-xs font-semibold text-[var(--k3-text-primary)]"
+              >
+                <BookOpen className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
+                <span className="truncate">{skill.name}</span>
+              </button>
+              <div className="flex shrink-0 items-center gap-1.5">
+                {skill.category ? (
+                  <span className="rounded-full border border-[var(--k3-border-subtle)] bg-[var(--k3-bg-elevated)] px-1.5 py-0.5 text-[9.5px] text-[var(--k3-text-secondary)]">
+                    {skill.category}
+                  </span>
+                ) : null}
+                <span className="rounded-full border border-[var(--k3-border-subtle)] bg-[var(--k3-bg-elevated)] px-2 py-0.5 text-[10px] uppercase text-[var(--k3-text-tertiary)]">
+                  {skill.scope}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setStudioSkillPath(skill.path);
+                    setStudioOpen(true);
+                  }}
+                  aria-label={t(`Edit ${skill.name}`, `Edit ${skill.name}`)}
+                  className="rounded p-1 text-[var(--k3-text-tertiary)] hover:bg-[var(--k3-bg-hover)] hover:text-[var(--k3-text-primary)]"
+                >
+                  <Pencil className="h-3 w-3" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConfirmDeletePath(isConfirming ? null : skill.path)}
+                  aria-label={t(`Delete ${skill.name}`, `Hapus ${skill.name}`)}
+                  className="rounded p-1 text-[var(--k3-text-tertiary)] hover:bg-rose-500/15 hover:text-rose-400"
+                >
+                  <Trash2 className="h-3 w-3" />
+                </button>
+              </div>
             </div>
+            <p className="mt-1.5 text-xs text-[var(--k3-text-tertiary)]">{skill.description}</p>
+            {isConfirming ? (
+              <div className="mt-2 flex items-center justify-between gap-2 rounded-lg border border-rose-500/35 bg-rose-500/10 px-2.5 py-1.5 text-[11px] text-rose-200">
+                <span>{t("Delete this skill permanently?", "Hapus skill ini secara permanen?")}</span>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setConfirmDeletePath(null)}
+                    className="k3-cta-secondary rounded px-2 py-0.5 text-[10.5px]"
+                  >
+                    {t("Cancel", "Batal")}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={deletingPath === skill.path}
+                    onClick={() => void handleDeleteSkill(skill.path)}
+                    className="rounded border border-rose-500/50 bg-rose-600/35 px-2 py-0.5 text-[10.5px] font-semibold text-rose-100 hover:bg-rose-600/55 disabled:opacity-50"
+                  >
+                    {deletingPath === skill.path ? t("Deleting...", "Menghapus...") : t("Delete", "Hapus")}
+                  </button>
+                </div>
+              </div>
+            ) : null}
           </div>
-          <p className="mt-1.5 text-xs text-[var(--k3-text-tertiary)]">{skill.description}</p>
-        </button>
-      ))}
+        );
+      })}
 
       <SkillStudioModal
         open={studioOpen}
@@ -97,6 +185,9 @@ export function SkillsSubPage({ skills, agentId, allAgents = [], onReloadSkills 
         defaultAgentId={agentId}
         onClose={() => setStudioOpen(false)}
         onSaved={() => {
+          void onReloadSkills?.();
+        }}
+        onDeleted={() => {
           void onReloadSkills?.();
         }}
       />

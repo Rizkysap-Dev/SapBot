@@ -177,6 +177,7 @@ import type {
   ShareMemoryInput,
   SignInProviderOptions,
   SignInProviderResult,
+  SkillSourcePreviewItem,
   SkillStudioDetail,
   SkillSummary,
   StartConnectorOAuthInput,
@@ -288,8 +289,10 @@ import {
   exportInstanceZipBuffer,
   extractBundlePayloadFromBuffer,
   importInstanceZipBuffer,
+  inspectSkillSource,
   installSkillFromUrl,
   installSkillMarkdown,
+  installSkillZipPackage,
   listBundleImportBatches,
   previewInstanceBundle,
   restoreInstanceBundle,
@@ -328,6 +331,7 @@ import { RemoteDesktopService } from "../services/remote-desktop.js";
 import type { LinuxCapturePacket } from "../services/remote-desktop-linux-stream.js";
 import { type CurateDirectoryResult, SkillCurator } from "../services/skill-curator.js";
 import {
+  deleteSkillStudioFile,
   getSkillStudioDetail,
   restoreArchivedSkillStudio,
   rollbackSkillStudioRevision,
@@ -2677,9 +2681,27 @@ export class SapBotOrchestrator {
       throw new Error(`Agent "${agentId}" not found`);
     }
     return this.workspaceManager.listSkills(agent.workspacePath).filter((skill) => {
-      const slug = path.basename(path.dirname(skill.path));
+      const slug = skill.slug || path.basename(path.dirname(skill.path));
       return this.db.isCapabilityAllowedForAgent("skill", slug, agentId).allowed;
     });
+  }
+
+  listAllSkills(options?: { includeArchived?: boolean }): SkillSummary[] {
+    const agentWorkspaces = this.db.listAgents().map((agent) => agent.workspacePath);
+    return this.workspaceManager.listAllSkills(agentWorkspaces, options);
+  }
+
+  private syncAllAgentSkillFolders(targetAgentId?: string): void {
+    const agents = targetAgentId
+      ? [this.db.getAgent(targetAgentId)].filter((a): a is Agent => Boolean(a))
+      : this.db.listAgents();
+    for (const agent of agents) {
+      try {
+        this.workspaceManager.syncSkillsToAgentsFolder(agent.workspacePath);
+      } catch {
+        // Best-effort CLI .agents/skills sync
+      }
+    }
   }
 
   listMemories(agentId: string): MemoryItem[] {
@@ -3935,12 +3957,75 @@ export class SapBotOrchestrator {
 
   installMarketplaceSkill(input: InstallMarketplaceSkillInput): SkillSummary {
     const agent = input.agentId ? this.db.getAgent(input.agentId) : null;
-    return installSkillMarkdown(this.workspaceManager, agent?.workspacePath ?? null, input);
+    const installed = installSkillMarkdown(this.workspaceManager, agent?.workspacePath ?? null, input);
+    this.syncAllAgentSkillFolders(input.agentId ?? undefined);
+    return installed;
   }
 
-  installSkillFromUrl(url: string, agentId?: string): Promise<SkillSummary> {
+  inspectSkillSource(source: string): Promise<SkillSourcePreviewItem[]> {
+    return inspectSkillSource(source);
+  }
+
+  async installSkillFromUrl(url: string, agentId?: string, selectedSlugs?: string[]): Promise<SkillSummary> {
     const agent = agentId ? this.db.getAgent(agentId) : null;
-    return installSkillFromUrl(this.workspaceManager, agent?.workspacePath ?? null, url);
+    const installed = await installSkillFromUrl(this.workspaceManager, agent?.workspacePath ?? null, url, {
+      selectedSlugs,
+    });
+    const slug = installed.slug || path.basename(path.dirname(installed.path));
+    try {
+      const existingGov = this.db.getCapabilityGovernance("skill", slug);
+      if (!existingGov) {
+        this.db.upsertCapabilityGovernance({
+          kind: "skill",
+          key: slug,
+          name: installed.name,
+          scope: installed.scope,
+          source: url,
+          verificationStatus: "unverified",
+          verificationNotes: `Installed from remote source (${url})`,
+          allowedAgentIds: agentId ? [agentId] : [],
+          enabled: true,
+        });
+      }
+    } catch {
+      // Governance audit record is best-effort
+    }
+    this.syncAllAgentSkillFolders(agentId);
+    return installed;
+  }
+
+  importSkillZipPackage(input: {
+    zipBase64: string;
+    agentId?: string;
+    sourceLabel?: string;
+  }): SkillSummary & { computedHash: string; fileCount: number } {
+    const cleaned = input.zipBase64.replace(/^data:[^;]+;base64,/, "").trim();
+    if (!cleaned) {
+      throw new Error("Empty skill archive payload.");
+    }
+    const bytes = Buffer.from(cleaned, "base64");
+    if (bytes.byteLength === 0 || bytes.byteLength > 25 * 1024 * 1024) {
+      throw new Error("Skill archive must be between 1 byte and 25 MB.");
+    }
+    const agent = input.agentId ? this.db.getAgent(input.agentId) : null;
+    const installed = installSkillZipPackage(
+      this.workspaceManager,
+      agent?.workspacePath ?? null,
+      bytes,
+      input.sourceLabel?.trim() || "local-zip",
+    );
+    this.syncAllAgentSkillFolders(input.agentId);
+    return installed;
+  }
+
+  deleteSkillFile(skillPath: string): { deleted: boolean; slug: string; scope: "shared" | "agent" } {
+    const result = deleteSkillStudioFile({
+      skillPath,
+      workspaceManager: this.workspaceManager,
+      allAgentWorkspaces: this.db.listAgents().map((a) => a.workspacePath),
+    });
+    this.syncAllAgentSkillFolders();
+    return result;
   }
 
   getSkillStudioDetail(skillPath: string): SkillStudioDetail {
@@ -3948,24 +4033,29 @@ export class SapBotOrchestrator {
       skillPath,
       workspaceManager: this.workspaceManager,
       agentWorkspaces: this.db.listAgents().map((a) => a.workspacePath),
+      pluginSkillPaths: this.workspaceManager.getPluginSkillPaths(),
     });
   }
 
   saveSkillStudioContent(input: SaveSkillStudioInput): SkillStudioDetail {
-    return saveSkillStudioContent({
+    const detail = saveSkillStudioContent({
       input,
       workspaceManager: this.workspaceManager,
       agentWorkspaceById: (agentId) => this.db.getAgent(agentId)?.workspacePath ?? null,
       allAgentWorkspaces: this.db.listAgents().map((a) => a.workspacePath),
     });
+    this.syncAllAgentSkillFolders(input.agentId);
+    return detail;
   }
 
   rollbackSkillRevision(input: RollbackSkillRevisionInput): SkillStudioDetail {
-    return rollbackSkillStudioRevision({
+    const detail = rollbackSkillStudioRevision({
       input,
       workspaceManager: this.workspaceManager,
       allAgentWorkspaces: this.db.listAgents().map((a) => a.workspacePath),
     });
+    this.syncAllAgentSkillFolders();
+    return detail;
   }
 
   setSkillPinnedState(skillPath: string, pinned: boolean): SkillStudioDetail {
@@ -3978,11 +4068,13 @@ export class SapBotOrchestrator {
   }
 
   restoreArchivedSkillState(skillPath: string): SkillStudioDetail {
-    return restoreArchivedSkillStudio({
+    const detail = restoreArchivedSkillStudio({
       skillPath,
       workspaceManager: this.workspaceManager,
       allAgentWorkspaces: this.db.listAgents().map((a) => a.workspacePath),
     });
+    this.syncAllAgentSkillFolders();
+    return detail;
   }
 
   testSkillInStudio(input: TestSkillStudioInput): Promise<TestSkillStudioResult> {

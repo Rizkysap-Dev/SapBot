@@ -3,6 +3,7 @@ import {
   closeSync,
   copyFileSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   openSync,
   readdirSync,
@@ -11,23 +12,28 @@ import {
   realpathSync,
   renameSync,
   statSync,
+  symlinkSync,
   unlinkSync,
   writeFileSync,
 } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import type {
-  Agent,
-  McpServer,
-  MemoryItem,
-  ServerSettings,
-  SharedKvItem,
-  SkillSummary,
-  WorkspaceFileEntry,
+import {
+  type Agent,
+  type McpServer,
+  type MemoryItem,
+  parseSkillFrontmatter as parseStandardSkillFrontmatter,
+  type ServerSettings,
+  type SharedKvItem,
+  type SkillSummary,
+  type WorkspaceFileEntry,
 } from "@sapbot/contracts";
 import { computeLocalSemanticVector, cosineSimilarity } from "../services/embedding-service.js";
 import { isMemoryActive } from "../services/hybrid-memory-service.js";
 import {
+  ARCHIVE_DIRNAME,
+  readSkillUsageManifest,
+  resolveSkillMaturity,
   resolveSkillsDirectoryFromSkillFile,
   scanSkillSecurityRisks,
   snapshotSkillMutation,
@@ -394,38 +400,141 @@ export class WorkspaceManager {
     this.#pluginSkillPathsProvider = provider;
   }
 
-  listSkills(workspacePath: string): SkillSummary[] {
+  getPluginSkillPaths(): string[] {
+    return this.#pluginSkillPathsProvider ? this.#pluginSkillPathsProvider() : [];
+  }
+
+  /**
+   * Mirrors SapBot-managed `.sapbot/skills/<slug>` and shared skills folders into `.agents/skills/<slug>`
+   * via symlinks (and prunes dangling symlinks) so CLI providers following the open Agent Skills standard
+   * discover SapBot-managed skills automatically.
+   */
+  syncSkillsToAgentsFolder(workspacePath: string): number {
+    const sourceDirs = [join(workspacePath, ".sapbot", "skills"), this.sharedSkillsRoot];
+    const agentsDir = join(workspacePath, ".agents", "skills");
+    const hasAnySource = sourceDirs.some((dir) => existsSync(dir));
+    if (!hasAnySource && !existsSync(agentsDir)) return 0;
+
+    mkdirSync(agentsDir, { recursive: true });
+    // Prune broken symlinks left behind by deleted/archived skills
+    for (const entry of readdirSync(agentsDir, { withFileTypes: true })) {
+      const fullPath = join(agentsDir, entry.name);
+      try {
+        const st = lstatSync(fullPath);
+        if (st.isSymbolicLink() && !existsSync(fullPath)) {
+          unlinkSync(fullPath);
+        }
+      } catch {
+        // Ignore race
+      }
+    }
+
+    let synced = 0;
+    const seenSlugs = new Set<string>();
+    for (const dir of sourceDirs) {
+      if (!existsSync(dir)) continue;
+      for (const entry of readdirSync(dir, { withFileTypes: true })) {
+        if (!entry.isDirectory() || entry.name.startsWith(".")) continue;
+        if (seenSlugs.has(entry.name)) continue;
+        const srcDir = join(dir, entry.name);
+        if (!existsSync(join(srcDir, "SKILL.md"))) continue;
+        seenSlugs.add(entry.name);
+        const destLink = join(agentsDir, entry.name);
+        if (existsSync(destLink)) continue;
+        try {
+          lstatSync(destLink);
+          continue;
+        } catch {
+          // Does not exist yet — safe to create symlink
+        }
+        try {
+          symlinkSync(srcDir, destLink, "dir");
+          synced += 1;
+        } catch {
+          // Best-effort on filesystems without symlink permissions
+        }
+      }
+    }
+    return synced;
+  }
+
+  listSkills(workspacePath: string, options?: { includeArchived?: boolean }): SkillSummary[] {
     const agentSkillDirs = [
       join(workspacePath, ".sapbot", "skills"),
       join(workspacePath, ".agents", "skills"),
       join(workspacePath, ".claude", "skills"),
     ];
+    return this.#scanSkillDirectories(agentSkillDirs, true, Boolean(options?.includeArchived));
+  }
+
+  /**
+   * Lists all installed skills across the Shared library (works even with 0 agents)
+   * and optional agent workspaces, optionally including archived skills in `.archive/`.
+   */
+  listAllSkills(
+    agentWorkspaces: readonly string[] = [],
+    options?: { includeArchived?: boolean },
+  ): SkillSummary[] {
+    const agentSkillDirs = agentWorkspaces.flatMap((ws) => [
+      join(ws, ".sapbot", "skills"),
+      join(ws, ".agents", "skills"),
+      join(ws, ".claude", "skills"),
+    ]);
+    return this.#scanSkillDirectories(agentSkillDirs, true, Boolean(options?.includeArchived));
+  }
+
+  #scanSkillDirectories(
+    agentSkillDirs: readonly string[],
+    includeShared: boolean,
+    includeArchived: boolean,
+  ): SkillSummary[] {
     const results: SkillSummary[] = [];
     const seenPaths = new Set<string>();
 
-    const scanDir = (dir: string, scope: "agent" | "shared") => {
+    const countBundledFiles = (dirPath: string): number => {
+      try {
+        return readdirSync(dirPath, { withFileTypes: true }).filter(
+          (e) => !e.name.startsWith(".") && e.name !== "SKILL.md",
+        ).length;
+      } catch {
+        return 0;
+      }
+    };
+
+    const scanDir = (dir: string, scope: "agent" | "shared", archived = false) => {
       if (!existsSync(dir)) return;
       const dirReal = realpathSync(dir);
       for (const entry of readdirSync(dir, { withFileTypes: true })) {
         if (!entry.isDirectory() || entry.name.startsWith(".")) continue;
-        const skillFile = join(dir, entry.name, "SKILL.md");
+        const skillDir = join(dir, entry.name);
+        const skillFile = join(skillDir, "SKILL.md");
         if (!existsSync(skillFile)) continue;
         const real = realpathSync(skillFile);
         if (!real.startsWith(`${dirReal}${sep}`)) continue;
         if (seenPaths.has(real)) continue;
         seenPaths.add(real);
-        const parsed = parseSkillFrontmatter(readFileSync(real, "utf8"), basename(join(dir, entry.name)));
+        const parsed = parseStandardSkillFrontmatter(readFileSync(real, "utf8"), entry.name);
         results.push({
+          slug: entry.name,
           name: parsed.name,
           description: parsed.description,
           path: real,
           scope,
+          ...(archived ? { archived: true } : {}),
+          ...(parsed.category ? { category: parsed.category } : {}),
+          ...(parsed.tags ? { tags: parsed.tags } : {}),
+          bundledFileCount: countBundledFiles(skillDir),
         });
+      }
+      if (includeArchived && !archived) {
+        scanDir(join(dir, ARCHIVE_DIRNAME), scope, true);
       }
     };
 
     for (const dir of agentSkillDirs) scanDir(dir, "agent");
-    scanDir(this.sharedSkillsRoot, "shared");
+    if (includeShared) {
+      scanDir(this.sharedSkillsRoot, "shared");
+    }
 
     if (this.#pluginSkillPathsProvider) {
       for (const rawSkillPath of this.#pluginSkillPathsProvider()) {
@@ -436,14 +545,22 @@ export class WorkspaceManager {
           if (!existsSync(candidateFile) || !statSync(candidateFile).isFile()) continue;
           const real = realpathSync(candidateFile);
           if (seenPaths.has(real)) continue;
+          const rawText = readFileSync(real, "utf8");
+          if (scanSkillSecurityRisks(rawText).verdict === "dangerous") {
+            continue;
+          }
           seenPaths.add(real);
           const fallbackName = basename(dirname(real)) || basename(real, ".md");
-          const parsed = parseSkillFrontmatter(readFileSync(real, "utf8"), fallbackName);
+          const parsed = parseStandardSkillFrontmatter(rawText, fallbackName);
           results.push({
+            slug: fallbackName,
             name: parsed.name,
             description: parsed.description,
             path: real,
             scope: "shared",
+            ...(parsed.category ? { category: parsed.category } : {}),
+            ...(parsed.tags ? { tags: parsed.tags } : {}),
+            bundledFileCount: countBundledFiles(dirname(real)),
           });
         } catch {
           // Ignore unreadable plugin skill entries
@@ -856,27 +973,6 @@ function slugify(value: string): string {
     .slice(0, 40);
 }
 
-function parseSkillFrontmatter(raw: string, fallbackName: string): { name: string; description: string } {
-  const match = raw.match(/^---\r?\n([\s\S]*?)\r?\n---/u);
-  if (!match?.[1]) {
-    return { name: fallbackName, description: "" };
-  }
-  const block = match[1];
-  const nameMatch = block.match(/^name:\s*(.+)$/mu);
-  const descMatch = block.match(/^description:\s*(.+)$/mu);
-  return {
-    name: stripQuotes(nameMatch?.[1]?.trim() || fallbackName),
-    description: stripQuotes(descMatch?.[1]?.trim() || ""),
-  };
-}
-
-function stripQuotes(text: string): string {
-  if ((text.startsWith('"') && text.endsWith('"')) || (text.startsWith("'") && text.endsWith("'"))) {
-    return text.slice(1, -1);
-  }
-  return text;
-}
-
 const SKILL_STOPWORDS = new Set([
   "ada",
   "adalah",
@@ -1015,65 +1111,77 @@ export function selectRelevantSkillsAndPreload(
   const promptTokens = Array.from(new Set(tokenizeSkillTerms(promptLower)));
   const promptSemanticVec = promptTrimmed ? computeLocalSemanticVector(promptTrimmed) : null;
 
-  const scored = skills.map((skill, index) => {
-    const nameLower = skill.name.toLowerCase();
-    const slugLower = basename(dirname(skill.path)).toLowerCase();
-    const normalizedName = nameLower.replace(/[-_]+/g, " ").trim();
-    const normalizedSlug = slugLower.replace(/[-_]+/g, " ").trim();
-
-    let exactNameHit = false;
-    for (const candidate of [normalizedName, normalizedSlug]) {
-      if (candidate.length < 4) continue;
-      const pattern = new RegExp(`(?<![\\p{L}\\p{N}])${escapeRegExp(candidate)}(?![\\p{L}\\p{N}])`, "u");
-      if (pattern.test(normalizedPrompt) || pattern.test(promptLower)) {
-        exactNameHit = true;
-        break;
+  const scored = skills
+    .filter((skill) => {
+      if (skill.archived) return false;
+      try {
+        const { skillsDir, slug } = resolveSkillsDirectoryFromSkillFile(skill.path);
+        const usage = readSkillUsageManifest(skillsDir).skills[slug];
+        if (resolveSkillMaturity(slug, usage) === "quarantined") return false;
+      } catch {
+        // Non-standard skill path; allow scoring
       }
-    }
+      return true;
+    })
+    .map((skill, index) => {
+      const nameLower = skill.name.toLowerCase();
+      const slugLower = basename(dirname(skill.path)).toLowerCase();
+      const normalizedName = nameLower.replace(/[-_]+/g, " ").trim();
+      const normalizedSlug = slugLower.replace(/[-_]+/g, " ").trim();
 
-    const nameTokens = new Set(tokenizeSkillTerms(normalizedName));
-    const descLower = (skill.description ?? "").toLowerCase();
-    const descTokens = new Set(tokenizeSkillTerms(descLower));
-
-    let score = exactNameHit ? 40 : 0;
-    let matchedTokenCount = 0;
-    let strongDualTermHit = false;
-
-    for (const token of promptTokens) {
-      const inName = nameTokens.has(token);
-      const inDesc = descTokens.has(token) || (token.length >= 5 && descLower.includes(token));
-      if (!inName && !inDesc) continue;
-      matchedTokenCount += 1;
-      if (inName) score += 12;
-      if (inDesc) score += 8;
-      if (inName && inDesc && token.length >= 5) {
-        strongDualTermHit = true;
+      let exactNameHit = false;
+      for (const candidate of [normalizedName, normalizedSlug]) {
+        if (candidate.length < 2) continue;
+        const pattern = new RegExp(`(?<![\\p{L}\\p{N}])${escapeRegExp(candidate)}(?![\\p{L}\\p{N}])`, "u");
+        if (pattern.test(normalizedPrompt) || pattern.test(promptLower)) {
+          exactNameHit = true;
+          break;
+        }
       }
-    }
 
-    // Semantic vector similarity boost for bilingual & synonymous skill discovery
-    let semanticSim = 0;
-    if (promptSemanticVec) {
-      const skillVec = computeLocalSemanticVector(`${normalizedName} ${normalizedSlug} ${descLower}`);
-      semanticSim = cosineSimilarity(promptSemanticVec, skillVec);
-      if (semanticSim >= 0.22) {
-        score += Math.round(semanticSim * 28);
+      const nameTokens = new Set(tokenizeSkillTerms(normalizedName));
+      const descLower = (skill.description ?? "").toLowerCase();
+      const descTokens = new Set(tokenizeSkillTerms(descLower));
+
+      let score = exactNameHit ? 40 : 0;
+      let matchedTokenCount = 0;
+      let strongDualTermHit = false;
+
+      for (const token of promptTokens) {
+        const inName = nameTokens.has(token);
+        const inDesc = descTokens.has(token) || (token.length >= 5 && descLower.includes(token));
+        if (!inName && !inDesc) continue;
+        matchedTokenCount += 1;
+        if (inName) score += 12;
+        if (inDesc) score += 8;
+        if (inName && inDesc && token.length >= 5) {
+          strongDualTermHit = true;
+        }
       }
-    }
 
-    if (skill.scope === "agent" && score > 0) {
-      score += 2;
-    }
+      // Semantic vector similarity boost for bilingual & synonymous skill discovery
+      let semanticSim = 0;
+      if (promptSemanticVec) {
+        const skillVec = computeLocalSemanticVector(`${normalizedName} ${normalizedSlug} ${descLower}`);
+        semanticSim = cosineSimilarity(promptSemanticVec, skillVec);
+        if (semanticSim >= 0.22) {
+          score += Math.round(semanticSim * 28);
+        }
+      }
 
-    const highConfidence =
-      promptTrimmed.length > 0 &&
-      (exactNameHit ||
-        (matchedTokenCount >= 2 && score >= 16) ||
-        (strongDualTermHit && score >= 20) ||
-        semanticSim >= 0.42);
+      if (skill.scope === "agent" && score > 0) {
+        score += 2;
+      }
 
-    return { skill, index, score, highConfidence };
-  });
+      const highConfidence =
+        promptTrimmed.length > 0 &&
+        (exactNameHit ||
+          (matchedTokenCount >= 2 && score >= 16) ||
+          (strongDualTermHit && score >= 20) ||
+          semanticSim >= 0.42);
+
+      return { skill, index, score, highConfidence };
+    });
 
   scored.sort((a, b) => {
     if (b.score !== a.score) return b.score - a.score;

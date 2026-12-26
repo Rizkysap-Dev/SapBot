@@ -112,6 +112,7 @@ import type {
   ServerSettings,
   SharedKvItem,
   SignInProviderResult,
+  SkillSourcePreviewItem,
   SkillStudioDetail,
   SkillSummary,
   SubagentWorktreeDiffResult,
@@ -1061,6 +1062,10 @@ export function createRemoteBridgeDesktopApi(transport: RemoteBridgeTransport): 
       ).path,
     listSkills: async (agentId) =>
       (await req<{ skills: SkillSummary[] }>("GET", `/api/agents/${enc(agentId)}/skills`)).skills,
+    listAllSkills: async (options) => {
+      const qs = options?.includeArchived ? "?includeArchived=true" : "";
+      return (await req<{ skills: SkillSummary[] }>("GET", `/api/skills${qs}`)).skills;
+    },
 
     listMemories: async (agentId) =>
       (await req<{ memories: MemoryItem[] }>("GET", `/api/agents/${enc(agentId)}/memories`)).memories,
@@ -2114,8 +2119,28 @@ export function createRemoteBridgeDesktopApi(transport: RemoteBridgeTransport): 
       (await req<{ rollback: BundleRollbackResult }>("POST", "/api/bundle/rollback", { batchId })).rollback,
     installMarketplaceSkill: async (input) =>
       (await req<{ skill: SkillSummary }>("POST", "/api/skills/marketplace", input)).skill,
-    installSkillFromUrl: async (url, agentId) =>
-      (await req<{ skill: SkillSummary }>("POST", "/api/skills/from-url", { url, agentId })).skill,
+    installSkillFromUrl: async (url, agentId, selectedSlugs) =>
+      (await req<{ skill: SkillSummary }>("POST", "/api/skills/from-url", { url, agentId, selectedSlugs }))
+        .skill,
+    inspectSkillSource: async (source) =>
+      (await req<{ skills: SkillSourcePreviewItem[] }>("POST", "/api/skills/inspect-source", { source }))
+        .skills,
+    importSkillZip: async (input) =>
+      (
+        await req<{ skill: SkillSummary & { computedHash: string; fileCount: number } }>(
+          "POST",
+          "/api/skills/import-zip",
+          input,
+        )
+      ).skill,
+    deleteSkill: async (skillPath) =>
+      (
+        await req<{ result: { deleted: boolean; slug: string; scope: "shared" | "agent" } }>(
+          "POST",
+          "/api/skills/delete",
+          { skillPath },
+        )
+      ).result,
     getSkillStudioDetail: async (skillPath) =>
       (await req<{ detail: SkillStudioDetail }>("POST", "/api/skills/studio/detail", { skillPath })).detail,
     saveSkillStudio: async (input) =>

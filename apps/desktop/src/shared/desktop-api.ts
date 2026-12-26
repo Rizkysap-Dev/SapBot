@@ -188,6 +188,7 @@ import type {
   ShareMemoryInput,
   SignInProviderOptions,
   SignInProviderResult,
+  SkillSourcePreviewItem,
   SkillStudioDetail,
   SkillSummary,
   StartMcpOAuthInput,
@@ -472,6 +473,7 @@ export interface SapBotDesktopApi {
   readFilePreview(agentId: string, relativePath: string): Promise<FilePreviewResult>;
   transferFile(fromAgentId: string, toAgentId: string, relativePath: string): Promise<string>;
   listSkills(agentId: string): Promise<SkillSummary[]>;
+  listAllSkills(options?: { includeArchived?: boolean }): Promise<SkillSummary[]>;
 
   listMemories(agentId: string): Promise<MemoryItem[]>;
   searchMemoriesFts(
@@ -814,7 +816,14 @@ export interface SapBotDesktopApi {
   listBundleImportBatches(): Promise<ConfigImportBatchSummary[]>;
   rollbackBundleImportBatch(batchId: string): Promise<BundleRollbackResult>;
   installMarketplaceSkill(input: InstallMarketplaceSkillInput): Promise<SkillSummary>;
-  installSkillFromUrl(url: string, agentId?: string): Promise<SkillSummary>;
+  installSkillFromUrl(url: string, agentId?: string, selectedSlugs?: string[]): Promise<SkillSummary>;
+  inspectSkillSource(source: string): Promise<SkillSourcePreviewItem[]>;
+  importSkillZip(input: {
+    zipBase64: string;
+    agentId?: string;
+    sourceLabel?: string;
+  }): Promise<SkillSummary & { computedHash: string; fileCount: number }>;
+  deleteSkill(skillPath: string): Promise<{ deleted: boolean; slug: string; scope: "shared" | "agent" }>;
   getSkillStudioDetail(skillPath: string): Promise<SkillStudioDetail>;
   saveSkillStudio(input: SaveSkillStudioInput): Promise<SkillStudioDetail>;
   rollbackSkillRevision(input: RollbackSkillRevisionInput): Promise<SkillStudioDetail>;

@@ -1387,6 +1387,49 @@ export async function handleAgentsThreadsRoutes(ctx: RouteContext): Promise<bool
     return true;
   }
 
+  if (pathname === "/api/skills" && method === "GET") {
+    const includeArchived =
+      url.searchParams.get("includeArchived") === "true" || url.searchParams.get("includeArchived") === "1";
+    writeJson(res, 200, { skills: orchestrator.listAllSkills({ includeArchived }) });
+    return true;
+  }
+
+  if (
+    (pathname === "/api/skills" && method === "DELETE") ||
+    (pathname === "/api/skills/delete" && method === "POST")
+  ) {
+    if (!auth.requireAdminPinHttp(req, res, "Delete skill")) {
+      return true;
+    }
+    const body = z.object({ skillPath: z.string().min(1) }).parse(await readJsonBody(req));
+    const result = orchestrator.deleteSkillFile(body.skillPath);
+    writeJson(res, 200, { result });
+    return true;
+  }
+
+  if (pathname === "/api/skills/inspect-source" && method === "POST") {
+    const body = z.object({ source: z.string().trim().min(1).max(500) }).parse(await readJsonBody(req));
+    const skills = await orchestrator.inspectSkillSource(body.source);
+    writeJson(res, 200, { skills });
+    return true;
+  }
+
+  if (pathname === "/api/skills/import-zip" && method === "POST") {
+    if (!auth.requireAdminPinHttp(req, res, "Import skill ZIP archive")) {
+      return true;
+    }
+    const body = z
+      .object({
+        zipBase64: z.string().min(1),
+        agentId: z.string().min(1).optional(),
+        sourceLabel: z.string().max(200).optional(),
+      })
+      .parse(await readJsonBody(req));
+    const skill = orchestrator.importSkillZipPackage(body);
+    writeJson(res, 201, { skill });
+    return true;
+  }
+
   if (pathname === "/api/skills/marketplace" && method === "POST") {
     if (!auth.requireAdminPinHttp(req, res, "Install marketplace skill")) {
       return true;
@@ -1403,11 +1446,12 @@ export async function handleAgentsThreadsRoutes(ctx: RouteContext): Promise<bool
     }
     const body = z
       .object({
-        url: z.string().url(),
+        url: z.string().trim().min(1).max(500),
         agentId: z.string().min(1).optional(),
+        selectedSlugs: z.array(z.string().min(1)).optional(),
       })
       .parse(await readJsonBody(req));
-    const skill = await orchestrator.installSkillFromUrl(body.url, body.agentId);
+    const skill = await orchestrator.installSkillFromUrl(body.url, body.agentId, body.selectedSlugs);
     writeJson(res, 201, { skill });
     return true;
   }

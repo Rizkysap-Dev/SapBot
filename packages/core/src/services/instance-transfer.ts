@@ -50,6 +50,7 @@ import {
   type FullBackupManifest,
   FullBackupManifestSchema,
   type FullBackupSkippedFile,
+  formatSkillMarkdown as formatStandardSkillMarkdown,
   type InstallMarketplaceSkillInput,
   type InstanceBundle,
   InstanceBundleSchema,
@@ -57,9 +58,11 @@ import {
   type PersonalSettings,
   PersonalSettingsSchema,
   type PromptTemplate,
+  parseSkillFrontmatter,
   type RoutineItem,
   type ServerSettings,
   ServerSettingsSchema,
+  type SkillSourcePreviewItem,
   type SkillSummary,
   type UpdateAgentInput,
   type Workflow,
@@ -97,7 +100,11 @@ export function installSkillMarkdown(
 
   const cleanName = input.name.replace(/\r?\n/g, " ").trim();
   const cleanDesc = input.description.replace(/\r?\n/g, " ").trim();
-  const markdown = `---\nname: ${cleanName}\ndescription: ${cleanDesc}\n---\n\n${input.instructions.trim()}\n`;
+  const markdown = formatStandardSkillMarkdown({
+    name: cleanName,
+    description: cleanDesc,
+    instructions: input.instructions,
+  });
 
   const securityScan = scanSkillSecurityRisks(markdown);
   if (securityScan.verdict === "dangerous") {
@@ -2457,86 +2464,231 @@ async function readSkillResponseBounded(res: Response, maxBytes: number): Promis
   }
 }
 
-/** Install a SKILL.md directly from a GitHub repository URL or raw SKILL.md HTTPS URL. */
+function normalizeSkillSourceInput(rawInput: string): string {
+  const trimmed = rawInput.trim();
+  if (/^[a-zA-Z0-9_.-]+\/[a-zA-Z0-9_.-]+(?:\/.*)?$/.test(trimmed) && !trimmed.includes("://")) {
+    return `https://github.com/${trimmed}`;
+  }
+  return trimmed;
+}
+
+interface DiscoveredRemoteSkillRef {
+  slug: string;
+  skillMdUrl: string;
+}
+
+async function discoverGitHubSkillRefs(
+  owner: string,
+  repo: string,
+  branchHint?: string,
+  subpathHint?: string,
+): Promise<DiscoveredRemoteSkillRef[]> {
+  const refs: DiscoveredRemoteSkillRef[] = [];
+  const branches = branchHint ? [branchHint] : ["main", "master"];
+
+  if (subpathHint) {
+    const cleanSub = subpathHint.replace(/^\/+|\/+$/g, "");
+    const isFile = /skill\.md$/i.test(cleanSub);
+    const dirPath = isFile ? cleanSub.replace(/\/?skill\.md$/i, "") : cleanSub;
+    const branch = branches[0] ?? "main";
+    const slug = (dirPath.split("/").filter(Boolean).pop() || repo)
+      .toLowerCase()
+      .replace(/[^a-z0-9-]+/g, "-");
+    refs.push({
+      slug: slug || "remote-skill",
+      skillMdUrl: `https://raw.githubusercontent.com/${owner}/${repo}/${branch}/${dirPath ? `${dirPath}/` : ""}SKILL.md`,
+    });
+    return refs;
+  }
+
+  // Query GitHub Trees API to discover both root SKILL.md AND multi-skill repos (skills/*/SKILL.md, .agents/skills/*/SKILL.md, etc.)
+  for (const branch of branches) {
+    try {
+      const treeUrl = `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/git/trees/${encodeURIComponent(branch)}?recursive=1`;
+      const { response: res } = await safePublicFetch(treeUrl, {
+        allowHttp: false,
+        headers: {
+          Accept: "application/vnd.github+json",
+          "User-Agent": "SapBot-Skill-Installer/1.0",
+        },
+        signal: AbortSignal.timeout(10_000),
+      });
+      if (!res.ok) {
+        await res.body?.cancel().catch(() => {});
+        continue;
+      }
+      const treeJson = (await res.json()) as {
+        tree?: Array<{ path?: string; type?: string }>;
+      };
+      const entries = Array.isArray(treeJson.tree) ? treeJson.tree : [];
+      const skillMdEntries = entries.filter(
+        (e) =>
+          e.type === "blob" &&
+          typeof e.path === "string" &&
+          /(?:^|\/)SKILL\.md$/i.test(e.path) &&
+          !e.path.includes("node_modules/"),
+      );
+      if (skillMdEntries.length > 0) {
+        for (const item of skillMdEntries.slice(0, 40)) {
+          const filePath = item.path ?? "";
+          const dirPath = filePath.includes("/") ? filePath.slice(0, filePath.lastIndexOf("/")) : "";
+          const slug = (dirPath.split("/").filter(Boolean).pop() || repo)
+            .toLowerCase()
+            .replace(/[^a-z0-9-]+/g, "-")
+            .replace(/^-+|-+$/g, "");
+          refs.push({
+            slug: slug || "remote-skill",
+            skillMdUrl: `https://raw.githubusercontent.com/${owner}/${repo}/${branch}/${filePath}`,
+          });
+        }
+        return refs;
+      }
+    } catch {
+      // Fall back to direct raw URL probes
+    }
+  }
+
+  for (const branch of branches) {
+    refs.push({
+      slug: repo.toLowerCase().replace(/[^a-z0-9-]+/g, "-") || "remote-skill",
+      skillMdUrl: `https://raw.githubusercontent.com/${owner}/${repo}/${branch}/SKILL.md`,
+    });
+  }
+  return refs;
+}
+
+/**
+ * Inspects a GitHub repo (`owner/repo` or URL) or direct HTTPS `SKILL.md` URL without writing to disk,
+ * returning all discovered skills, their metadata, and security scan findings for pre-install review.
+ */
+export async function inspectSkillSource(rawInput: string): Promise<SkillSourcePreviewItem[]> {
+  const normalized = normalizeSkillSourceInput(rawInput);
+  const parsed = new URL(normalized);
+  if (parsed.protocol !== "https:") {
+    throw new Error("Only https:// skill URLs or GitHub owner/repo shorthands are supported.");
+  }
+  const host = parsed.hostname.toLowerCase();
+
+  let refs: DiscoveredRemoteSkillRef[] = [];
+  if (host === "github.com") {
+    const parts = parsed.pathname.split("/").filter(Boolean);
+    if (parts.length >= 2) {
+      const owner = parts[0] ?? "";
+      const repo = (parts[1] ?? "").replace(/\.git$/, "");
+      if (parts[2] === "blob" && parts.length >= 5) {
+        const branch = parts[3];
+        const rest = parts.slice(4).join("/");
+        refs = [
+          {
+            slug:
+              (rest.split("/").slice(0, -1).pop() || repo).toLowerCase().replace(/[^a-z0-9-]+/g, "-") ||
+              "remote-skill",
+            skillMdUrl: `https://raw.githubusercontent.com/${owner}/${repo}/${branch}/${rest}`,
+          },
+        ];
+      } else if (parts[2] === "tree" && parts.length >= 4) {
+        refs = await discoverGitHubSkillRefs(owner, repo, parts[3], parts.slice(4).join("/"));
+      } else {
+        refs = await discoverGitHubSkillRefs(owner, repo);
+      }
+    }
+  }
+  if (refs.length === 0) {
+    const fallbackSlug =
+      parsed.pathname
+        .split("/")
+        .filter((s) => s && !/^skill\.md$/i.test(s) && s !== "main" && s !== "master")
+        .pop()
+        ?.toLowerCase()
+        .replace(/[^a-z0-9-]+/g, "-") || "remote-skill";
+    refs = [{ slug: fallbackSlug, skillMdUrl: parsed.toString() }];
+  }
+
+  const items: SkillSourcePreviewItem[] = [];
+  const seenSlugs = new Set<string>();
+  for (const ref of refs) {
+    try {
+      const { response: res } = await safePublicFetch(ref.skillMdUrl, {
+        allowHttp: false,
+        headers: { "User-Agent": "SapBot-Skill-Installer/1.0" },
+        signal: AbortSignal.timeout(12_000),
+      });
+      if (!res.ok) {
+        await res.body?.cancel().catch(() => {});
+        continue;
+      }
+      const markdown = await readSkillResponseBounded(res, 200_000);
+      if (!markdown.trim()) continue;
+      const fm = parseSkillFrontmatter(markdown, ref.slug);
+      const slug =
+        (fm.name || ref.slug)
+          .toLowerCase()
+          .replace(/[^a-z0-9-]+/g, "-")
+          .replace(/^-+|-+$/g, "") || ref.slug;
+      if (seenSlugs.has(slug)) continue;
+      seenSlugs.add(slug);
+      const scan = scanSkillSecurityRisks(markdown);
+      items.push({
+        slug,
+        name: fm.name || ref.slug,
+        description: fm.description || `Skill from ${parsed.hostname}`,
+        sourceUrl: ref.skillMdUrl,
+        markdown,
+        bundledFiles: [],
+        securityPassed: scan.verdict !== "dangerous",
+        securityFindings: scan.findings.map((f) => ({
+          id: f.rule,
+          severity: (f.severity === "dangerous" ? "high" : "medium") as "high" | "medium",
+          message: f.detail,
+        })),
+      });
+    } catch {
+      // Try next candidate ref
+    }
+  }
+
+  if (items.length === 0) {
+    throw new Error(`Could not find any SKILL.md at ${normalized}`);
+  }
+  return items;
+}
+
+/**
+ * Install one or more SKILL.md entries from a GitHub repository (`owner/repo` or URL)
+ * or direct raw SKILL.md HTTPS URL, including multi-skill repositories.
+ */
 export async function installSkillFromUrl(
   workspaceManager: WorkspaceManager,
   agentWorkspacePath: string | null,
   rawUrl: string,
+  options?: { selectedSlugs?: string[] },
 ): Promise<SkillSummary> {
-  const trimmed = rawUrl.trim();
-  const parsed = new URL(trimmed);
-  if (parsed.protocol !== "https:") {
-    throw new Error("Only https:// skill URLs are supported.");
-  }
-  const host = parsed.hostname.toLowerCase();
-
-  const candidateUrls: string[] = [];
-  if (host === "github.com") {
-    const parts = parsed.pathname.split("/").filter(Boolean);
-    if (parts.length >= 2) {
-      const owner = parts[0];
-      const repo = parts[1]?.replace(/\.git$/, "");
-      if (parts[2] === "blob" && parts.length >= 5) {
-        const branch = parts[3];
-        const rest = parts.slice(4).join("/");
-        candidateUrls.push(`https://raw.githubusercontent.com/${owner}/${repo}/${branch}/${rest}`);
-      } else if (parts[2] === "tree" && parts.length >= 4) {
-        const branch = parts[3];
-        const subpath = parts.slice(4).join("/");
-        const prefix = subpath ? `${subpath}/` : "";
-        candidateUrls.push(`https://raw.githubusercontent.com/${owner}/${repo}/${branch}/${prefix}SKILL.md`);
-      } else {
-        candidateUrls.push(`https://raw.githubusercontent.com/${owner}/${repo}/main/SKILL.md`);
-        candidateUrls.push(`https://raw.githubusercontent.com/${owner}/${repo}/master/SKILL.md`);
-      }
-    }
-  }
-  if (candidateUrls.length === 0) {
-    candidateUrls.push(parsed.toString());
+  const discovered = await inspectSkillSource(rawUrl);
+  const selectedSet =
+    options?.selectedSlugs && options.selectedSlugs.length > 0
+      ? new Set(options.selectedSlugs.map((s) => s.trim().toLowerCase()))
+      : null;
+  const targets = selectedSet
+    ? discovered.filter((item) => selectedSet.has(item.slug.toLowerCase()))
+    : discovered.slice(0, 1);
+  if (targets.length === 0) {
+    throw new Error("None of the selected skill slugs were found in the repository.");
   }
 
-  let markdown = "";
-  let chosenUrl = candidateUrls[0] ?? trimmed;
-  for (const url of candidateUrls) {
-    const { response: res } = await safePublicFetch(url, {
-      allowHttp: false,
-      headers: { "User-Agent": "SapBot-Skill-Installer/1.0" },
-      signal: AbortSignal.timeout(12_000),
+  let lastInstalled: SkillSummary | null = null;
+  for (const item of targets) {
+    const parsed = parseSkillFrontmatter(item.markdown, item.name);
+    lastInstalled = installSkillMarkdown(workspaceManager, agentWorkspacePath, {
+      slug: item.slug,
+      name: item.name,
+      description: item.description,
+      instructions: parsed.body || item.markdown,
     });
-    if (res.ok) {
-      markdown = await readSkillResponseBounded(res, 200_000);
-      chosenUrl = url;
-      break;
-    }
   }
-  if (!markdown.trim()) {
-    throw new Error(`Could not fetch SKILL.md from ${chosenUrl}`);
+  if (!lastInstalled) {
+    throw new Error(`Could not install skill from ${rawUrl}`);
   }
-
-  const fmMatch = markdown.match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/);
-  const frontmatter = fmMatch?.[1] ?? "";
-  const body = (fmMatch?.[2] ?? markdown).trim();
-  const nameMatch = frontmatter.match(/^name:\s*["']?(.+?)["']?\s*$/m);
-  const descMatch = frontmatter.match(/^description:\s*["']?(.+?)["']?\s*$/m);
-
-  const fallbackSlug =
-    chosenUrl
-      .split("/")
-      .filter((s) => s && !/^skill\.md$/i.test(s) && s !== "main" && s !== "master")
-      .pop() ?? "remote-skill";
-  const name = nameMatch?.[1]?.trim() || fallbackSlug;
-  const slug =
-    name
-      .toLowerCase()
-      .replace(/[^a-z0-9-]+/g, "-")
-      .replace(/^-+|-+$/g, "") || "remote-skill";
-
-  return installSkillMarkdown(workspaceManager, agentWorkspacePath, {
-    slug,
-    name,
-    description: descMatch?.[1]?.trim() || `Installed from ${parsed.hostname}`,
-    instructions: body,
-  });
+  return lastInstalled;
 }
 
 const FULL_BACKUP_SKIP_DIRS = new Set(["node_modules", ".git", ".venv", "__pycache__"]);

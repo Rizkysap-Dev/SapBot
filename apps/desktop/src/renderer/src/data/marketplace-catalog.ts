@@ -1,4 +1,4 @@
-import { type CreateAgentInput, MCP_CATALOG_PRESETS } from "@sapbot/contracts";
+import { type CreateAgentInput, CURATED_SKILLS_CATALOG, MCP_CATALOG_PRESETS } from "@sapbot/contracts";
 
 export interface MarketplaceAgentTemplate {
   name: string;
@@ -58,6 +58,10 @@ export interface MarketplaceAppEntry {
 export interface MarketplaceSkillEntry {
   slug: string;
   name: string;
+  category: string;
+  categoryId: string;
+  tags: string[];
+  allowedTools?: string[];
   description: string;
   descriptionId: string;
   instructions: string;
@@ -282,56 +286,14 @@ export const MARKETPLACE_APPS: MarketplaceAppEntry[] = MCP_CATALOG_PRESETS.map((
   requiredArgs: preset.requiredArgs,
 }));
 
-export const MARKETPLACE_SKILLS: MarketplaceSkillEntry[] = [
-  {
-    slug: "clean-architecture",
-    name: "Clean Architecture",
-    description: "Enforces modular boundaries, strict Zod validation, and zero circular imports.",
-    descriptionId: "Menegakkan batas modular, validasi Zod ketat, dan nol impor melingkar.",
-    instructions:
-      "# Clean Architecture Skill\n\n- Keep domain contracts in packages/contracts.\n- Validate external boundaries with Zod schemas.\n- Avoid circular package dependencies.",
-  },
-  {
-    slug: "browser-researcher",
-    name: "Browser Researcher",
-    description: "Uses Embedded Browser DOM snapshots and Vault autofill to complete web workflows.",
-    descriptionId:
-      "Menggunakan snapshot DOM Peramban Tersemat dan pengisian otomatis Brankas untuk menyelesaikan alur web.",
-    instructions:
-      "# Browser Researcher Skill\n\n- Open target URL in Embedded Browser.\n- Capture DOM snapshot before clicking.\n- Use autofill_vault instead of pasting plain-text passwords.",
-  },
-  {
-    slug: "git-release-manager",
-    name: "Git Release Manager",
-    description: "Drafts semantic changelogs, verifies test suites, and creates clean Git commits.",
-    descriptionId:
-      "Menyusun catatan rilis semantik, memverifikasi rangkaian uji, dan membuat commit Git yang rapi.",
-    instructions:
-      "# Git Release Manager Skill\n\n- Run typecheck, lint, and full test suite before committing.\n- Summarize key features and bug fixes accurately from real diffs.",
-  },
-  {
-    slug: "playwright-e2e-tester",
-    name: "Playwright E2E Tester",
-    description: "Generates deterministic Playwright regression tests from recorded UI flows.",
-    descriptionId: "Menghasilkan pengujian regresi Playwright deterministik dari rekaman alur UI.",
-    instructions:
-      "# Playwright E2E Tester Skill\n\n- Prefer accessible role and label locators.\n- Avoid arbitrary sleeps; await network and DOM assertions.",
-  },
-  {
-    slug: "sqlite-migration-architect",
-    name: "SQLite Migration Architect",
-    description: "Writes transactional, forward-compatible SQLite WAL schema migrations.",
-    descriptionId: "Menulis migrasi skema SQLite WAL transaksional yang kompatibel ke depan.",
-    instructions:
-      "# SQLite Migration Architect Skill\n\n- Add sequential numbered schema migrations.\n- Never drop existing user data columns without backfill.",
-  },
-  {
-    slug: "security-threat-auditor",
-    name: "Security Threat Auditor",
-    description: "Audits IPC channels, SQL queries, paths, and token handling against OWASP.",
-    descriptionId:
-      "Mengaudit kanal IPC, kueri SQL, jalur berkas, dan pengelolaan token terhadap standar OWASP.",
-    instructions:
-      "# Security Threat Auditor Skill\n\n- Enforce path canonicalization before file reads/writes.\n- Never leak secrets in logs, bundles, or renderer state.",
-  },
-];
+export const MARKETPLACE_SKILLS: MarketplaceSkillEntry[] = CURATED_SKILLS_CATALOG.map((skill) => ({
+  slug: skill.slug,
+  name: skill.name,
+  category: skill.category,
+  categoryId: skill.categoryId,
+  tags: [...skill.tags],
+  ...(skill.allowedTools ? { allowedTools: [...skill.allowedTools] } : {}),
+  description: skill.description,
+  descriptionId: skill.descriptionId,
+  instructions: skill.instructions,
+}));

@@ -16,7 +16,11 @@ import path, { basename, join } from "node:path";
 import { promisify } from "node:util";
 import { isAutonomousPermissionMode } from "@sapbot/contracts";
 import { resolveExecutable } from "../providers/cli-discovery.js";
-import { resolveSkillsDirectoryFromSkillFile, snapshotSkillMutation } from "../services/skill-curator.js";
+import {
+  resolveSkillsDirectoryFromSkillFile,
+  scanSkillSecurityRisks,
+  snapshotSkillMutation,
+} from "../services/skill-curator.js";
 import type { BuiltinTool, BuiltinToolDeps } from "./builtin-types.js";
 import {
   assertSafePublicUrl,
@@ -259,8 +263,16 @@ export function createLibraryAndSiteTools(deps: BuiltinToolDeps): BuiltinTool[] 
           resolveSkillVersionsRoot(deps.workspaceManager.sharedSkillsRoot, ctx.agent.workspacePath, scope),
           "write",
         );
-        mkdirSync(path.dirname(skillPath), { recursive: true });
         const markdown = formatSkillMarkdown(name, description, content);
+        const securityScan = scanSkillSecurityRisks(markdown);
+        if (securityScan.verdict === "dangerous") {
+          const reasons = securityScan.findings
+            .filter((f) => f.severity === "dangerous")
+            .map((f) => f.detail)
+            .join("; ");
+          throw new Error(`Security guardrail blocked creating skill "${name}": ${reasons}`);
+        }
+        mkdirSync(path.dirname(skillPath), { recursive: true });
         writeFileSync(skillPath, markdown, "utf8");
         const { skillsDir } = resolveSkillsDirectoryFromSkillFile(skillPath);
         if (skillsDir) {
@@ -356,6 +368,14 @@ export function createLibraryAndSiteTools(deps: BuiltinToolDeps): BuiltinTool[] 
             ? String(args.description).trim()
             : (existingMeta?.description ?? "");
         const markdown = formatSkillMarkdown(nextName, nextDesc, content);
+        const securityScan = scanSkillSecurityRisks(markdown);
+        if (securityScan.verdict === "dangerous") {
+          const reasons = securityScan.findings
+            .filter((f) => f.severity === "dangerous")
+            .map((f) => f.detail)
+            .join("; ");
+          throw new Error(`Security guardrail blocked revising skill "${located.slug}": ${reasons}`);
+        }
         writeFileSync(authorizedFilePath, markdown, "utf8");
         const { skillsDir } = resolveSkillsDirectoryFromSkillFile(authorizedFilePath);
         if (skillsDir) {
@@ -522,8 +542,16 @@ export function createLibraryAndSiteTools(deps: BuiltinToolDeps): BuiltinTool[] 
           join(destDir, "SKILL.md"),
           "write",
         );
-        mkdirSync(path.dirname(destFile), { recursive: true });
         const content = readFileSync(sourceFile, "utf8");
+        const securityScan = scanSkillSecurityRisks(content);
+        if (securityScan.verdict === "dangerous") {
+          const reasons = securityScan.findings
+            .filter((f) => f.severity === "dangerous")
+            .map((f) => f.detail)
+            .join("; ");
+          throw new Error(`Security guardrail blocked installing skill "${located.slug}": ${reasons}`);
+        }
+        mkdirSync(path.dirname(destFile), { recursive: true });
         writeFileSync(destFile, content, "utf8");
         return JSON.stringify({
           ok: true,
