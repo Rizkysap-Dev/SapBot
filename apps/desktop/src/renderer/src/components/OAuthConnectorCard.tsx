@@ -340,11 +340,11 @@ export function OAuthConnectorCard({
           </div>
           <button
             type="button"
-            disabled={busy || awaitingBrowserOAuth}
+            disabled={busy || awaitingBrowserOAuth || activeFlow?.status === "pending"}
             onClick={() => void handleBrowserOAuth()}
             className="k3-cta-primary inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold disabled:opacity-50"
           >
-            {busy || awaitingBrowserOAuth ? (
+            {busy || awaitingBrowserOAuth || activeFlow?.status === "pending" ? (
               <Loader2 className="h-3.5 w-3.5 animate-spin" />
             ) : (
               <ExternalLink className="h-3.5 w-3.5" />

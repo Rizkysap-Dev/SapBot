@@ -562,11 +562,10 @@ export function matchesToolPattern(toolName: string, pattern: string, mcpServerN
   const normalizedTool = toolName.toLowerCase();
   const normalizedServer = mcpServerName?.trim().toLowerCase();
 
-  if (normalizedPattern.endsWith("*")) {
-    const prefix = normalizedPattern.slice(0, -1);
-    return (
-      normalizedTool.startsWith(prefix) || (normalizedServer ? normalizedServer.startsWith(prefix) : false)
-    );
+  if (normalizedPattern.includes("*")) {
+    const escaped = normalizedPattern.replace(/[.+?^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*");
+    const globRe = new RegExp(`^${escaped}$`);
+    return globRe.test(normalizedTool) || (normalizedServer ? globRe.test(normalizedServer) : false);
   }
   return normalizedTool === normalizedPattern || normalizedServer === normalizedPattern;
 }
@@ -607,7 +606,11 @@ export function classifyToolActionCategories(params: {
     lowerTool === "gcal_list_events" ||
     lowerTool === "gdrive_search" ||
     lowerTool === "gdrive_read" ||
-    lowerTool === "linkedin_get_profile";
+    lowerTool === "linkedin_get_profile" ||
+    lowerTool === "github_list_repos" ||
+    lowerTool === "github_list_issues" ||
+    lowerTool === "github_get_issue" ||
+    lowerTool === "composio_list_actions";
   const isExternalWriteConnectorTool =
     lowerTool === "gmail_create_draft" ||
     lowerTool === "gmail_send" ||
@@ -615,7 +618,9 @@ export function classifyToolActionCategories(params: {
     lowerTool === "gdrive_create_doc" ||
     lowerTool === "gsheets_append_rows" ||
     lowerTool === "linkedin_create_post" ||
-    lowerTool === "linkedin_delete_post";
+    lowerTool === "linkedin_delete_post" ||
+    lowerTool === "github_create_issue" ||
+    lowerTool === "composio_execute_action";
   const isReadOnlyMacNode =
     lowerTool === "mac_node_status" ||
     lowerTool === "mac_node_apple_app" ||
@@ -697,6 +702,8 @@ export function classifyToolActionCategories(params: {
     lowerTool === "vault_lookup" ||
     lowerTool === "get_vault_totp" ||
     lowerTool === "vault_store" ||
+    lowerTool === "external_vault_list" ||
+    lowerTool === "external_vault_get" ||
     lowerTool.includes("secret")
   ) {
     categories.add("secret");
@@ -831,6 +838,15 @@ export function classifyToolRiskTier(params: {
   } else if (lowerTool === "linkedin_delete_post") {
     requiresExplicitExternalWriteConfirmation = true;
     externalWriteTarget = "LinkedIn Delete";
+  } else if (lowerTool === "github_create_issue") {
+    requiresExplicitExternalWriteConfirmation = true;
+    externalWriteTarget = "GitHub Issue";
+  } else if (lowerTool === "composio_execute_action") {
+    requiresExplicitExternalWriteConfirmation = true;
+    externalWriteTarget =
+      typeof params.args?.actionName === "string" && params.args.actionName.trim()
+        ? `Composio (${params.args.actionName.trim()})`
+        : "Composio Action";
   } else if (
     lowerTool === "gcal_create_event" &&
     Array.isArray(params.args?.attendees) &&

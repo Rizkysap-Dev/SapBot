@@ -106,7 +106,10 @@ describe("Wave 15C — Native Connector Tools (GitHub, Composio, External Vault)
             { status: 201, headers: { "content-type": "application/json" } },
           );
         }
-        if (url.startsWith("https://backend.composio.dev/api/v2/actions")) {
+        if (
+          url.startsWith("https://backend.composio.dev/api/v3/tools") ||
+          url.startsWith("https://backend.composio.dev/api/v2/actions")
+        ) {
           return new Response(
             JSON.stringify({
               items: [

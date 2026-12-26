@@ -274,7 +274,24 @@ export class ConnectorsManager {
     return null;
   }
 
+  #pruneExpiredGitHubDeviceFlows(): void {
+    const now = Date.now();
+    for (const [id, entry] of this.githubDeviceFlows.entries()) {
+      const ttlMs = Math.max(60, entry.state.expiresInSeconds || 900) * 1000;
+      const expiresAtMs = entry.createdAtMs + ttlMs;
+      const isTerminal =
+        entry.state.status === "completed" ||
+        entry.state.status === "failed" ||
+        entry.state.status === "cancelled";
+      if (expiresAtMs + 60_000 < now || (isTerminal && this.githubDeviceFlows.size > 20)) {
+        if (entry.timer) clearTimeout(entry.timer);
+        this.githubDeviceFlows.delete(id);
+      }
+    }
+  }
+
   getGitHubDeviceFlowState(flowId: string): GitHubDeviceFlowState | null {
+    this.#pruneExpiredGitHubDeviceFlows();
     return this.githubDeviceFlows.get(flowId)?.state ?? null;
   }
 
@@ -304,6 +321,7 @@ export class ConnectorsManager {
   }
 
   async startGitHubDeviceFlow(): Promise<GitHubDeviceFlowState> {
+    this.#pruneExpiredGitHubDeviceFlows();
     const flowId = randomUUID();
     const clientId = this.githubOAuthClientId;
 
@@ -1264,17 +1282,20 @@ export class ConnectorsManager {
   /**
    * Lists combined login entries from SapBot Vault + connected 1Password + Bitwarden + Proton Pass.
    */
-  async listCombinedVaultLogins(): Promise<ConnectorVaultEntry[]> {
-    const local = this.db.listVaultItems().map(
-      (v): ConnectorVaultEntry => ({
-        id: v.id,
-        source: "local-vault",
-        title: v.label,
-        username: v.username,
-        domain: v.domain,
-        hasSecret: v.hasSecret,
-      }),
-    );
+  async listCombinedVaultLogins(agentId?: string): Promise<ConnectorVaultEntry[]> {
+    const local = this.db
+      .listVaultItems()
+      .filter((v) => !agentId || v.allowedAgentIds.length === 0 || v.allowedAgentIds.includes(agentId))
+      .map(
+        (v): ConnectorVaultEntry => ({
+          id: v.id,
+          source: "local-vault",
+          title: v.label,
+          username: v.username,
+          domain: v.domain,
+          hasSecret: v.hasSecret,
+        }),
+      );
     const [opItems, bwItems, ppItems] = await Promise.all([
       this.listOnePasswordLogins().catch(() => []),
       this.listBitwardenLogins().catch(() => []),
@@ -1614,10 +1635,18 @@ export class ConnectorsManager {
     }
     let res: Response;
     try {
-      res = await fetch("https://backend.composio.dev/api/v1/client/auth/client_info", {
-        headers: { "x-api-key": clean },
+      // Try Composio v3 auth/project probe first, falling back to legacy v1 client_info.
+      res = await fetch("https://backend.composio.dev/api/v3/tools?limit=1", {
+        headers: { Accept: "application/json", "x-api-key": clean },
         signal: AbortSignal.timeout(10_000),
       });
+      if (res.status === 404 || res.status === 405) {
+        await res.body?.cancel().catch(() => {});
+        res = await fetch("https://backend.composio.dev/api/v1/client/auth/client_info", {
+          headers: { "x-api-key": clean },
+          signal: AbortSignal.timeout(10_000),
+        });
+      }
     } catch (err) {
       throw new Error(
         `Unable to reach Composio API to verify key: ${err instanceof Error ? err.message : String(err)}`,
@@ -1649,33 +1678,46 @@ export class ConnectorsManager {
     if (!apiKey) {
       return { ok: false, actions: [], error: "Composio API key is not configured." };
     }
-    const search = new URLSearchParams();
-    if (params?.appName?.trim()) search.set("apps", params.appName.trim());
-    if (params?.query?.trim()) search.set("useCase", params.query.trim());
     const limit = Math.min(30, Math.max(1, Math.floor(params?.limit ?? 15)));
-    search.set("limit", String(limit));
+    const v3Search = new URLSearchParams();
+    if (params?.appName?.trim()) v3Search.set("toolkit_slug", params.appName.trim().toLowerCase());
+    if (params?.query?.trim()) v3Search.set("search", params.query.trim());
+    v3Search.set("limit", String(limit));
 
     try {
-      const res = await fetch(`https://backend.composio.dev/api/v2/actions?${search.toString()}`, {
+      let res = await fetch(`https://backend.composio.dev/api/v3/tools?${v3Search.toString()}`, {
         headers: { Accept: "application/json", "x-api-key": apiKey },
         signal: AbortSignal.timeout(15_000),
       });
+      if (res.status === 404 || res.status === 405) {
+        await res.body?.cancel().catch(() => {});
+        const v2Search = new URLSearchParams();
+        if (params?.appName?.trim()) v2Search.set("apps", params.appName.trim());
+        if (params?.query?.trim()) v2Search.set("useCase", params.query.trim());
+        v2Search.set("limit", String(limit));
+        res = await fetch(`https://backend.composio.dev/api/v2/actions?${v2Search.toString()}`, {
+          headers: { Accept: "application/json", "x-api-key": apiKey },
+          signal: AbortSignal.timeout(15_000),
+        });
+      }
       if (!res.ok) {
         return { ok: false, actions: [], error: `Composio HTTP ${res.status}` };
       }
       const data = (await res.json().catch(() => ({}))) as {
         items?: Array<{
+          slug?: string;
           name?: string;
           display_name?: string;
+          toolkit?: { slug?: string; name?: string };
           appName?: string;
           app_name?: string;
           description?: string;
         }>;
       };
       const actions = (data.items ?? []).slice(0, limit).map((a) => ({
-        name: String(a.name ?? ""),
-        displayName: String(a.display_name ?? a.name ?? ""),
-        appName: String(a.appName ?? a.app_name ?? ""),
+        name: String(a.slug ?? a.name ?? ""),
+        displayName: String(a.display_name ?? a.name ?? a.slug ?? ""),
+        appName: String(a.toolkit?.slug ?? a.toolkit?.name ?? a.appName ?? a.app_name ?? ""),
         description: String(a.description ?? "").slice(0, 240),
       }));
       return { ok: true, actions: actions.filter((a) => Boolean(a.name)), error: null };
@@ -1691,6 +1733,7 @@ export class ConnectorsManager {
   async executeComposioAction(
     actionName: string,
     input: Record<string, unknown>,
+    options?: { connectedAccountId?: string; entityId?: string },
   ): Promise<{ ok: boolean; data: unknown; error: string | null }> {
     const stored = this.db.getConnectorConfig<{ apiKey?: string }>("composio");
     const apiKey = stored?.apiKey?.trim() || process.env.COMPOSIO_API_KEY?.trim();
@@ -1698,17 +1741,43 @@ export class ConnectorsManager {
       return { ok: false, data: null, error: "Composio API key is not configured." };
     }
     const safeAction = encodeURIComponent(actionName.trim());
+    const v3Body: Record<string, unknown> = {
+      arguments: input,
+      ...(options?.connectedAccountId?.trim()
+        ? { connected_account_id: options.connectedAccountId.trim() }
+        : {}),
+      ...(options?.entityId?.trim() ? { user_id: options.entityId.trim() } : {}),
+    };
     let res: Response;
     try {
-      res = await fetch(`https://backend.composio.dev/api/v2/actions/${safeAction}/execute`, {
+      res = await fetch(`https://backend.composio.dev/api/v3/tools/execute/${safeAction}`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
           "x-api-key": apiKey,
         },
-        body: JSON.stringify({ input }),
+        body: JSON.stringify(v3Body),
         signal: AbortSignal.timeout(20_000),
       });
+      if (res.status === 404 || res.status === 405) {
+        await res.body?.cancel().catch(() => {});
+        const v2Body: Record<string, unknown> = {
+          input,
+          ...(options?.connectedAccountId?.trim()
+            ? { connectedAccountId: options.connectedAccountId.trim() }
+            : {}),
+          ...(options?.entityId?.trim() ? { entityId: options.entityId.trim() } : {}),
+        };
+        res = await fetch(`https://backend.composio.dev/api/v2/actions/${safeAction}/execute`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "x-api-key": apiKey,
+          },
+          body: JSON.stringify(v2Body),
+          signal: AbortSignal.timeout(20_000),
+        });
+      }
     } catch (err) {
       return {
         ok: false,

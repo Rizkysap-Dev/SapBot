@@ -19,11 +19,11 @@ export function resolveRemoteOAuthRedirectUri(params: {
   callbackPath: string;
 }): string | undefined {
   const cleanRemote = params.remoteServerUrl?.trim().replace(/\/+$/, "") || "";
-  const isRemoteNonLoopback = Boolean(cleanRemote) && !isLoopbackHttpUrl(cleanRemote);
+  const isRemoteHttps = /^https:\/\//i.test(cleanRemote) && !isLoopbackHttpUrl(cleanRemote);
   const provided = params.providedRedirectUri?.trim() || "";
   const cleanPath = params.callbackPath.startsWith("/") ? params.callbackPath : `/${params.callbackPath}`;
 
-  if (!isRemoteNonLoopback) {
+  if (!isRemoteHttps) {
     return provided || undefined;
   }
   if (!provided || isLoopbackHttpUrl(provided)) {

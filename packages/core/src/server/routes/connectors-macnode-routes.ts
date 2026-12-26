@@ -267,7 +267,7 @@ export async function handleConnectorsMacNodeRoutes(ctx: RouteContext): Promise<
   }
 
   if (pathname === "/api/connectors/status" && method === "GET") {
-    const [github, onePassword, bitwarden, protonPass, googleWorkspace, linkedIn] = await Promise.all([
+    const [github, onePassword, bitwarden, protonPass, googleWorkspaceRaw, linkedInRaw] = await Promise.all([
       orchestrator.getGitHubConnectorStatus(),
       orchestrator.getOnePasswordStatus(),
       orchestrator.getBitwardenStatus(),
@@ -275,6 +275,15 @@ export async function handleConnectorsMacNodeRoutes(ctx: RouteContext): Promise<
       orchestrator.getGoogleWorkspaceStatus(),
       orchestrator.getLinkedInStatus(),
     ]);
+    const publicBase = ctx.publicUrl?.trim().replace(/\/+$/, "");
+    const vpsCallbackUri =
+      publicBase && (ctx.mode === "vps" || publicBase.startsWith("https://"))
+        ? `${publicBase}/api/connectors/oauth/callback`
+        : null;
+    const googleWorkspace = vpsCallbackUri
+      ? { ...googleWorkspaceRaw, defaultRedirectUri: vpsCallbackUri }
+      : googleWorkspaceRaw;
+    const linkedIn = vpsCallbackUri ? { ...linkedInRaw, defaultRedirectUri: vpsCallbackUri } : linkedInRaw;
     const composio = orchestrator.getComposioStatus();
     writeJson(res, 200, {
       github,
@@ -560,7 +569,8 @@ export async function handleConnectorsMacNodeRoutes(ctx: RouteContext): Promise<
       return true;
     }
     const body = CompleteConnectorOAuthInputSchema.parse(await readJsonBody(req));
-    writeJson(res, 200, await orchestrator.completeConnectorOAuth(body.flowId, body.callbackUrlOrCode));
+    const completed = await orchestrator.completeConnectorOAuth(body.flowId, body.callbackUrlOrCode);
+    writeJson(res, completed.status === "error" ? 400 : 200, completed);
     return true;
   }
 

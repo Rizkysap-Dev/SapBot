@@ -544,18 +544,59 @@ export class SapBotOrchestrator {
     this.connectors = new ConnectorsManager(this.db);
     this.mcpManager.setConnectorEnvResolver({
       resolveServerAuthOverrides: async (server) => {
+        const resolvedEnv: Record<string, string> = {};
+        const resolvedHeaders: Record<string, string> = {};
+        const resolveVaultRef = (rawVal: string): string | null => {
+          const trimmed = rawVal.trim();
+          const bearerPrefix = /^Bearer\s+vault:(.+)$/i.exec(trimmed);
+          if (bearerPrefix?.[1]) {
+            const secret = this.db.getVaultSecret(bearerPrefix[1].trim());
+            return secret?.secret ? `Bearer ${secret.secret}` : null;
+          }
+          if (trimmed.startsWith("vault:")) {
+            const secret = this.db.getVaultSecret(trimmed.slice("vault:".length).trim());
+            return secret?.secret ?? null;
+          }
+          return null;
+        };
+
+        for (const [k, v] of Object.entries(server.env ?? {})) {
+          const resolved = resolveVaultRef(v);
+          if (resolved !== null) {
+            resolvedEnv[k] = resolved;
+          }
+        }
+        for (const [k, v] of Object.entries(server.headers ?? {})) {
+          const resolved = resolveVaultRef(v);
+          if (resolved !== null) {
+            resolvedHeaders[k] = resolved;
+          }
+        }
+
         const lowerUrl = (server.url ?? "").toLowerCase();
         const lowerName = server.name.toLowerCase();
         const isGitHubMcp =
           lowerUrl.includes("api.githubcopilot.com") ||
           server.args.some((arg) => arg.includes("server-github")) ||
           lowerName.includes("github");
-        if (!isGitHubMcp) return null;
-        const ghToken = await this.connectors.getEffectiveGitHubToken();
-        if (!ghToken) return null;
+        if (isGitHubMcp) {
+          const ghToken = await this.connectors.getEffectiveGitHubToken();
+          if (ghToken) {
+            if (!resolvedHeaders.Authorization) {
+              resolvedHeaders.Authorization = `Bearer ${ghToken}`;
+            }
+            if (!resolvedEnv.GITHUB_PERSONAL_ACCESS_TOKEN) {
+              resolvedEnv.GITHUB_PERSONAL_ACCESS_TOKEN = ghToken;
+            }
+          }
+        }
+
+        const hasEnv = Object.keys(resolvedEnv).length > 0;
+        const hasHeaders = Object.keys(resolvedHeaders).length > 0;
+        if (!hasEnv && !hasHeaders) return null;
         return {
-          headers: { Authorization: `Bearer ${ghToken}` },
-          env: { GITHUB_PERSONAL_ACCESS_TOKEN: ghToken },
+          ...(hasHeaders ? { headers: resolvedHeaders } : {}),
+          ...(hasEnv ? { env: resolvedEnv } : {}),
         };
       },
     });

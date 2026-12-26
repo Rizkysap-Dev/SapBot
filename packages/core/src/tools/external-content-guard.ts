@@ -49,6 +49,7 @@ const UNTRUSTED_EXTERNAL_READ_TOOLS = new Set([
   "github_list_issues",
   "github_get_issue",
   "composio_list_actions",
+  "composio_execute_action",
 ]);
 
 export interface ExternalContentScreenResult {
@@ -99,6 +100,15 @@ export function screenUntrustedExternalContent(
     maxLength?: number;
   },
 ): ExternalContentScreenResult {
+  if (rawText.startsWith("<external_content ") && rawText.endsWith("</external_content>")) {
+    return {
+      wrappedText: rawText,
+      sanitizedText: rawText,
+      flagged: /<external_content [^>]*\brisk="/.test(rawText),
+      findings: [],
+      strippedUnicodeCount: 0,
+    };
+  }
   const source = (options?.source ?? "external").replace(/[^a-zA-Z0-9_.:-]/g, "_");
   const { sanitized: unicodeClean, strippedCount } = stripUnsafeInvisibleUnicode(rawText);
   const redacted = redactSecretsFromText(unicodeClean);

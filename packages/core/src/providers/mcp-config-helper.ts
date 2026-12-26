@@ -442,11 +442,27 @@ function getStdioClient(entry) {
   let state = stdioClients.get(entry.name);
   if (state) return state;
 
+  const buildSafeSubprocessEnv = (overrides) => {
+    const safe = {};
+    const allowExact = new Set([
+      "PATH", "HOME", "USER", "LOGNAME", "SHELL", "TERM", "COLORTERM", "TMPDIR", "TEMP", "TMP",
+      "LANG", "TZ", "NODE_ENV", "NO_COLOR", "SSL_CERT_FILE", "SSL_CERT_DIR", "NODE_EXTRA_CA_CERTS",
+      "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "no_proxy",
+      "NPM_CONFIG_CACHE", "UV_CACHE_DIR",
+    ]);
+    for (const [k, v] of Object.entries(process.env)) {
+      if (v === undefined) continue;
+      if (allowExact.has(k) || k.startsWith("LC_") || k.startsWith("XDG_")) {
+        safe[k] = v;
+      }
+    }
+    return { ...safe, ...(overrides || {}) };
+  };
   let nextId = 1;
   let buffer = "";
   const pending = new Map();
   const child = spawn(entry.command, entry.args || [], {
-    env: { ...process.env, ...(entry.env || {}) },
+    env: buildSafeSubprocessEnv(entry.env),
     stdio: ["pipe", "pipe", "pipe"],
   });
 
@@ -535,10 +551,11 @@ function getStdioClient(entry) {
 const httpSessions = new Map();
 
 async function requestHttpMcp(entry, method, params, signal) {
-  const sendPost = async (body, sessionId) => {
+  const sendPost = async (body, sessionId, expectJsonRpcId) => {
     const headers = {
       "Content-Type": "application/json",
       Accept: "application/json, text/event-stream",
+      "MCP-Protocol-Version": "2025-06-18",
       ...(entry.headers || {}),
     };
     if (sessionId) headers["mcp-session-id"] = sessionId;
@@ -549,16 +566,39 @@ async function requestHttpMcp(entry, method, params, signal) {
       signal,
     });
     const nextSid = res.headers.get("mcp-session-id") || sessionId;
-    const text = await res.text();
+    const contentType = res.headers.get("content-type") || "";
     let payload = null;
-    if (res.headers.get("content-type")?.includes("text/event-stream")) {
-      for (const line of text.split(/\\r?\\n/)) {
-        if (line.startsWith("data:")) {
-          try { payload = JSON.parse(line.slice(5).trim()); } catch {}
+    if (contentType.includes("text/event-stream") && res.body) {
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let sseBuf = "";
+      try {
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          sseBuf += decoder.decode(value, { stream: true });
+          const lines = sseBuf.split(/\\r?\\n/);
+          sseBuf = lines.pop() || "";
+          for (const line of lines) {
+            if (!line.startsWith("data:")) continue;
+            try {
+              const parsed = JSON.parse(line.slice(5).trim());
+              payload = parsed;
+              if (expectJsonRpcId === undefined || parsed?.id === expectJsonRpcId) {
+                await reader.cancel().catch(() => {});
+                return { payload, sessionId: nextSid };
+              }
+            } catch {}
+          }
         }
+      } finally {
+        reader.releaseLock();
       }
-    } else if (text.trim()) {
-      try { payload = JSON.parse(text); } catch {}
+    } else {
+      const text = await res.text();
+      if (text.trim()) {
+        try { payload = JSON.parse(text); } catch {}
+      }
     }
     if (!res.ok) {
       throw new Error(payload?.error?.message || "HTTP MCP " + res.status);
@@ -574,17 +614,23 @@ async function requestHttpMcp(entry, method, params, signal) {
         id: 1,
         method: "initialize",
         params: {
-          protocolVersion: "2024-11-05",
+          protocolVersion: "2025-06-18",
           capabilities: {},
           clientInfo: { name: "sapbot-pi-bridge", version: "1.0.0" },
         },
       },
       undefined,
+      1,
     );
     sid = init.sessionId;
     if (sid) httpSessions.set(entry.name, sid);
+    await sendPost(
+      { jsonrpc: "2.0", method: "notifications/initialized", params: {} },
+      sid,
+    ).catch(() => {});
   }
-  const res = await sendPost({ jsonrpc: "2.0", id: Date.now(), method, params }, sid);
+  const rpcId = Date.now();
+  const res = await sendPost({ jsonrpc: "2.0", id: rpcId, method, params }, sid, rpcId);
   if (res.sessionId) httpSessions.set(entry.name, res.sessionId);
   if (res.payload?.error) {
     throw new Error(res.payload.error.message || JSON.stringify(res.payload.error));

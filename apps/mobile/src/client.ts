@@ -1794,6 +1794,7 @@ export class SapBotMobileClient {
     protonPass: ProtonPassConnectorStatus;
     composio: ComposioConnectorStatus;
     googleWorkspace?: GoogleWorkspaceConnectorStatus;
+    linkedIn?: LinkedInConnectorStatus;
     linkedin?: LinkedInConnectorStatus;
   }> {
     return this.request("/api/connectors/status");
@@ -1882,6 +1883,17 @@ export class SapBotMobileClient {
     });
   }
 
+  async disconnectGoogleWorkspace(
+    clearClientConfig = false,
+    adminPin?: string,
+  ): Promise<GoogleWorkspaceConnectorStatus> {
+    return this.request<GoogleWorkspaceConnectorStatus>("/api/connectors/google/disconnect", {
+      method: "POST",
+      headers: this.adminHeaders(adminPin),
+      body: JSON.stringify({ clearClientConfig }),
+    });
+  }
+
   async configureLinkedIn(input: LinkedInConfigInput, adminPin?: string): Promise<LinkedInConnectorStatus> {
     return this.request<LinkedInConnectorStatus>("/api/connectors/linkedin/configure", {
       method: "POST",
@@ -1903,6 +1915,14 @@ export class SapBotMobileClient {
       method: "POST",
       headers: this.adminHeaders(adminPin),
       body: JSON.stringify({ ...(input ?? {}), ...(redirectUri ? { redirectUri } : {}) }),
+    });
+  }
+
+  async disconnectLinkedIn(clearClientConfig = false, adminPin?: string): Promise<LinkedInConnectorStatus> {
+    return this.request<LinkedInConnectorStatus>("/api/connectors/linkedin/disconnect", {
+      method: "POST",
+      headers: this.adminHeaders(adminPin),
+      body: JSON.stringify({ clearClientConfig }),
     });
   }
 
