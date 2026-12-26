@@ -102,7 +102,8 @@ export function McpConnectorsSection({
       setGhStatus(connRes.value.github);
       setBwStatus(connRes.value.bitwarden);
       if (connRes.value.googleWorkspace) setGoogleStatus(connRes.value.googleWorkspace);
-      if (connRes.value.linkedin) setLinkedinStatus(connRes.value.linkedin);
+      const nextLinkedIn = connRes.value.linkedIn ?? connRes.value.linkedin;
+      if (nextLinkedIn) setLinkedinStatus(nextLinkedIn);
     }
   }, [client]);
 
@@ -869,8 +870,35 @@ export function McpConnectorsSection({
               {googleStatus?.connected ? t("Reconnect", "Hubung Ulang") : t("Sign In", "Login")}
             </Text>
           </MotionPressable>
+          {googleStatus?.connected ? (
+            <MotionPressable
+              haptic="medium"
+              disabled={busyId !== null}
+              onPress={() => {
+                if (!client) return;
+                setBusyId("google");
+                void client
+                  .disconnectGoogleWorkspace(false, pin)
+                  .then((next) => {
+                    setGoogleStatus(next);
+                    setNotice(t("Google Workspace disconnected.", "Google Workspace diputuskan."));
+                  })
+                  .catch((err) => handleActionError(err, t("Disconnect failed.", "Gagal memutuskan.")))
+                  .finally(() => setBusyId(null));
+              }}
+              style={styles.pillBtn}
+            >
+              <Text style={styles.pillBtnText}>{t("Disconnect", "Putus")}</Text>
+            </MotionPressable>
+          ) : null}
         </View>
       </View>
+
+      {googleStatus?.defaultRedirectUri ? (
+        <Text style={[styles.muted, { fontSize: 11 }]} selectable>
+          {t("Redirect URI:", "URI Pengalihan:")} {googleStatus.defaultRedirectUri}
+        </Text>
+      ) : null}
 
       {googleShowConfig ? (
         <View style={{ gap: 8 }}>
@@ -941,8 +969,35 @@ export function McpConnectorsSection({
               {linkedinStatus?.connected ? t("Reconnect", "Hubung Ulang") : t("Sign In", "Login")}
             </Text>
           </MotionPressable>
+          {linkedinStatus?.connected ? (
+            <MotionPressable
+              haptic="medium"
+              disabled={busyId !== null}
+              onPress={() => {
+                if (!client) return;
+                setBusyId("linkedin");
+                void client
+                  .disconnectLinkedIn(false, pin)
+                  .then((next) => {
+                    setLinkedinStatus(next);
+                    setNotice(t("LinkedIn disconnected.", "LinkedIn diputuskan."));
+                  })
+                  .catch((err) => handleActionError(err, t("Disconnect failed.", "Gagal memutuskan.")))
+                  .finally(() => setBusyId(null));
+              }}
+              style={styles.pillBtn}
+            >
+              <Text style={styles.pillBtnText}>{t("Disconnect", "Putus")}</Text>
+            </MotionPressable>
+          ) : null}
         </View>
       </View>
+
+      {linkedinStatus?.defaultRedirectUri ? (
+        <Text style={[styles.muted, { fontSize: 11 }]} selectable>
+          {t("Redirect URI:", "URI Pengalihan:")} {linkedinStatus.defaultRedirectUri}
+        </Text>
+      ) : null}
 
       {linkedinShowConfig ? (
         <View style={{ gap: 8 }}>

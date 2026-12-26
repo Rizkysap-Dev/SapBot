@@ -3179,18 +3179,32 @@ export class SapBotDatabase {
 
   // ---- MCP Servers ----
 
+  #encryptMcpSecretMap(map: Record<string, string>): string {
+    const entries = Object.entries(map);
+    if (entries.length === 0) return "{}";
+    return this.#vaultStore.encryptColumnSecret(JSON.stringify(map)) ?? "{}";
+  }
+
+  #decryptMcpRow(row: McpServerRow): McpServerRow {
+    return {
+      ...row,
+      env_json: this.#vaultStore.decryptColumnSecret(row.env_json) ?? "{}",
+      headers_json: this.#vaultStore.decryptColumnSecret(row.headers_json) ?? "{}",
+    };
+  }
+
   listMcpServers(): McpServer[] {
     const rows = this.#db
       .prepare("SELECT * FROM mcp_servers ORDER BY created_at ASC")
       .all() as unknown as McpServerRow[];
-    return rows.map(mapMcpServerRow);
+    return rows.map((row) => mapMcpServerRow(this.#decryptMcpRow(row)));
   }
 
   getMcpServer(id: string): McpServer | null {
     const row = this.#db.prepare("SELECT * FROM mcp_servers WHERE id = ?").get(id) as
       | McpServerRow
       | undefined;
-    return row ? mapMcpServerRow(row) : null;
+    return row ? mapMcpServerRow(this.#decryptMcpRow(row)) : null;
   }
 
   createMcpServer(input: CreateMcpServerInput): McpServer {
@@ -3209,9 +3223,9 @@ export class SapBotDatabase {
         input.transport,
         input.command ?? null,
         JSON.stringify(input.args ?? []),
-        JSON.stringify(input.env ?? {}),
+        this.#encryptMcpSecretMap(input.env ?? {}),
         input.url ?? null,
-        JSON.stringify(input.headers ?? {}),
+        this.#encryptMcpSecretMap(input.headers ?? {}),
         input.enabled ? 1 : 0,
         now,
         now,
@@ -3280,9 +3294,9 @@ export class SapBotDatabase {
         nextTransport,
         nextTransport === "stdio" ? nextCommand : null,
         JSON.stringify(nextTransport === "stdio" ? nextArgs : []),
-        JSON.stringify(nextEnv),
+        this.#encryptMcpSecretMap(nextEnv),
         nextTransport === "http" ? nextUrl : null,
-        JSON.stringify(nextTransport === "http" ? nextHeaders : {}),
+        this.#encryptMcpSecretMap(nextTransport === "http" ? nextHeaders : {}),
         nextEnabled ? 1 : 0,
         nowIso(),
         input.id,

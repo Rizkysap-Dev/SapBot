@@ -142,26 +142,36 @@ export function createConnectorTools(deps: BuiltinToolDeps): BuiltinTool[] {
       parameters: {
         type: "object",
         properties: {
-          to: { type: "string", description: "Recipient email address(es)." },
-          subject: { type: "string", description: "Email subject line." },
-          body: { type: "string", description: "Plain text email body." },
+          to: {
+            type: "string",
+            description: "Recipient email address(es) (required unless draftId is set).",
+          },
+          subject: { type: "string", description: "Email subject line (required unless draftId is set)." },
+          body: { type: "string", description: "Plain text email body (required unless draftId is set)." },
           cc: { type: "string", description: "Optional CC addresses." },
           bcc: { type: "string", description: "Optional BCC addresses." },
           threadId: { type: "string", description: "Optional Gmail threadId." },
           draftId: { type: "string", description: "Optional existing draftId to send directly." },
         },
-        required: ["to", "subject", "body"],
+        required: [],
       },
       execute: async (args, ctx) => {
+        const draftId = typeof args.draftId === "string" ? args.draftId.trim() : "";
+        const to = String(args.to ?? "").trim();
+        const subject = String(args.subject ?? "").trim();
+        const body = String(args.body ?? "");
+        if (!draftId && (!to || !subject)) {
+          throw new Error("Provide either draftId or recipient 'to' and 'subject' to send an email.");
+        }
         const sent = await runGoogle(ctx, () =>
           google.sendGmail({
-            to: String(args.to ?? ""),
-            subject: String(args.subject ?? ""),
-            body: String(args.body ?? ""),
+            to,
+            subject,
+            body,
             cc: typeof args.cc === "string" ? args.cc : undefined,
             bcc: typeof args.bcc === "string" ? args.bcc : undefined,
             threadId: typeof args.threadId === "string" ? args.threadId : undefined,
-            draftId: typeof args.draftId === "string" ? args.draftId : undefined,
+            draftId: draftId || undefined,
           }),
         );
         return JSON.stringify(sent, null, 2);
@@ -882,6 +892,14 @@ export function createConnectorTools(deps: BuiltinToolDeps): BuiltinTool[] {
             description: "Exact Composio action name from composio_list_actions.",
           },
           input: { type: "object", description: "JSON input parameters for the action." },
+          connectedAccountId: {
+            type: "string",
+            description: "Optional Composio connectedAccountId when multiple accounts are linked.",
+          },
+          entityId: {
+            type: "string",
+            description: "Optional Composio userId / entityId scope.",
+          },
         },
         required: ["actionName"],
       },
@@ -891,7 +909,11 @@ export function createConnectorTools(deps: BuiltinToolDeps): BuiltinTool[] {
           args.input && typeof args.input === "object" && !Array.isArray(args.input)
             ? (args.input as Record<string, unknown>)
             : {};
-        const res = await deps.connectors.executeComposioAction(String(args.actionName ?? ""), inputObj);
+        const res = await deps.connectors.executeComposioAction(String(args.actionName ?? ""), inputObj, {
+          connectedAccountId:
+            typeof args.connectedAccountId === "string" ? args.connectedAccountId : undefined,
+          entityId: typeof args.entityId === "string" ? args.entityId : undefined,
+        });
         return JSON.stringify(res, null, 2);
       },
     },
@@ -906,9 +928,9 @@ export function createConnectorTools(deps: BuiltinToolDeps): BuiltinTool[] {
           query: { type: "string", description: "Optional substring filter on title, domain, or username." },
         },
       },
-      execute: async (args) => {
+      execute: async (args, ctx) => {
         if (!deps.connectors) throw new Error("Connectors service is not available.");
-        const all = await deps.connectors.listCombinedVaultLogins();
+        const all = await deps.connectors.listCombinedVaultLogins(ctx.agent.id);
         const q = typeof args.query === "string" ? args.query.trim().toLowerCase() : "";
         const filtered = q
           ? all.filter((item) =>
@@ -932,11 +954,11 @@ export function createConnectorTools(deps: BuiltinToolDeps): BuiltinTool[] {
         },
         required: ["id"],
       },
-      execute: async (args) => {
+      execute: async (args, ctx) => {
         if (!deps.connectors) throw new Error("Connectors service is not available.");
         const id = String(args.id ?? "").trim();
         if (!id) throw new Error("id is required.");
-        const resolved = await deps.connectors.resolveAnyVaultCredentialWithMeta(id);
+        const resolved = await deps.connectors.resolveAnyVaultCredentialWithMeta(id, ctx.agent.id);
         if (!resolved) {
           throw new Error(`External vault credential not found or vault locked: "${id}"`);
         }

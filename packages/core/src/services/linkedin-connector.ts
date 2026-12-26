@@ -20,7 +20,7 @@ export const LINKEDIN_OAUTH_SPEC: OAuthConnectorProviderSpec = {
   supportsPkce: false,
 };
 
-const LINKEDIN_REST_VERSION = "202501";
+const LINKEDIN_REST_VERSION = "202601";
 
 /**
  * Native LinkedIn OAuth 2.0 & social publishing connector supporting member
@@ -67,18 +67,30 @@ export class LinkedInConnectorService {
       }
     }
 
+    const current = this.oauth.getStoredRecord(LINKEDIN_OAUTH_SPEC) ?? stored;
+    const isExpiredWithoutRefresh = Boolean(
+      current.accessToken &&
+        typeof current.expiresAtMs === "number" &&
+        current.expiresAtMs <= Date.now() &&
+        !current.refreshToken,
+    );
+
     return {
-      configured: Boolean(stored.clientId),
-      connected: Boolean(stored.accessToken),
-      hasClientSecret: Boolean(stored.clientSecret),
-      clientIdPreview: maskClientId(stored.clientId),
+      configured: Boolean(current.clientId),
+      connected: Boolean(current.accessToken) && !isExpiredWithoutRefresh,
+      hasClientSecret: Boolean(current.clientSecret),
+      clientIdPreview: maskClientId(current.clientId),
       memberUrn,
       displayName,
       email,
-      scopes: stored.scopes.length > 0 ? stored.scopes : [...LINKEDIN_DEFAULT_SCOPES],
-      expiresAt: stored.expiresAtMs ? new Date(stored.expiresAtMs).toISOString() : null,
+      scopes: current.scopes.length > 0 ? current.scopes : [...LINKEDIN_DEFAULT_SCOPES],
+      expiresAt: current.expiresAtMs ? new Date(current.expiresAtMs).toISOString() : null,
       defaultRedirectUri,
-      error,
+      error:
+        error ??
+        (isExpiredWithoutRefresh
+          ? "LinkedIn OAuth token expired (60-day lifetime). Please reconnect."
+          : null),
     };
   }
 

@@ -19,10 +19,10 @@ export function resolveMobileOAuthRedirectUri(params: {
   const cleanBase = params.serverBaseUrl?.trim().replace(/\/+$/, "") || "";
   const cleanPath = params.callbackPath.startsWith("/") ? params.callbackPath : `/${params.callbackPath}`;
   const provided = params.providedRedirectUri?.trim() || "";
-  const isRemoteNonLoopback = Boolean(cleanBase) && !isLoopbackHttpUrl(cleanBase);
+  const isRemoteHttps = /^https:\/\//i.test(cleanBase) && !isLoopbackHttpUrl(cleanBase);
 
-  if (!isRemoteNonLoopback) {
-    return provided || (cleanBase ? `${cleanBase}${cleanPath}` : undefined);
+  if (!isRemoteHttps) {
+    return provided || (isLoopbackHttpUrl(cleanBase) ? `${cleanBase}${cleanPath}` : undefined);
   }
   if (!provided || isLoopbackHttpUrl(provided)) {
     return `${cleanBase}${cleanPath}`;

@@ -464,6 +464,10 @@ export class SapBotToolEngine {
             detail: `Flagged ${alias} output (${screened.findings.join(", ")})`,
           });
         }
+        return {
+          ...mcpResult,
+          content: screened.flagged ? screened.wrappedText : screened.sanitizedText,
+        };
       }
       return mcpResult;
     } catch (err) {
@@ -666,6 +670,7 @@ export class SapBotToolEngine {
           await this.#deps.checkpoints.ensurePreTurnSnapshot(ctx.runKey ?? ctx.messageId, snapshotRoot);
         }
         const output = await builtin.execute(args, ctx);
+        let finalOutput = output;
         if (builtin.name !== "call_mcp_tool" && isUntrustedExternalToolName(builtin.name) && output) {
           const screened = screenUntrustedExternalContent(output, {
             source: builtin.name,
@@ -678,8 +683,9 @@ export class SapBotToolEngine {
               detail: `Flagged ${builtin.name} output (${screened.findings.join(", ")})`,
             });
           }
+          finalOutput = screened.flagged ? screened.wrappedText : screened.sanitizedText;
         }
-        return await runAfterHook({ content: output, isError: false });
+        return await runAfterHook({ content: finalOutput, isError: false });
       } catch (err) {
         return await runAfterHook({
           content: err instanceof Error ? err.message : String(err),

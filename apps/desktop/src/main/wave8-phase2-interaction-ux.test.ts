@@ -61,6 +61,16 @@ describe("Wave 8 Phase 2 — Desktop Interaction UX & Remote VPS OAuth", () => {
       }),
       "http://127.0.0.1:43820/oauth/callback",
     );
+
+    // Non-HTTPS LAN/IP remote URLs must NOT be rewritten into invalid non-HTTPS OAuth 2.1 redirect URIs
+    assert.equal(
+      resolveRemoteOAuthRedirectUri({
+        providedRedirectUri: "http://127.0.0.1:43820/oauth/callback",
+        remoteServerUrl: "http://192.168.1.50:4820",
+        callbackPath: "/api/connectors/oauth/callback",
+      }),
+      "http://127.0.0.1:43820/oauth/callback",
+    );
   });
 
   it("merges per-agent pending interactions without wiping other agents", () => {

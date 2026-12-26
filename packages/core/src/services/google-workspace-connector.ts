@@ -168,9 +168,15 @@ export class GoogleWorkspaceConnectorService {
     }
 
     const current = this.oauth.getStoredRecord(GOOGLE_WORKSPACE_OAUTH_SPEC) ?? stored;
+    const isExpiredWithoutRefresh = Boolean(
+      current.accessToken &&
+        typeof current.expiresAtMs === "number" &&
+        current.expiresAtMs <= Date.now() &&
+        !current.refreshToken,
+    );
     return {
       configured: Boolean(current.clientId),
-      connected: Boolean(current.accessToken),
+      connected: Boolean(current.accessToken) && !isExpiredWithoutRefresh,
       hasClientSecret: Boolean(current.clientSecret),
       clientIdPreview: maskClientId(current.clientId),
       accountEmail,
@@ -178,7 +184,11 @@ export class GoogleWorkspaceConnectorService {
       scopes: current.scopes.length > 0 ? current.scopes : [...GOOGLE_WORKSPACE_DEFAULT_SCOPES],
       expiresAt: current.expiresAtMs ? new Date(current.expiresAtMs).toISOString() : null,
       defaultRedirectUri,
-      error,
+      error:
+        error ??
+        (isExpiredWithoutRefresh
+          ? "Google Workspace OAuth token expired without a refresh token. Please reconnect."
+          : null),
     };
   }
 
@@ -418,11 +428,12 @@ export class GoogleWorkspaceConnectorService {
     const url = new URL("https://www.googleapis.com/drive/v3/files");
     const qParts = ["trashed = false"];
     if (input.query?.trim()) {
-      const escaped = input.query.trim().replace(/'/g, "\\'");
+      const escaped = input.query.trim().replace(/\\/g, "\\\\").replace(/'/g, "\\'");
       qParts.push(`(name contains '${escaped}' or fullText contains '${escaped}')`);
     }
     if (input.mimeType?.trim()) {
-      qParts.push(`mimeType = '${input.mimeType.trim().replace(/'/g, "\\'")}'`);
+      const escapedMime = input.mimeType.trim().replace(/\\/g, "\\\\").replace(/'/g, "\\'");
+      qParts.push(`mimeType = '${escapedMime}'`);
     }
     url.searchParams.set("q", qParts.join(" and "));
     url.searchParams.set("pageSize", String(Math.max(1, Math.min(30, input.maxResults ?? 15))));
