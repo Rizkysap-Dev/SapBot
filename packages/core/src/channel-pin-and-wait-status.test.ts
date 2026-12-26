@@ -91,13 +91,20 @@ describe("Channel Admin PIN hardening & DELETE /api/waits/:id status forwarding"
     const channelId = createdJson.channel.id;
     assert.equal(createdJson.channel.name, "ops");
 
-    // 3. POST /api/channels/:id/messages requires Admin PIN (GET remains allowed)
+    // 3. POST /api/channels/:id/messages and POST /api/channels/:id/stop align with 1:1 chat (authenticated Owner allowed without Admin PIN)
     const msgNoPin = await fetch(`${baseUrl}/api/channels/${encodeURIComponent(channelId)}/messages`, {
       method: "POST",
       headers: authHeaders,
-      body: JSON.stringify({ content: "Hello without @mention", attachmentPaths: [] }),
+      body: JSON.stringify({ content: "Hello without PIN", attachmentPaths: [] }),
     });
-    assert.equal(msgNoPin.status, 403);
+    assert.equal(msgNoPin.status, 201);
+
+    const stopNoPin = await fetch(`${baseUrl}/api/channels/${encodeURIComponent(channelId)}/stop`, {
+      method: "POST",
+      headers: authHeaders,
+      body: JSON.stringify({}),
+    });
+    assert.equal(stopNoPin.status, 200);
 
     const msgWithPin = await fetch(`${baseUrl}/api/channels/${encodeURIComponent(channelId)}/messages`, {
       method: "POST",

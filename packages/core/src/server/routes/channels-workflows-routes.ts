@@ -208,9 +208,6 @@ export async function handleChannelsWorkflowsRoutes(ctx: RouteContext): Promise<
       return true;
     }
     if (method === "POST") {
-      if (!auth.requireAdminPinHttp(req, res, `Post message to channel "${channelId}"`)) {
-        return true;
-      }
       const body = JsonRecordSchema.parse(await readJsonBody(req));
       const parsed = SendChannelMessageInputSchema.parse({ ...body, channelId });
       const targetAgent = parsed.targetAgentId
@@ -276,9 +273,6 @@ export async function handleChannelsWorkflowsRoutes(ctx: RouteContext): Promise<
   const channelStopMatch = pathname.match(/^\/api\/channels\/([^/]+)\/stop$/);
   if (channelStopMatch && method === "POST") {
     const channelId = decodeRouteParam(channelStopMatch[1], "channelId");
-    if (!auth.requireAdminPinHttp(req, res, `Stop active channel agents "${channelId}"`)) {
-      return true;
-    }
     const body = JsonRecordSchema.parse(await readJsonBody(req).catch(() => ({})));
     const processId =
       typeof body.processId === "string" && body.processId.trim() ? body.processId.trim() : undefined;

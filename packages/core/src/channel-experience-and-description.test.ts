@@ -212,12 +212,12 @@ describe("Channel Experience Upgrade & create_agent optional description", () =>
       memberAgentIds: [specialist.id],
     });
 
-    // The lead resolves as a channel participant without rewriting explicit membership.
+    // Promoting a Channel Lead automatically includes them in memberAgentIds for consistent membership counts.
     const updatedChannel = orchestrator.updateChannel({
       id: channel.id,
       ownerAgentId: lead.id,
     });
-    assert.deepEqual(updatedChannel.memberAgentIds, [specialist.id]);
+    assert.deepEqual(updatedChannel.memberAgentIds, [lead.id, specialist.id]);
 
     const dispatched: Array<{ agentId: string; prompt: string }> = [];
     orchestrator.runQuickPrompt = (async (agentId, prompt) => {

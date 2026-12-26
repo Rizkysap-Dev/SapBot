@@ -835,6 +835,7 @@ export class SapBotOrchestrator {
     this.bridgeIngress = new BridgeIngressService({
       db: this.db,
       bridgeManager: this.bridgeManager,
+      sharedRoot: this.workspaceManager.sharedRoot,
       emit: (event) => this.emit(event),
       isDisposed: () => this.disposed,
       isEstopEngaged: () => this.estop.isEngaged(),
@@ -843,6 +844,8 @@ export class SapBotOrchestrator {
       cancelAgentRuns: (agentId) => {
         this.abortAgent(agentId);
       },
+      stopChannelDispatch: (channelId) => this.stopChannelDispatch(channelId),
+      compactChannel: (channelId) => this.compactChannel(channelId),
       transcribeVoiceAudio: async (audioBase64, mimeType) => {
         const res = await this.transcribeAudio({ audioBase64, mimeType, language: "auto" });
         return res.transcript;
