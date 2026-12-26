@@ -213,35 +213,43 @@ describe("Wave 25A-1 — Core Security, Memory Graph, A2A, Realtime Voice & Plug
       return j.ticket;
     };
 
+    const [ticketA, ticketB] = await Promise.all([getTicket(), getTicket()]);
     const wsA = new WebSocket(
-      `ws://127.0.0.1:${info.port}/ws/voice-realtime?ticket=${encodeURIComponent(await getTicket())}`,
+      `ws://127.0.0.1:${info.port}/ws/voice-realtime?ticket=${encodeURIComponent(ticketA)}`,
     );
     const wsB = new WebSocket(
-      `ws://127.0.0.1:${info.port}/ws/voice-realtime?ticket=${encodeURIComponent(await getTicket())}`,
+      `ws://127.0.0.1:${info.port}/ws/voice-realtime?ticket=${encodeURIComponent(ticketB)}`,
     );
     cleanups.push(() => {
       wsA.close();
       wsB.close();
     });
 
-    await Promise.all([
-      new Promise<void>((res) => wsA.once("open", () => res())),
-      new Promise<void>((res) => wsB.once("open", () => res())),
-    ]);
+    const waitOpen = (ws: WebSocket) =>
+      ws.readyState === WebSocket.OPEN
+        ? Promise.resolve()
+        : new Promise<void>((res, rej) => {
+            ws.once("open", () => res());
+            ws.once("error", rej);
+          });
+
+    await Promise.all([waitOpen(wsA), waitOpen(wsB)]);
 
     const nextMsg = (ws: WebSocket) =>
       new Promise<Record<string, unknown>>((resolve) => {
         ws.once("message", (d) => resolve(JSON.parse(String(d)) as Record<string, unknown>));
       });
 
+    const readyAPromise = nextMsg(wsA);
     wsA.send(JSON.stringify({ type: "session.start", agentId: agent.id }));
-    const readyA = await nextMsg(wsA);
+    const readyA = await readyAPromise;
     const sessionAId = (readyA.session as { id: string }).id;
     assert.ok(sessionAId);
 
     // Cross-session barge-in attempt from wsB must be rejected
+    const errBPromise = nextMsg(wsB);
     wsB.send(JSON.stringify({ type: "barge_in", sessionId: sessionAId }));
-    const errB = await nextMsg(wsB);
+    const errB = await errBPromise;
     assert.equal(errB.type, "error");
     assert.match(String(errB.error ?? ""), /does not belong/i);
   });
