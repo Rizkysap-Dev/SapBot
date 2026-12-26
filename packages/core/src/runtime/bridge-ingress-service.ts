@@ -1,8 +1,10 @@
 import { randomUUID } from "node:crypto";
-import { readFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import os from "node:os";
+import path from "node:path";
 import type {
   AttachmentRef,
+  Channel,
   ChannelMessage,
   CreateMessagingBridgeInput,
   InteractionRequest,
@@ -21,16 +23,20 @@ import { BotLoopGuard } from "../providers/loop-guard.js";
 import type { MacNodeTriggerOrigin } from "../services/mac-node-hub.js";
 import type { SapBotDatabase } from "../storage/database.js";
 import { safePublicFetch } from "../tools/network-security.js";
+import { validateStagedAttachmentInput } from "../tools/tool-security.js";
 
 export interface BridgeIngressServiceDeps {
   db: SapBotDatabase;
   bridgeManager: MessagingBridgeManager;
+  sharedRoot?: string;
   emit: (event: WsServerEvent) => void;
   isDisposed: () => boolean;
   isEstopEngaged?: () => boolean;
   listPendingInteractions?: () => InteractionRequest[];
   resolveInteraction?: (input: ResolveInteractionInput) => boolean;
   cancelAgentRuns?: (agentId: string) => void;
+  stopChannelDispatch?: (channelId: string) => number;
+  compactChannel?: (channelId: string) => Channel;
   transcribeVoiceAudio?: (audioBase64: string, mimeType: string) => Promise<string>;
   runQuickPrompt: (
     agentId: string,
@@ -72,6 +78,7 @@ export class BridgeIngressService {
   private readonly chatModelOverrides = new Map<string, string>();
   private readonly chatThreadOverrides = new Map<string, string>();
   private readonly activeBridgeChatsByThread = new Map<string, { bridgeId: string; chatId: string }>();
+  private readonly activeBridgeChatsByChannel = new Map<string, { bridgeId: string; chatId: string }>();
   private readonly forwardedInteractionsByChat = new Map<string, Set<string>>();
 
   constructor(deps: BridgeIngressServiceDeps) {
@@ -85,6 +92,7 @@ export class BridgeIngressService {
     this.chatModelOverrides.clear();
     this.chatThreadOverrides.clear();
     this.activeBridgeChatsByThread.clear();
+    this.activeBridgeChatsByChannel.clear();
     this.forwardedInteractionsByChat.clear();
   }
 
@@ -93,7 +101,9 @@ export class BridgeIngressService {
    * (with native inline Approve/Deny buttons on Telegram/Discord/Slack or numbered reply on WhatsApp).
    */
   async forwardInteractionToOriginBridge(request: InteractionRequest): Promise<boolean> {
-    const binding = this.activeBridgeChatsByThread.get(request.threadId);
+    const binding =
+      this.activeBridgeChatsByThread.get(request.threadId) ??
+      (request.channelId ? this.activeBridgeChatsByChannel.get(request.channelId) : undefined);
     if (!binding) return false;
     const found = this.deps.db
       .listMessagingBridgesWithTokens()
@@ -426,18 +436,82 @@ export class BridgeIngressService {
         : incoming.text;
 
     if (incoming.bridge.targetType === "channel") {
+      const channelId = incoming.bridge.targetId;
+      this.activeBridgeChatsByChannel.set(channelId, {
+        bridgeId: incoming.bridge.id,
+        chatId: incoming.chatId,
+      });
+
+      const channelAttachmentPaths: string[] = [];
+      const skippedAttachments: string[] = [];
+      if (stagedAttachmentPaths.length > 0 && this.deps.sharedRoot) {
+        const tmpAttachmentsDir = path.join(this.deps.sharedRoot, ".tmp-attachments");
+        await mkdir(tmpAttachmentsDir, { recursive: true });
+        for (const att of incoming.attachments ?? []) {
+          try {
+            const rawBuf = await readFile(att.filePath);
+            const validated = validateStagedAttachmentInput(att.fileName, rawBuf.toString("base64"), false);
+            const stagedDest = path.join(
+              tmpAttachmentsDir,
+              `bridge-${Date.now()}-${randomUUID().slice(0, 8)}-${validated.safeFileName}`,
+            );
+            await writeFile(stagedDest, validated.buffer);
+            channelAttachmentPaths.push(stagedDest);
+          } catch {
+            skippedAttachments.push(att.fileName);
+          }
+        }
+      } else {
+        channelAttachmentPaths.push(...stagedAttachmentPaths);
+      }
+
+      const channelContent =
+        skippedAttachments.length > 0
+          ? `${enrichedText}\n\n[Skipped unsupported/oversized bridge attachment(s): ${skippedAttachments.join(", ")}]`
+          : enrichedText;
+
+      const channel = this.deps.db.getChannel(channelId);
+      const overrideAgentId = this.chatAgentOverrides.get(chatKey);
+      const validOverrideTarget =
+        overrideAgentId &&
+        channel &&
+        !channelContent.includes("@") &&
+        (overrideAgentId === channel.ownerAgentId || channel.memberAgentIds.includes(overrideAgentId))
+          ? overrideAgentId
+          : undefined;
+
       const replies = await this.deps.sendChannelMessageAndCollectReplies(
         {
-          channelId: incoming.bridge.targetId,
+          channelId,
           senderType: "user",
           senderId: `${incoming.bridge.platform}:${incoming.chatId}`,
           senderName: `${incoming.senderName} (${incoming.bridge.platform})`,
-          content: enrichedText,
-          attachmentPaths: stagedAttachmentPaths,
+          content: channelContent,
+          ...(validOverrideTarget ? { targetAgentId: validOverrideTarget } : {}),
+          attachmentPaths: channelAttachmentPaths,
         },
         { nonInteractive: false },
       );
+
       if (replies.length > 0) {
+        const replyAttachmentPaths = Array.from(
+          new Set(
+            replies
+              .flatMap((m) => m.attachments ?? [])
+              .map((att) => att.path)
+              .filter((p): p is string => typeof p === "string" && p.trim().length > 0),
+          ),
+        );
+        if (replyAttachmentPaths.length > 0 && incoming.bridge.mediaEnabled !== false) {
+          const found = this.deps.db
+            .listMessagingBridgesWithTokens()
+            .find((b) => b.bridge.id === incoming.bridge.id);
+          if (found) {
+            await this.deps.bridgeManager
+              .sendOutbound(found.bridge, found.botToken, "", incoming.chatId, replyAttachmentPaths)
+              .catch(() => {});
+          }
+        }
         return replies.map((m) => `[${m.senderName}] ${m.content}`).join("\n\n");
       }
       return null;
@@ -593,6 +667,12 @@ export class BridgeIngressService {
     if (binding && binding.bridgeId === bridge.id && binding.chatId === chatId) {
       return true;
     }
+    if (interaction.channelId) {
+      const channelBinding = this.activeBridgeChatsByChannel.get(interaction.channelId);
+      if (channelBinding && channelBinding.bridgeId === bridge.id && channelBinding.chatId === chatId) {
+        return true;
+      }
+    }
     const chatKey = `${bridge.id}:${chatId}`;
     if (this.forwardedInteractionsByChat.get(chatKey)?.has(interaction.id)) {
       return true;
@@ -693,6 +773,98 @@ export class BridgeIngressService {
     const [cmdRaw, ...rest] = rawInput.split(/\s+/);
     const cmd = (cmdRaw ?? "").toLowerCase();
     const arg = rest.join(" ").trim();
+
+    if (bridge.targetType === "channel") {
+      const channel = this.deps.db.getChannel(bridge.targetId);
+      const channelLabel = channel ? `#${channel.name}` : bridge.targetId;
+      const allAgents = this.deps.db.listAgents();
+      const memberIds = channel
+        ? Array.from(
+            new Set([...(channel.ownerAgentId ? [channel.ownerAgentId] : []), ...channel.memberAgentIds]),
+          )
+        : [];
+      const memberAgents = allAgents.filter((a) => memberIds.includes(a.id));
+      const leadAgent = channel?.ownerAgentId
+        ? allAgents.find((a) => a.id === channel.ownerAgentId)
+        : memberAgents[0];
+
+      if (cmd === "/stop") {
+        const stopped = this.deps.stopChannelDispatch?.(bridge.targetId) ?? 0;
+        return stopped > 0
+          ? `🛑 Stopped ${stopped} active agent run(s) in **${channelLabel}**.`
+          : `No active agent runs in **${channelLabel}**.`;
+      }
+
+      if (cmd === "/compact") {
+        if (!channel || !this.deps.compactChannel) {
+          return `Channel **${channelLabel}** is unavailable for compaction.`;
+        }
+        this.deps.compactChannel(channel.id);
+        return `🗜️ Compacted earlier context for **${channelLabel}**.`;
+      }
+
+      if (cmd === "/new") {
+        return `Channel **${channelLabel}** uses shared team history. Use \`/compact\` to summarize earlier messages, or clear history from SapBot.`;
+      }
+
+      if (cmd === "/status") {
+        const pendingCount = this.deps.listPendingInteractions?.().length ?? 0;
+        const unreadCount = this.deps.db.notifications.countUnread();
+        const overrideId = this.chatAgentOverrides.get(chatKey);
+        const overrideAgent = overrideId ? memberAgents.find((a) => a.id === overrideId) : undefined;
+        const membersSummary =
+          memberAgents.length > 0
+            ? memberAgents.map((a) => `@${a.name}${a.id === leadAgent?.id ? " (Lead)" : ""}`).join(", ")
+            : "(no members)";
+        return [
+          `📊 **SapBot Channel Status (${os.hostname()})**`,
+          `• Channel: ${channelLabel} (${channel?.status ?? "missing"})`,
+          `• Channel Lead: ${leadAgent ? leadAgent.name : "none"}`,
+          `• Members: ${membersSummary}`,
+          ...(overrideAgent ? [`• Default reply target override: @${overrideAgent.name}`] : []),
+          `• Pending approval: ${pendingCount} · Unread notifications: ${unreadCount}`,
+          `• Commands: /stop, /compact, /status, /agent <member|reset>, /approve, /deny`,
+        ].join("\n");
+      }
+
+      if (cmd === "/agent") {
+        const isTrustedScopedChat =
+          (Boolean(bridge.allowedChatId) && bridge.allowedChatId?.trim() === chatId.trim()) ||
+          (bridge.allowedSenders?.length ?? 0) > 0;
+        if (!isTrustedScopedChat) {
+          return "The `/agent` command is disabled on open bridges. Configure Allowed Chat ID or Allowed Senders first.";
+        }
+        const currentOverrideId = this.chatAgentOverrides.get(chatKey);
+        if (!arg) {
+          const list = memberAgents
+            .map(
+              (a) =>
+                `• ${a.name}${a.id === currentOverrideId ? " *(default target)*" : a.id === leadAgent?.id ? " *(Lead)*" : ""} — ${a.role || a.model}`,
+            )
+            .join("\n");
+          return `Channel **${channelLabel}** members:\n${list || "(none)"}\n\nUse \`/agent <name>\` to route unmentioned messages to a member, \`/agent reset\` to restore auto-routing, or mention \`@Name\` directly.`;
+        }
+        if (arg.toLowerCase() === "reset") {
+          this.chatAgentOverrides.delete(chatKey);
+          return `🔄 Channel routing reset to default (Channel Lead & \`@mentions\`) in **${channelLabel}**.`;
+        }
+        const lower = arg.toLowerCase();
+        const matched = memberAgents.find(
+          (a) => a.id === arg || a.name.toLowerCase() === lower || a.name.toLowerCase().includes(lower),
+        );
+        if (!matched) {
+          return `Agent "${arg}" is not a member of **${channelLabel}**. Run \`/agent\` to list channel members.`;
+        }
+        this.chatAgentOverrides.set(chatKey, matched.id);
+        return `🤖 Default reply target in **${channelLabel}** set to **${matched.name}** (explicit \`@mentions\` still take precedence).`;
+      }
+
+      if (cmd === "/model") {
+        return `Channel **${channelLabel}** coordinates multiple agents, each using its own configured model. Update individual agent models in SapBot Settings.`;
+      }
+
+      return null;
+    }
 
     const activeAgentId = this.chatAgentOverrides.get(chatKey) ?? bridge.targetId;
     const activeAgent = this.deps.db.getAgent(activeAgentId);

@@ -1049,8 +1049,15 @@ export class MessagingStore {
       if (!existing) throw new Error(`Channel not found: ${input.id}`);
       const nextName = input.name ?? existing.name;
       const nextTopic = input.topic ?? existing.topic;
-      const nextOwner = input.ownerAgentId !== undefined ? input.ownerAgentId : existing.ownerAgentId;
-      const nextMembers = input.memberAgentIds ?? existing.memberAgentIds;
+      let nextOwner = input.ownerAgentId !== undefined ? input.ownerAgentId : existing.ownerAgentId;
+      let nextMembers = Array.from(new Set(input.memberAgentIds ?? existing.memberAgentIds));
+      if (input.ownerAgentId !== undefined) {
+        if (nextOwner && !nextMembers.includes(nextOwner)) {
+          nextMembers = [nextOwner, ...nextMembers];
+        }
+      } else if (input.memberAgentIds !== undefined && nextOwner && !nextMembers.includes(nextOwner)) {
+        nextOwner = nextMembers[0] ?? null;
+      }
       const nextStatus = input.status ?? existing.status;
       const nextInstructions = input.instructions !== undefined ? input.instructions : existing.instructions;
       const nextBrowserPolicy =
