@@ -1,4 +1,9 @@
 import type { PreAuthRouteContext } from "./routes/route-context.js";
+import { CLIENT_ICON_ENGINE_JS } from "./web-dashboard/icons.js";
+import { WEB_DASHBOARD_CSS } from "./web-dashboard/styles.js";
+import { WEB_DASHBOARD_HTML } from "./web-dashboard/template.js";
+
+export { WEB_DASHBOARD_CSS, WEB_DASHBOARD_HTML };
 
 const WEB_DASHBOARD_CSP = [
   "default-src 'self'",
@@ -35,380 +40,8 @@ function writeDashboardAsset(
   ctx.res.end(body);
 }
 
-export const WEB_DASHBOARD_HTML = `<!doctype html>
-<html lang="en" data-theme="dark">
-<head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>SapBot — Hosted Web Console</title>
-  <link rel="stylesheet" href="/dashboard/app.css" />
-</head>
-<body>
-  <div id="app" class="app-shell">
-    <div id="auth-view" class="auth-wrap">
-      <div class="auth-card">
-        <div class="brand-row">
-          <span class="brand-dot" aria-hidden="true"></span>
-          <div>
-            <h1>SapBot Web Console</h1>
-            <p id="host-meta" class="muted">Connecting to host...</p>
-          </div>
-        </div>
-
-        <div class="tab-strip" role="tablist" aria-label="Sign-in method">
-          <button type="button" class="tab-btn active" data-auth-tab="login">Sign In</button>
-          <button type="button" class="tab-btn" data-auth-tab="setup">First-Time Setup</button>
-          <button type="button" class="tab-btn" data-auth-tab="token">Bearer Token</button>
-        </div>
-
-        <form id="login-form" class="auth-form">
-          <label class="field">
-            <span>Username</span>
-            <input id="login-username" type="text" autocomplete="username" required placeholder="owner" />
-          </label>
-          <label class="field">
-            <span>Password</span>
-            <input id="login-password" type="password" autocomplete="current-password" required placeholder="••••••••" />
-          </label>
-          <label class="remember-row">
-            <input id="login-remember" type="checkbox" checked />
-            <span>Remember session in this browser</span>
-          </label>
-          <button type="submit" class="btn btn-primary">Sign In</button>
-        </form>
-
-        <form id="setup-form" class="auth-form hidden">
-          <label class="field">
-            <span>Owner Username</span>
-            <input id="setup-username" type="text" autocomplete="username" required placeholder="owner" />
-          </label>
-          <label class="field">
-            <span>Password (min 8 chars)</span>
-            <input id="setup-password" type="password" autocomplete="new-password" required minlength="8" placeholder="Create strong password" />
-          </label>
-          <label class="field">
-            <span id="setup-pairing-label">Pairing Token (optional on localhost)</span>
-            <input id="setup-pairing" type="password" autocomplete="off" placeholder="Paste pairing token for VPS setup" />
-            <span id="setup-pairing-hint" class="muted tiny hidden">On your VPS, run: sapbot-server --print-pairing</span>
-          </label>
-          <label class="remember-row">
-            <input id="setup-remember" type="checkbox" checked />
-            <span>Remember session in this browser</span>
-          </label>
-          <button type="submit" class="btn btn-primary">Create Owner Account</button>
-        </form>
-
-        <form id="token-form" class="auth-form hidden">
-          <label class="field">
-            <span>Host / Session Bearer Token</span>
-            <input id="token-input" type="password" autocomplete="off" required placeholder="Paste Bearer token" />
-          </label>
-          <label class="remember-row">
-            <input id="token-remember" type="checkbox" checked />
-            <span>Remember session in this browser</span>
-          </label>
-          <button type="submit" class="btn btn-primary">Connect with Token</button>
-        </form>
-
-        <div id="auth-error" class="alert alert-danger hidden" role="alert"></div>
-      </div>
-    </div>
-
-    <div id="console-view" class="console-layout hidden">
-      <div id="sidebar-backdrop" class="sidebar-backdrop hidden" aria-hidden="true"></div>
-      <aside id="console-sidebar" class="sidebar" aria-label="Primary sidebar">
-        <div class="sidebar-head">
-          <div class="brand-row min-w-0">
-            <span class="brand-dot" aria-hidden="true"></span>
-            <div class="min-w-0">
-              <div class="brand-title">SapBot</div>
-              <div id="sidebar-host" class="muted tiny truncate">Host</div>
-            </div>
-          </div>
-          <div class="row-gap">
-            <span id="ws-badge" class="pill pill-muted">WS</span>
-            <button type="button" id="sidebar-close-btn" class="btn btn-secondary btn-sm mobile-only" aria-label="Close navigation">Close</button>
-          </div>
-        </div>
-
-        <nav class="nav-list" aria-label="Console navigation">
-          <button type="button" class="nav-item active" data-nav="overview">Overview &amp; Daily Brief</button>
-          <button type="button" class="nav-item" data-nav="chat">Agent Chat</button>
-          <button type="button" class="nav-item" data-nav="channels">Channels</button>
-          <button type="button" class="nav-item" data-nav="kanban">Kanban Board</button>
-          <button type="button" class="nav-item" data-nav="swarms">Swarms &amp; Canvas</button>
-          <button type="button" class="nav-item" data-nav="inbox">
-            <span>Notifications</span>
-            <span id="nav-unread-badge" class="badge hidden">0</span>
-          </button>
-          <button type="button" class="nav-item" data-nav="security">
-            <span>Security &amp; Setup</span>
-            <span id="nav-pin-badge" class="badge hidden">!</span>
-          </button>
-        </nav>
-
-        <div class="sidebar-foot">
-          <label class="field compact">
-            <span>Admin PIN (optional)</span>
-            <input id="admin-pin-input" type="password" autocomplete="off" placeholder="Required for ESTOP / approvals" />
-          </label>
-          <div class="foot-actions">
-            <button type="button" id="theme-toggle-btn" class="btn btn-secondary btn-sm">Light Mode</button>
-            <button type="button" id="logout-btn" class="btn btn-danger btn-sm">Sign Out</button>
-          </div>
-        </div>
-      </aside>
-
-      <main class="main-pane">
-        <header class="topbar">
-          <div class="row-gap min-w-0">
-            <button type="button" id="menu-toggle-btn" class="btn btn-secondary btn-sm mobile-only" aria-label="Open navigation">Menu</button>
-            <h2 id="page-title" class="truncate">Overview &amp; Daily Brief</h2>
-          </div>
-          <div class="topbar-actions">
-            <span id="estop-pill" class="pill pill-ok">ESTOP Clear</span>
-            <button type="button" id="estop-btn" class="btn btn-danger btn-sm">Engage ESTOP</button>
-            <button type="button" id="refresh-btn" class="btn btn-secondary btn-sm">Refresh</button>
-          </div>
-        </header>
-
-        <div id="pin-setup-banner" class="alert alert-warn hidden" role="status">
-          <span>Admin PIN is not configured yet on this host. Set an Admin PIN to enable ESTOP, approvals, and Daily Brief edits.</span>
-          <button type="button" id="pin-setup-banner-btn" class="btn btn-primary btn-sm">Set Admin PIN</button>
-        </div>
-        <div id="toast-bar" class="toast hidden" role="status"></div>
-        <div id="approvals-strip" class="approvals-strip hidden"></div>
-
-        <section id="panel-overview" class="panel"></section>
-        <section id="panel-chat" class="panel hidden"></section>
-        <section id="panel-channels" class="panel hidden"></section>
-        <section id="panel-kanban" class="panel hidden"></section>
-        <section id="panel-swarms" class="panel hidden"></section>
-        <section id="panel-inbox" class="panel hidden"></section>
-        <section id="panel-security" class="panel hidden"></section>
-      </main>
-    </div>
-
-    <div id="pin-modal-backdrop" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="pin-modal-title">
-      <form id="pin-modal-form" class="card modal-card">
-        <h3 id="pin-modal-title">Admin PIN Required</h3>
-        <p id="pin-modal-desc" class="muted tiny">Enter your Remote Admin PIN to authorize this protected action.</p>
-        <label class="field">
-          <span>Admin PIN</span>
-          <input id="pin-modal-input" type="password" autocomplete="off" required placeholder="Enter Admin PIN" />
-        </label>
-        <div class="row-gap">
-          <button type="submit" class="btn btn-primary btn-sm">Unlock &amp; Continue</button>
-          <button type="button" id="pin-modal-cancel" class="btn btn-secondary btn-sm">Cancel</button>
-        </div>
-      </form>
-    </div>
-  </div>
-  <script type="module" src="/dashboard/app.js"></script>
-</body>
-</html>
-`;
-
-export const WEB_DASHBOARD_CSS = `:root {
-  --bg: #0b0c10;
-  --surface: #13151b;
-  --elevated: #1b1e27;
-  --border: #272b36;
-  --text: #f3f4f6;
-  --muted: #9ca3af;
-  --accent: #3b82f6;
-  --accent-hover: #2563eb;
-  --ok: #10b981;
-  --warn: #f59e0b;
-  --danger: #ef4444;
-  --radius: 14px;
-  --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
-  --sans: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
-}
-
-html[data-theme="light"] {
-  --bg: #f4f6fa;
-  --surface: #ffffff;
-  --elevated: #eef1f7;
-  --border: #d8dee9;
-  --text: #0f172a;
-  --muted: #475569;
-  --accent: #2563eb;
-  --accent-hover: #1d4ed8;
-}
-
-* { box-sizing: border-box; }
-html, body { margin: 0; padding: 0; height: 100%; background: var(--bg); color: var(--text); font-family: var(--sans); font-size: 14px; }
-.hidden { display: none !important; }
-.muted { color: var(--muted); }
-.tiny { font-size: 11px; }
-.mono { font-family: var(--mono); }
-.min-w-0 { min-width: 0; }
-.truncate { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.row-gap { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.stack-sm { display: flex; flex-direction: column; gap: 8px; }
-.mobile-only { display: none; }
-
-.auth-wrap { min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 24px; }
-.auth-card { width: 100%; max-width: 420px; background: var(--surface); border: 1px solid var(--border); border-radius: 18px; padding: 24px; display: flex; flex-direction: column; gap: 16px; box-shadow: 0 20px 50px rgba(0,0,0,0.35); }
-.brand-row { display: flex; align-items: center; gap: 12px; }
-.brand-dot { width: 14px; height: 14px; border-radius: 999px; background: linear-gradient(135deg, #3b82f6, #10b981); flex-shrink: 0; box-shadow: 0 0 12px rgba(59,130,246,0.55); }
-.brand-title { font-weight: 700; font-size: 15px; }
-.auth-card h1 { margin: 0; font-size: 18px; }
-.auth-card p { margin: 2px 0 0; font-size: 12px; }
-
-.tab-strip { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; background: var(--elevated); padding: 4px; border-radius: 12px; }
-.tab-btn { border: 0; background: transparent; color: var(--muted); padding: 7px 6px; border-radius: 9px; font-size: 12px; font-weight: 600; cursor: pointer; }
-.tab-btn.active { background: var(--surface); color: var(--text); box-shadow: 0 1px 4px rgba(0,0,0,0.2); }
-
-.auth-form { display: flex; flex-direction: column; gap: 12px; }
-.field { display: flex; flex-direction: column; gap: 5px; font-size: 12px; color: var(--muted); }
-.field-inline { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--text); cursor: pointer; }
-.field input, .field textarea, .field select, .input {
-  width: 100%; padding: 9px 11px; border-radius: 10px; border: 1px solid var(--border);
-  background: var(--bg); color: var(--text); font: inherit; outline: none;
-}
-.field input:focus, .field textarea:focus, .field select:focus, .input:focus { border-color: var(--accent); }
-.field.compact input { padding: 6px 9px; font-size: 12px; }
-.input-sm { padding: 6px 9px; font-size: 12px; width: auto; min-width: 140px; }
-
-.btn { border: 1px solid var(--border); background: var(--elevated); color: var(--text); padding: 9px 14px; border-radius: 10px; font: inherit; font-weight: 600; cursor: pointer; transition: opacity 0.15s, border-color 0.15s; white-space: nowrap; }
-.btn:hover:not(:disabled) { opacity: 0.92; border-color: var(--accent); }
-.btn:disabled { opacity: 0.5; cursor: not-allowed; }
-.btn-primary { background: var(--accent); border-color: var(--accent); color: #fff; }
-.btn-primary:hover:not(:disabled) { background: var(--accent-hover); }
-.btn-secondary { background: var(--elevated); color: var(--text); }
-.btn-danger { background: rgba(239,68,68,0.14); border-color: rgba(239,68,68,0.4); color: #fca5a5; }
-html[data-theme="light"] .btn-danger { color: #b91c1c; }
-.btn-sm { padding: 6px 10px; font-size: 12px; border-radius: 8px; }
-.btn-xs { padding: 3px 8px; font-size: 11px; border-radius: 7px; }
-
-.alert { padding: 10px 12px; border-radius: 10px; font-size: 12.5px; border: 1px solid var(--border); }
-.alert-danger { background: rgba(239,68,68,0.12); border-color: rgba(239,68,68,0.45); color: #fca5a5; }
-html[data-theme="light"] .alert-danger { color: #b91c1c; }
-
-.console-layout { display: grid; grid-template-columns: 248px minmax(0, 1fr); height: 100vh; overflow: hidden; position: relative; }
-.sidebar-backdrop { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.55); z-index: 40; }
-.sidebar { background: var(--surface); border-right: 1px solid var(--border); display: flex; flex-direction: column; padding: 16px; gap: 16px; overflow-y: auto; z-index: 50; }
-.sidebar-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.nav-list { display: flex; flex-direction: column; gap: 4px; flex: 1; }
-.nav-item { display: flex; align-items: center; justify-content: space-between; width: 100%; border: 1px solid transparent; background: transparent; color: var(--muted); padding: 9px 11px; border-radius: 10px; font-size: 13px; font-weight: 500; text-align: left; cursor: pointer; }
-.nav-item:hover { background: var(--elevated); color: var(--text); }
-.nav-item.active { background: var(--elevated); border-color: var(--border); color: var(--text); font-weight: 600; }
-.sidebar-foot { border-top: 1px solid var(--border); padding-top: 12px; display: flex; flex-direction: column; gap: 10px; }
-.foot-actions { display: flex; gap: 8px; }
-.foot-actions .btn { flex: 1; }
-
-.main-pane { display: flex; flex-direction: column; min-width: 0; overflow: hidden; }
-.topbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 20px; border-bottom: 1px solid var(--border); background: var(--surface); flex-shrink: 0; }
-.topbar h2 { margin: 0; font-size: 15px; }
-.topbar-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-
-.pill { display: inline-flex; align-items: center; padding: 4px 10px; border-radius: 999px; font-size: 11px; font-weight: 600; border: 1px solid var(--border); }
-.pill-ok { background: rgba(16,185,129,0.12); border-color: rgba(16,185,129,0.35); color: #34d399; }
-.pill-warn { background: rgba(245,158,11,0.14); border-color: rgba(245,158,11,0.4); color: #fbbf24; }
-.pill-danger { background: rgba(239,68,68,0.16); border-color: rgba(239,68,68,0.45); color: #f87171; }
-.pill-muted { background: var(--elevated); color: var(--muted); }
-.badge { background: var(--accent); color: #fff; border-radius: 999px; padding: 1px 7px; font-size: 11px; font-weight: 700; }
-
-.toast { margin: 10px 20px 0; padding: 9px 12px; border-radius: 10px; background: var(--elevated); border: 1px solid var(--border); font-size: 12.5px; }
-.approvals-strip { margin: 10px 20px 0; padding: 12px 14px; border-radius: 12px; background: rgba(245,158,11,0.1); border: 1px solid rgba(245,158,11,0.35); display: flex; flex-direction: column; gap: 10px; }
-.approval-card { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border-radius: 10px; background: var(--surface); border: 1px solid var(--border); font-size: 12.5px; }
-.approval-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
-
-.panel { flex: 1; overflow-y: auto; padding: 20px; display: flex; flex-direction: column; gap: 16px; }
-.kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; }
-.card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 16px; }
-.card h3 { margin: 0 0 10px; font-size: 14px; }
-.kpi-label { font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }
-.kpi-value { font-family: var(--mono); font-size: 22px; font-weight: 700; margin-top: 6px; }
-.kpi-sub { font-size: 11px; color: var(--muted); margin-top: 4px; }
-.row-between { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
-.pre-wrap { white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--sans); line-height: 1.55; margin: 0; font-size: 13px; }
-.code-pre { white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--mono); background: var(--bg); border: 1px solid var(--border); border-radius: 10px; padding: 12px; font-size: 12px; max-height: 360px; overflow-y: auto; margin: 0; }
-
-.md-body { display: flex; flex-direction: column; gap: 8px; line-height: 1.58; font-size: 13.5px; overflow-wrap: anywhere; }
-.md-body h1, .md-body h2, .md-body h3, .md-body h4 { margin: 6px 0 2px; line-height: 1.3; }
-.md-body h1 { font-size: 17px; }
-.md-body h2 { font-size: 15px; }
-.md-body h3 { font-size: 14px; }
-.md-body p { margin: 0; }
-.md-body ul, .md-body ol { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 4px; }
-.md-body blockquote { margin: 0; padding: 6px 12px; border-left: 3px solid var(--accent); background: rgba(59,130,246,0.08); border-radius: 0 8px 8px 0; }
-.md-body hr { border: 0; border-top: 1px solid var(--border); margin: 4px 0; }
-.md-body code.md-inline { font-family: var(--mono); font-size: 12px; padding: 1px 5px; border-radius: 6px; background: rgba(127,127,127,0.18); }
-.md-body a { color: #60a5fa; text-decoration: underline; word-break: break-all; }
-.msg.user .md-body a { color: #dbeafe; }
-.md-code-wrap { border: 1px solid var(--border); border-radius: 10px; overflow: hidden; background: var(--bg); }
-.md-code-head { display: flex; align-items: center; justify-content: space-between; padding: 5px 10px; background: var(--elevated); border-bottom: 1px solid var(--border); font-size: 11px; color: var(--muted); }
-.md-code-body { margin: 0; padding: 10px 12px; overflow-x: auto; font-family: var(--mono); font-size: 12px; line-height: 1.45; white-space: pre; }
-.md-table-wrap { overflow-x: auto; }
-.md-table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
-.md-table th, .md-table td { border: 1px solid var(--border); padding: 6px 9px; text-align: left; }
-.md-table th { background: var(--elevated); font-weight: 600; }
-
-.a2ui-card { border: 1px solid var(--accent); background: var(--surface); border-radius: 12px; padding: 12px; display: flex; flex-direction: column; gap: 10px; color: var(--text); }
-.a2ui-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 8px; }
-.a2ui-stat { background: var(--elevated); border: 1px solid var(--border); border-radius: 9px; padding: 8px; }
-
-.split-grid { display: grid; grid-template-columns: 240px minmax(0, 1fr); gap: 14px; min-height: 460px; }
-.list-col { display: flex; flex-direction: column; gap: 6px; max-height: 74vh; overflow-y: auto; }
-.list-btn { width: 100%; text-align: left; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; color: var(--text); cursor: pointer; }
-.list-btn.active { border-color: var(--accent); background: var(--elevated); }
-.chat-shell { display: flex; flex-direction: column; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; height: 74vh; }
-.chat-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; padding: 10px 12px; border-bottom: 1px solid var(--border); background: var(--elevated); }
-.chat-messages { flex: 1; overflow-y: auto; padding: 14px; display: flex; flex-direction: column; gap: 10px; }
-.msg { max-width: 88%; padding: 10px 13px; border-radius: 14px; border: 1px solid var(--border); background: var(--elevated); overflow-wrap: anywhere; }
-.msg.user { align-self: flex-end; background: var(--accent); border-color: var(--accent); color: #fff; }
-.msg-meta { font-size: 11px; opacity: 0.78; margin-bottom: 5px; }
-.msg-attachments { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
-.att-chip { display: inline-flex; align-items: center; gap: 6px; padding: 3px 8px; border-radius: 999px; font-size: 11.5px; background: rgba(127,127,127,0.16); border: 1px solid var(--border); color: inherit; cursor: pointer; }
-.composer-wrap { border-top: 1px solid var(--border); background: var(--surface); display: flex; flex-direction: column; gap: 6px; padding: 10px; }
-.chat-composer { display: flex; gap: 8px; align-items: center; }
-.staged-strip { display: flex; flex-wrap: wrap; gap: 6px; }
-
-.brief-config-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border); }
-
-.kanban-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; }
-.kanban-col { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 12px; display: flex; flex-direction: column; gap: 8px; }
-.issue-card { background: var(--elevated); border: 1px solid var(--border); border-radius: 10px; padding: 10px; display: flex; flex-direction: column; gap: 6px; font-size: 12.5px; }
-
-@media (max-width: 820px) {
-  .mobile-only { display: inline-flex; }
-  .console-layout { grid-template-columns: 1fr; }
-  .sidebar {
-    position: fixed;
-    top: 0;
-    left: 0;
-    bottom: 0;
-    width: min(290px, 84vw);
-    transform: translateX(-105%);
-    transition: transform 0.18s ease;
-    box-shadow: 12px 0 32px rgba(0, 0, 0, 0.45);
-  }
-  .sidebar.drawer-open { transform: translateX(0); }
-  .panel { padding: 14px; }
-  .topbar { padding: 10px 14px; }
-  .split-grid { grid-template-columns: 1fr; }
-  .list-col { max-height: 180px; }
-  .chat-shell { height: 64vh; }
-}
-.remember-row { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); cursor: pointer; }
-.alert-warn {
-  display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
-  margin: 12px 20px 0; padding: 10px 14px; border-radius: 10px;
-  border: 1px solid rgba(255, 152, 41, 0.45); background: rgba(255, 152, 41, 0.12);
-  color: #ffd399; font-size: 12px;
-}
-.modal-backdrop {
-  position: fixed; inset: 0; z-index: 80;
-  display: flex; align-items: center; justify-content: center;
-  background: rgba(0, 0, 0, 0.62); padding: 16px;
-}
-.modal-card { width: 100%; max-width: 400px; display: flex; flex-direction: column; gap: 12px; }
-`;
-
-export const WEB_DASHBOARD_JS = `const STORAGE_TOKEN_KEY = "sapbot.web.token";
+export const WEB_DASHBOARD_JS = `${CLIENT_ICON_ENGINE_JS}
+const STORAGE_TOKEN_KEY = "sapbot.web.token";
 const STORAGE_THEME_KEY = "sapbot.web.theme";
 
 const state = {
@@ -422,8 +55,10 @@ const state = {
   descriptor: null,
   activeNav: "overview",
   drawerOpen: false,
+  inspectorCollapsed: false,
   ws: null,
   wsReconnectTimer: null,
+  wsReconnectAttempts: 0,
   estopEngaged: false,
   confirmEstop: false,
   overview: null,
@@ -459,18 +94,66 @@ const state = {
 const $ = (id) => document.getElementById(id);
 
 function setTheme(theme) {
-  document.documentElement.setAttribute("data-theme", theme);
-  localStorage.setItem(STORAGE_THEME_KEY, theme);
-  const btn = $("theme-toggle-btn");
-  if (btn) btn.textContent = theme === "dark" ? "Light Mode" : "Dark Mode";
+  const next = theme === "light" ? "light" : "dark";
+  document.documentElement.classList.add("theme-switching");
+  document.documentElement.setAttribute("data-theme", next);
+  localStorage.setItem(STORAGE_THEME_KEY, next);
+  const iconName = next === "dark" ? "sun" : "moon";
+  for (const btnId of ["theme-toggle-btn", "auth-theme-toggle-btn"]) {
+    const btn = $(btnId);
+    if (btn) {
+      btn.textContent = "";
+      btn.appendChild(svgIcon(iconName, 14));
+      btn.setAttribute("title", next === "dark" ? "Switch to Light Mode" : "Switch to Dark Mode");
+    }
+  }
+  const darkSeg = $("sheet-theme-dark");
+  const lightSeg = $("sheet-theme-light");
+  if (darkSeg) darkSeg.classList.toggle("active", next === "dark");
+  if (lightSeg) lightSeg.classList.toggle("active", next === "light");
+  requestAnimationFrame(() => {
+    requestAnimationFrame(() => document.documentElement.classList.remove("theme-switching"));
+  });
 }
 
 function setDrawerOpen(open) {
   state.drawerOpen = Boolean(open);
-  const sidebar = $("console-sidebar");
+  const sheet = $("console-sidebar");
   const backdrop = $("sidebar-backdrop");
-  if (sidebar) sidebar.classList.toggle("drawer-open", state.drawerOpen);
+  const moreBtn = $("mobile-more-btn");
+  if (sheet) {
+    sheet.classList.toggle("hidden", !state.drawerOpen);
+    sheet.classList.toggle("drawer-open", state.drawerOpen);
+  }
   if (backdrop) backdrop.classList.toggle("hidden", !state.drawerOpen);
+  if (moreBtn) moreBtn.setAttribute("aria-expanded", state.drawerOpen ? "true" : "false");
+}
+
+function updatePasswordStrength(pw) {
+  const barsWrap = $("setup-pw-bars");
+  const label = $("setup-pw-strength-label");
+  if (!barsWrap || !label) return;
+  const val = String(pw || "");
+  let score = 0;
+  if (val.length >= 8) score += 1;
+  if (val.length >= 12) score += 1;
+  if (/[A-Z]/.test(val) && /[a-z]/.test(val)) score += 1;
+  if (/\\d/.test(val)) score += 1;
+  if (/[^A-Za-z0-9]/.test(val)) score += 1;
+  const bars = barsWrap.querySelectorAll(".pw-bar");
+  const cls = score <= 2 ? "filled-weak" : score === 3 ? "filled-med" : "filled-strong";
+  bars.forEach((b, idx) => {
+    b.className = "pw-bar" + (idx < score ? " " + cls : "");
+  });
+  if (!val) {
+    label.textContent = "";
+  } else if (score <= 2) {
+    label.textContent = "Weak · " + val.length + " chars";
+  } else if (score === 3) {
+    label.textContent = "Good · " + val.length + " chars";
+  } else {
+    label.textContent = "Strong · " + val.length + " chars";
+  }
 }
 
 function showToast(msg) {
@@ -892,23 +575,56 @@ function disconnectSession(reason) {
   if (reason) showAuthError(reason);
 }
 
+function updateWsUi(status, attempt = 0) {
+  const badge = $("ws-badge");
+  const banner = $("ws-reconnecting-banner");
+  const bannerText = $("ws-reconnecting-text");
+  if (badge) {
+    badge.textContent = "";
+    badge.appendChild(svgIcon(status === "reconnecting" ? "wifiOff" : "wifi", 13));
+    const lbl = document.createElement("span");
+    lbl.id = "ws-badge-label";
+    if (status === "live") {
+      lbl.textContent = "WS Connected";
+      badge.className = "pill pill-ok";
+    } else if (status === "reconnecting") {
+      lbl.textContent = "WS Reconnecting...";
+      badge.className = "pill pill-warn";
+    } else {
+      lbl.textContent = "HTTP";
+      badge.className = "pill pill-muted";
+    }
+    badge.appendChild(lbl);
+  }
+  if (banner) {
+    const show = status === "reconnecting";
+    banner.classList.toggle("hidden", !show);
+    if (show && bannerText) {
+      const hostLabel = window.location.host || "host";
+      bannerText.textContent =
+        "Connection to " +
+        hostLabel +
+        " interrupted. Reconnecting automatically" +
+        (attempt > 0 ? " (attempt " + attempt + ")" : "") +
+        "...";
+    }
+  }
+}
+
 async function connectWebSocket() {
   if (!state.token) return;
   if (state.ws) {
     try { state.ws.close(); } catch {}
     state.ws = null;
   }
-  const badge = $("ws-badge");
   try {
     const ticketRes = await api("POST", "/api/auth/ws-ticket", {});
     const proto = location.protocol === "https:" ? "wss:" : "ws:";
     const ws = new WebSocket(proto + "//" + location.host + "/ws?ticket=" + encodeURIComponent(ticketRes.ticket));
     state.ws = ws;
     ws.onopen = () => {
-      if (badge) {
-        badge.textContent = "Live";
-        badge.className = "pill pill-ok";
-      }
+      state.wsReconnectAttempts = 0;
+      updateWsUi("live");
     };
     ws.onmessage = (ev) => {
       try {
@@ -916,20 +632,17 @@ async function connectWebSocket() {
       } catch {}
     };
     ws.onclose = () => {
-      if (badge) {
-        badge.textContent = "Offline";
-        badge.className = "pill pill-muted";
-      }
       if (state.token) {
+        state.wsReconnectAttempts += 1;
+        updateWsUi("reconnecting", state.wsReconnectAttempts);
         clearTimeout(state.wsReconnectTimer);
         state.wsReconnectTimer = setTimeout(() => void connectWebSocket(), 4000);
+      } else {
+        updateWsUi("http");
       }
     };
   } catch {
-    if (badge) {
-      badge.textContent = "HTTP";
-      badge.className = "pill pill-warn";
-    }
+    updateWsUi("http");
   }
 }
 
@@ -964,16 +677,24 @@ function handleWsEvent(event) {
 function updateEstopBanner() {
   const pill = $("estop-pill");
   const btn = $("estop-btn");
+  const combo = $("estop-combo");
+  const banner = $("estop-engaged-banner");
+  if (combo) combo.classList.toggle("engaged", Boolean(state.estopEngaged));
+  if (banner) banner.classList.toggle("hidden", !state.estopEngaged);
   if (!pill || !btn) return;
+  pill.textContent = "";
+  pill.appendChild(svgIcon("octagonAlert", 13));
+  const lbl = document.createElement("span");
   if (state.estopEngaged) {
-    pill.textContent = "ESTOP ENGAGED";
-    pill.className = "pill pill-danger";
-    btn.textContent = "Release ESTOP";
+    lbl.textContent = "ESTOP ENGAGED";
+    pill.className = "estop-state-label pill-danger";
+    btn.textContent = "Clear ESTOP";
   } else {
-    pill.textContent = "ESTOP Clear";
-    pill.className = "pill pill-ok";
+    lbl.textContent = "ESTOP Clear";
+    pill.className = "estop-state-label pill-ok";
     btn.textContent = state.confirmEstop ? "Confirm Engage ESTOP" : "Engage ESTOP";
   }
+  pill.appendChild(lbl);
 }
 
 async function resolveInteraction(interactionId, payload, toastLabel) {
@@ -2079,12 +1800,14 @@ function renderInbox() {
   const panel = $("panel-inbox");
   panel.textContent = "";
   const badge = $("nav-unread-badge");
-  if (badge) {
+  const mobileBadge = $("mobile-unread-badge");
+  for (const node of [badge, mobileBadge]) {
+    if (!node) continue;
     if (state.unreadCount > 0) {
-      badge.textContent = String(state.unreadCount);
-      badge.classList.remove("hidden");
+      node.textContent = String(state.unreadCount);
+      node.classList.remove("hidden");
     } else {
-      badge.classList.add("hidden");
+      node.classList.add("hidden");
     }
   }
   panel.appendChild(
@@ -2244,9 +1967,14 @@ async function loadInteractions() {
 function updatePinSetupBanner() {
   const banner = $("pin-setup-banner");
   const badge = $("nav-pin-badge");
+  const moreStatus = $("more-pin-status");
   const show = state.adminPinConfigured === false;
   if (banner) banner.classList.toggle("hidden", !show);
   if (badge) badge.classList.toggle("hidden", !show);
+  if (moreStatus) {
+    moreStatus.textContent = show ? "Not Set" : "Configured";
+    moreStatus.className = "pill tiny " + (show ? "pill-warn" : "pill-ok");
+  }
 }
 
 function openPinPromptModal(descText) {
@@ -2594,7 +2322,12 @@ async function enterConsole(token, remember = true) {
   state.adminPinConfigured = info.adminPinConfigured !== false;
   state.bridgePaused = Boolean(info.paused);
   updatePinSetupBanner();
-  $("sidebar-host").textContent = (info.hostName || info.name || "SapBot") + " · " + (info.mode || "local");
+  const hostLabel = (info.hostName || info.name || "SapBot") + " · " + (window.location.host || info.mode || "local") + (info.version ? " · v" + info.version : "");
+  $("sidebar-host").textContent = hostLabel;
+  const moreHost = $("more-sheet-host");
+  const moreMeta = $("more-sheet-meta");
+  if (moreHost) moreHost.textContent = info.hostName || info.name || "SapBot Host";
+  if (moreMeta) moreMeta.textContent = (window.location.host || "localhost") + " · " + (info.mode || "local").toUpperCase();
   $("auth-view").classList.add("hidden");
   $("console-view").classList.remove("hidden");
   showAuthError("");
@@ -2614,12 +2347,45 @@ function switchNav(navId) {
     inbox: "Notifications",
     security: "Security & Setup",
   };
-  $("page-title").textContent = titles[navId] || "SapBot";
+  const pageTitle = $("page-title");
+  if (pageTitle) pageTitle.textContent = titles[navId] || "SapBot";
   for (const btn of document.querySelectorAll("[data-nav]")) {
     btn.classList.toggle("active", btn.getAttribute("data-nav") === navId);
   }
+  const mobilePrimary = ["overview", "chat", "kanban", "inbox"];
+  for (const mBtn of document.querySelectorAll("[data-mobile-nav]")) {
+    mBtn.classList.toggle("active", mBtn.getAttribute("data-mobile-nav") === navId);
+  }
+  const moreBtn = $("mobile-more-btn");
+  if (moreBtn) moreBtn.classList.toggle("active", !mobilePrimary.includes(navId));
   for (const id of Object.keys(titles)) {
-    $("panel-" + id).classList.toggle("hidden", id !== navId);
+    const panelEl = $("panel-" + id);
+    if (panelEl) panelEl.classList.toggle("hidden", id !== navId);
+  }
+}
+
+async function toggleEstopAction(forceRelease = false) {
+  try {
+    if (state.estopEngaged || forceRelease) {
+      await api("DELETE", "/api/estop");
+      state.confirmEstop = false;
+      showToast("Emergency Stop released.");
+    } else if (!state.confirmEstop) {
+      state.confirmEstop = true;
+      updateEstopBanner();
+      setTimeout(() => {
+        state.confirmEstop = false;
+        updateEstopBanner();
+      }, 5000);
+      return;
+    } else {
+      await api("POST", "/api/estop", { reason: "Triggered from Web Console", abortActiveRuns: true });
+      state.confirmEstop = false;
+      showToast("Emergency Stop engaged.");
+    }
+    await loadOverviewAndBriefs();
+  } catch (err) {
+    showToast(err.message);
   }
 }
 
@@ -2628,16 +2394,59 @@ function wireEvents() {
 
   const menuBtn = $("menu-toggle-btn");
   if (menuBtn) menuBtn.addEventListener("click", () => setDrawerOpen(!state.drawerOpen));
+  const moreBtn = $("mobile-more-btn");
+  if (moreBtn) moreBtn.addEventListener("click", () => setDrawerOpen(!state.drawerOpen));
   const closeBtn = $("sidebar-close-btn");
   if (closeBtn) closeBtn.addEventListener("click", () => setDrawerOpen(false));
   const backdrop = $("sidebar-backdrop");
   if (backdrop) backdrop.addEventListener("click", () => setDrawerOpen(false));
 
+  for (const btn of document.querySelectorAll("[data-mobile-nav]")) {
+    btn.addEventListener("click", () => switchNav(btn.getAttribute("data-mobile-nav")));
+  }
+  for (const btn of document.querySelectorAll("[data-sheet-nav]")) {
+    btn.addEventListener("click", () => switchNav(btn.getAttribute("data-sheet-nav")));
+  }
+
+  for (const btn of document.querySelectorAll("[data-toggle-pw]")) {
+    btn.addEventListener("click", () => {
+      const targetId = btn.getAttribute("data-toggle-pw");
+      const inp = targetId ? $(targetId) : null;
+      if (!inp) return;
+      const showing = inp.type === "text";
+      inp.type = showing ? "password" : "text";
+      btn.setAttribute("aria-label", showing ? "Show password" : "Hide password");
+    });
+  }
+
+  const setupPw = $("setup-password");
+  if (setupPw) {
+    setupPw.addEventListener("input", (ev) => updatePasswordStrength(ev.target.value));
+  }
+
+  const copyCmd = async (text) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      showToast("Copied: " + text);
+    } catch {
+      showToast("Clipboard unavailable.");
+    }
+  };
+  const copyPairingBtn = $("copy-pairing-cmd-btn");
+  if (copyPairingBtn) {
+    copyPairingBtn.addEventListener("click", () => void copyCmd("sapbot-server --print-pairing"));
+  }
+  for (const btn of document.querySelectorAll("[data-copy-text]")) {
+    btn.addEventListener("click", () => void copyCmd(btn.getAttribute("data-copy-text") || ""));
+  }
+
   for (const btn of document.querySelectorAll("[data-auth-tab]")) {
     btn.addEventListener("click", () => {
       const target = btn.getAttribute("data-auth-tab");
       for (const b of document.querySelectorAll("[data-auth-tab]")) {
-        b.classList.toggle("active", b === btn);
+        const active = b === btn;
+        b.classList.toggle("active", active);
+        b.setAttribute("aria-selected", active ? "true" : "false");
       }
       $("login-form").classList.toggle("hidden", target !== "login");
       $("setup-form").classList.toggle("hidden", target !== "setup");
@@ -2697,6 +2506,12 @@ function wireEvents() {
   const pinBannerBtn = $("pin-setup-banner-btn");
   if (pinBannerBtn) pinBannerBtn.addEventListener("click", () => switchNav("security"));
 
+  const wsRetryBtn = $("ws-retry-btn");
+  if (wsRetryBtn) wsRetryBtn.addEventListener("click", () => void connectWebSocket());
+
+  const estopBannerClear = $("estop-banner-clear-btn");
+  if (estopBannerClear) estopBannerClear.addEventListener("click", () => void toggleEstopAction(true));
+
   const pinModalCancel = $("pin-modal-cancel");
   if (pinModalCancel) pinModalCancel.addEventListener("click", () => closePinPromptModal());
 
@@ -2718,45 +2533,52 @@ function wireEvents() {
     btn.addEventListener("click", () => switchNav(btn.getAttribute("data-nav")));
   }
 
-  $("admin-pin-input").addEventListener("input", (ev) => {
-    state.adminPin = ev.target.value.trim();
-  });
+  const adminPinInp = $("admin-pin-input");
+  if (adminPinInp) {
+    adminPinInp.addEventListener("input", (ev) => {
+      state.adminPin = ev.target.value.trim();
+    });
+  }
 
-  $("theme-toggle-btn").addEventListener("click", () => {
+  const toggleTheme = () => {
     const next = document.documentElement.getAttribute("data-theme") === "dark" ? "light" : "dark";
     setTheme(next);
-  });
+  };
+  const themeBtn = $("theme-toggle-btn");
+  if (themeBtn) themeBtn.addEventListener("click", toggleTheme);
+  const authThemeBtn = $("auth-theme-toggle-btn");
+  if (authThemeBtn) authThemeBtn.addEventListener("click", toggleTheme);
+  const sheetDark = $("sheet-theme-dark");
+  if (sheetDark) sheetDark.addEventListener("click", () => setTheme("dark"));
+  const sheetLight = $("sheet-theme-light");
+  if (sheetLight) sheetLight.addEventListener("click", () => setTheme("light"));
 
-  $("logout-btn").addEventListener("click", async () => {
+  const doLogout = async () => {
     try { await api("POST", "/api/auth/logout", {}); } catch {}
     disconnectSession("");
-  });
+  };
+  const logoutBtn = $("logout-btn");
+  if (logoutBtn) logoutBtn.addEventListener("click", () => void doLogout());
+  const sheetLogoutBtn = $("sheet-logout-btn");
+  if (sheetLogoutBtn) sheetLogoutBtn.addEventListener("click", () => void doLogout());
 
-  $("refresh-btn").addEventListener("click", () => void refreshAll().then(() => showToast("Refreshed.")));
+  const refreshBtn = $("refresh-btn");
+  if (refreshBtn) refreshBtn.addEventListener("click", () => void refreshAll().then(() => showToast("Refreshed.")));
 
-  $("estop-btn").addEventListener("click", async () => {
-    try {
-      if (state.estopEngaged) {
-        await api("DELETE", "/api/estop");
-        state.confirmEstop = false;
-        showToast("Emergency Stop released.");
-      } else if (!state.confirmEstop) {
-        state.confirmEstop = true;
-        updateEstopBanner();
-        setTimeout(() => {
-          state.confirmEstop = false;
-          updateEstopBanner();
-        }, 5000);
-        return;
-      } else {
-        await api("POST", "/api/estop", { reason: "Triggered from Web Console", abortActiveRuns: true });
-        state.confirmEstop = false;
-        showToast("Emergency Stop engaged.");
-      }
-      await loadOverviewAndBriefs();
-    } catch (err) {
-      showToast(err.message);
+  const estopBtn = $("estop-btn");
+  if (estopBtn) estopBtn.addEventListener("click", () => void toggleEstopAction(false));
+
+  document.addEventListener("keydown", (ev) => {
+    if (ev.key === "Escape") {
+      closePinPromptModal();
+      setDrawerOpen(false);
+      return;
     }
+    if (!state.token || ev.metaKey || ev.ctrlKey || ev.altKey) return;
+    const tag = (ev.target?.tagName || "").toLowerCase();
+    if (tag === "input" || tag === "textarea" || tag === "select" || ev.target?.isContentEditable) return;
+    const map = { "1": "overview", "2": "chat", "3": "channels", "4": "kanban", "5": "swarms", "6": "inbox", "7": "security" };
+    if (map[ev.key]) switchNav(map[ev.key]);
   });
 }
 
@@ -2770,7 +2592,11 @@ async function boot() {
       " · v" +
       (desc.version || "0.9.1") +
       " · " +
-      (desc.mode || "local").toUpperCase();
+      (desc.authConfigured === false ? "Setup Required" : (desc.mode || "local").toUpperCase());
+    const dot = $("host-meta-dot");
+    if (dot && desc.authConfigured === false) {
+      dot.className = "status-dot status-dot-warn";
+    }
     const isRemoteHost =
       desc.mode === "vps" ||
       !["localhost", "127.0.0.1", "::1"].includes(String(window.location.hostname || "").toLowerCase());
