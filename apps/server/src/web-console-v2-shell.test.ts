@@ -81,8 +81,22 @@ describe("Hosted Web Console — Option B V2 Shell, Icon Engine & CSP Hardening"
       "function updatePasswordStrength(",
       "function updateWsUi(",
       "function toggleEstopAction(",
+      "function buildApprovalCard(",
+      "function buildScheduleDrawer(",
+      "function buildToolCallPills(",
+      "overview-live-inspector",
+      "brief-schedule-drawer-root",
+      "k3-progress",
+      "empty-state-card",
+      "tool-pill",
+      "channel-header",
     ]) {
       assert.ok(WEB_DASHBOARD_JS.includes(fnName), `Expected client JS to include ${fnName}`);
     }
+    assert.doesNotMatch(
+      WEB_DASHBOARD_JS,
+      /\.style\.\w+\s*=/,
+      "Client JS must not mutate inline element.style under strict style-src 'self'",
+    );
   });
 });
