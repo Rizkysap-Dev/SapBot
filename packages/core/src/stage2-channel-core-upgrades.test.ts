@@ -1,0 +1,365 @@
+import assert from "node:assert/strict";
+import { mkdtemp, rm } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, describe, it } from "node:test";
+import type { WsServerEvent } from "@sapbot/contracts";
+import { SapBotOrchestrator } from "./runtime/orchestrator.js";
+import { HostBridgeServer } from "./server/host-bridge-server.js";
+import { SapBotDatabase } from "./storage/database.js";
+import { WorkspaceManager } from "./workspace/workspace-manager.js";
+
+describe("Stage 2: Channel routing modes, @all, pins, edit/delete/regenerate, FTS5 search, auto-compaction, lastReadAt, mirroring & channel routines", () => {
+  const cleanups: Array<() => Promise<void> | void> = [];
+
+  afterEach(async () => {
+    while (cleanups.length > 0) {
+      const fn = cleanups.pop();
+      if (fn) await fn();
+    }
+  });
+
+  async function setupEnv() {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "sapbot-ch-stage2-"));
+    cleanups.push(() => rm(dir, { recursive: true, force: true }));
+
+    const db = new SapBotDatabase(path.join(dir, "sapbot.db"));
+    const workspaceManager = new WorkspaceManager(path.join(dir, "workspaces"));
+    const orchestrator = new SapBotOrchestrator({ db, workspaceManager, routinePollMs: 0 });
+    cleanups.push(() => {
+      orchestrator.dispose();
+      db.close();
+    });
+
+    const alpha = orchestrator.createAgent({
+      name: "Alpha",
+      role: "Architect",
+      accent: "sky",
+      providerId: "openai",
+      model: "gpt-4o",
+      systemPrompt: "",
+      permissionMode: "workspace-only",
+    });
+    const beta = orchestrator.createAgent({
+      name: "Beta",
+      role: "Engineer",
+      accent: "emerald",
+      providerId: "openai",
+      model: "gpt-4o",
+      systemPrompt: "",
+      permissionMode: "workspace-only",
+    });
+    const gamma = orchestrator.createAgent({
+      name: "Gamma",
+      role: "Reviewer",
+      accent: "amber",
+      providerId: "openai",
+      model: "gpt-4o",
+      systemPrompt: "",
+      permissionMode: "workspace-only",
+    });
+
+    return { db, orchestrator, alpha, beta, gamma };
+  }
+
+  it("supports @all/@semua broadcast, broadcast routingMode, and sequential round-table routingMode", async () => {
+    const { orchestrator, alpha, beta, gamma } = await setupEnv();
+    const channel = orchestrator.createChannel({
+      name: "strategy",
+      topic: "Product strategy",
+      ownerAgentId: alpha.id,
+      memberAgentIds: [alpha.id, beta.id, gamma.id],
+      routingMode: "lead",
+    });
+
+    const dispatched: Array<{ agentId: string; prompt: string }> = [];
+    orchestrator.runQuickPrompt = (async (agentId, prompt) => {
+      dispatched.push({ agentId, prompt });
+      return `Insight from ${agentId}`;
+    }) as typeof orchestrator.runQuickPrompt;
+
+    // 1. In lead mode, @all invokes every channel member
+    await orchestrator.sendChannelMessageAndCollectReplies(
+      {
+        channelId: channel.id,
+        senderType: "user",
+        senderId: "user",
+        senderName: "Owner",
+        content: "@all share your quick take on pricing",
+        attachmentPaths: [],
+      },
+      { ownerAuthenticated: true },
+    );
+    assert.deepEqual(new Set(dispatched.map((d) => d.agentId)), new Set([alpha.id, beta.id, gamma.id]));
+
+    // 2. Broadcast mode invokes all members even without @mention
+    dispatched.length = 0;
+    orchestrator.updateChannel({ id: channel.id, routingMode: "broadcast" });
+    await orchestrator.sendChannelMessageAndCollectReplies(
+      {
+        channelId: channel.id,
+        senderType: "user",
+        senderId: "user",
+        senderName: "Owner",
+        content: "What should we ship next?",
+        attachmentPaths: [],
+      },
+      { ownerAuthenticated: true },
+    );
+    assert.deepEqual(new Set(dispatched.map((d) => d.agentId)), new Set([alpha.id, beta.id, gamma.id]));
+
+    // 3. Round-table mode runs members sequentially so later members see earlier replies
+    dispatched.length = 0;
+    orchestrator.updateChannel({ id: channel.id, routingMode: "round-table" });
+    orchestrator.runQuickPrompt = (async (agentId, prompt) => {
+      dispatched.push({ agentId, prompt });
+      if (agentId === alpha.id) return "Alpha opening proposal: ship v2 API.";
+      if (agentId === beta.id) return "Beta response: agree with v2 API, add tests.";
+      return "Gamma summary: approved with rollout plan.";
+    }) as typeof orchestrator.runQuickPrompt;
+
+    await orchestrator.sendChannelMessageAndCollectReplies(
+      {
+        channelId: channel.id,
+        senderType: "user",
+        senderId: "user",
+        senderName: "Owner",
+        content: "Debate the Q4 roadmap",
+        attachmentPaths: [],
+      },
+      { ownerAuthenticated: true },
+    );
+
+    assert.deepEqual(
+      dispatched.map((d) => d.agentId),
+      [alpha.id, beta.id, gamma.id],
+    );
+    assert.ok(dispatched[1]?.prompt.includes("Alpha opening proposal: ship v2 API."));
+    assert.ok(dispatched[2]?.prompt.includes("Beta response: agree with v2 API, add tests."));
+    assert.ok(dispatched[0]?.prompt.includes("Round-table collaboration mode"));
+  });
+
+  it("supports pin (prompt injection + compaction protection), edit, delete, FTS5 search, window lookup, markRead, and Markdown export", async () => {
+    const { db, orchestrator, alpha } = await setupEnv();
+    const channel = orchestrator.createChannel({
+      name: "architecture",
+      topic: "System decisions",
+      ownerAgentId: alpha.id,
+      memberAgentIds: [alpha.id],
+    });
+
+    const events: WsServerEvent[] = [];
+    orchestrator.subscribe((ev) => events.push(ev));
+
+    const pinnedMsg = db.createChannelMessage({
+      channelId: channel.id,
+      senderType: "user",
+      senderId: "user",
+      senderName: "Owner",
+      content: "DECISION: Always use PostgreSQL JSONB for audit payloads.",
+    });
+    const toggledPin = orchestrator.toggleChannelMessagePin(pinnedMsg.id);
+    assert.equal(toggledPin?.pinned, true);
+
+    const editableMsg = db.createChannelMessage({
+      channelId: channel.id,
+      senderType: "user",
+      senderId: "user",
+      senderName: "Owner",
+      content: "Initial draft typo",
+    });
+    const edited = orchestrator.editChannelMessage(editableMsg.id, "Updated architecture note: Kubernetes");
+    assert.equal(edited?.content, "Updated architecture note: Kubernetes");
+    assert.ok(edited?.editedAt);
+
+    const strayErr = db.createChannelMessage({
+      channelId: channel.id,
+      senderType: "system",
+      senderId: "system",
+      senderName: "System",
+      content: "Temporary timeout error",
+    });
+    assert.equal(orchestrator.deleteChannelMessage(strayErr.id), true);
+    assert.ok(events.some((ev) => ev.type === "channel.message.deleted" && ev.messageId === strayErr.id));
+
+    // Seed 14 filler messages and compact: pinned message must survive compaction
+    for (let i = 0; i < 14; i += 1) {
+      db.createChannelMessage({
+        channelId: channel.id,
+        senderType: "agent",
+        senderId: alpha.id,
+        senderName: alpha.name,
+        content: `Filler discussion turn #${i} about quarterly vendor pricing`,
+      });
+    }
+
+    // Verify unreadCount increments for non-user messages and clears on markChannelRead
+    const beforeRead = db.getChannel(channel.id);
+    assert.ok((beforeRead?.unreadCount ?? 0) >= 14);
+    const afterRead = orchestrator.markChannelRead(channel.id);
+    assert.equal(afterRead?.unreadCount, 0);
+
+    // Compact channel (keep 8 recent) -> pinned decision must still be unarchived & listed
+    orchestrator.compactChannel(channel.id, 8);
+    const pinnedList = orchestrator.listPinnedChannelMessages(channel.id);
+    assert.equal(pinnedList.length, 1);
+    assert.equal(pinnedList[0]?.id, pinnedMsg.id);
+
+    // Pinned decision is injected into agent prompt even after compaction
+    let capturedPrompt = "";
+    orchestrator.runQuickPrompt = (async (_agentId, prompt) => {
+      capturedPrompt = prompt;
+      return "Confirmed.";
+    }) as typeof orchestrator.runQuickPrompt;
+    await orchestrator.sendChannelMessageAndCollectReplies(
+      {
+        channelId: channel.id,
+        senderType: "user",
+        senderId: "user",
+        senderName: "Owner",
+        content: "What database format do we use?",
+        attachmentPaths: [],
+      },
+      { ownerAuthenticated: true },
+    );
+    assert.ok(capturedPrompt.includes("Pinned Channel Decisions & Notes"));
+    assert.ok(capturedPrompt.includes("PostgreSQL JSONB"));
+
+    // FTS5 search finds both edited and archived historical messages
+    const ftsHits = orchestrator.searchChannelMessages(channel.id, "Kubernetes");
+    assert.ok(ftsHits.some((h) => h.messageId === editableMsg.id));
+    const archivedHits = orchestrator.searchChannelMessages(channel.id, "vendor pricing");
+    assert.ok(archivedHits.length >= 1);
+
+    // Window lookup retrieves context around an older archived message
+    const windowMsgs = orchestrator.readChannelMessageWindow(channel.id, editableMsg.id, 2, 2);
+    assert.ok(windowMsgs.some((m) => m.id === editableMsg.id));
+
+    // Export Markdown includes channel title, pinned section, and transcript
+    const exported = orchestrator.exportChannelMarkdown(channel.id);
+    assert.ok(exported.fileName.startsWith("sapbot-channel-architecture-"));
+    assert.ok(exported.markdown.includes("# #architecture"));
+    assert.ok(exported.markdown.includes("## Pinned Messages"));
+    assert.ok(exported.markdown.includes("PostgreSQL JSONB"));
+  });
+
+  it("auto-compacts long channels, regenerates agent messages, posts routines targeting a channel, and exposes Stage 2 HTTP routes", async () => {
+    const { db, orchestrator, alpha } = await setupEnv();
+    const bridge = new HostBridgeServer({ orchestrator, host: "127.0.0.1", port: 0 });
+    const info = await bridge.start();
+    cleanups.push(() => bridge.stop());
+
+    const channel = orchestrator.createChannel({
+      name: "daily-ops",
+      topic: "Operations",
+      ownerAgentId: alpha.id,
+      memberAgentIds: [alpha.id],
+    });
+
+    // Seed 41 active messages to trigger auto-compaction on next agent reply
+    for (let i = 0; i < 41; i += 1) {
+      db.createChannelMessage({
+        channelId: channel.id,
+        senderType: "user",
+        senderId: "user",
+        senderName: "Owner",
+        content: `Status check message #${i}`,
+      });
+    }
+
+    let replyVersion = 1;
+    orchestrator.runQuickPrompt = (async () =>
+      `Auto reply v${replyVersion++}`) as typeof orchestrator.runQuickPrompt;
+    const replies = await orchestrator.sendChannelMessageAndCollectReplies(
+      {
+        channelId: channel.id,
+        senderType: "user",
+        senderId: "user",
+        senderName: "Owner",
+        content: "Run latest ops check",
+        attachmentPaths: [],
+      },
+      { ownerAuthenticated: true },
+    );
+    assert.equal(replies.length, 1);
+    const updatedAfterAutoCompact = db.getChannel(channel.id);
+    assert.ok(updatedAfterAutoCompact?.compactedSummary.includes("Compacted"));
+    assert.ok(db.countActiveChannelMessages(channel.id) <= 13);
+
+    // Routine targeting channel posts its output directly into the channel
+    const routine = orchestrator.createRoutine({
+      agentId: alpha.id,
+      targetChannelId: channel.id,
+      name: "Morning Standup",
+      prompt: "Summarize server health",
+      intervalMinutes: 60,
+      enabled: true,
+    });
+    assert.equal(routine.targetChannelId, channel.id);
+
+    orchestrator.runQuickPrompt = (async () =>
+      "All systems green (CPU 12%).") as typeof orchestrator.runQuickPrompt;
+    await orchestrator.runRoutineNow(routine.id);
+    const afterRoutineMsgs = db.listChannelMessages(channel.id, 50);
+    assert.ok(
+      afterRoutineMsgs.some(
+        (m) => m.senderType === "agent" && m.content.includes("All systems green (CPU 12%)."),
+      ),
+    );
+
+    // Stage 2 HTTP endpoints work end-to-end
+    const baseUrl = `http://127.0.0.1:${info.port}`;
+    const headers = {
+      Authorization: `Bearer ${info.token}`,
+      "Content-Type": "application/json",
+    };
+
+    const searchRes = await fetch(
+      `${baseUrl}/api/channels/${encodeURIComponent(channel.id)}/messages/search?q=systems+green`,
+      { headers },
+    );
+    assert.equal(searchRes.status, 200);
+    const searchJson = (await searchRes.json()) as { hits: Array<{ messageId: string }> };
+    assert.ok(searchJson.hits.length >= 1);
+
+    const targetMsgId = searchJson.hits[0]?.messageId ?? "";
+    const pinRes = await fetch(`${baseUrl}/api/channel-messages/${encodeURIComponent(targetMsgId)}/pin`, {
+      method: "POST",
+      headers,
+    });
+    assert.equal(pinRes.status, 200);
+
+    const pinnedRes = await fetch(`${baseUrl}/api/channels/${encodeURIComponent(channel.id)}/pinned`, {
+      headers,
+    });
+    assert.equal(pinnedRes.status, 200);
+    const pinnedJson = (await pinnedRes.json()) as { messages: Array<{ id: string }> };
+    assert.ok(pinnedJson.messages.some((m) => m.id === targetMsgId));
+
+    const readRes = await fetch(`${baseUrl}/api/channels/${encodeURIComponent(channel.id)}/read`, {
+      method: "POST",
+      headers,
+    });
+    assert.equal(readRes.status, 200);
+
+    const exportRes = await fetch(`${baseUrl}/api/channels/${encodeURIComponent(channel.id)}/export`, {
+      headers,
+    });
+    assert.equal(exportRes.status, 200);
+    const exportJson = (await exportRes.json()) as { fileName: string; markdown: string };
+    assert.ok(exportJson.markdown.includes("# #daily-ops"));
+
+    // Regenerate via HTTP removes old reply and triggers fresh reply
+    orchestrator.runQuickPrompt = (async () =>
+      "Regenerated health report!") as typeof orchestrator.runQuickPrompt;
+    const regenRes = await fetch(
+      `${baseUrl}/api/channel-messages/${encodeURIComponent(targetMsgId)}/regenerate`,
+      { method: "POST", headers },
+    );
+    assert.equal(regenRes.status, 202);
+    await new Promise((r) => setTimeout(r, 80));
+    const afterRegen = db.listChannelMessages(channel.id, 50);
+    assert.ok(!afterRegen.some((m) => m.id === targetMsgId));
+    assert.ok(afterRegen.some((m) => m.content.includes("Regenerated health report!")));
+  });
+});

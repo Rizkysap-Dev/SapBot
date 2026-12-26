@@ -232,6 +232,11 @@ export const WsServerEventSchema = z
       message: ChannelMessageSchema,
     }),
     z.object({
+      type: z.literal("channel.message.deleted"),
+      channelId: z.string(),
+      messageId: z.string(),
+    }),
+    z.object({
       type: z.literal("channel.agent.status"),
       channelId: z.string(),
       agentId: z.string(),

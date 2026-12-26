@@ -743,6 +743,33 @@ export class SapBotOrchestrator {
       emit: (event) => this.emit(event),
       isDisposed: () => this.disposed,
       isEstopEngaged: () => this.estop.isEngaged(),
+      autoCompactChannel: (channelId, keepRecentCount) => {
+        this.compactionAndReview.compactChannel(channelId, keepRecentCount);
+      },
+      mirrorChannelMessageToBridges: (channel, message) => {
+        if (!channel.mirrorToBridge || this.disposed || this.estop.isEngaged()) return;
+        const bridges = this.db
+          .listMessagingBridges()
+          .filter((b) => b.enabled && b.targetType === "channel" && b.targetId === channel.id);
+        for (const bridge of bridges) {
+          if (message.senderId.startsWith(`${bridge.platform}:`)) continue;
+          const attachmentPaths = (message.attachments ?? [])
+            .map((a) => a.path)
+            .filter((p): p is string => typeof p === "string" && p.trim().length > 0);
+          const formatted = `[#${channel.name} · ${message.senderName}] ${message.content}`.trim();
+          void this.bridgeIngress
+            .deliverOrEnqueueOutbound({
+              targetType: "bridge",
+              targetId: bridge.id,
+              payload: {
+                content: formatted,
+                deliveryKey: `ch-mirror:${bridge.id}:${message.id}`,
+                ...(attachmentPaths.length > 0 ? { attachmentPaths } : {}),
+              },
+            })
+            .catch(() => {});
+        }
+      },
       runQuickPrompt: (agentId, prompt, history, overrides) =>
         this.runQuickPrompt(agentId, prompt, history, overrides),
       sendMessage: (input, sendOptions) => this.sendMessage(input, sendOptions),
@@ -3102,6 +3129,50 @@ export class SapBotOrchestrator {
 
   toggleChannelMessageReaction(messageId: string, emoji: string, actor = "user"): ChannelMessage | null {
     return this.channelDispatch.toggleChannelMessageReaction(messageId, emoji, actor);
+  }
+
+  editChannelMessage(messageId: string, content: string): ChannelMessage | null {
+    return this.channelDispatch.editChannelMessage(messageId, content);
+  }
+
+  deleteChannelMessage(messageId: string): boolean {
+    return this.channelDispatch.deleteChannelMessage(messageId);
+  }
+
+  toggleChannelMessagePin(messageId: string): ChannelMessage | null {
+    return this.channelDispatch.toggleChannelMessagePin(messageId);
+  }
+
+  listPinnedChannelMessages(channelId: string, limit = 50): ChannelMessage[] {
+    return this.channelDispatch.listPinnedChannelMessages(channelId, limit);
+  }
+
+  searchChannelMessages(channelId: string, query: string, limit = 40) {
+    return this.channelDispatch.searchChannelMessages(channelId, query, limit);
+  }
+
+  readChannelMessageWindow(
+    channelId: string,
+    aroundMessageId: string,
+    before = 15,
+    after = 15,
+  ): ChannelMessage[] {
+    return this.channelDispatch.readChannelMessageWindow(channelId, aroundMessageId, before, after);
+  }
+
+  markChannelRead(channelId: string, timestamp?: string): Channel | null {
+    return this.channelDispatch.markChannelRead(channelId, timestamp);
+  }
+
+  exportChannelMarkdown(channelId: string): { fileName: string; markdown: string } {
+    return this.channelDispatch.exportChannelMarkdown(channelId);
+  }
+
+  regenerateChannelMessage(
+    messageId: string,
+    options?: { nonInteractive?: boolean; ownerAuthenticated?: boolean },
+  ): Promise<{ regenerated: boolean; channelId: string; agentId: string } | null> {
+    return this.channelDispatch.regenerateChannelMessage(messageId, options);
   }
 
   sendChannelMessage(

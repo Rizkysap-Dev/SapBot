@@ -823,6 +823,7 @@ export type SkillSummary = z.infer<typeof SkillSummarySchema>;
 export const RoutineItemSchema = z.object({
   id: z.string().min(1),
   agentId: z.string().min(1),
+  targetChannelId: z.string().nullable().optional(),
   name: z.string().min(1).max(120),
   prompt: z.string().min(1).max(20_000),
   intervalMinutes: z.number().int().min(1).max(43_200),
@@ -845,6 +846,7 @@ export const CreateRoutineInputSchema = z.object({
     .max(50)
     .optional(),
   agentId: z.string().min(1),
+  targetChannelId: z.string().trim().min(1).nullable().optional(),
   name: z.string().trim().min(1).max(120),
   prompt: z.string().trim().min(1).max(20_000),
   intervalMinutes: z.number().int().min(1).max(43_200).default(60),
@@ -857,6 +859,7 @@ export type CreateRoutineInput = z.infer<typeof CreateRoutineInputSchema>;
 export const UpdateRoutineInputSchema = z.object({
   id: z.string().min(1),
   agentId: z.string().min(1).optional(),
+  targetChannelId: z.string().trim().min(1).nullable().optional(),
   name: z.string().trim().min(1).max(120).optional(),
   prompt: z.string().trim().min(1).max(20_000).optional(),
   intervalMinutes: z.number().int().min(1).max(43_200).optional(),
@@ -1493,6 +1496,9 @@ export type CapabilityCatalogItem = z.infer<typeof CapabilityCatalogItemSchema>;
 export const ChannelStatusSchema = z.enum(["active", "paused", "archived"]);
 export type ChannelStatus = z.infer<typeof ChannelStatusSchema>;
 
+export const ChannelRoutingModeSchema = z.enum(["lead", "broadcast", "round-table"]);
+export type ChannelRoutingMode = z.infer<typeof ChannelRoutingModeSchema>;
+
 export const ChannelSchema = z.object({
   id: z.string().min(1),
   name: z.string().min(1).max(120),
@@ -1501,10 +1507,14 @@ export const ChannelSchema = z.object({
   ownerAgentId: z.string().nullable(),
   memberAgentIds: z.array(z.string()),
   status: ChannelStatusSchema,
+  routingMode: ChannelRoutingModeSchema.optional(),
+  mirrorToBridge: z.boolean().optional(),
   browserPolicy: z.enum(["shared", "unrestricted", "restricted"]).default("shared"),
   keepMemoriesInChannel: z.boolean().default(true),
   goals: z.array(GoalItemSchema).max(12).default([]),
   compactedSummary: z.string().max(16_000).default(""),
+  lastReadAt: z.string().nullable().optional(),
+  unreadCount: z.number().int().min(0).optional(),
   createdAt: z.string(),
   updatedAt: z.string(),
 });
@@ -1516,6 +1526,8 @@ export const CreateChannelInputSchema = z.object({
   instructions: z.string().max(16_000).optional(),
   ownerAgentId: z.string().nullable().optional(),
   memberAgentIds: z.array(z.string()).default([]),
+  routingMode: ChannelRoutingModeSchema.optional(),
+  mirrorToBridge: z.boolean().optional(),
   browserPolicy: z.enum(["shared", "unrestricted", "restricted"]).optional(),
   keepMemoriesInChannel: z.boolean().optional(),
   goals: z.array(GoalItemSchema).max(12).optional(),
@@ -1530,6 +1542,8 @@ export const UpdateChannelInputSchema = z.object({
   ownerAgentId: z.string().nullable().optional(),
   memberAgentIds: z.array(z.string()).optional(),
   status: ChannelStatusSchema.optional(),
+  routingMode: ChannelRoutingModeSchema.optional(),
+  mirrorToBridge: z.boolean().optional(),
   browserPolicy: z.enum(["shared", "unrestricted", "restricted"]).optional(),
   keepMemoriesInChannel: z.boolean().optional(),
   goals: z.array(GoalItemSchema).max(12).optional(),
@@ -1547,9 +1561,24 @@ export const ChannelMessageSchema = z.object({
   mentions: z.array(z.string()),
   reactions: z.record(z.string(), z.array(z.string())).default({}),
   attachments: z.array(AttachmentRefSchema).default([]),
+  pinned: z.boolean().optional(),
+  editedAt: z.string().nullable().optional(),
   createdAt: z.string(),
 });
 export type ChannelMessage = z.infer<typeof ChannelMessageSchema>;
+
+export const ChannelMessageSearchHitSchema = z.object({
+  messageId: z.string().min(1),
+  channelId: z.string().min(1),
+  senderType: z.enum(["user", "agent", "system"]),
+  senderId: z.string(),
+  senderName: z.string(),
+  createdAt: z.string(),
+  snippet: z.string(),
+  score: z.number(),
+  pinned: z.boolean().default(false),
+});
+export type ChannelMessageSearchHit = z.infer<typeof ChannelMessageSearchHitSchema>;
 
 export const SendChannelMessageInputSchema = z
   .object({

@@ -1577,6 +1577,47 @@ export class SapBotDatabase {
     return this.#messagingStore.toggleChannelMessageReaction(messageId, emoji, actor);
   }
 
+  getChannelMessage(messageId: string): ChannelMessage | null {
+    return this.#messagingStore.getChannelMessage(messageId);
+  }
+
+  updateChannelMessage(messageId: string, content: string): ChannelMessage | null {
+    return this.#messagingStore.updateChannelMessage(messageId, content);
+  }
+
+  deleteChannelMessage(messageId: string): ChannelMessage | null {
+    return this.#messagingStore.deleteChannelMessage(messageId);
+  }
+
+  toggleChannelMessagePin(messageId: string): ChannelMessage | null {
+    return this.#messagingStore.toggleChannelMessagePin(messageId);
+  }
+
+  listPinnedChannelMessages(channelId: string, limit = 50): ChannelMessage[] {
+    return this.#messagingStore.listPinnedChannelMessages(channelId, limit);
+  }
+
+  readChannelMessageWindow(
+    channelId: string,
+    aroundMessageId: string,
+    before = 15,
+    after = 15,
+  ): ChannelMessage[] {
+    return this.#messagingStore.readChannelMessageWindow(channelId, aroundMessageId, before, after);
+  }
+
+  searchChannelMessagesFts(channelId: string, query: string, limit = 40) {
+    return this.#messagingStore.searchChannelMessagesFts(channelId, query, limit);
+  }
+
+  markChannelRead(channelId: string, timestamp?: string): Channel | null {
+    return this.#messagingStore.markChannelRead(channelId, timestamp);
+  }
+
+  countActiveChannelMessages(channelId: string): number {
+    return this.#messagingStore.countActiveChannelMessages(channelId);
+  }
+
   listAgentMail(toAgentId?: string): AgentMailItem[] {
     return this.#messagingStore.listAgentMail(toAgentId);
   }

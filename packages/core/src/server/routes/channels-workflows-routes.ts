@@ -294,6 +294,115 @@ export async function handleChannelsWorkflowsRoutes(ctx: RouteContext): Promise<
     return true;
   }
 
+  const channelMsgPinMatch = pathname.match(/^\/api\/channel-messages\/([^/]+)\/pin$/);
+  if (channelMsgPinMatch && method === "POST") {
+    const msgId = decodeRouteParam(channelMsgPinMatch[1], "messageId");
+    const message = orchestrator.toggleChannelMessagePin(msgId);
+    writeJson(res, message ? 200 : 404, { message });
+    return true;
+  }
+
+  const channelMsgRegenMatch = pathname.match(/^\/api\/channel-messages\/([^/]+)\/regenerate$/);
+  if (channelMsgRegenMatch && method === "POST") {
+    const msgId = decodeRouteParam(channelMsgRegenMatch[1], "messageId");
+    const result = await orchestrator.regenerateChannelMessage(msgId, { ownerAuthenticated: true });
+    writeJson(res, result ? 202 : 404, result ?? { error: "Channel message not found" });
+    return true;
+  }
+
+  const channelMsgItemMatch = pathname.match(/^\/api\/channel-messages\/([^/]+)$/);
+  if (channelMsgItemMatch) {
+    const msgId = decodeRouteParam(channelMsgItemMatch[1], "messageId");
+    if (method === "PATCH") {
+      const body = z.object({ content: z.string().max(50_000) }).parse(await readJsonBody(req));
+      const message = orchestrator.editChannelMessage(msgId, body.content);
+      writeJson(res, message ? 200 : 404, { message });
+      return true;
+    }
+    if (method === "DELETE") {
+      const deleted = orchestrator.deleteChannelMessage(msgId);
+      writeJson(res, deleted ? 200 : 404, { deleted });
+      return true;
+    }
+  }
+
+  const channelSearchMatch = pathname.match(/^\/api\/channels\/([^/]+)\/messages\/search$/);
+  if (channelSearchMatch && method === "GET") {
+    const channelId = decodeRouteParam(channelSearchMatch[1], "channelId");
+    const q = (url.searchParams.get("q") ?? "").trim();
+    const limit = z.coerce
+      .number()
+      .int()
+      .min(1)
+      .max(100)
+      .parse(url.searchParams.get("limit") ?? 40);
+    writeJson(res, 200, {
+      hits: q ? orchestrator.searchChannelMessages(channelId, q, limit) : [],
+    });
+    return true;
+  }
+
+  const channelWindowMatch = pathname.match(/^\/api\/channels\/([^/]+)\/messages\/window$/);
+  if (channelWindowMatch && method === "GET") {
+    const channelId = decodeRouteParam(channelWindowMatch[1], "channelId");
+    const around = (url.searchParams.get("around") ?? "").trim();
+    if (!around) {
+      writeJson(res, 400, { error: "Missing required 'around' message ID" });
+      return true;
+    }
+    const before = z.coerce
+      .number()
+      .int()
+      .min(0)
+      .max(100)
+      .parse(url.searchParams.get("before") ?? 15);
+    const after = z.coerce
+      .number()
+      .int()
+      .min(0)
+      .max(100)
+      .parse(url.searchParams.get("after") ?? 15);
+    writeJson(res, 200, {
+      messages: orchestrator.readChannelMessageWindow(channelId, around, before, after),
+    });
+    return true;
+  }
+
+  const channelPinnedMatch = pathname.match(/^\/api\/channels\/([^/]+)\/pinned$/);
+  if (channelPinnedMatch && method === "GET") {
+    const channelId = decodeRouteParam(channelPinnedMatch[1], "channelId");
+    const limit = z.coerce
+      .number()
+      .int()
+      .min(1)
+      .max(200)
+      .parse(url.searchParams.get("limit") ?? 50);
+    writeJson(res, 200, {
+      messages: orchestrator.listPinnedChannelMessages(channelId, limit),
+    });
+    return true;
+  }
+
+  const channelReadMatch = pathname.match(/^\/api\/channels\/([^/]+)\/read$/);
+  if (channelReadMatch && method === "POST") {
+    const channelId = decodeRouteParam(channelReadMatch[1], "channelId");
+    const channel = orchestrator.markChannelRead(channelId);
+    writeJson(res, channel ? 200 : 404, { channel });
+    return true;
+  }
+
+  const channelExportMatch = pathname.match(/^\/api\/channels\/([^/]+)\/export$/);
+  if (channelExportMatch && method === "GET") {
+    const channelId = decodeRouteParam(channelExportMatch[1], "channelId");
+    try {
+      const exported = orchestrator.exportChannelMarkdown(channelId);
+      writeJson(res, 200, exported);
+    } catch {
+      writeJson(res, 404, { error: "Channel not found" });
+    }
+    return true;
+  }
+
   if (pathname === "/api/workflows" && method === "GET") {
     writeJson(res, 200, {
       workflows: orchestrator.listWorkflows(),
@@ -495,6 +604,7 @@ export async function handleChannelsWorkflowsRoutes(ctx: RouteContext): Promise<
       const isToggleOnly =
         parsed.enabled !== undefined &&
         parsed.agentId === undefined &&
+        parsed.targetChannelId === undefined &&
         parsed.name === undefined &&
         parsed.prompt === undefined &&
         parsed.intervalMinutes === undefined &&

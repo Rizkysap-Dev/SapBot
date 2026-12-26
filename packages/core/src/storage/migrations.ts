@@ -1447,4 +1447,52 @@ export const MIGRATIONS: readonly Migration[] = [
         ON a2a_tasks(updated_at DESC);
     `,
   },
+  {
+    version: 42,
+    name: "channel_routing_pins_fts_read_and_routines",
+    sql: "",
+    run(db) {
+      for (const [table, column, definition] of [
+        ["channels", "routing_mode", "TEXT NOT NULL DEFAULT 'lead'"],
+        ["channels", "mirror_to_bridge", "INTEGER NOT NULL DEFAULT 0"],
+        ["channels", "last_read_at", "TEXT"],
+        ["channel_messages", "pinned", "INTEGER NOT NULL DEFAULT 0"],
+        ["channel_messages", "edited_at", "TEXT"],
+        ["routines", "target_channel_id", "TEXT"],
+      ] as const) {
+        if (!db.prepare(`SELECT 1 FROM pragma_table_info('${table}') WHERE name=?`).get(column)) {
+          db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+        }
+      }
+      db.exec(`
+        CREATE INDEX IF NOT EXISTS idx_channel_messages_pinned
+          ON channel_messages(channel_id, pinned, created_at DESC);
+        CREATE VIRTUAL TABLE IF NOT EXISTS channel_messages_fts USING fts5(
+          message_id UNINDEXED,
+          channel_id UNINDEXED,
+          sender_name,
+          content,
+          tokenize='unicode61'
+        );
+        DELETE FROM channel_messages_fts;
+        INSERT INTO channel_messages_fts (rowid, message_id, channel_id, sender_name, content)
+        SELECT rowid, id, channel_id, sender_name, content FROM channel_messages;
+        DROP TRIGGER IF EXISTS trg_channel_messages_fts_ai;
+        DROP TRIGGER IF EXISTS trg_channel_messages_fts_au;
+        DROP TRIGGER IF EXISTS trg_channel_messages_fts_ad;
+        CREATE TRIGGER trg_channel_messages_fts_ai AFTER INSERT ON channel_messages BEGIN
+          INSERT INTO channel_messages_fts (rowid, message_id, channel_id, sender_name, content)
+          VALUES (NEW.rowid, NEW.id, NEW.channel_id, NEW.sender_name, NEW.content);
+        END;
+        CREATE TRIGGER trg_channel_messages_fts_au AFTER UPDATE OF content, sender_name ON channel_messages BEGIN
+          DELETE FROM channel_messages_fts WHERE rowid = OLD.rowid;
+          INSERT INTO channel_messages_fts (rowid, message_id, channel_id, sender_name, content)
+          VALUES (NEW.rowid, NEW.id, NEW.channel_id, NEW.sender_name, NEW.content);
+        END;
+        CREATE TRIGGER trg_channel_messages_fts_ad AFTER DELETE ON channel_messages BEGIN
+          DELETE FROM channel_messages_fts WHERE rowid = OLD.rowid;
+        END;
+      `);
+    },
+  },
 ];

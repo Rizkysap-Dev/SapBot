@@ -921,6 +921,7 @@ export class SapBotMobileClient {
     content: string,
     adminPin?: string | null,
     attachmentPaths?: string[],
+    options?: { replyToId?: string | null; targetAgentId?: string | null },
   ): Promise<ChannelMessage> {
     const res = await this.request<{ message: ChannelMessage }>(
       `/api/channels/${encodeURIComponent(channelId)}/messages`,
@@ -930,10 +931,107 @@ export class SapBotMobileClient {
         body: JSON.stringify({
           content,
           ...(attachmentPaths && attachmentPaths.length > 0 ? { attachmentPaths } : {}),
+          ...(options?.replyToId ? { replyToId: options.replyToId } : {}),
+          ...(options?.targetAgentId ? { targetAgentId: options.targetAgentId } : {}),
         }),
       },
     );
     return res.message;
+  }
+
+  async reactChannelMessage(messageId: string, emoji: string): Promise<ChannelMessage | null> {
+    const res = await this.request<{ message: ChannelMessage | null }>(
+      `/api/channel-messages/${encodeURIComponent(messageId)}/react`,
+      {
+        method: "POST",
+        body: JSON.stringify({ emoji, actor: "user" }),
+      },
+    );
+    return res.message;
+  }
+
+  async editChannelMessage(messageId: string, content: string): Promise<ChannelMessage | null> {
+    const res = await this.request<{ message: ChannelMessage | null }>(
+      `/api/channel-messages/${encodeURIComponent(messageId)}`,
+      {
+        method: "PATCH",
+        body: JSON.stringify({ content }),
+      },
+    );
+    return res.message;
+  }
+
+  async deleteChannelMessage(messageId: string): Promise<boolean> {
+    const res = await this.request<{ deleted: boolean }>(
+      `/api/channel-messages/${encodeURIComponent(messageId)}`,
+      {
+        method: "DELETE",
+      },
+    );
+    return res.deleted;
+  }
+
+  async toggleChannelMessagePin(messageId: string): Promise<ChannelMessage | null> {
+    const res = await this.request<{ message: ChannelMessage | null }>(
+      `/api/channel-messages/${encodeURIComponent(messageId)}/pin`,
+      {
+        method: "POST",
+      },
+    );
+    return res.message;
+  }
+
+  async listPinnedChannelMessages(channelId: string, limit = 50): Promise<ChannelMessage[]> {
+    const res = await this.request<{ messages: ChannelMessage[] }>(
+      `/api/channels/${encodeURIComponent(channelId)}/pinned?limit=${encodeURIComponent(String(limit))}`,
+    );
+    return res.messages;
+  }
+
+  async regenerateChannelMessage(
+    messageId: string,
+  ): Promise<{ regenerated: boolean; channelId: string; agentId: string }> {
+    return this.request<{ regenerated: boolean; channelId: string; agentId: string }>(
+      `/api/channel-messages/${encodeURIComponent(messageId)}/regenerate`,
+      { method: "POST" },
+    );
+  }
+
+  async searchChannelMessages(
+    channelId: string,
+    query: string,
+    limit = 40,
+  ): Promise<import("@sapbot/contracts").ChannelMessageSearchHit[]> {
+    const res = await this.request<{ hits: import("@sapbot/contracts").ChannelMessageSearchHit[] }>(
+      `/api/channels/${encodeURIComponent(channelId)}/messages/search?q=${encodeURIComponent(query)}&limit=${encodeURIComponent(String(limit))}`,
+    );
+    return res.hits;
+  }
+
+  async readChannelMessageWindow(
+    channelId: string,
+    aroundMessageId: string,
+    before = 15,
+    after = 15,
+  ): Promise<ChannelMessage[]> {
+    const res = await this.request<{ messages: ChannelMessage[] }>(
+      `/api/channels/${encodeURIComponent(channelId)}/messages/window?around=${encodeURIComponent(aroundMessageId)}&before=${encodeURIComponent(String(before))}&after=${encodeURIComponent(String(after))}`,
+    );
+    return res.messages;
+  }
+
+  async markChannelRead(channelId: string): Promise<Channel | null> {
+    const res = await this.request<{ channel: Channel | null }>(
+      `/api/channels/${encodeURIComponent(channelId)}/read`,
+      { method: "POST" },
+    );
+    return res.channel;
+  }
+
+  async exportChannelMarkdown(channelId: string): Promise<{ fileName: string; markdown: string }> {
+    return this.request<{ fileName: string; markdown: string }>(
+      `/api/channels/${encodeURIComponent(channelId)}/export`,
+    );
   }
 
   async listWorkflows(): Promise<Workflow[]> {
