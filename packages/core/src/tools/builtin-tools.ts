@@ -3,6 +3,7 @@ import { coerceToolArgsToSchema, parseAndRepairToolArgsJson } from "../providers
 import { createArtifactTools } from "./builtin-artifact-tools";
 import { createCollabTools } from "./builtin-collab-tools";
 import { createConnectorTools } from "./builtin-connector-tools";
+import { createDocumentAndGitTools } from "./builtin-document-git-tools";
 import { createFsTools } from "./builtin-fs-tools";
 import { createInteractiveAndWebTools } from "./builtin-interactive-web-tools";
 import { createLibraryAndSiteTools } from "./builtin-library-tools";
@@ -40,6 +41,7 @@ export interface McpToolSpec {
 const MUTATING_WORKSPACE_CHECKPOINT_TOOLS = new Set([
   "write_file",
   "edit_file",
+  "apply_patch",
   "run_command",
   "execute_code",
 ]);
@@ -105,6 +107,7 @@ export class SapBotToolEngine {
     this.#deps = deps;
     const allTools: BuiltinTool[] = [
       ...createFsTools(deps, this.#shellSessions),
+      ...createDocumentAndGitTools(deps),
       ...createCollabTools(deps),
       ...createInteractiveAndWebTools(deps),
       ...createLibraryAndSiteTools(deps),
@@ -214,7 +217,7 @@ export class SapBotToolEngine {
     return this.#filterSpecsByCatalogGovernance(specs, agent.id);
   }
 
-  listMcpToolSpecs(agent: Agent): McpToolSpec[] {
+  listMcpToolSpecs(agent: Agent, options?: { threadId?: string; deferMcpThreshold?: number }): McpToolSpec[] {
     const specs: McpToolSpec[] = [];
     for (const tool of this.#builtins.values()) {
       if (!this.#isToolAvailableForAgent(tool, agent)) continue;
@@ -224,8 +227,23 @@ export class SapBotToolEngine {
         inputSchema: tool.parameters,
       });
     }
-    for (const [alias, target] of this.#listConnectedMcpTargets()) {
-      if (!this.#isMcpTargetAvailableForAgent(alias, target, agent)) continue;
+    const mcpTargets = Array.from(this.#listConnectedMcpTargets().entries()).filter(([alias, target]) =>
+      this.#isMcpTargetAvailableForAgent(alias, target, agent),
+    );
+    const deferThreshold = options?.deferMcpThreshold ?? 40;
+    const shouldDeferOverflow = mcpTargets.length > deferThreshold;
+
+    for (let i = 0; i < mcpTargets.length; i += 1) {
+      const entry = mcpTargets[i];
+      if (!entry) continue;
+      const [alias, target] = entry;
+      if (
+        shouldDeferOverflow &&
+        i >= deferThreshold &&
+        !this.isToolUnlockedForScope(agent.id, options?.threadId, alias)
+      ) {
+        continue;
+      }
       specs.push({
         name: alias,
         description: `[MCP: ${target.server.name}] ${target.description}`.trim(),
@@ -239,7 +257,7 @@ export class SapBotToolEngine {
     return {
       name: "tool_search",
       description:
-        "Search and unlock deferred builtin & connected MCP tools (including SQL tables, routines/workflows, governance status `list_governance_drafts`, hosted sites, Mac Node remote tools, vault/secrets, multi-agent channels/delegation, and skill authoring) by keyword or capability.",
+        "Search and unlock deferred builtin & connected MCP tools (including Gmail/Calendar/Drive/Sheets, GitHub PRs/issues/code search, LinkedIn, Composio 250+ apps, macOS Apple Apps, RSS/Atom feeds, PDF/Office/OCR documents, Git diffs/patches, AI image/voice media generation, interactive artifacts, SQL tables, routines/workflows, governance `list_governance_drafts`, hosted sites, Mac Node remote tools, vault/secrets, multi-agent channels/delegation, and skill authoring) by keyword or capability.",
       risk: "read",
       parameters: {
         type: "object",
@@ -717,6 +735,7 @@ export class SapBotToolEngine {
 
   #isToolAvailableForAgent(tool: BuiltinTool, agent: Agent): boolean {
     if (tool.name === "computer_use" && !agent.computerUse) return false;
+    if (tool.name === "apple_app" && process.platform !== "darwin") return false;
     if ((tool.name === "create_routine" || tool.name === "run_workflow") && !agent.allowAutomation) {
       return false;
     }
@@ -1001,8 +1020,11 @@ export class SapBotToolEngine {
     return map;
   }
 
-  listAuthorizedMcpToolSpecs(agent: Agent): McpToolSpec[] {
-    return this.listMcpToolSpecs(agent).filter(
+  listAuthorizedMcpToolSpecs(
+    agent: Agent,
+    options?: { threadId?: string; deferMcpThreshold?: number },
+  ): McpToolSpec[] {
+    return this.listMcpToolSpecs(agent, options).filter(
       (spec) => this.#builtins.has(spec.name) || this.#checkMcpAliasGovernance(spec.name, agent.id).allowed,
     );
   }

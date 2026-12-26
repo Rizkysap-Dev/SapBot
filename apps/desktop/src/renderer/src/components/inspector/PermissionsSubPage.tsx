@@ -1,13 +1,15 @@
 import {
   type Agent,
   type AgentRuntimePolicy,
+  BUILTIN_TOOL_GROUPS,
   getProviderCapabilities,
   getProviderDescriptor,
   type MandateApprovalCategory,
   type RuntimeHostTarget,
   type UpdateAgentInput,
 } from "@sapbot/contracts";
-import { useEffect, useState } from "react";
+import { ChevronDown, ChevronRight, RotateCcw, Search, SlidersHorizontal } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
 import { useI18n } from "../../i18n";
 import { K3Checkbox, K3Switch } from "../K3Primitives.js";
 import { TurboWarningModal } from "../TurboWarningModal.js";
@@ -41,7 +43,7 @@ export interface PermissionsSubPageProps {
 }
 
 export function PermissionsSubPage({ agent, isRemoteHost, onUpdateAgent }: PermissionsSubPageProps) {
-  const { t } = useI18n();
+  const { language, t } = useI18n();
   const providerCaps = getProviderCapabilities(agent.providerId);
   const providerDesc = getProviderDescriptor(agent.providerId);
   const runtimePolicy: AgentRuntimePolicy = {
@@ -62,6 +64,9 @@ export function PermissionsSubPage({ agent, isRemoteHost, onUpdateAgent }: Permi
   const [writableFoldersDraft, setWritableFoldersDraft] = useState(canonicalWritableFolders);
   const [toolAllowlistDraft, setToolAllowlistDraft] = useState(canonicalToolAllowlist);
   const [toolDenylistDraft, setToolDenylistDraft] = useState(canonicalToolDenylist);
+  const [toolSearchQuery, setToolSearchQuery] = useState("");
+  const [expandedGroups, setExpandedGroups] = useState<Set<string>>(() => new Set());
+  const [advancedPatternsOpen, setAdvancedPatternsOpen] = useState(false);
   const [maxTurnsDraft, setMaxTurnsDraft] = useState(() => String(agent.maxTurnsPerHour ?? 0));
   const [monthlyBudgetDraft, setMonthlyBudgetDraft] = useState(() => String(agent.monthlyBudgetUsd ?? 0));
   const [budgetWarnPctDraft, setBudgetWarnPctDraft] = useState(() => String(agent.budgetWarnPercent ?? 80));
@@ -96,6 +101,77 @@ export function PermissionsSubPage({ agent, isRemoteHost, onUpdateAgent }: Permi
       id: agent.id,
       runtimePolicy: { ...runtimePolicy, ...patch },
     });
+
+  const allowSet = useMemo(() => new Set(runtimePolicy.toolAllowlist), [runtimePolicy.toolAllowlist]);
+  const denySet = useMemo(() => new Set(runtimePolicy.toolDenylist), [runtimePolicy.toolDenylist]);
+  const strictAllowlistMode = runtimePolicy.toolAllowlist.length > 0;
+
+  const isToolEnabledInUi = (toolName: string): boolean => {
+    if (denySet.has(toolName)) return false;
+    if (strictAllowlistMode) return allowSet.has(toolName);
+    return true;
+  };
+
+  const toggleSingleTool = (toolName: string, nextEnabled: boolean) => {
+    if (strictAllowlistMode) {
+      const nextAllow = nextEnabled
+        ? Array.from(new Set([...runtimePolicy.toolAllowlist, toolName]))
+        : runtimePolicy.toolAllowlist.filter((n) => n !== toolName);
+      const nextDeny = nextEnabled
+        ? runtimePolicy.toolDenylist.filter((n) => n !== toolName)
+        : runtimePolicy.toolDenylist;
+      void patchPolicy({ toolAllowlist: nextAllow, toolDenylist: nextDeny });
+      return;
+    }
+    const nextDeny = nextEnabled
+      ? runtimePolicy.toolDenylist.filter((n) => n !== toolName)
+      : Array.from(new Set([...runtimePolicy.toolDenylist, toolName]));
+    void patchPolicy({ toolDenylist: nextDeny });
+  };
+
+  const toggleToolGroup = (toolNames: readonly string[], enableGroup: boolean) => {
+    const nameSet = new Set(toolNames);
+    if (strictAllowlistMode) {
+      const nextAllow = enableGroup
+        ? Array.from(new Set([...runtimePolicy.toolAllowlist, ...toolNames]))
+        : runtimePolicy.toolAllowlist.filter((n) => !nameSet.has(n));
+      const nextDeny = enableGroup
+        ? runtimePolicy.toolDenylist.filter((n) => !nameSet.has(n))
+        : runtimePolicy.toolDenylist;
+      void patchPolicy({ toolAllowlist: nextAllow, toolDenylist: nextDeny });
+      return;
+    }
+    const nextDeny = enableGroup
+      ? runtimePolicy.toolDenylist.filter((n) => !nameSet.has(n))
+      : Array.from(new Set([...runtimePolicy.toolDenylist, ...toolNames]));
+    void patchPolicy({ toolDenylist: nextDeny });
+  };
+
+  const filteredToolGroups = useMemo(() => {
+    const q = toolSearchQuery.trim().toLowerCase();
+    if (!q) return BUILTIN_TOOL_GROUPS;
+    return BUILTIN_TOOL_GROUPS.map((group) => ({
+      ...group,
+      tools: group.tools.filter(
+        (tool) =>
+          tool.name.toLowerCase().includes(q) ||
+          tool.label.toLowerCase().includes(q) ||
+          tool.labelId.toLowerCase().includes(q) ||
+          tool.description.toLowerCase().includes(q) ||
+          tool.descriptionId.toLowerCase().includes(q) ||
+          group.label.toLowerCase().includes(q) ||
+          group.labelId.toLowerCase().includes(q),
+      ),
+    })).filter((group) => group.tools.length > 0);
+  }, [toolSearchQuery]);
+
+  const RISK_BADGE_CLASS: Record<string, string> = {
+    read: "bg-emerald-500/15 text-emerald-300",
+    write: "bg-amber-500/15 text-amber-300",
+    exec: "bg-rose-500/15 text-rose-300",
+    external: "bg-sky-500/15 text-sky-300",
+    interactive: "bg-violet-500/15 text-violet-300",
+  };
 
   return (
     <div className="space-y-4">
@@ -531,44 +607,215 @@ export function PermissionsSubPage({ agent, isRemoteHost, onUpdateAgent }: Permi
           </div>
         </div>
 
-        <div className="grid grid-cols-1 gap-2.5 border-t border-[var(--k3-border-subtle)] pt-3 sm:grid-cols-2">
-          <div>
-            <div className="mb-1 text-[11px] text-[var(--k3-text-tertiary)]">
-              {t(
-                "Tool Allowlist (empty = all; e.g. read_file, mcp__docs_*)",
-                "Allowlist Alat (kosong = semua; mis. read_file, mcp__docs_*)",
-              )}
+        <div className="space-y-2.5 border-t border-[var(--k3-border-subtle)] pt-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <div className="text-[11px] font-semibold text-[var(--k3-text-primary)]">
+                {t("Tool Access & Per-Group Toggles", "Akses Alat & Toggle Per Kategori")}
+              </div>
+              <p className="text-[10px] text-[var(--k3-text-tertiary)]">
+                {strictAllowlistMode
+                  ? t(
+                      `Strict Allowlist mode: only ${runtimePolicy.toolAllowlist.length} selected tool(s)/pattern(s) are enabled.`,
+                      `Mode Allowlist Ketat: hanya ${runtimePolicy.toolAllowlist.length} alat/pola terpilih yang aktif.`,
+                    )
+                  : runtimePolicy.toolDenylist.length > 0
+                    ? t(
+                        `All tools enabled except ${runtimePolicy.toolDenylist.length} blocked tool(s).`,
+                        `Semua alat aktif kecuali ${runtimePolicy.toolDenylist.length} alat yang diblokir.`,
+                      )
+                    : t(
+                        "All built-in & connected tools are enabled by default. Toggle off any tool or group to block it.",
+                        "Semua alat bawaan & konektor aktif secara bawaan. Matikan toggle untuk memblokir alat atau kategori tertentu.",
+                      )}
+              </p>
             </div>
+            {runtimePolicy.toolAllowlist.length > 0 || runtimePolicy.toolDenylist.length > 0 ? (
+              <button
+                type="button"
+                onClick={() => void patchPolicy({ toolAllowlist: [], toolDenylist: [] })}
+                className="k3-cta-secondary inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[10.5px] font-medium"
+              >
+                <RotateCcw className="h-3 w-3" />
+                {t("Reset all to allowed", "Reset semua ke aktif")}
+              </button>
+            ) : null}
+          </div>
+
+          <div className="relative">
+            <Search className="pointer-events-none absolute top-2 left-2.5 h-3.5 w-3.5 text-[var(--k3-text-tertiary)]" />
             <input
               type="text"
-              value={toolAllowlistDraft}
-              onChange={(e) => setToolAllowlistDraft(e.target.value)}
-              onBlur={() => {
-                if (toolAllowlistDraft !== canonicalToolAllowlist) {
-                  void patchPolicy({ toolAllowlist: splitListInput(toolAllowlistDraft) });
-                }
-              }}
-              className="k3-input w-full rounded-lg px-2.5 py-1.5 font-mono text-[11px]"
+              value={toolSearchQuery}
+              onChange={(e) => setToolSearchQuery(e.target.value)}
+              placeholder={t(
+                "Search tools (e.g. gmail, github, pdf, git, shell)...",
+                "Cari alat (mis. gmail, github, pdf, git, shell)...",
+              )}
+              className="k3-input w-full rounded-lg py-1.5 pr-2.5 pl-8 text-[11px]"
             />
           </div>
-          <div>
-            <div className="mb-1 text-[11px] text-[var(--k3-text-tertiary)]">
-              {t(
-                "Tool Denylist (e.g. run_command, mac_node_*)",
-                "Denylist Alat (mis. run_command, mac_node_*)",
-              )}
-            </div>
-            <input
-              type="text"
-              value={toolDenylistDraft}
-              onChange={(e) => setToolDenylistDraft(e.target.value)}
-              onBlur={() => {
-                if (toolDenylistDraft !== canonicalToolDenylist) {
-                  void patchPolicy({ toolDenylist: splitListInput(toolDenylistDraft) });
-                }
-              }}
-              className="k3-input w-full rounded-lg px-2.5 py-1.5 font-mono text-[11px]"
-            />
+
+          <div className="space-y-1.5">
+            {filteredToolGroups.map((group) => {
+              const isExpanded = toolSearchQuery.trim().length > 0 || expandedGroups.has(group.id);
+              const groupToolNames = group.tools.map((tool) => tool.name);
+              const enabledCount = groupToolNames.filter((name) => isToolEnabledInUi(name)).length;
+              const allEnabled = enabledCount === groupToolNames.length;
+              return (
+                <div
+                  key={group.id}
+                  className="k3-elevated overflow-hidden rounded-xl border border-[var(--k3-border-subtle)]"
+                >
+                  <div className="flex items-center justify-between gap-2 px-3 py-2">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setExpandedGroups((prev) => {
+                          const next = new Set(prev);
+                          if (next.has(group.id)) next.delete(group.id);
+                          else next.add(group.id);
+                          return next;
+                        })
+                      }
+                      className="flex min-w-0 flex-1 items-center gap-2 text-left"
+                    >
+                      {isExpanded ? (
+                        <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[var(--k3-text-tertiary)]" />
+                      ) : (
+                        <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[var(--k3-text-tertiary)]" />
+                      )}
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5">
+                          <span className="truncate text-[11.5px] font-semibold text-[var(--k3-text-primary)]">
+                            {language === "id" ? group.labelId : group.label}
+                          </span>
+                          <span
+                            className={`rounded px-1.5 py-0.5 font-mono text-[9.5px] font-semibold ${
+                              enabledCount === groupToolNames.length
+                                ? "bg-emerald-500/15 text-emerald-300"
+                                : enabledCount === 0
+                                  ? "bg-rose-500/15 text-rose-300"
+                                  : "bg-amber-500/15 text-amber-300"
+                            }`}
+                          >
+                            {enabledCount}/{groupToolNames.length}
+                          </span>
+                        </div>
+                        <div className="truncate text-[10px] text-[var(--k3-text-tertiary)]">
+                          {language === "id" ? group.descriptionId : group.description}
+                        </div>
+                      </div>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => toggleToolGroup(groupToolNames, !allEnabled)}
+                      className="k3-cta-secondary shrink-0 rounded-md px-2 py-0.5 text-[10px] font-medium"
+                    >
+                      {allEnabled ? t("Block group", "Blokir grup") : t("Enable all", "Aktifkan semua")}
+                    </button>
+                  </div>
+
+                  {isExpanded ? (
+                    <div className="divide-y divide-[var(--k3-border-subtle)] border-t border-[var(--k3-border-subtle)] bg-[var(--k3-bg-pane)]/60">
+                      {group.tools.map((tool) => {
+                        const enabled = isToolEnabledInUi(tool.name);
+                        return (
+                          <div
+                            key={tool.name}
+                            className="flex items-center justify-between gap-2.5 px-3 py-2"
+                          >
+                            <div className="min-w-0 flex-1">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="text-[11px] font-medium text-[var(--k3-text-primary)]">
+                                  {language === "id" ? tool.labelId : tool.label}
+                                </span>
+                                <code className="rounded bg-[var(--k3-bg-elevated)] px-1 py-0.5 font-mono text-[9.5px] text-[var(--k3-text-secondary)]">
+                                  {tool.name}
+                                </code>
+                                <span
+                                  className={`rounded px-1.5 py-0.5 text-[9px] font-semibold uppercase ${RISK_BADGE_CLASS[tool.risk] ?? "bg-white/10 text-[var(--k3-text-secondary)]"}`}
+                                >
+                                  {tool.risk}
+                                </span>
+                              </div>
+                              <div className="mt-0.5 text-[10px] text-[var(--k3-text-tertiary)]">
+                                {language === "id" ? tool.descriptionId : tool.description}
+                              </div>
+                            </div>
+                            <K3Switch
+                              checked={enabled}
+                              onChange={(nextChecked) => toggleSingleTool(tool.name, nextChecked)}
+                              ariaLabel={t(`Toggle tool ${tool.name}`, `Aktifkan alat ${tool.name}`)}
+                            />
+                          </div>
+                        );
+                      })}
+                    </div>
+                  ) : null}
+                </div>
+              );
+            })}
+          </div>
+
+          <div className="pt-1">
+            <button
+              type="button"
+              onClick={() => setAdvancedPatternsOpen((v) => !v)}
+              className="inline-flex items-center gap-1.5 text-[10.5px] font-medium text-[var(--k3-text-secondary)] hover:text-[var(--k3-text-primary)]"
+            >
+              <SlidersHorizontal className="h-3 w-3" />
+              <span>
+                {advancedPatternsOpen
+                  ? t("Hide custom wildcard patterns", "Sembunyikan pola wildcard lanjutan")
+                  : t(
+                      "Advanced custom wildcard patterns (Allowlist / Denylist)",
+                      "Pola wildcard lanjutan (Allowlist / Denylist)",
+                    )}
+              </span>
+            </button>
+            {advancedPatternsOpen ? (
+              <div className="mt-2 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                <div>
+                  <div className="mb-1 text-[10.5px] text-[var(--k3-text-tertiary)]">
+                    {t(
+                      "Tool Allowlist (empty = all; e.g. read_file, mcp__docs_*)",
+                      "Allowlist Alat (kosong = semua; mis. read_file, mcp__docs_*)",
+                    )}
+                  </div>
+                  <input
+                    type="text"
+                    value={toolAllowlistDraft}
+                    onChange={(e) => setToolAllowlistDraft(e.target.value)}
+                    onBlur={() => {
+                      if (toolAllowlistDraft !== canonicalToolAllowlist) {
+                        void patchPolicy({ toolAllowlist: splitListInput(toolAllowlistDraft) });
+                      }
+                    }}
+                    className="k3-input w-full rounded-lg px-2.5 py-1.5 font-mono text-[11px]"
+                  />
+                </div>
+                <div>
+                  <div className="mb-1 text-[10.5px] text-[var(--k3-text-tertiary)]">
+                    {t(
+                      "Tool Denylist (e.g. run_command, mac_node_*)",
+                      "Denylist Alat (mis. run_command, mac_node_*)",
+                    )}
+                  </div>
+                  <input
+                    type="text"
+                    value={toolDenylistDraft}
+                    onChange={(e) => setToolDenylistDraft(e.target.value)}
+                    onBlur={() => {
+                      if (toolDenylistDraft !== canonicalToolDenylist) {
+                        void patchPolicy({ toolDenylist: splitListInput(toolDenylistDraft) });
+                      }
+                    }}
+                    className="k3-input w-full rounded-lg px-2.5 py-1.5 font-mono text-[11px]"
+                  />
+                </div>
+              </div>
+            ) : null}
           </div>
         </div>
       </div>

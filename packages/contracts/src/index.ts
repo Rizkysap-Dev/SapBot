@@ -4,3 +4,4 @@ export * from "./protocol";
 export * from "./providers";
 export * from "./reconcile";
 export * from "./skills-catalog";
+export * from "./tool-catalog";

@@ -453,6 +453,12 @@ export {
   type BrowserScriptStepRequest,
   runSandboxedBrowserScript,
 } from "./tools/browser-script-sandbox.js";
+export {
+  extractTextFromDocxBuffer,
+  extractTextFromPptxBuffer,
+  extractTextFromXlsxBuffer,
+  parseRssOrAtomFeed,
+} from "./tools/builtin-document-git-tools.js";
 export { SapBotToolEngine } from "./tools/builtin-tools.js";
 export {
   ShadowCheckpointManager,

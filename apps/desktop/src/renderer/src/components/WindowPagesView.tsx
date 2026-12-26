@@ -78,6 +78,8 @@ interface WindowPagesViewProps {
   onCreateAgent: (input: CreateAgentInput) => Promise<void>;
   onOpenAgentChat: (agentId: string) => void;
   onOpenServerSwitcher?: () => void;
+  onOpenConnectorsSettings?: () => void;
+  onOpenMcpSettings?: () => void;
   onBackToAgents: () => void;
 }
 
@@ -98,6 +100,8 @@ export function WindowPagesView({
   onCreateAgent,
   onOpenAgentChat,
   onOpenServerSwitcher,
+  onOpenConnectorsSettings,
+  onOpenMcpSettings,
   onBackToAgents,
 }: WindowPagesViewProps): React.JSX.Element {
   const { t } = useI18n();
@@ -2217,6 +2221,8 @@ export function WindowPagesView({
             onOpenAgentChat={onOpenAgentChat}
             onRefreshData={onRefreshData}
             onInstalledSkillsChanged={setInstalledSkills}
+            onOpenConnectorsSettings={onOpenConnectorsSettings}
+            onOpenMcpSettings={onOpenMcpSettings}
             onFlash={flash}
           />
         ) : null}
