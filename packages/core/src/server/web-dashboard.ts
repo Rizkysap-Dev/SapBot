@@ -2768,7 +2768,7 @@ async function boot() {
     $("host-meta").textContent =
       (desc.name || desc.hostName || "SapBot Host") +
       " · v" +
-      (desc.version || "0.9.0") +
+      (desc.version || "0.9.1") +
       " · " +
       (desc.mode || "local").toUpperCase();
     const isRemoteHost =

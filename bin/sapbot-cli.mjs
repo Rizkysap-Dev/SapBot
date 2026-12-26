@@ -8,7 +8,7 @@ import os from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline/promises";
 
-const CLI_VERSION = "0.9.0";
+const CLI_VERSION = "0.9.1";
 let cachedCliAdminPin = "";
 let selectedProfileName = "";
 let explicitHostOverride = "";

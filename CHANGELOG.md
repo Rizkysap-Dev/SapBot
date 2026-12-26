@@ -4,6 +4,23 @@ All notable changes to **SapBot** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.9.1] - 2026-12-26
+
+### Added & Improved
+- **Desktop First-Run VPS Onboarding & Settings IA (`#186`)**:
+  - Added an inline **Secure Your New VPS** step (`vps-security`) during first-run onboarding so fresh VPS hosts can configure their Owner Account and Remote Admin PIN before connecting AI providers.
+  - Added **Bootstrap Pairing Token** inputs (with `sapbot-server --print-pairing` guidance) in both First-Run and Server Switcher credentials tabs, inline **Install CLI** buttons and OAuth `ProviderAuthFlowCard` rendering on Step 3, and unified error banners across all onboarding steps.
+  - Reorganized Desktop Settings with a dedicated **Server → Security & Access** tab (Owner Account, Remote Admin PIN + Touch ID, Active Device Sessions, Bridge Kill-Switch), consolidated hollow Server tabs, moved **Search, Media & Browser** and **Integrations & Connectors** under `Runtime & Models`, fixed `SEARCH_INDEX` routing (Admin PIN, Language, Web Search, Integrations), kept Settings error banners persistent until dismissed, and added deep-link actions from `PairPhoneModal` and `Routines & Bridges`.
+- **Hosted Web Console v2 Security Panel & Mobile UX (`#187`)**:
+  - Added a **Security & Setup** tab to Hosted Web Console v2 for initial/updated Remote Admin PIN setup (`POST /api/admin/pin`), Remote Bridge pause/resume (`POST /api/bridge/pause`), quick Provider API key configuration, and Connected Devices approval/revocation — plus an automatic 403 Admin PIN prompt modal, persistent browser session opt-in, remote bootstrap pairing token hints, and `connect_service` interaction UI.
+  - Fixed Mobile Hub 5-tab segmented indicator width (`/ TAB_ORDER.length`) and `workspace` deep-links, added inline Admin PIN + Biometric prompts and error handling to `ProvidersVaultSection`, auto-switched pairing to Initial Setup when a fresh VPS requires a bootstrap pairing token, hid the disabled bottom dock during unpaired onboarding, added a top-of-Settings **Set Admin PIN Now** banner, and added **Resume Bridge** controls in `MobileShell`.
+- **Daily Workspace Polish & Ergonomics (`#188`)**:
+  - Lazy-loaded Vault credentials in `RightInspector` only when entering the **Browser** subpage so opening Inspect on a remote VPS never triggers unexpected Admin PIN prompts, and humanized `AdminPinUnlockModal` action labels.
+  - Added 2-step confirmation to header **ESTOP**, unified Bottom Dock Host Pill to always open `ServerSwitcherModal`, added distinct rose error alerts to `WindowPagesView` `flash()`, added inline Canvas error handling & Notification Inbox retry, made Kanban Linked Canvas Artifacts clickable, localized Kanban & Meeting dispatch prompts, added unconfigured-provider banners in Chat, guarded Spotlight Send when 0 agents exist, exposed Sidebar Sort & `+ Section` controls directly, and replaced raw internal jargon across workspace views.
+
+### Fixed
+- Eliminated a flaky WebSocket handshake race condition in `wave25a1-core-hardening.test.ts` (`25A1-3`).
+
 ## [0.9.0] - 2026-12-25
 
 ### Added
