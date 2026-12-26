@@ -77,6 +77,7 @@ export function ServerSwitcherModal({
   const [fallbacksInput, setFallbacksInput] = useState("");
   const [usernameInput, setUsernameInput] = useState("");
   const [passwordInput, setPasswordInput] = useState("");
+  const [pairingTokenInput, setPairingTokenInput] = useState("");
   const [tokenInput, setTokenInput] = useState("");
   const [adminPinInput, setAdminPinInput] = useState("");
   const [routeModeInput, setRouteModeInput] = useState<"auto" | "pinned">("auto");
@@ -380,8 +381,8 @@ export function ServerSwitcherModal({
           : "";
       setInfoMessage(
         t(
-          `Full portable backup from "${profile.name}" restored to Local Mac and activated.${skippedWarning}`,
-          `Backup penuh dari "${profile.name}" berhasil dipulihkan ke Mac Lokal dan diaktifkan.${skippedWarning}`,
+          `Full portable backup from "${profile.name}" restored to ${isLocalMac ? "Local Mac" : "This Computer"} and activated.${skippedWarning}`,
+          `Backup penuh dari "${profile.name}" berhasil dipulihkan ke ${isLocalMac ? "Mac Lokal" : "Komputer Lokal"} dan diaktifkan.${skippedWarning}`,
         ),
       );
     } catch (err) {
@@ -412,6 +413,7 @@ export function ServerSwitcherModal({
           fallbackUrls,
           username: usernameInput.trim(),
           password: passwordInput,
+          pairingToken: pairingTokenInput.trim() || undefined,
           routeMode: routeModeInput,
           adminPin: adminPinInput.trim() || undefined,
           activate: true,
@@ -1279,35 +1281,58 @@ export function ServerSwitcherModal({
               </div>
 
               {editOnlyProfileId ? null : connectTab === "credentials" ? (
-                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-                  <div>
-                    <label
-                      htmlFor="server-switcher-username"
-                      className="mb-1 block text-[11px] font-medium text-[var(--k3-text-secondary)]"
-                    >
-                      {t("Owner Username", "Username Owner")}
-                    </label>
-                    <input
-                      id="server-switcher-username"
-                      value={usernameInput}
-                      onChange={(e) => setUsernameInput(e.target.value)}
-                      placeholder="owner"
-                      className="k3-input w-full px-3 py-1.5 text-xs"
-                    />
+                <div className="space-y-2.5">
+                  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                    <div>
+                      <label
+                        htmlFor="server-switcher-username"
+                        className="mb-1 block text-[11px] font-medium text-[var(--k3-text-secondary)]"
+                      >
+                        {t("Owner Username", "Username Owner")}
+                      </label>
+                      <input
+                        id="server-switcher-username"
+                        value={usernameInput}
+                        onChange={(e) => setUsernameInput(e.target.value)}
+                        placeholder="owner"
+                        className="k3-input w-full px-3 py-1.5 text-xs"
+                      />
+                    </div>
+                    <div>
+                      <label
+                        htmlFor="server-switcher-password"
+                        className="mb-1 block text-[11px] font-medium text-[var(--k3-text-secondary)]"
+                      >
+                        {t("Owner Password (min 8 chars)", "Password Owner (min 8 karakter)")}
+                      </label>
+                      <PasswordInput
+                        id="server-switcher-password"
+                        value={passwordInput}
+                        onChange={(e) => setPasswordInput(e.target.value)}
+                        placeholder="••••••••"
+                        className="k3-input w-full px-3 py-1.5 text-xs"
+                      />
+                    </div>
                   </div>
                   <div>
                     <label
-                      htmlFor="server-switcher-password"
+                      htmlFor="server-switcher-bootstrap-token"
                       className="mb-1 block text-[11px] font-medium text-[var(--k3-text-secondary)]"
                     >
-                      {t("Owner Password (min 8 chars)", "Password Owner (min 8 karakter)")}
+                      {t(
+                        "Bootstrap Pairing Token (only required for first-time setup on a brand-new VPS)",
+                        "Bootstrap Pairing Token (hanya wajib untuk setup pertama kali di VPS baru)",
+                      )}
                     </label>
                     <PasswordInput
-                      id="server-switcher-password"
-                      value={passwordInput}
-                      onChange={(e) => setPasswordInput(e.target.value)}
-                      placeholder="••••••••"
-                      className="k3-input w-full px-3 py-1.5 text-xs"
+                      id="server-switcher-bootstrap-token"
+                      value={pairingTokenInput}
+                      onChange={(e) => setPairingTokenInput(e.target.value)}
+                      placeholder={t(
+                        "Run sapbot-server --print-pairing on VPS (leave blank if Owner account already exists)",
+                        "Jalankan sapbot-server --print-pairing di VPS (kosongkan jika akun Owner sudah ada)",
+                      )}
+                      className="k3-input w-full px-3 py-1.5 font-mono text-xs"
                     />
                   </div>
                 </div>

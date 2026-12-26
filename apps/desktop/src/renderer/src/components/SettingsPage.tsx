@@ -27,7 +27,11 @@ import { AppearanceTab } from "./settings/personal/AppearanceTab.js";
 import { AppBehaviorTab, ComputerUseTab, UpdatesTab } from "./settings/personal/ComputerAndUpdatesTab.js";
 import { GeneralTab } from "./settings/personal/GeneralTab.js";
 import { NotificationsTab } from "./settings/personal/NotificationsTab.js";
-import { MobileConnectTab, ProfileTab } from "./settings/personal/ProfileAndMobileTab.js";
+import {
+  MobileConnectTab,
+  ProfileTab,
+  ServerSecurityAccessSection,
+} from "./settings/personal/ProfileAndMobileTab.js";
 import { VoiceTab } from "./settings/personal/VoiceTab.js";
 import { BrowserProfilesSection, ConnectorsSection } from "./settings/server/ConnectorsAndBrowserSection.js";
 import {
@@ -102,6 +106,7 @@ interface SettingsPageProps {
   remoteState?: RemoteConnectionState | null;
   onOpenServerSwitcher?: () => void;
   onOpenRemoteDesktop?: () => void;
+  onOpenAutomationHub?: () => void;
   onRefreshAutomationData: () => Promise<void>;
   onRefreshProviders?: (forceRefresh?: boolean) => Promise<void> | void;
   onBackToWorkspace: () => void;
@@ -146,6 +151,7 @@ export function SettingsPage({
   remoteState,
   onOpenServerSwitcher,
   onOpenRemoteDesktop,
+  onOpenAutomationHub,
   onRefreshAutomationData,
   onRefreshProviders,
   onBackToWorkspace,
@@ -173,9 +179,17 @@ export function SettingsPage({
         ? "Windows"
         : "komputer";
   const rdTarget = isRemote ? ("host" as const) : undefined;
+  const normalizeServerSection = (section?: ServerSectionId): ServerSectionId => {
+    if (!section) return "general";
+    if (section === "personality") return "general";
+    if (section === "import") return "transfer";
+    return section;
+  };
   const [mode, setMode] = useState<"personal" | "server">(initialMode);
   const [personalTab, setPersonalTab] = useState<PersonalTabId>(initialPersonalTab ?? "general");
-  const [serverSection, setServerSection] = useState<ServerSectionId>(initialServerSection ?? "general");
+  const [serverSection, setServerSection] = useState<ServerSectionId>(() =>
+    normalizeServerSection(initialServerSection),
+  );
   const [searchQuery, setSearchQuery] = useState("");
   const [statusBanner, setStatusBanner] = useState<{
     type: "error" | "success" | "info";
@@ -204,7 +218,7 @@ export function SettingsPage({
 
   useEffect(() => {
     if (initialServerSection) {
-      setServerSection(initialServerSection);
+      setServerSection(normalizeServerSection(initialServerSection));
     }
   }, [initialServerSection]);
 
@@ -320,9 +334,11 @@ export function SettingsPage({
     const nextBanner = { type: inferredLevel, text: msg };
     setStatusBanner(nextBanner);
     if (notifyTimerRef.current !== null) window.clearTimeout(notifyTimerRef.current);
-    notifyTimerRef.current = window.setTimeout(() => {
-      setStatusBanner((prev) => (prev?.text === msg && prev?.type === inferredLevel ? null : prev));
-    }, 3600);
+    if (inferredLevel !== "error") {
+      notifyTimerRef.current = window.setTimeout(() => {
+        setStatusBanner((prev) => (prev?.text === msg && prev?.type === inferredLevel ? null : prev));
+      }, 4200);
+    }
   };
 
   const { strings } = useI18n();
@@ -445,7 +461,7 @@ export function SettingsPage({
                         if (row.mode === "personal") {
                           setPersonalTab(row.tab as PersonalTabId);
                         } else {
-                          setServerSection(row.tab as ServerSectionId);
+                          setServerSection(normalizeServerSection(row.tab as ServerSectionId));
                         }
                         setSearchQuery("");
                       }}
@@ -638,6 +654,7 @@ export function SettingsPage({
             <NotificationsTab
               personalSettings={personalSettings}
               serverSettings={serverSettings}
+              platform={localDesktopPlatform}
               onUpdatePersonal={onUpdatePersonal}
               agents={agents}
               onUpdateAgent={onUpdateAgent}
@@ -688,6 +705,10 @@ export function SettingsPage({
               onSetBridgeAdminPin={onSetBridgeAdminPin}
               onClearBridgeAdminPin={onClearBridgeAdminPin}
               onInitOwnerAccount={onInitOwnerAccount}
+              onOpenSecuritySettings={() => {
+                setMode("server");
+                setServerSection("security");
+              }}
               onNotify={notify}
             />
           ) : null}
@@ -724,20 +745,35 @@ export function SettingsPage({
           ) : null}
 
           {mode === "server" && serverSection === "general" ? (
-            <HostGeneralSection
-              serverSettings={serverSettings}
-              onUpdateServer={onUpdateServer}
-              scheduleDebouncedUpdate={scheduleDebouncedUpdate}
-              flushDebouncedUpdate={flushDebouncedUpdate}
-            />
+            <div className="space-y-6">
+              <HostGeneralSection
+                serverSettings={serverSettings}
+                appInfo={appInfo}
+                onUpdateServer={onUpdateServer}
+                scheduleDebouncedUpdate={scheduleDebouncedUpdate}
+                flushDebouncedUpdate={flushDebouncedUpdate}
+              />
+              <HostPersonalitySection
+                serverSettings={serverSettings}
+                onUpdateServer={onUpdateServer}
+                scheduleDebouncedUpdate={scheduleDebouncedUpdate}
+                flushDebouncedUpdate={flushDebouncedUpdate}
+              />
+            </div>
           ) : null}
 
-          {mode === "server" && serverSection === "personality" ? (
-            <HostPersonalitySection
-              serverSettings={serverSettings}
-              onUpdateServer={onUpdateServer}
-              scheduleDebouncedUpdate={scheduleDebouncedUpdate}
-              flushDebouncedUpdate={flushDebouncedUpdate}
+          {mode === "server" && serverSection === "security" ? (
+            <ServerSecurityAccessSection
+              bridgeInfo={bridgeInfo}
+              isRemote={isRemote}
+              activeServerId={activeServerId}
+              platform={localDesktopPlatform}
+              onRotateBridgeToken={onRotateBridgeToken}
+              onSetBridgePaused={onSetBridgePaused}
+              onSetBridgeAdminPin={onSetBridgeAdminPin}
+              onClearBridgeAdminPin={onClearBridgeAdminPin}
+              onInitOwnerAccount={onInitOwnerAccount}
+              onNotify={notify}
             />
           ) : null}
 
@@ -838,29 +874,33 @@ export function SettingsPage({
             <HostedSitesSection appInfo={appInfo} isRemote={isRemote} onNotify={notify} />
           ) : null}
 
-          {mode === "server" && serverSection === "import" ? (
-            <ImportHistorySection
-              agents={agents}
-              isRemote={isRemote}
-              onImportCliHistory={onImportCliHistory}
-              onNotify={notify}
-            />
-          ) : null}
-
           {mode === "server" && serverSection === "transfer" ? (
-            <TransferBackupSection
-              serverSettings={serverSettings}
-              appInfo={appInfo}
-              isRemote={isRemote}
-              remoteState={remoteState}
-              onOpenServerSwitcher={onOpenServerSwitcher}
-              onRefreshAutomationData={onRefreshAutomationData}
-              onNotify={notify}
-            />
+            <div className="space-y-6">
+              <TransferBackupSection
+                serverSettings={serverSettings}
+                appInfo={appInfo}
+                isRemote={isRemote}
+                remoteState={remoteState}
+                onOpenServerSwitcher={onOpenServerSwitcher}
+                onRefreshAutomationData={onRefreshAutomationData}
+                onNotify={notify}
+              />
+              <ImportHistorySection
+                agents={agents}
+                isRemote={isRemote}
+                onImportCliHistory={onImportCliHistory}
+                onNotify={notify}
+              />
+            </div>
           ) : null}
 
           {mode === "server" && serverSection === "routines" ? (
-            <RoutinesSummarySection routines={routines} webhooks={webhooks} bridges={bridges} />
+            <RoutinesSummarySection
+              routines={routines}
+              webhooks={webhooks}
+              bridges={bridges}
+              onOpenAutomationHub={onOpenAutomationHub}
+            />
           ) : null}
 
           {mode === "server" && serverSection === "audit" ? (

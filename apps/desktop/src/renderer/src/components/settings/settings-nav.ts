@@ -1,5 +1,6 @@
 import {
   Bell,
+  Blocks,
   Bot,
   CircleArrowDown,
   Cpu,
@@ -7,7 +8,6 @@ import {
   FolderSync,
   Globe,
   HardDrive,
-  Import,
   KeyRound,
   Mic,
   Monitor,
@@ -18,8 +18,8 @@ import {
   Server,
   Settings,
   ShieldAlert,
+  ShieldCheck,
   Smartphone,
-  Sparkles,
   UserRound,
   Webhook,
 } from "lucide-react";
@@ -41,6 +41,7 @@ export type ServerSectionId =
   | "personality"
   | "agents"
   | "memory"
+  | "security"
   | "vault"
   | "desktop"
   | "mcp"
@@ -77,24 +78,28 @@ export const PERSONAL_NAV_ITEMS: Array<SettingsNavItem<PersonalTabId>> = [
     id: "general",
     label: "General",
     description: "Conversation shortcuts, busy behavior, steps visibility, and external links.",
+    group: "Preferences",
     icon: Settings,
   },
   {
     id: "appearance",
     label: "Appearance",
-    description: "Theme palettes, chat colors, interface size, and fonts.",
+    description: "Theme palettes, interface language, chat colors, interface size, and fonts.",
+    group: "Preferences",
     icon: Palette,
   },
   {
     id: "notifications",
     label: "Notifications",
     description: "Per-agent notification matrix, desktop alerts, preview, and completion sounds.",
+    group: "Preferences",
     icon: Bell,
   },
   {
     id: "voice",
     label: "Voice",
     description: "Local & cloud dictation models, spoken languages, and TTS voices.",
+    group: "Preferences",
     icon: Mic,
   },
   {
@@ -107,7 +112,7 @@ export const PERSONAL_NAV_ITEMS: Array<SettingsNavItem<PersonalTabId>> = [
   {
     id: "mobile-connect",
     label: "Mobile Connect",
-    description: "Pair your iPhone or Android device over LAN/Tailscale QR code.",
+    description: "Pair your iPhone or Android device over LAN, Tailscale, or custom domain QR code.",
     group: "Account & Mobile",
     icon: Smartphone,
   },
@@ -115,21 +120,21 @@ export const PERSONAL_NAV_ITEMS: Array<SettingsNavItem<PersonalTabId>> = [
     id: "app-behavior",
     label: "App Behavior",
     description: "Startup login item, quit guard, menu bar background mode, and sleep prevention.",
-    group: "This Computer",
+    group: "This App",
     icon: Power,
   },
   {
     id: "computer-use",
     label: "Computer Use",
-    description: "macOS Accessibility & Screen Recording permissions for GUI automation.",
-    group: "This Computer",
+    description: "GUI automation permissions (macOS Accessibility & Screen Recording or VPS display).",
+    group: "This App",
     icon: MousePointer2,
   },
   {
     id: "updates",
     label: "Updates",
     description: "Release track, version checks, and release diagnostics.",
-    group: "This Computer",
+    group: "This App",
     icon: CircleArrowDown,
   },
 ];
@@ -137,29 +142,22 @@ export const PERSONAL_NAV_ITEMS: Array<SettingsNavItem<PersonalTabId>> = [
 export const SERVER_NAV_ITEMS: Array<SettingsNavItem<ServerSectionId>> = [
   {
     id: "general",
-    label: "General",
-    description: "Host computer identity and local workspace path.",
+    label: "General & Instructions",
+    description: "Host computer identity, workspace path, and host-wide system instructions.",
     group: "Host Configuration",
     icon: Server,
   },
   {
-    id: "personality",
-    label: "Personality",
-    description: "Host-wide system instructions shared across all agents on this computer.",
-    group: "Host Configuration",
-    icon: Sparkles,
-  },
-  {
     id: "agents",
     label: "Agent Defaults",
-    description: "Default timezone, turn limits, parallel tasks, and Git co-author trailer.",
+    description: "Default timezone, turn limits, parallel tasks, budgets, and Git co-author trailer.",
     group: "Host Configuration",
     icon: Bot,
   },
   {
     id: "memory",
     label: "Memory",
-    description: "Max memories per agent and automatic skill learning.",
+    description: "Max memories per agent, RAG indexing, and automatic skill learning.",
     group: "Host Configuration",
     icon: Database,
   },
@@ -179,6 +177,29 @@ export const SERVER_NAV_ITEMS: Array<SettingsNavItem<ServerSectionId>> = [
     icon: Plug,
   },
   {
+    id: "browser-profiles",
+    label: "Search, Media & Browser",
+    description:
+      "Multi-provider web search (Tavily, Brave, Exa, Perplexity, SearXNG), native image & voiceover generation (Gemini Nano Banana, OpenAI, Flux, ElevenLabs), Chromium sessions, and proxies.",
+    group: "Runtime & Models",
+    icon: Globe,
+  },
+  {
+    id: "connectors",
+    label: "Integrations & Connectors",
+    description:
+      "GitHub, Google Workspace, LinkedIn, Composio, Apple Apps, 1Password, Bitwarden, and Proton Pass.",
+    group: "Runtime & Models",
+    icon: Blocks,
+  },
+  {
+    id: "security",
+    label: "Security & Access",
+    description: "VPS Owner account, Remote Admin PIN, Touch ID unlock, active devices, and kill-switch.",
+    group: "Security & System",
+    icon: ShieldCheck,
+  },
+  {
     id: "vault",
     label: "Password Vault",
     description: "AES-256-GCM encrypted credentials for agent browser autofill & API secrets.",
@@ -188,66 +209,44 @@ export const SERVER_NAV_ITEMS: Array<SettingsNavItem<ServerSectionId>> = [
   {
     id: "desktop",
     label: "Remote Desktop",
-    description: "Screen sharing & remote control security policies for this host.",
+    description: "Screen sharing & remote control policies for this host.",
     group: "Security & System",
     icon: Monitor,
   },
   {
-    id: "browser-profiles",
-    label: "Search, Media & Browser",
-    description:
-      "Multi-provider web search (Tavily, Brave, Exa, Perplexity, SearXNG), native image & voiceover generation (Gemini Nano Banana, OpenAI, Flux, ElevenLabs), Chromium sessions, and proxies.",
+    id: "audit",
+    label: "Audit Log",
+    description: "Chronological security, vault, provider, and tool execution log.",
     group: "Security & System",
-    icon: Globe,
-  },
-  {
-    id: "connectors",
-    label: "Connectors & Vaults",
-    description: "GitHub repositories/PRs alongside 1Password and Bitwarden password autofill.",
-    group: "Security & System",
-    icon: KeyRound,
+    icon: ShieldAlert,
   },
   {
     id: "storage",
     label: "Storage",
-    description: "Disk usage per agent workspace, SQLite database inspection, and cache.",
+    description: "Workspace database path, disk footprint, and system diagnostics.",
     group: "Data & Operations",
     icon: HardDrive,
   },
   {
     id: "sites",
     label: "Hosted Sites",
-    description: "Local dev servers and preview ports managed on this computer.",
+    description: "Local dev servers and preview ports managed on this host.",
     group: "Data & Operations",
     icon: Globe,
   },
   {
-    id: "import",
-    label: "Import CLI Sessions",
-    description: "Import conversation histories from Claude Code, Codex, and Cursor.",
-    group: "Data & Operations",
-    icon: Import,
-  },
-  {
     id: "transfer",
-    label: "Transfer & Backup",
-    description: "Export full workspace diagnostics and configuration bundle.",
+    label: "Backup & Migration",
+    description: "Export/restore full workspace backups and import Claude Code or Codex CLI sessions.",
     group: "Data & Operations",
     icon: FolderSync,
   },
   {
     id: "routines",
     label: "Routines & Bridges",
-    description: "Host-wide cron routines, webhooks, and Telegram/Discord/Slack bridges.",
+    description: "Host-wide cron routines, webhooks, and Telegram/Discord/Slack bridges summary.",
     group: "Data & Operations",
     icon: Webhook,
-  },
-  {
-    id: "audit",
-    label: "Audit Log",
-    description: "Chronological security, vault, provider, and tool execution log.",
-    group: "Data & Operations",
-    icon: ShieldAlert,
   },
 ];
 
@@ -259,7 +258,7 @@ export const SEARCH_INDEX: readonly SettingsSearchRow[] = [
     titleId: "Pintasan kirim (Enter vs Cmd+Enter)",
     description: "Choose whether Enter or Command+Enter sends a message",
     descriptionId: "Pilih apakah Enter atau Command+Enter mengirim pesan",
-    keywords: "enter send shortcut keyboard pintasan kirim pesan umum bahasa",
+    keywords: "enter send shortcut keyboard pintasan kirim pesan umum",
   },
   {
     mode: "personal",
@@ -296,6 +295,15 @@ export const SEARCH_INDEX: readonly SettingsSearchRow[] = [
     description: "Switch between Dark, Light, Tokyo Night, Catppuccin, Emerald, and custom themes",
     descriptionId: "Beralih antara tema Gelap, Terang, Tokyo Night, Catppuccin, Emerald, dan tema kustom",
     keywords: "theme dark light color palette tema warna tampilan",
+  },
+  {
+    mode: "personal",
+    tab: "appearance",
+    title: "Interface Language (English / Bahasa Indonesia)",
+    titleId: "Bahasa Antarmuka (English / Bahasa Indonesia)",
+    description: "Switch the SapBot interface language between English and Indonesian",
+    descriptionId: "Ubah bahasa antarmuka SapBot antara Bahasa Indonesia dan English",
+    keywords: "language bahasa english indonesia locale translation ganti bahasa",
   },
   {
     mode: "personal",
@@ -401,20 +409,12 @@ export const SEARCH_INDEX: readonly SettingsSearchRow[] = [
   {
     mode: "server",
     tab: "general",
-    title: "Host Identity & Workspace Directory",
-    titleId: "Identitas Host & Direktori Workspace",
-    description: "Computer name, workspace root folder, and host-level identity",
-    descriptionId: "Nama komputer, folder induk workspace, dan identitas host",
-    keywords: "computer host workspace folder path direktori komputer",
-  },
-  {
-    mode: "server",
-    tab: "personality",
-    title: "Host Personality & Global Instructions",
-    titleId: "Kepribadian Host & Instruksi Global",
-    description: "Shared tone and base system instructions applied across agents",
-    descriptionId: "Gaya bahasa dan instruksi sistem dasar yang berlaku untuk semua agen",
-    keywords: "personality system prompt instructions kepribadian instruksi",
+    title: "Host Identity, Workspace & Global Instructions",
+    titleId: "Identitas Host, Workspace & Instruksi Global",
+    description: "Computer name, workspace path, and shared system instructions across agents",
+    descriptionId: "Nama komputer, direktori workspace, dan instruksi sistem dasar semua agen",
+    keywords:
+      "computer host workspace folder path personality system prompt instructions direktori komputer kepribadian instruksi",
   },
   {
     mode: "server",
@@ -423,7 +423,7 @@ export const SEARCH_INDEX: readonly SettingsSearchRow[] = [
     titleId: "Default Agen, Mode Turbo & Batas",
     description: "Timezone, max turns, parallel limits, global Turbo permission, and Git co-author",
     descriptionId: "Zona waktu, batas giliran, paralelisme, izin Turbo global, dan co-author Git",
-    keywords: "agent defaults turbo timezone max turns git co-author agen default",
+    keywords: "agent defaults turbo timezone max turns budget git co-author agen default",
   },
   {
     mode: "server",
@@ -436,39 +436,56 @@ export const SEARCH_INDEX: readonly SettingsSearchRow[] = [
   },
   {
     mode: "server",
+    tab: "security",
+    title: "Owner Account, Remote Admin PIN, Touch ID & Active Devices",
+    titleId: "Akun Owner, PIN Admin Server, Touch ID & Perangkat Aktif",
+    description:
+      "Configure VPS Owner login, Remote Admin PIN, Touch ID unlock, device approvals, and kill-switch",
+    descriptionId:
+      "Atur akun Owner VPS, PIN Admin, buka kunci Touch ID, persetujuan perangkat, dan kill-switch",
+    keywords:
+      "security access owner account password admin pin touch id face id keychain sessions devices approval kill-switch bridge token keamanan akun owner pin admin perangkat",
+  },
+  {
+    mode: "server",
     tab: "desktop",
-    title: "Remote Desktop & Admin PIN Security",
-    titleId: "Desktop Jarak Jauh & Keamanan PIN Admin",
-    description: "Screen sharing controls, Touch ID / PIN unlock, and Bridge tokens",
-    descriptionId: "Kontrol berbagi layar, buka kunci sidik jari/PIN, dan token Bridge",
-    keywords: "remote desktop screen pin admin touch id face id security bridge",
+    title: "Remote Desktop & Screen Control",
+    titleId: "Desktop Jarak Jauh & Kontrol Layar",
+    description: "Screen sharing controls and remote display policies for this host",
+    descriptionId: "Kontrol berbagi layar dan kebijakan tampilan jarak jauh untuk host ini",
+    keywords: "remote desktop screen display vnc xvfb layar jarak jauh",
   },
   {
     mode: "server",
     tab: "browser-profiles",
-    title: "Browser Profiles & Proxy Routing",
-    titleId: "Profil Browser & Perutean Proksi",
-    description: "Isolated Chromium sessions, user-agent presets, and proxy configuration",
-    descriptionId: "Sesi Chromium terisolasi, user agent, dan pengaturan proksi",
-    keywords: "browser chrome profile proxy user-agent cookie session profil browser",
+    title: "Web Search, Image/Voiceover Media & Browser Profiles",
+    titleId: "Pencarian Web, Media Gambar/Suara & Profil Browser",
+    description:
+      "Tavily, Brave, Exa, Perplexity, SearXNG, Nano Banana, Flux, ElevenLabs, Chromium profiles & proxies",
+    descriptionId: "Pencarian web, pembuatan gambar & voiceover, sesi Chromium terisolasi, dan proksi",
+    keywords:
+      "web search tavily brave exa perplexity searxng image generation nano banana flux voiceover elevenlabs browser chrome profile proxy user-agent cookie session profil browser pencarian media",
   },
   {
     mode: "server",
     tab: "connectors",
-    title: "Connectors (GitHub, 1Password, Bitwarden)",
-    titleId: "Konektor (GitHub, 1Password, Bitwarden)",
-    description: "Connect repositories, PR access, and external secret managers",
-    descriptionId: "Hubungkan repositori, akses PR, dan pengelola sandi eksternal",
-    keywords: "github 1password bitwarden oauth connector konektor brankas",
+    title:
+      "Integrations & Connectors (GitHub, Google Workspace, LinkedIn, 1Password, Bitwarden, Proton Pass)",
+    titleId: "Integrasi & Konektor (GitHub, Google Workspace, LinkedIn, 1Password, Bitwarden, Proton Pass)",
+    description: "Connect GitHub, Gmail/Calendar/Drive, LinkedIn, Composio, Apple Apps, and external vaults",
+    descriptionId:
+      "Hubungkan GitHub, Gmail/Kalender/Drive, LinkedIn, Composio, Apple Apps, dan brankas eksternal",
+    keywords:
+      "github google workspace gmail calendar drive linkedin composio apple 1password bitwarden proton pass oauth connector integrations konektor integrasi",
   },
   {
     mode: "server",
     tab: "storage",
     title: "Storage, Workspace Usage & SQLite",
     titleId: "Penyimpanan, Penggunaan Disk & SQLite",
-    description: "Inspect agent disk usage, databases, and cleanup caches",
-    descriptionId: "Periksa pemakaian disk agen, database SQLite, dan pembersihan cache",
-    keywords: "storage disk sqlite database cache cleanup penyimpanan disk",
+    description: "Inspect database footprint and workspace storage paths",
+    descriptionId: "Periksa ukuran database SQLite dan jalur penyimpanan workspace",
+    keywords: "storage disk sqlite database penyimpanan disk",
   },
   {
     mode: "server",
@@ -481,21 +498,14 @@ export const SEARCH_INDEX: readonly SettingsSearchRow[] = [
   },
   {
     mode: "server",
-    tab: "import",
-    title: "Import CLI Sessions (Claude Code, Codex, Cursor)",
-    titleId: "Impor Sesi CLI (Claude Code, Codex, Cursor)",
-    description: "Bring existing conversation history from local coding CLIs",
-    descriptionId: "Bawa riwayat obrolan dari CLI pemrograman lokal",
-    keywords: "import history claude codex cursor migration impor riwayat",
-  },
-  {
-    mode: "server",
     tab: "transfer",
-    title: "Export Backup & Diagnostics Bundle",
-    titleId: "Ekspor Cadangan & Paket Diagnostik",
-    description: "Export or restore full workspace configuration bundles",
-    descriptionId: "Ekspor atau pulihkan bundel konfigurasi workspace lengkap",
-    keywords: "export import backup restore diagnostics bundle ekspor cadangan",
+    title: "Backup, Restore & Import CLI Sessions (Claude Code, Codex)",
+    titleId: "Cadangan, Pemulihan & Impor Sesi CLI (Claude Code, Codex)",
+    description: "Export or restore full workspace configuration bundles and import local CLI histories",
+    descriptionId:
+      "Ekspor/pulihkan cadangan workspace lengkap dan impor riwayat obrolan Claude Code atau Codex",
+    keywords:
+      "export import backup restore diagnostics bundle history claude codex migration ekspor cadangan impor riwayat",
   },
   {
     mode: "server",
@@ -546,47 +556,52 @@ export function buildNavMetaId(
     general: {
       label: "Umum",
       description: "Pintasan kirim, urutan obrolan, tampilan langkah agen, dan penyiapan awal.",
-      group: "Preferensi Pribadi",
+      group: "Preferensi",
     },
     appearance: {
       label: "Tampilan",
       description: "Tema warna, bahasa antarmuka, ukuran teks, gaya gelembung, dan font.",
-      group: "Preferensi Pribadi",
+      group: "Preferensi",
     },
     notifications: {
       label: "Notifikasi",
       description: "Peringatan desktop, tingkat notifikasi per agen, dan efek suara tugas.",
-      group: "Preferensi Pribadi",
+      group: "Preferensi",
     },
     voice: {
       label: "Suara & Bicara",
       description: "Model dikte ucapan-ke-teks, suara TTS, dan kecepatan bicara.",
-      group: "Preferensi Pribadi",
+      group: "Preferensi",
     },
     profile: {
       label: "Profil",
       description: "Nama tampilan lokal, handle, bio peran, dan ringkasan aktivitas Anda.",
-      group: "Preferensi Pribadi",
+      group: "Akun & Seluler",
     },
     "mobile-connect": {
       label: "Hubungkan Ponsel",
-      description: "Pasangkan aplikasi pendamping SapBot Mobile melalui kode QR LAN atau Tailscale.",
-      group: "Konektivitas & Aplikasi",
+      description: "Pasangkan aplikasi pendamping SapBot Mobile melalui kode QR LAN, Tailscale, atau domain.",
+      group: "Akun & Seluler",
     },
     "app-behavior": {
       label: "Perilaku Aplikasi",
-      description: "Perilaku startup, konfirmasi keluar, berjalan di latar belakang, dan cegah Mac tidur.",
-      group: "Konektivitas & Aplikasi",
+      description: "Perilaku startup, konfirmasi keluar, berjalan di latar belakang, dan cegah tidur.",
+      group: "Aplikasi Ini",
     },
     "computer-use": {
       label: "Kontrol Komputer",
-      description: "Izin Aksesibilitas & Perekaman Layar macOS untuk kontrol GUI oleh agen.",
-      group: "Konektivitas & Aplikasi",
+      description: "Izin otomatisasi GUI (Aksesibilitas & Perekaman Layar macOS atau tampilan VPS).",
+      group: "Aplikasi Ini",
     },
     updates: {
       label: "Pembaruan",
       description: "Saluran rilis aplikasi SapBot Desktop, pemeriksaan pembaruan, dan diagnostik versi.",
-      group: "Konektivitas & Aplikasi",
+      group: "Aplikasi Ini",
+    },
+    security: {
+      label: "Keamanan & Akses",
+      description: "Akun Owner VPS, PIN Admin Server, Touch ID, perangkat aktif, dan kill-switch.",
+      group: "Keamanan & Sistem",
     },
     personality: {
       label: "Kepribadian",
@@ -595,12 +610,12 @@ export function buildNavMetaId(
     },
     agents: {
       label: "Default Agen",
-      description: "Kelola zona waktu bawaan, batas giliran, tugas paralel, dan ko-penulis Git.",
+      description: "Kelola zona waktu bawaan, batas giliran, tugas paralel, anggaran, dan ko-penulis Git.",
       group: "Konfigurasi Host",
     },
     memory: {
       label: "Memori",
-      description: "Batas memori per agen dan pembelajaran skill otomatis.",
+      description: "Batas memori per agen, indeks RAG, dan pembelajaran skill otomatis.",
       group: "Konfigurasi Host",
     },
     providers: {
@@ -624,23 +639,25 @@ export function buildNavMetaId(
       group: "Keamanan & Sistem",
     },
     "browser-profiles": {
-      label: "Browser Profiles",
-      description: "Sesi Chromium terisolasi bernama, user agent, dan perutean proksi.",
-      group: "Keamanan & Sistem",
+      label: "Pencarian, Media & Browser",
+      description:
+        "Pencarian web multi-penyedia, pembuatan gambar & voiceover, sesi Chromium terisolasi, dan proksi.",
+      group: "Runtime & Model",
     },
     connectors: {
-      label: "Konektor & Brankas",
-      description: "Repositori/PR GitHub bersama isi otomatis kata sandi 1Password dan Bitwarden.",
-      group: "Keamanan & Sistem",
+      label: "Integrasi & Konektor",
+      description:
+        "GitHub, Google Workspace, LinkedIn, Composio, Apple Apps, 1Password, Bitwarden, dan Proton Pass.",
+      group: "Runtime & Model",
     },
     storage: {
       label: "Penyimpanan",
-      description: "Penggunaan disk per workspace agen, inspeksi database SQLite, dan cache.",
+      description: "Ukuran database SQLite, jalur penyimpanan workspace, dan diagnostik.",
       group: "Data & Operasi",
     },
     sites: {
       label: hostedSitesLabel,
-      description: "Server pengembangan lokal dan port pratinjau yang dikelola di komputer ini.",
+      description: "Server pengembangan lokal dan port pratinjau yang dikelola di host ini.",
       group: "Data & Operasi",
     },
     import: {
@@ -649,26 +666,26 @@ export function buildNavMetaId(
       group: "Data & Operasi",
     },
     transfer: {
-      label: "Ekspor & Impor",
-      description: "Ekspor/impor cadangan lengkap dan paket diagnostik konfigurasi.",
+      label: "Cadangan & Migrasi",
+      description: "Ekspor/pulihkan cadangan workspace lengkap dan impor riwayat CLI Claude Code/Codex.",
       group: "Data & Operasi",
     },
     routines: {
       label: "Rutinitas & Bridge",
-      description: "Rutinitas cron tingkat host, webhook, dan bridge Telegram/Discord/Slack.",
+      description: "Ringkasan rutinitas cron, webhook, dan bridge Telegram/Discord/Slack.",
       group: "Data & Operasi",
     },
     audit: {
       label: "Log Audit",
       description: "Log kronologis keamanan, brankas, penyedia, dan eksekusi alat.",
-      group: "Data & Operasi",
+      group: "Keamanan & Sistem",
     },
   };
 }
 
 export const SERVER_GENERAL_META_ID = {
-  label: "Umum",
-  description: "Nama komputer ini, jalur penyimpanan workspace, dan identitas host.",
+  label: "Umum & Instruksi",
+  description: "Nama host, direktori workspace, dan instruksi sistem global untuk semua agen.",
   group: "Konfigurasi Host",
 };
 

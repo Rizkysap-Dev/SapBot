@@ -8,7 +8,7 @@ import type {
   RoutineItem,
   Workflow,
 } from "@sapbot/contracts";
-import { Fingerprint } from "lucide-react";
+import { ArrowRight, Fingerprint, ShieldCheck } from "lucide-react";
 import type React from "react";
 import { useCallback, useEffect, useState } from "react";
 import type { BiometricAdminPinStatus } from "../../../../../shared/desktop-api.js";
@@ -199,10 +199,294 @@ export interface MobileConnectTabProps {
   onSetBridgeAdminPin: (pin: string, ownerPassword?: string, currentPin?: string) => Promise<void>;
   onClearBridgeAdminPin: (currentPin?: string) => Promise<void>;
   onInitOwnerAccount?: (input: InitOwnerAccountInput, adminPin?: string) => Promise<void>;
+  onOpenSecuritySettings?: () => void;
   onNotify: (msg: string, level?: "error" | "success" | "info") => void;
 }
 
 export function MobileConnectTab({
+  bridgeInfo,
+  isRemote,
+  onRotateBridgeToken,
+  onInitOwnerAccount,
+  onOpenSecuritySettings,
+  onNotify,
+}: MobileConnectTabProps): React.JSX.Element {
+  const { t } = useI18n();
+  const [pinPromptDraft, setPinPromptDraft] = useState("");
+  const [pinPromptOpen, setPinPromptOpen] = useState(false);
+
+  if (!bridgeInfo) {
+    return <div className="space-y-6" />;
+  }
+
+  const isRemoteVps = isRemote || bridgeInfo.mode === "vps" || (!bridgeInfo.token && !bridgeInfo.pairingUrl);
+  const vpsServerUrl = bridgeInfo.connectUrl ?? bridgeInfo.publicUrl ?? bridgeInfo.lanUrls[0] ?? "";
+
+  const executeRotateToken = async (pin?: string) => {
+    try {
+      await onRotateBridgeToken(pin);
+      setPinPromptOpen(false);
+      setPinPromptDraft("");
+      onNotify(t("VPS bridge pairing token rotated!", "Token pairing bridge VPS diperbarui!"));
+    } catch (err) {
+      onNotify(
+        err instanceof Error
+          ? err.message
+          : t("Failed to rotate bridge token.", "Gagal memutar token bridge."),
+        "error",
+      );
+    }
+  };
+
+  return (
+    <div className="space-y-6">
+      {pinPromptOpen ? (
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            const pin = pinPromptDraft.trim();
+            if (!pin) return;
+            void executeRotateToken(pin);
+          }}
+          className="k3-surface flex flex-wrap items-center justify-between gap-2.5 border-amber-500/40 px-4 py-3 text-xs"
+        >
+          <span className="font-medium text-[var(--k3-text-primary)]">
+            {t("Enter Admin PIN to rotate pairing token:", "Masukkan PIN Admin untuk memutar token pairing:")}
+          </span>
+          <div className="flex flex-wrap items-center gap-2">
+            <PasswordInput
+              wrapperClassName="w-40"
+              inputMode="numeric"
+              autoFocus
+              value={pinPromptDraft}
+              onChange={(e) => setPinPromptDraft(e.target.value)}
+              placeholder={t("Admin PIN", "PIN Admin")}
+              className="k3-input w-full px-2.5 py-1 text-xs"
+            />
+            <button
+              type="submit"
+              disabled={!pinPromptDraft.trim()}
+              className="k3-cta-primary px-3 py-1 text-xs disabled:opacity-50"
+            >
+              {t("Confirm", "Konfirmasi")}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setPinPromptOpen(false);
+                setPinPromptDraft("");
+              }}
+              className="k3-cta-secondary px-2.5 py-1 text-xs"
+            >
+              {t("Cancel", "Batal")}
+            </button>
+          </div>
+        </form>
+      ) : null}
+
+      {bridgeInfo.paused ? (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-amber-500/40 bg-amber-950/30 px-4 py-3 text-xs text-amber-200">
+          <span>
+            {t(
+              "Mobile Bridge is currently PAUSED. Paired phones are blocked until you resume access in Server Settings → Security & Access.",
+              "Bridge Seluler sedang DIJEDA. Ponsel tertaut diblokir sampai Anda melanjutkan akses di Setelan Server → Keamanan & Akses.",
+            )}
+          </span>
+          {onOpenSecuritySettings ? (
+            <button
+              type="button"
+              onClick={onOpenSecuritySettings}
+              className="k3-cta-secondary shrink-0 px-2.5 py-1 text-[11px]"
+            >
+              {t("Open Security & Access →", "Buka Keamanan & Akses →")}
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+
+      {isRemoteVps ? (
+        <SettingsCardGroup title={t("Connect Phone to This VPS", "Hubungkan Ponsel ke VPS Ini")}>
+          <div className="flex flex-col items-stretch gap-5 p-5 sm:flex-row sm:items-start">
+            {vpsServerUrl ? (
+              <div className="shrink-0 sm:w-56">
+                <VpsConnectQrBox
+                  serverUrl={vpsServerUrl}
+                  preRenderedUrl={bridgeInfo.connectUrl}
+                  preRenderedQrDataUrl={bridgeInfo.connectQrDataUrl}
+                  sizeClassName="h-40 w-40"
+                />
+              </div>
+            ) : null}
+            <div className="flex-1 space-y-3">
+              <p className="text-xs leading-relaxed text-[var(--k3-text-secondary)]">
+                {t(
+                  "This VPS requires Owner Username & Password authentication. Scan the QR code from SapBot Mobile (iPhone / Android) to auto-fill this Server URL (no password or access token is stored in the QR), or copy the URL below manually.",
+                  "VPS ini wajib masuk dengan Username & Password Owner. Pindai kode QR dari SapBot Mobile (iPhone / Android) untuk mengisi otomatis URL Server ini (tanpa password atau token akses di dalam QR), atau salin URL di bawah secara manual.",
+                )}
+              </p>
+              {vpsServerUrl ? (
+                <div className="space-y-2">
+                  <div className="sapbot-matte-inset rounded-xl border p-2.5 font-mono text-xs text-sky-300 break-all">
+                    {vpsServerUrl}
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void navigator.clipboard
+                          .writeText(vpsServerUrl)
+                          .then(() =>
+                            onNotify(t("VPS URL copied to clipboard!", "URL VPS disalin ke papan klip!")),
+                          )
+                          .catch(() =>
+                            onNotify(t("Failed to copy VPS URL.", "Gagal menyalin URL VPS."), "error"),
+                          );
+                      }}
+                      className="sapbot-linear-cta rounded-xl px-3 py-1.5 text-xs font-semibold transition"
+                    >
+                      {t("Copy VPS URL", "Salin URL VPS")}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (isRemoteVps && bridgeInfo.adminPinConfigured) {
+                          setPinPromptOpen(true);
+                          return;
+                        }
+                        void executeRotateToken();
+                      }}
+                      className="k3-cta-secondary rounded-xl px-3 py-1.5 text-xs font-medium"
+                    >
+                      {t("Rotate Token", "Putar Token")}
+                    </button>
+                  </div>
+                </div>
+              ) : null}
+              {bridgeInfo.authConfigured === false && onInitOwnerAccount ? (
+                <VpsOwnerSetupCard
+                  adminPinConfigured={bridgeInfo.adminPinConfigured}
+                  onInitOwnerAccount={onInitOwnerAccount}
+                  onNotify={onNotify}
+                />
+              ) : null}
+            </div>
+          </div>
+        </SettingsCardGroup>
+      ) : (
+        <SettingsCardGroup
+          title={t("Add Phone · Instant QR Code Pairing", "Tambah Ponsel · Pasangkan Kode QR Instan")}
+        >
+          <div className="flex flex-col items-center gap-6 p-5 sm:flex-row">
+            {bridgeInfo.qrDataUrl ? (
+              <img
+                src={bridgeInfo.qrDataUrl}
+                alt={t("SapBot Mobile Pairing QR", "QR Pemasangan Seluler SapBot")}
+                className="h-44 w-44 rounded-2xl border border-[var(--k3-border-subtle)] bg-white p-2 shadow-lg"
+              />
+            ) : null}
+            <div className="flex-1 space-y-2.5">
+              <div className="text-sm font-semibold text-[var(--k3-text-primary)]">
+                {t(
+                  "Scan from SapBot Mobile (iPhone / Android)",
+                  "Pindai dari SapBot Mobile (iPhone / Android)",
+                )}
+              </div>
+              <p className="text-xs text-[var(--k3-text-tertiary)]">
+                {t(
+                  "Open the SapBot Mobile app (iOS / Android) on the same Wi-Fi or Tailscale network and scan this code, or copy the permanent pairing link below.",
+                  "Buka aplikasi SapBot Mobile (iOS / Android) pada jaringan Wi-Fi atau Tailscale yang sama dan pindai kode ini, atau salin tautan permanen di bawah.",
+                )}
+              </p>
+              <div className="sapbot-matte-inset rounded-xl border p-2.5 font-mono text-[11px] text-[#7D8BFF] break-all">
+                {bridgeInfo.pairingUrl}
+              </div>
+              <div className="flex flex-wrap gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={async () => {
+                    try {
+                      await navigator.clipboard.writeText(bridgeInfo.pairingUrl);
+                      onNotify(
+                        t("Pairing link copied to clipboard!", "Tautan pemasangan disalin ke papan klip!"),
+                      );
+                    } catch {
+                      onNotify(
+                        t("Failed to copy pairing link.", "Gagal menyalin tautan pemasangan."),
+                        "error",
+                      );
+                    }
+                  }}
+                  className="sapbot-linear-cta rounded-xl px-3 py-1.5 text-xs font-semibold transition"
+                >
+                  {t("Copy Permanent Link", "Salin Tautan Permanen")}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void executeRotateToken()}
+                  className="k3-cta-secondary rounded-xl px-3 py-1.5 text-xs font-medium"
+                >
+                  {t("Rotate Token", "Putar Token")}
+                </button>
+              </div>
+            </div>
+          </div>
+        </SettingsCardGroup>
+      )}
+
+      {onOpenSecuritySettings ? (
+        <SettingsCardGroup
+          title={t(
+            "Server Security, Admin PIN & Active Devices",
+            "Keamanan Server, PIN Admin & Perangkat Aktif",
+          )}
+        >
+          <div className="flex flex-wrap items-center justify-between gap-3 p-4 text-xs">
+            <div className="min-w-0 flex-1 space-y-1">
+              <div className="flex flex-wrap items-center gap-2 font-semibold text-[var(--k3-text-primary)]">
+                <ShieldCheck className="h-4 w-4 text-[#2CE58B]" />
+                <span>
+                  {t(
+                    "Owner Account, Remote Admin PIN, Kill-Switch & Sessions",
+                    "Akun Owner, PIN Admin Server, Kill-Switch & Sesi Perangkat",
+                  )}
+                </span>
+                <span
+                  className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${
+                    bridgeInfo.adminPinConfigured
+                      ? "border border-emerald-500/40 bg-emerald-950/40 text-emerald-300"
+                      : "border border-amber-500/40 bg-amber-950/40 text-amber-300"
+                  }`}
+                >
+                  {bridgeInfo.adminPinConfigured
+                    ? t("Admin PIN Active", "PIN Admin Aktif")
+                    : t("Admin PIN Not Set", "PIN Admin Belum Diatur")}
+                </span>
+              </div>
+              <p className="text-[11px] text-[var(--k3-text-secondary)]">
+                {t(
+                  "Manage Owner login credentials, configure Remote Admin PIN / Touch ID, review connected devices, or pause remote bridge access in Server Settings.",
+                  "Kelola akun login Owner, atur PIN Admin / Touch ID, tinjau perangkat terhubung, atau jeda akses bridge di Setelan Server.",
+                )}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={onOpenSecuritySettings}
+              className="k3-cta-primary inline-flex shrink-0 items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold"
+            >
+              <span>{t("Open Security & Access", "Buka Keamanan & Akses")}</span>
+              <ArrowRight className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        </SettingsCardGroup>
+      ) : null}
+    </div>
+  );
+}
+
+export type ServerSecurityAccessSectionProps = MobileConnectTabProps;
+
+export function ServerSecurityAccessSection({
   bridgeInfo,
   isRemote,
   activeServerId = "local",
@@ -213,7 +497,7 @@ export function MobileConnectTab({
   onClearBridgeAdminPin,
   onInitOwnerAccount,
   onNotify,
-}: MobileConnectTabProps): React.JSX.Element {
+}: ServerSecurityAccessSectionProps): React.JSX.Element {
   const { t } = useI18n();
   const [currentAdminPinDraft, setCurrentAdminPinDraft] = useState("");
   const [adminPinDraft, setAdminPinDraft] = useState("");
@@ -396,161 +680,70 @@ export function MobileConnectTab({
       ) : null}
 
       {isRemoteVps ? (
-        <SettingsCardGroup title={t("Connect Phone to This VPS", "Hubungkan Ponsel ke VPS Ini")}>
-          <div className="flex flex-col items-stretch gap-5 p-5 sm:flex-row sm:items-start">
+        <SettingsCardGroup title={t("Owner Account & Remote Access", "Akun Owner & Akses Remote")}>
+          <div className="space-y-3 p-4 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <div className="font-semibold text-[var(--k3-text-primary)]">
+                  {t("VPS Owner Login Protection", "Proteksi Login Owner VPS")}
+                </div>
+                <p className="mt-0.5 text-[11px] text-[var(--k3-text-secondary)]">
+                  {bridgeInfo.authConfigured
+                    ? t(
+                        "Owner username & password login is active on this VPS host. Rotate the bridge pairing token anytime if needed.",
+                        "Login username & password Owner sudah aktif di VPS ini. Putar token pairing kapan saja bila diperlukan.",
+                      )
+                    : t(
+                        "No Owner account is configured yet. Create an Owner username & password below to lock down public access.",
+                        "Akun Owner belum diatur. Buat username & password Owner di bawah untuk mengunci akses publik.",
+                      )}
+                </p>
+              </div>
+              <span
+                className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium ${
+                  bridgeInfo.authConfigured
+                    ? "border border-emerald-500/40 bg-emerald-950/40 text-emerald-300"
+                    : "border border-amber-500/40 bg-amber-950/40 text-amber-300"
+                }`}
+              >
+                {bridgeInfo.authConfigured
+                  ? t("Owner Account Active", "Akun Owner Aktif")
+                  : t("Setup Needed", "Perlu Diatur")}
+              </span>
+            </div>
             {vpsServerUrl ? (
-              <div className="shrink-0 sm:w-56">
-                <VpsConnectQrBox
-                  serverUrl={vpsServerUrl}
-                  preRenderedUrl={bridgeInfo.connectUrl}
-                  preRenderedQrDataUrl={bridgeInfo.connectQrDataUrl}
-                  sizeClassName="h-40 w-40"
-                />
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--k3-border-subtle)] bg-[var(--k3-bg-pane)] px-3 py-2">
+                <span className="truncate font-mono text-[11px] text-sky-300">{vpsServerUrl}</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const pin = currentAdminPinDraft.trim();
+                    if (isRemoteVps && bridgeInfo.adminPinConfigured && !pin) {
+                      setPinPromptAction({ kind: "rotate" });
+                      return;
+                    }
+                    void executeRotateToken(pin || undefined);
+                  }}
+                  className="k3-cta-secondary shrink-0 rounded-lg px-2.5 py-1 text-[11px] font-medium"
+                >
+                  {t("Rotate Pairing Token", "Putar Token Pairing")}
+                </button>
               </div>
             ) : null}
-            <div className="flex-1 space-y-3">
-              <p className="text-xs leading-relaxed text-[var(--k3-text-secondary)]">
-                {t(
-                  "This VPS requires Owner Username & Password authentication. Scan the QR code from SapBot Mobile (iPhone / Android) to auto-fill this Server URL (no password or access token is stored in the QR), or copy the URL below manually.",
-                  "VPS ini wajib masuk dengan Username & Password Owner. Pindai kode QR dari SapBot Mobile (iPhone / Android) untuk mengisi otomatis URL Server ini (tanpa password atau token akses di dalam QR), atau salin URL di bawah secara manual.",
-                )}
-              </p>
-              {vpsServerUrl ? (
-                <div className="space-y-2">
-                  <div className="sapbot-matte-inset rounded-xl border p-2.5 font-mono text-xs text-sky-300 break-all">
-                    {vpsServerUrl}
-                  </div>
-                  <div className="flex flex-wrap gap-2">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        void navigator.clipboard
-                          .writeText(vpsServerUrl)
-                          .then(() =>
-                            onNotify(t("VPS URL copied to clipboard!", "URL VPS disalin ke papan klip!")),
-                          )
-                          .catch(() => onNotify(t("Failed to copy VPS URL.", "Gagal menyalin URL VPS.")));
-                      }}
-                      className="sapbot-linear-cta rounded-xl px-3 py-1.5 text-xs font-semibold transition"
-                    >
-                      {t("Copy VPS URL", "Salin URL VPS")}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const pin = currentAdminPinDraft.trim();
-                        if (isRemoteVps && bridgeInfo.adminPinConfigured && !pin) {
-                          setPinPromptAction({ kind: "rotate" });
-                          return;
-                        }
-                        void executeRotateToken(pin || undefined);
-                      }}
-                      className="k3-cta-secondary rounded-xl px-3 py-1.5 text-xs font-medium"
-                    >
-                      {t("Rotate Token", "Putar Token")}
-                    </button>
-                  </div>
-                </div>
-              ) : (
-                <div>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const pin = currentAdminPinDraft.trim();
-                      if (isRemoteVps && bridgeInfo.adminPinConfigured && !pin) {
-                        setPinPromptAction({ kind: "rotate" });
-                        return;
-                      }
-                      void executeRotateToken(pin || undefined);
-                    }}
-                    className="k3-cta-secondary rounded-xl px-3 py-1.5 text-xs font-medium"
-                  >
-                    {t("Rotate Token", "Putar Token")}
-                  </button>
-                </div>
-              )}
-              {bridgeInfo.authConfigured === false && onInitOwnerAccount ? (
-                <VpsOwnerSetupCard
-                  adminPinConfigured={bridgeInfo.adminPinConfigured}
-                  externalAdminPin={currentAdminPinDraft}
-                  onInitOwnerAccount={onInitOwnerAccount}
-                  onNotify={onNotify}
-                />
-              ) : null}
-            </div>
-          </div>
-        </SettingsCardGroup>
-      ) : (
-        <SettingsCardGroup
-          title={t("Add Phone · Instant QR Code Pairing", "Tambah Ponsel · Pasangkan Kode QR Instan")}
-        >
-          <div className="flex flex-col items-center gap-6 p-5 sm:flex-row">
-            {bridgeInfo.qrDataUrl ? (
-              <img
-                src={bridgeInfo.qrDataUrl}
-                alt={t("SapBot Mobile Pairing QR", "QR Pemasangan Seluler SapBot")}
-                className="h-44 w-44 rounded-2xl border border-[var(--k3-border-subtle)] bg-white p-2 shadow-lg"
+            {bridgeInfo.authConfigured === false && onInitOwnerAccount ? (
+              <VpsOwnerSetupCard
+                adminPinConfigured={bridgeInfo.adminPinConfigured}
+                externalAdminPin={currentAdminPinDraft}
+                onInitOwnerAccount={onInitOwnerAccount}
+                onNotify={onNotify}
               />
             ) : null}
-            <div className="flex-1 space-y-2.5">
-              <div className="text-sm font-semibold text-[var(--k3-text-primary)]">
-                {t(
-                  "Scan from SapBot Mobile (iPhone / Android)",
-                  "Pindai dari SapBot Mobile (iPhone / Android)",
-                )}
-              </div>
-              <p className="text-xs text-[var(--k3-text-tertiary)]">
-                {t(
-                  "Open the SapBot Mobile app (iOS / Android) on the same Wi-Fi or Tailscale network and scan this code, or copy the permanent pairing link below.",
-                  "Buka aplikasi SapBot Mobile (iOS / Android) pada jaringan Wi-Fi atau Tailscale yang sama dan pindai kode ini, atau salin tautan permanen di bawah.",
-                )}
-              </p>
-              <div className="sapbot-matte-inset rounded-xl border p-2.5 font-mono text-[11px] text-[#7D8BFF] break-all">
-                {bridgeInfo.pairingUrl}
-              </div>
-              <div className="flex flex-wrap gap-2 pt-1">
-                <button
-                  type="button"
-                  onClick={async () => {
-                    try {
-                      await navigator.clipboard.writeText(bridgeInfo.pairingUrl);
-                      onNotify(
-                        t("Pairing link copied to clipboard!", "Tautan pemasangan disalin ke papan klip!"),
-                      );
-                    } catch {
-                      onNotify(t("Failed to copy pairing link.", "Gagal menyalin tautan pemasangan."));
-                    }
-                  }}
-                  className="sapbot-linear-cta rounded-xl px-3 py-1.5 text-xs font-semibold transition"
-                >
-                  {t("Copy Permanent Link", "Salin Tautan Permanen")}
-                </button>
-                <button
-                  type="button"
-                  onClick={async () => {
-                    try {
-                      await onRotateBridgeToken();
-                      onNotify(t("Bridge token rotated!", "Token bridge diperbarui!"));
-                    } catch (err) {
-                      onNotify(
-                        err instanceof Error
-                          ? err.message
-                          : t("Failed to rotate bridge token.", "Gagal memutar token bridge."),
-                      );
-                    }
-                  }}
-                  className="k3-cta-secondary rounded-xl px-3 py-1.5 text-xs font-medium"
-                >
-                  {t("Rotate Token", "Putar Token")}
-                </button>
-              </div>
-            </div>
           </div>
         </SettingsCardGroup>
-      )}
+      ) : null}
 
       <SettingsCardGroup
-        title={t("Phone Loss Kill-Switch & Remote Admin PIN", "Matikan Akses Ponsel & PIN Admin Jarak Jauh")}
+        title={t("Server Admin PIN & Bridge Kill-Switch", "PIN Admin Server & Kill-Switch Bridge")}
       >
         <SettingsSwitchRow
           title={t("Pause Mobile Bridge Access", "Jeda Akses Bridge Seluler")}
@@ -724,15 +917,15 @@ export function MobileConnectTab({
             })()}
           </div>
 
-          {isRemoteVps && !bridgeInfo.adminPinConfigured ? (
+          {isRemoteVps && !bridgeInfo.adminPinConfigured && bridgeInfo.authConfigured !== false ? (
             <div>
               <PasswordInput
                 aria-label={t("VPS Owner Password", "Kata Sandi Owner VPS")}
                 value={adminPinOwnerPasswordDraft}
                 onChange={(e) => setAdminPinOwnerPasswordDraft(e.target.value)}
                 placeholder={t(
-                  "Owner password (required to initialize Admin PIN on VPS)",
-                  "Password Owner (wajib untuk mengatur PIN Admin pertama kali di VPS)",
+                  "Owner password (required if signed in with Owner account; leave blank if using master pairing token)",
+                  "Password Owner (wajib jika masuk pakai akun Owner; kosongkan jika memakai token pairing master)",
                 )}
                 className="k3-input w-full rounded-xl px-3 py-2 text-xs"
               />
