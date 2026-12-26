@@ -489,6 +489,9 @@ function VaultItemModal({
   const [totpMode, setTotpMode] = useState<TotpDraftMode>("unchanged");
 
   const [selectedAgentIds, setSelectedAgentIds] = useState<string[]>(editingItem?.allowedAgentIds ?? []);
+  const [agentScopeMode, setAgentScopeMode] = useState<"all" | "selected">(
+    (editingItem?.allowedAgentIds?.length ?? 0) > 0 ? "selected" : "all",
+  );
   const [agentPickerOpen, setAgentPickerOpen] = useState(false);
   const [saving, setSaving] = useState(false);
 
@@ -521,8 +524,10 @@ function VaultItemModal({
 
   const derivedLoginLabel = extractHostname(domain) || domain.trim() || username.trim() || label.trim();
 
+  const missingRestrictedSelection = agentScopeMode === "selected" && selectedAgentIds.length === 0;
+
   const canSave = useMemo(() => {
-    if (saving) return false;
+    if (saving || missingRestrictedSelection) return false;
     if (isEdit) {
       if (itemType === "login") return derivedLoginLabel.length > 0;
       return label.trim().length > 0;
@@ -531,25 +536,27 @@ function VaultItemModal({
       return secret.trim().length > 0 && derivedLoginLabel.length > 0;
     }
     return label.trim().length > 0 && secret.trim().length > 0;
-  }, [derivedLoginLabel, isEdit, itemType, label, saving, secret]);
+  }, [derivedLoginLabel, isEdit, itemType, label, missingRestrictedSelection, saving, secret]);
 
   const selectedAgentsList = useMemo(() => {
     const set = new Set(selectedAgentIds);
     return agents.filter((a) => set.has(a.id));
   }, [agents, selectedAgentIds]);
 
-  const avatarStack = selectedAgentIds.length === 0 ? agents.slice(0, 3) : selectedAgentsList.slice(0, 3);
+  const avatarStack = agentScopeMode === "all" ? agents.slice(0, 3) : selectedAgentsList.slice(0, 3);
   const agentsSummaryText =
-    selectedAgentIds.length === 0
+    agentScopeMode === "all"
       ? t("All agents", "Semua agen")
-      : selectedAgentsList[0] && selectedAgentsList.length === 1
-        ? selectedAgentsList[0].name
-        : selectedAgentsList.length > 1
-          ? `${selectedAgentsList
-              .slice(0, 2)
-              .map((a) => a.name)
-              .join(", ")}${selectedAgentsList.length > 2 ? ` +${selectedAgentsList.length - 2}` : ""}`
-          : t(`${selectedAgentIds.length} agents`, `${selectedAgentIds.length} agen`);
+      : selectedAgentIds.length === 0
+        ? t("No agents selected (pick at least 1)", "Belum memilih agen (pilih minimal 1)")
+        : selectedAgentsList[0] && selectedAgentsList.length === 1
+          ? selectedAgentsList[0].name
+          : selectedAgentsList.length > 1
+            ? `${selectedAgentsList
+                .slice(0, 2)
+                .map((a) => a.name)
+                .join(", ")}${selectedAgentsList.length > 2 ? ` +${selectedAgentsList.length - 2}` : ""}`
+            : t(`${selectedAgentIds.length} agents`, `${selectedAgentIds.length} agen`);
 
   const hasTotpConfigured =
     totpMode === "set"
@@ -559,6 +566,7 @@ function VaultItemModal({
         : Boolean(editingItem?.hasTotp);
 
   const toggleAgentId = (agentId: string) => {
+    setAgentScopeMode("selected");
     setSelectedAgentIds((prev) =>
       prev.includes(agentId) ? prev.filter((id) => id !== agentId) : [...prev, agentId],
     );
@@ -600,7 +608,7 @@ function VaultItemModal({
           notes: finalNotes,
           ...(secret ? { secret } : {}),
           ...(totpPayload !== undefined ? { totpSecret: totpPayload } : {}),
-          allowedAgentIds: selectedAgentIds,
+          allowedAgentIds: agentScopeMode === "all" ? [] : selectedAgentIds,
         });
         onNotify(t("Vault item updated.", "Item brankas diperbarui."));
       } else {
@@ -612,7 +620,7 @@ function VaultItemModal({
           totpSecret: totpSecret.trim() || undefined,
           domain: finalDomain,
           notes: finalNotes,
-          allowedAgentIds: selectedAgentIds,
+          allowedAgentIds: agentScopeMode === "all" ? [] : selectedAgentIds,
         });
         onNotify(t("Saved item to Vault.", "Item disimpan ke Brankas."));
       }
@@ -955,23 +963,30 @@ function VaultItemModal({
             </button>
 
             {agentPickerOpen ? (
-              <div className="k3-surface mt-2 max-h-40 space-y-1 overflow-y-auto rounded-xl p-1.5">
+              <div className="k3-surface mt-2 max-h-44 space-y-1 overflow-y-auto rounded-xl p-1.5">
                 <button
                   type="button"
-                  onClick={() => setSelectedAgentIds([])}
+                  data-testid="vault-agents-scope-all"
+                  onClick={() => {
+                    setAgentScopeMode("all");
+                    setSelectedAgentIds([]);
+                  }}
                   className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-xs transition ${
-                    selectedAgentIds.length === 0
+                    agentScopeMode === "all"
                       ? "sapbot-active-row font-semibold"
                       : "k3-row-hover text-[color:var(--k3-text-secondary)]"
                   }`}
                 >
                   <span>{t("All agents (recommended)", "Semua agen (disarankan)")}</span>
-                  {selectedAgentIds.length === 0 ? (
+                  {agentScopeMode === "all" ? (
                     <Check className="h-3.5 w-3.5 text-[color:var(--k3-text-primary)]" />
                   ) : null}
                 </button>
+                <div className="px-2.5 pt-1 text-[10px] font-semibold uppercase tracking-wide text-[color:var(--k3-text-tertiary)]">
+                  {t("Or restrict to specific agents", "Atau batasi ke agen tertentu")}
+                </div>
                 {agents.map((ag) => {
-                  const checked = selectedAgentIds.includes(ag.id);
+                  const checked = agentScopeMode === "selected" && selectedAgentIds.includes(ag.id);
                   return (
                     <button
                       key={ag.id}
@@ -993,6 +1008,17 @@ function VaultItemModal({
                     </button>
                   );
                 })}
+              </div>
+            ) : null}
+            {missingRestrictedSelection ? (
+              <div
+                data-testid="vault-agents-empty-warning"
+                className="mt-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-2.5 py-1.5 text-[11px] text-amber-200"
+              >
+                {t(
+                  "No agents selected. Pick at least one agent, or explicitly switch back to All agents to widen access.",
+                  "Belum memilih agen. Pilih minimal satu agen, atau beralih secara eksplisit ke Semua agen untuk membuka akses.",
+                )}
               </div>
             ) : null}
           </div>

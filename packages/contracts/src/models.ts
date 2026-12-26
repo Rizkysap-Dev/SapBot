@@ -705,6 +705,8 @@ export const KnowledgeRagIndexResultSchema = z.object({
   removedFiles: z.number().int().nonnegative(),
   totalChunksIndexed: z.number().int().nonnegative(),
   durationMs: z.number().int().nonnegative(),
+  truncated: z.boolean().default(false),
+  skippedOverflowFiles: z.number().int().nonnegative().default(0),
   warnings: z.array(z.string()).default([]),
   status: KnowledgeRagStatusSchema,
 });

@@ -30,6 +30,55 @@ import {
 } from "../workspace/workspace-manager.js";
 
 /**
+ * Strips query parameters and hash fragments from a URL before persisting it into
+ * long-term browsing memory, and skips local/private network hosts.
+ */
+export function sanitizeBrowsingMemoryUrl(rawUrl: string): string | null {
+  try {
+    const cleaned = rawUrl.trim().replace(/[),.;]+$/, "");
+    const u = new URL(cleaned);
+    if (u.protocol !== "http:" && u.protocol !== "https:") return null;
+    const host = u.hostname.toLowerCase();
+    if (
+      host === "localhost" ||
+      host === "0.0.0.0" ||
+      host === "::1" ||
+      host === "[::1]" ||
+      host.endsWith(".local") ||
+      host.endsWith(".internal") ||
+      /^127\./.test(host) ||
+      /^10\./.test(host) ||
+      /^192\.168\./.test(host) ||
+      /^172\.(1[6-9]|2\d|3[01])\./.test(host) ||
+      /^169\.254\./.test(host)
+    ) {
+      return null;
+    }
+    const pathname = u.pathname && u.pathname !== "/" ? u.pathname : "";
+    return `${u.origin}${pathname}`;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Redacts common token/secret patterns and query strings inside browsing memory snippets.
+ */
+export function redactSensitiveBrowsingSnippet(snippet: string): string {
+  return snippet
+    .replace(/https?:\/\/[^\s"'<>]+/gi, (match) => sanitizeBrowsingMemoryUrl(match) ?? "[redacted-local-url]")
+    .replace(/\b(Bearer\s+)[A-Za-z0-9._~+/=-]{8,}/gi, "$1[REDACTED]")
+    .replace(
+      /\b(sk-[A-Za-z0-9_-]{12,}|gh[pousr]_[A-Za-z0-9]{16,}|xox[baprs]-[A-Za-z0-9-]{10,}|AIza[A-Za-z0-9_-]{20,})\b/g,
+      "[REDACTED]",
+    )
+    .replace(
+      /([?&](?:token|key|api_key|apikey|secret|code|password|auth|access_token|session)=)[^&\s#]+/gi,
+      "$1[REDACTED]",
+    );
+}
+
+/**
  * Selects a verified lightweight utility model for background summarization/compaction tasks.
  * Returns `null` when the current model is already lightweight, when using local/custom endpoints,
  * or when no verified lighter model exists for the provider.
@@ -703,7 +752,7 @@ export class CompactionAndReviewService {
       }
     }
 
-    // 2. Browsing memory capture when browsingMemoryEnabled is active and web/browser tools ran (deduplicated by URL/content)
+    // 2. Browsing memory capture when browsingMemoryEnabled is active and web/browser tools ran (sanitized URLs, stripped query/fragment, no private hosts)
     if (serverSettings.browsingMemoryEnabled) {
       for (const tc of toolCalls) {
         if (
@@ -715,9 +764,11 @@ export class CompactionAndReviewService {
             tc.name === "web_search")
         ) {
           const urlMatch = `${tc.input ?? ""} ${tc.output ?? ""}`.match(/https?:\/\/[^\s"'<>]+/i);
-          if (urlMatch?.[0]) {
-            const visitedUrl = urlMatch[0];
-            const firstLine = (tc.output ?? "").replace(/\s+/g, " ").trim().slice(0, 220);
+          const visitedUrl = urlMatch?.[0] ? sanitizeBrowsingMemoryUrl(urlMatch[0]) : null;
+          if (visitedUrl) {
+            const firstLine = redactSensitiveBrowsingSnippet(
+              (tc.output ?? "").replace(/\s+/g, " ").trim().slice(0, 220),
+            );
             const candidateBrowse = `Visited ${visitedUrl}${firstLine ? ` — ${firstLine}` : ""}`;
             const alreadyVisited = existingMemoryContents.some(
               (c) => c.includes(`Visited ${visitedUrl}`) || hasNearDuplicateMemory(candidateBrowse, [c]),
