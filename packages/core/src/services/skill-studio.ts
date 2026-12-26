@@ -1,11 +1,13 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import type {
-  RollbackSkillRevisionInput,
-  SaveSkillStudioInput,
-  SkillStudioDetail,
-  TestSkillStudioInput,
-  TestSkillStudioResult,
+import {
+  parseSkillFrontmatter,
+  type RollbackSkillRevisionInput,
+  type SaveSkillStudioInput,
+  type SkillBundledFile,
+  type SkillStudioDetail,
+  type TestSkillStudioInput,
+  type TestSkillStudioResult,
 } from "@sapbot/contracts";
 import type { WorkspaceManager } from "../workspace/workspace-manager.js";
 import {
@@ -23,22 +25,47 @@ import {
   snapshotSkillMutation,
 } from "./skill-curator.js";
 
-function parseSkillFrontmatter(content: string): { name: string; description: string } {
-  const fmMatch = content.match(/^---\r?\n([\s\S]*?)\r?\n---/);
-  const block = fmMatch?.[1] ?? "";
-  const nameMatch = block.match(/^name:\s*(.+)$/m);
-  const descMatch = block.match(/^description:\s*(.+)$/m);
-  return {
-    name: (nameMatch?.[1] ?? "").replace(/^['"]|['"]$/g, "").trim(),
-    description: (descMatch?.[1] ?? "").replace(/^['"]|['"]$/g, "").trim(),
+function listBundledSkillFiles(skillDir: string): SkillBundledFile[] {
+  if (!existsSync(skillDir)) return [];
+  const results: SkillBundledFile[] = [];
+  const walk = (dir: string, prefix: string, depth: number) => {
+    if (depth > 3 || results.length >= 60) return;
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      if (entry.name.startsWith(".") || entry.name === "node_modules") continue;
+      const full = path.join(dir, entry.name);
+      const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
+      if (entry.isDirectory()) {
+        walk(full, rel, depth + 1);
+      } else if (entry.isFile() && rel !== "SKILL.md") {
+        try {
+          const st = statSync(full);
+          results.push({ relativePath: rel, sizeBytes: st.size });
+        } catch {
+          // Ignore unreadable sibling file
+        }
+      }
+    }
   };
+  try {
+    walk(skillDir, "", 0);
+  } catch {
+    return [];
+  }
+  return results.sort((a, b) => a.relativePath.localeCompare(b.relativePath));
 }
 
 function assertAuthorizedSkillFilePath(
   rawPath: string,
   workspaceManager: WorkspaceManager,
   agentWorkspaces: readonly string[],
-): { resolvedPath: string; skillsDir: string; slug: string; scope: "shared" | "agent" } {
+  options?: { allowPluginReadOnly?: boolean; pluginPaths?: readonly string[] },
+): {
+  resolvedPath: string;
+  skillsDir: string;
+  slug: string;
+  scope: "shared" | "agent";
+  readOnly: boolean;
+} {
   const resolvedPath = path.resolve(rawPath);
   if (path.basename(resolvedPath) !== "SKILL.md") {
     throw new Error("Skill Studio only operates on SKILL.md files.");
@@ -57,6 +84,23 @@ function assertAuthorizedSkillFilePath(
     return rel && !rel.startsWith("..") && !path.isAbsolute(rel);
   });
   if (!matched) {
+    if (options?.allowPluginReadOnly && options.pluginPaths?.length) {
+      const matchedPlugin = options.pluginPaths.some((p) => {
+        const candidate = path.resolve(p);
+        const target = candidate.endsWith("SKILL.md") ? candidate : path.join(candidate, "SKILL.md");
+        return target === resolvedPath;
+      });
+      if (matchedPlugin) {
+        const parsedLoc = resolveSkillsDirectoryFromSkillFile(resolvedPath);
+        return {
+          resolvedPath,
+          skillsDir: parsedLoc.skillsDir,
+          slug: parsedLoc.slug,
+          scope: "shared",
+          readOnly: true,
+        };
+      }
+    }
     throw new Error("Skill path is outside managed SapBot skill directories.");
   }
   const parsedLoc = resolveSkillsDirectoryFromSkillFile(resolvedPath);
@@ -65,7 +109,13 @@ function assertAuthorizedSkillFilePath(
       ? path.dirname(parsedLoc.skillsDir)
       : parsedLoc.skillsDir;
   const activePath = path.join(skillsDir, parsedLoc.slug, "SKILL.md");
-  return { resolvedPath: activePath, skillsDir, slug: parsedLoc.slug, scope: matched.scope };
+  return {
+    resolvedPath: activePath,
+    skillsDir,
+    slug: parsedLoc.slug,
+    scope: matched.scope,
+    readOnly: false,
+  };
 }
 
 function mapSecurityFindings(scan: ReturnType<typeof scanSkillSecurityRisks>) {
@@ -81,24 +131,27 @@ export function getSkillStudioDetail(params: {
   skillPath: string;
   workspaceManager: WorkspaceManager;
   agentWorkspaces: readonly string[];
+  pluginSkillPaths?: readonly string[];
 }): SkillStudioDetail {
-  const { resolvedPath, skillsDir, slug, scope } = assertAuthorizedSkillFilePath(
+  const { resolvedPath, skillsDir, slug, scope, readOnly } = assertAuthorizedSkillFilePath(
     params.skillPath,
     params.workspaceManager,
     params.agentWorkspaces,
+    { allowPluginReadOnly: true, pluginPaths: params.pluginSkillPaths },
   );
   const archivedPath = path.join(skillsDir, ARCHIVE_DIRNAME, slug, "SKILL.md");
-  const isArchived = !existsSync(resolvedPath) && existsSync(archivedPath);
+  const isArchived = !readOnly && !existsSync(resolvedPath) && existsSync(archivedPath);
   const activeFile = existsSync(resolvedPath) ? resolvedPath : isArchived ? archivedPath : null;
   if (!activeFile) {
     throw new Error(`Skill file not found: ${resolvedPath}`);
   }
   const content = readFileSync(activeFile, "utf8");
-  const parsed = parseSkillFrontmatter(content);
+  const parsed = parseSkillFrontmatter(content, slug);
   const scan = scanSkillSecurityRisks(content);
   const manifest = readSkillUsageManifest(skillsDir);
   const usage = manifest.skills[slug];
-  const revisions = listSkillRevisionHistory(skillsDir, slug);
+  const revisions = readOnly ? [] : listSkillRevisionHistory(skillsDir, slug);
+  const bundledFiles = listBundledSkillFiles(path.dirname(activeFile));
 
   return {
     slug,
@@ -117,6 +170,8 @@ export function getSkillStudioDetail(params: {
     effectivenessRate: computeSkillEffectivenessRate(usage),
     lastUsedAt: usage?.lastUsedAt ?? null,
     archived: isArchived,
+    readOnly,
+    bundledFiles,
     securityPassed: scan.verdict !== "dangerous",
     securityFindings: mapSecurityFindings(scan),
     revisions: revisions.map((r) => ({
@@ -253,6 +308,47 @@ export function restoreArchivedSkillStudio(params: {
   });
 }
 
+export function deleteSkillStudioFile(params: {
+  skillPath: string;
+  workspaceManager: WorkspaceManager;
+  allAgentWorkspaces: readonly string[];
+}): { deleted: boolean; slug: string; scope: "shared" | "agent" } {
+  const { resolvedPath, skillsDir, slug, scope } = assertAuthorizedSkillFilePath(
+    params.skillPath,
+    params.workspaceManager,
+    params.allAgentWorkspaces,
+  );
+  const activeDir = path.dirname(resolvedPath);
+  const archivedDir = path.join(skillsDir, ARCHIVE_DIRNAME, slug);
+  const beforeContent = existsSync(resolvedPath)
+    ? readFileSync(resolvedPath, "utf8")
+    : existsSync(path.join(archivedDir, "SKILL.md"))
+      ? readFileSync(path.join(archivedDir, "SKILL.md"), "utf8")
+      : null;
+
+  let removed = false;
+  if (existsSync(activeDir)) {
+    rmSync(activeDir, { recursive: true, force: true });
+    removed = true;
+  }
+  if (existsSync(archivedDir)) {
+    rmSync(archivedDir, { recursive: true, force: true });
+    removed = true;
+  }
+  if (removed && beforeContent !== null) {
+    snapshotSkillMutation({
+      skillsDir,
+      slug,
+      targetPath: resolvedPath,
+      action: "archive",
+      beforeContent,
+      afterContent: null,
+      note: "Deleted via Skill Studio",
+    });
+  }
+  return { deleted: removed, slug, scope };
+}
+
 /** Executes an isolated prompt smoke-test using a skill's current SKILL.md instructions. */
 export async function runSkillStudioSmokeTest(params: {
   input: TestSkillStudioInput;
@@ -276,14 +372,14 @@ export async function runSkillStudioSmokeTest(params: {
     detail.content,
     "</skill_studio_test>",
     "",
-    "Follow the Skill Studio instructions above cleanly to answer the test input below:",
+    "Follow the Skill Studio instructions above cleanly to answer the test input below (dry-run without executing tools):",
     params.input.testPrompt,
   ].join("\n");
 
   try {
     const output = await params.runQuickPrompt(params.input.agentId, studioPrompt, [], {
       minimalContext: true,
-      disableTools: false,
+      disableTools: true,
     });
     return {
       ok: true,

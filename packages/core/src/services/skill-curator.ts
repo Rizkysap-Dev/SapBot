@@ -386,10 +386,10 @@ export function listSkillRevisionHistory(
     .map((entry) => ({
       ...entry,
       beforePreview: entry.beforeSha256
-        ? (readBackupBlob(skillsDir, entry.beforeSha256)?.slice(0, 400) ?? null)
+        ? (readBackupBlob(skillsDir, entry.beforeSha256)?.slice(0, 2000) ?? null)
         : null,
       afterPreview: entry.afterSha256
-        ? (readBackupBlob(skillsDir, entry.afterSha256)?.slice(0, 400) ?? null)
+        ? (readBackupBlob(skillsDir, entry.afterSha256)?.slice(0, 2000) ?? null)
         : null,
     }));
 }

@@ -316,7 +316,16 @@ export function WindowPagesView({
       };
     }
     if (page === "marketplace") {
-      if (currentAgents.length === 0) {
+      if (typeof window.sapbot.listAllSkills === "function") {
+        void window.sapbot
+          .listAllSkills({ includeArchived: true })
+          .then((skills) => {
+            if (!cancelled) setInstalledSkills(skills);
+          })
+          .catch(() => {
+            if (!cancelled) setInstalledSkills([]);
+          });
+      } else if (currentAgents.length === 0) {
         setInstalledSkills([]);
       } else {
         void Promise.all(

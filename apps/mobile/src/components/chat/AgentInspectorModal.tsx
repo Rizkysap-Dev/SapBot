@@ -1,4 +1,4 @@
-import type { Agent, MemoryItem, SkillSummary } from "@sapbot/contracts";
+import type { Agent, MemoryItem, SkillStudioDetail, SkillSummary } from "@sapbot/contracts";
 import { useCallback, useEffect, useState } from "react";
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import type { SapBotMobileClient } from "../../client";
@@ -23,6 +23,11 @@ export function AgentInspectorModal({ visible, agent, client, onClose }: AgentIn
   const [tab, setTab] = useState<InspectorTab>("memories");
   const [memories, setMemories] = useState<MemoryItem[]>([]);
   const [skills, setSkills] = useState<SkillSummary[]>([]);
+  const [selectedSkillPath, setSelectedSkillPath] = useState<string | null>(null);
+  const [selectedSkillDetail, setSelectedSkillDetail] = useState<SkillStudioDetail | null>(null);
+  const [loadingSkillDetail, setLoadingSkillDetail] = useState(false);
+  const [skillUrlInput, setSkillUrlInput] = useState("");
+  const [installingSkill, setInstallingSkill] = useState(false);
   const [loading, setLoading] = useState(false);
   const [newMemory, setNewMemory] = useState("");
   const [savingMem, setSavingMem] = useState(false);
@@ -78,6 +83,57 @@ export function AgentInspectorModal({ visible, agent, client, onClose }: AgentIn
       setMemories((prev) => prev.filter((m) => m.id !== memId));
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleToggleSkillDetail = async (skillPath: string) => {
+    if (!client) return;
+    if (selectedSkillPath === skillPath) {
+      setSelectedSkillPath(null);
+      setSelectedSkillDetail(null);
+      return;
+    }
+    setSelectedSkillPath(skillPath);
+    setSelectedSkillDetail(null);
+    setLoadingSkillDetail(true);
+    setError(null);
+    try {
+      const detail = await client.getSkillStudioDetail(skillPath);
+      setSelectedSkillDetail(detail);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setLoadingSkillDetail(false);
+    }
+  };
+
+  const handleDeleteSkill = async (skillPath: string) => {
+    if (!client) return;
+    setError(null);
+    try {
+      await client.deleteSkill(skillPath);
+      setSkills((prev) => prev.filter((s) => s.path !== skillPath));
+      if (selectedSkillPath === skillPath) {
+        setSelectedSkillPath(null);
+        setSelectedSkillDetail(null);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleInstallSkillFromUrl = async () => {
+    if (!client || !agent || !skillUrlInput.trim() || installingSkill) return;
+    setInstallingSkill(true);
+    setError(null);
+    try {
+      await client.installSkillFromUrl(skillUrlInput.trim(), agent.id);
+      setSkillUrlInput("");
+      await loadData();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setInstallingSkill(false);
     }
   };
 
@@ -212,25 +268,114 @@ export function AgentInspectorModal({ visible, agent, client, onClose }: AgentIn
         </View>
       ) : tab === "skills" ? (
         <View style={{ gap: 8 }}>
+          <View style={styles.addRow}>
+            <TextInput
+              value={skillUrlInput}
+              onChangeText={setSkillUrlInput}
+              placeholder={tr("owner/repo or https://.../SKILL.md", "owner/repo atau https://.../SKILL.md")}
+              placeholderTextColor={palette.textMuted}
+              autoCapitalize="none"
+              autoCorrect={false}
+              style={[
+                styles.input,
+                {
+                  flex: 1,
+                  backgroundColor: palette.surface,
+                  borderColor: palette.border,
+                  color: palette.text,
+                },
+              ]}
+            />
+            <Pressable
+              onPress={() => void handleInstallSkillFromUrl()}
+              disabled={installingSkill || !skillUrlInput.trim()}
+              style={[
+                styles.addBtn,
+                {
+                  backgroundColor: palette.accent,
+                  opacity: installingSkill || !skillUrlInput.trim() ? 0.5 : 1,
+                },
+              ]}
+            >
+              <Text style={{ color: "#fff", fontSize: 12, fontWeight: "700" }}>
+                {installingSkill ? "..." : tr("Install", "Pasang")}
+              </Text>
+            </Pressable>
+          </View>
           {skills.length === 0 ? (
             <Text style={[styles.emptyText, { color: palette.textMuted }]}>
               {tr("No local skills installed for this agent.", "Belum ada skill lokal untuk agen ini.")}
             </Text>
           ) : (
-            skills.map((sk) => (
-              <View
-                key={sk.path}
-                style={[styles.card, { backgroundColor: palette.surface, borderColor: palette.border }]}
-              >
-                <View style={styles.cardFooter}>
-                  <Text style={[styles.cardTitle, { color: palette.text }]}>{sk.name}</Text>
-                  <Text style={[styles.metaText, { color: palette.textMuted }]}>{sk.scope}</Text>
-                </View>
-                {sk.description ? (
-                  <Text style={[styles.cardBody, { color: palette.textSecondary }]}>{sk.description}</Text>
-                ) : null}
-              </View>
-            ))
+            skills.map((sk) => {
+              const isExpanded = selectedSkillPath === sk.path;
+              return (
+                <Pressable
+                  key={sk.path}
+                  onPress={() => void handleToggleSkillDetail(sk.path)}
+                  style={[styles.card, { backgroundColor: palette.surface, borderColor: palette.border }]}
+                >
+                  <View style={styles.cardFooter}>
+                    <Text style={[styles.cardTitle, { color: palette.text }]}>{sk.name}</Text>
+                    <Text style={[styles.metaText, { color: palette.textMuted }]}>
+                      {sk.scope} {isExpanded ? "▲" : "▼"}
+                    </Text>
+                  </View>
+                  {sk.description ? (
+                    <Text style={[styles.cardBody, { color: palette.textSecondary }]}>{sk.description}</Text>
+                  ) : null}
+                  {isExpanded ? (
+                    <View
+                      style={{
+                        marginTop: 8,
+                        paddingTop: 8,
+                        borderTopWidth: StyleSheet.hairlineWidth,
+                        borderTopColor: palette.border,
+                        gap: 6,
+                      }}
+                    >
+                      {loadingSkillDetail ? (
+                        <ActivityIndicator size="small" color={palette.accent} />
+                      ) : selectedSkillDetail ? (
+                        <>
+                          <View style={styles.cardFooter}>
+                            <Text
+                              style={[
+                                styles.metaText,
+                                {
+                                  color: selectedSkillDetail.securityPassed ? "#2CE58B" : palette.danger,
+                                  fontWeight: "600",
+                                },
+                              ]}
+                            >
+                              {selectedSkillDetail.securityPassed
+                                ? tr("Security OK", "Keamanan OK")
+                                : tr("Security Alert", "Peringatan Keamanan")}
+                            </Text>
+                            {!selectedSkillDetail.readOnly ? (
+                              <Pressable onPress={() => void handleDeleteSkill(sk.path)} hitSlop={8}>
+                                <Text style={{ color: palette.danger, fontSize: 11, fontWeight: "600" }}>
+                                  {tr("Delete", "Hapus")}
+                                </Text>
+                              </Pressable>
+                            ) : null}
+                          </View>
+                          <Text
+                            style={[
+                              styles.monoText,
+                              { color: palette.textSecondary, fontSize: 11, lineHeight: 16 },
+                            ]}
+                          >
+                            {selectedSkillDetail.content.slice(0, 1400)}
+                            {selectedSkillDetail.content.length > 1400 ? "\n…" : ""}
+                          </Text>
+                        </>
+                      ) : null}
+                    </View>
+                  ) : null}
+                </Pressable>
+              );
+            })
           )}
         </View>
       ) : tab === "permissions" ? (

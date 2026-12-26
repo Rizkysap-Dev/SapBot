@@ -158,6 +158,7 @@ const localApi: SapBotDesktopApi = {
   transferFile: (fromAgentId, toAgentId, relativePath) =>
     ipcRenderer.invoke(IPC_CHANNELS.workspaceTransferFile, fromAgentId, toAgentId, relativePath),
   listSkills: (agentId) => ipcRenderer.invoke(IPC_CHANNELS.skillsList, agentId),
+  listAllSkills: (options) => ipcRenderer.invoke(IPC_CHANNELS.skillsListAll, options),
 
   listMemories: (agentId) => ipcRenderer.invoke(IPC_CHANNELS.memoriesList, agentId),
   searchMemoriesFts: (agentId, query, options) =>
@@ -426,7 +427,11 @@ const localApi: SapBotDesktopApi = {
   listBundleImportBatches: () => ipcRenderer.invoke(IPC_CHANNELS.bundleListBatches),
   rollbackBundleImportBatch: (batchId) => ipcRenderer.invoke(IPC_CHANNELS.bundleRollback, batchId),
   installMarketplaceSkill: (input) => ipcRenderer.invoke(IPC_CHANNELS.skillsInstallMarketplace, input),
-  installSkillFromUrl: (url, agentId) => ipcRenderer.invoke(IPC_CHANNELS.skillsInstallFromUrl, url, agentId),
+  installSkillFromUrl: (url, agentId, selectedSlugs) =>
+    ipcRenderer.invoke(IPC_CHANNELS.skillsInstallFromUrl, url, agentId, selectedSlugs),
+  inspectSkillSource: (source) => ipcRenderer.invoke(IPC_CHANNELS.skillsInspectSource, source),
+  importSkillZip: (input) => ipcRenderer.invoke(IPC_CHANNELS.skillsImportZip, input),
+  deleteSkill: (skillPath) => ipcRenderer.invoke(IPC_CHANNELS.skillsDelete, skillPath),
   getSkillStudioDetail: (skillPath) => ipcRenderer.invoke(IPC_CHANNELS.skillsGetStudioDetail, skillPath),
   saveSkillStudio: (input) => ipcRenderer.invoke(IPC_CHANNELS.skillsSaveStudio, input),
   rollbackSkillRevision: (input) => ipcRenderer.invoke(IPC_CHANNELS.skillsRollbackRevision, input),

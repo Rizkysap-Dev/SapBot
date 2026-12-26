@@ -1,15 +1,18 @@
-import type {
-  Agent,
-  CapabilityCatalogItem,
-  CapabilityPermissionLevel,
-  CapabilityVerificationStatus,
-  CreateAgentInput,
-  McpServer,
-  MessagingBridge,
-  SkillSummary,
+import {
+  type Agent,
+  type CapabilityCatalogItem,
+  type CapabilityPermissionLevel,
+  type CapabilityVerificationStatus,
+  type CreateAgentInput,
+  type McpServer,
+  type MessagingBridge,
+  parseSkillFrontmatter,
+  type SkillSourcePreviewItem,
+  type SkillSummary,
 } from "@sapbot/contracts";
 import {
   AlertTriangle,
+  ArchiveRestore,
   BookOpen,
   Bot,
   Check,
@@ -24,12 +27,15 @@ import {
   Search,
   Settings2,
   Shield,
+  ShieldCheck,
   Sparkles,
+  Trash2,
+  Upload,
   Users,
   X,
 } from "lucide-react";
 import type React from "react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   MARKETPLACE_AGENT_TEMPLATES,
   MARKETPLACE_APPS,
@@ -109,7 +115,16 @@ export function MarketplaceCatalogView({
   } | null>(null);
   const [customUrlOpen, setCustomUrlOpen] = useState(false);
   const [skillUrlDraft, setSkillUrlDraft] = useState("");
+  const [skillTargetAgentId, setSkillTargetAgentId] = useState<string>("");
+  const [inspectingSkillSource, setInspectingSkillSource] = useState(false);
+  const [inspectedSkills, setInspectedSkills] = useState<SkillSourcePreviewItem[] | null>(null);
+  const [selectedImportSlugs, setSelectedImportSlugs] = useState<Set<string>>(() => new Set());
   const [installingSkillUrl, setInstallingSkillUrl] = useState(false);
+  const [importingZip, setImportingZip] = useState(false);
+  const [showArchivedSkills, setShowArchivedSkills] = useState(false);
+  const [skillCategoryFilter, setSkillCategoryFilter] = useState<string>("all");
+  const [confirmDeleteSkillPath, setConfirmDeleteSkillPath] = useState<string | null>(null);
+  const skillFileInputRef = useRef<HTMLInputElement | null>(null);
   const [governanceItems, setGovernanceItems] = useState<CapabilityCatalogItem[]>([]);
   const [loadingGovernance, setLoadingGovernance] = useState(false);
   const [studioOpen, setStudioOpen] = useState(false);
@@ -157,6 +172,140 @@ export function MarketplaceCatalogView({
   }, [tab, loadGovernanceCatalog]);
 
   const q = search.trim().toLowerCase();
+
+  const looksLikeSkillSource = useMemo(() => {
+    const raw = search.trim();
+    if (!raw || raw.includes(" ")) return false;
+    return /^https:\/\/.+/i.test(raw) || /^[a-z0-9_.-]+\/[a-z0-9_.-]+(?:\/.*)?$/i.test(raw);
+  }, [search]);
+
+  const reloadAllSkills = useCallback(async () => {
+    if (typeof window.sapbot.listAllSkills === "function") {
+      const next = await window.sapbot.listAllSkills({ includeArchived: true });
+      onInstalledSkillsChanged(next);
+    } else {
+      await onRefreshData();
+    }
+  }, [onInstalledSkillsChanged, onRefreshData]);
+
+  const handleInspectSkillSource = useCallback(
+    async (rawSource: string) => {
+      const source = rawSource.trim();
+      if (!source || inspectingSkillSource) return;
+      setInspectingSkillSource(true);
+      setInspectedSkills(null);
+      try {
+        const items = await window.sapbot.inspectSkillSource(source);
+        setSkillUrlDraft(source);
+        setCustomUrlOpen(true);
+        setInspectedSkills(items);
+        setSelectedImportSlugs(new Set(items.filter((i) => i.securityPassed).map((i) => i.slug)));
+      } catch (err) {
+        onFlash(err instanceof Error ? err.message : String(err));
+      } finally {
+        setInspectingSkillSource(false);
+      }
+    },
+    [inspectingSkillSource, onFlash],
+  );
+
+  const handleInstallInspectedSkills = async () => {
+    const source = skillUrlDraft.trim();
+    if (!source || !inspectedSkills || installingSkillUrl) return;
+    const chosen = [...selectedImportSlugs];
+    if (chosen.length === 0) {
+      onFlash(t("Select at least one skill to install.", "Pilih minimal satu skill untuk dipasang."));
+      return;
+    }
+    setInstallingSkillUrl(true);
+    try {
+      await window.sapbot.installSkillFromUrl(source, skillTargetAgentId || undefined, chosen);
+      await reloadAllSkills();
+      setSkillUrlDraft("");
+      setInspectedSkills(null);
+      setSelectedImportSlugs(new Set());
+      setCustomUrlOpen(false);
+      onFlash(
+        t(
+          `Installed ${chosen.length} skill(s) from ${source}!`,
+          `${chosen.length} skill dari ${source} berhasil dipasang!`,
+        ),
+      );
+    } catch (err) {
+      onFlash(err instanceof Error ? err.message : String(err));
+    } finally {
+      setInstallingSkillUrl(false);
+    }
+  };
+
+  const handleUploadSkillFile = async (file: File) => {
+    if (importingZip) return;
+    setImportingZip(true);
+    try {
+      const lower = file.name.toLowerCase();
+      if (lower.endsWith(".zip")) {
+        const buf = await file.arrayBuffer();
+        const bytes = new Uint8Array(buf);
+        let binary = "";
+        const chunk = 0x8000;
+        for (let i = 0; i < bytes.length; i += chunk) {
+          binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
+        }
+        const zipBase64 = btoa(binary);
+        const created = await window.sapbot.importSkillZip({
+          zipBase64,
+          agentId: skillTargetAgentId || undefined,
+          sourceLabel: file.name,
+        });
+        await reloadAllSkills();
+        onFlash(
+          t(
+            `Imported "${created.name}" (${created.fileCount} files)!`,
+            `Berhasil mengimpor "${created.name}" (${created.fileCount} berkas)!`,
+          ),
+        );
+      } else if (lower.endsWith(".md")) {
+        const text = await file.text();
+        const fallbackName = file.name.replace(/\.md$/i, "") || "uploaded-skill";
+        const parsed = parseSkillFrontmatter(text, fallbackName);
+        const slug =
+          (parsed.name || fallbackName)
+            .toLowerCase()
+            .replace(/[^a-z0-9-]+/g, "-")
+            .replace(/^-+|-+$/g, "") || "uploaded-skill";
+        const created = await window.sapbot.installMarketplaceSkill({
+          slug,
+          name: parsed.name || fallbackName,
+          description: parsed.description || `Imported from ${file.name}`,
+          instructions: parsed.body || text,
+          agentId: skillTargetAgentId || undefined,
+        });
+        await reloadAllSkills();
+        onFlash(t(`Imported "${created.name}"!`, `Skill "${created.name}" berhasil diimpor!`));
+      } else {
+        onFlash(
+          t(
+            "Please upload a .zip skill package or a SKILL.md markdown file.",
+            "Silakan unggah paket skill .zip atau berkas SKILL.md.",
+          ),
+        );
+      }
+    } catch (err) {
+      onFlash(err instanceof Error ? err.message : String(err));
+    } finally {
+      setImportingZip(false);
+    }
+  };
+
+  const skillCategories = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const sk of MARKETPLACE_SKILLS) {
+      if (!map.has(sk.category)) {
+        map.set(sk.category, language === "id" ? sk.categoryId : sk.category);
+      }
+    }
+    return [...map.entries()];
+  }, [language]);
 
   const installedAppBadges = useMemo(() => {
     const items: Array<{ id: string; name: string; label: string; color: string }> = [
@@ -434,6 +583,19 @@ export function MarketplaceCatalogView({
             </button>
           ) : tab === "skills" ? (
             <div className="flex flex-wrap items-center gap-2">
+              <select
+                aria-label={t("Install target scope", "Target cakupan pemasangan")}
+                value={skillTargetAgentId}
+                onChange={(e) => setSkillTargetAgentId(e.target.value)}
+                className="k3-input rounded-xl px-2.5 py-2 text-xs"
+              >
+                <option value="">{t("Scope: Shared (All Agents)", "Target: Bersama (Semua Agen)")}</option>
+                {agents.map((ag) => (
+                  <option key={ag.id} value={ag.id}>
+                    {t("Agent:", "Agen:")} {ag.name}
+                  </option>
+                ))}
+              </select>
               <button
                 type="button"
                 onClick={() => {
@@ -443,16 +605,40 @@ export function MarketplaceCatalogView({
                 className="sapbot-linear-cta inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold transition"
               >
                 <Sparkles className="h-3.5 w-3.5" />
-                <span>{t("New Skill Studio", "Buat Skill Baru")}</span>
+                <span>{t("New Skill", "Skill Baru")}</span>
               </button>
               <button
                 type="button"
                 onClick={() => setCustomUrlOpen((v) => !v)}
                 className="k3-cta-secondary inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-medium transition"
               >
-                <Plus className="h-3.5 w-3.5" />
-                <span>{t("Import URL", "Impor URL")}</span>
+                <Link2 className="h-3.5 w-3.5" />
+                <span>{t("GitHub / URL", "GitHub / URL")}</span>
               </button>
+              <button
+                type="button"
+                disabled={importingZip}
+                onClick={() => skillFileInputRef.current?.click()}
+                className="k3-cta-secondary inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-medium transition disabled:opacity-50"
+              >
+                <Upload className="h-3.5 w-3.5" />
+                <span>
+                  {importingZip
+                    ? t("Importing...", "Mengimpor...")
+                    : t("Upload .zip / .md", "Unggah .zip / .md")}
+                </span>
+              </button>
+              <input
+                ref={skillFileInputRef}
+                type="file"
+                accept=".zip,.md"
+                className="hidden"
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  e.target.value = "";
+                  if (file) void handleUploadSkillFile(file);
+                }}
+              />
             </div>
           ) : null}
         </div>
@@ -559,49 +745,182 @@ export function MarketplaceCatalogView({
           </form>
         ) : null}
 
-        {/* Inline Import GitHub Skill Form */}
-        {tab === "skills" && (customUrlOpen || skillUrlDraft.trim().length > 0) ? (
-          <form
-            onSubmit={async (e) => {
-              e.preventDefault();
-              const url = skillUrlDraft.trim();
-              if (!url || installingSkillUrl) return;
-              setInstallingSkillUrl(true);
-              try {
-                const created = await window.sapbot.installSkillFromUrl(url);
-                onInstalledSkillsChanged([
-                  ...installedSkills.filter((s) => s.path !== created.path),
-                  created,
-                ]);
-                setSkillUrlDraft("");
-                setCustomUrlOpen(false);
-                onFlash(t(`Installed "${created.name}"!`, `Skill "${created.name}" dipasang!`));
-              } catch (err) {
-                onFlash(err instanceof Error ? err.message : String(err));
-              } finally {
-                setInstallingSkillUrl(false);
-              }
-            }}
-            className="k3-surface flex flex-wrap items-center gap-2 rounded-xl p-3 text-xs"
-          >
-            <Link2 className="h-3.5 w-3.5 text-[color:var(--k3-text-secondary)]" />
-            <input
-              type="url"
-              value={skillUrlDraft}
-              onChange={(e) => setSkillUrlDraft(e.target.value)}
-              aria-label={t("GitHub SKILL.md URL", "URL SKILL.md GitHub")}
-              placeholder="https://github.com/org/repo/blob/main/skills/my-skill/SKILL.md"
-              className="k3-input min-w-60 flex-1 rounded-lg px-2.5 py-1.5 font-mono"
-            />
+        {/* Quick banner when user pastes a GitHub repo or URL right into the Skills search bar */}
+        {tab === "skills" && looksLikeSkillSource && !customUrlOpen ? (
+          <div className="k3-surface flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/35 bg-amber-500/[0.06] px-3.5 py-2.5 text-xs">
+            <div className="flex min-w-0 items-center gap-2">
+              <Link2 className="h-3.5 w-3.5 shrink-0 text-amber-400" />
+              <span className="truncate text-[color:var(--k3-text-primary)]">
+                {t("Detected skill repository or URL:", "Terdeteksi repositori atau URL skill:")}{" "}
+                <strong className="font-mono">{search.trim()}</strong>
+              </span>
+            </div>
             <button
-              type="submit"
-              disabled={installingSkillUrl || !skillUrlDraft.trim()}
-              className="sapbot-linear-cta inline-flex items-center gap-1 rounded-lg px-3 py-1.5 font-semibold transition disabled:opacity-50"
+              type="button"
+              disabled={inspectingSkillSource}
+              onClick={() => void handleInspectSkillSource(search.trim())}
+              className="sapbot-linear-cta inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold disabled:opacity-50"
             >
-              <Download className="h-3 w-3" />
-              {installingSkillUrl ? t("Installing...", "Memasang...") : t("Install URL", "Pasang URL")}
+              <Eye className="h-3.5 w-3.5" />
+              {inspectingSkillSource
+                ? t("Inspecting...", "Memeriksa...")
+                : t("Inspect & Preview", "Periksa & Pratinjau")}
             </button>
-          </form>
+          </div>
+        ) : null}
+
+        {/* Inline 2-Step GitHub / URL Skill Inspector & Multi-Skill Installer */}
+        {tab === "skills" && (customUrlOpen || skillUrlDraft.trim().length > 0) ? (
+          <div className="k3-surface space-y-3 rounded-xl p-3.5 text-xs">
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                void handleInspectSkillSource(skillUrlDraft);
+              }}
+              className="flex flex-wrap items-center gap-2"
+            >
+              <Link2 className="h-3.5 w-3.5 shrink-0 text-[color:var(--k3-text-secondary)]" />
+              <input
+                type="text"
+                value={skillUrlDraft}
+                onChange={(e) => {
+                  setSkillUrlDraft(e.target.value);
+                  setInspectedSkills(null);
+                }}
+                aria-label={t("GitHub repo or SKILL.md URL", "Repo GitHub atau URL SKILL.md")}
+                placeholder="owner/repo  |  https://github.com/org/repo  |  https://.../SKILL.md"
+                className="k3-input min-w-60 flex-1 rounded-lg px-2.5 py-1.5 font-mono"
+              />
+              <button
+                type="submit"
+                disabled={inspectingSkillSource || !skillUrlDraft.trim()}
+                className="sapbot-linear-cta inline-flex items-center gap-1 rounded-lg px-3 py-1.5 font-semibold transition disabled:opacity-50"
+              >
+                <Eye className="h-3 w-3" />
+                {inspectingSkillSource
+                  ? t("Scanning...", "Memindai...")
+                  : t("Inspect Repo / URL", "Periksa Repo / URL")}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setCustomUrlOpen(false);
+                  setInspectedSkills(null);
+                  setSkillUrlDraft("");
+                }}
+                aria-label={t("Close skill importer", "Tutup impor skill")}
+                className="k3-row-hover rounded-lg p-1 text-[color:var(--k3-text-secondary)]"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </form>
+
+            {inspectedSkills && inspectedSkills.length > 0 ? (
+              <div className="space-y-2.5 border-t border-[color:var(--k3-border-subtle)] pt-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-semibold text-[color:var(--k3-text-primary)]">
+                    {t(
+                      `Found ${inspectedSkills.length} skill(s) — review security scan before installing:`,
+                      `Ditemukan ${inspectedSkills.length} skill — tinjau pemindaian keamanan sebelum memasang:`,
+                    )}
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setSelectedImportSlugs(
+                          new Set(inspectedSkills.filter((i) => i.securityPassed).map((i) => i.slug)),
+                        )
+                      }
+                      className="text-[11px] font-medium text-sky-400 hover:underline"
+                    >
+                      {t("Select safe", "Pilih yang aman")}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={installingSkillUrl || selectedImportSlugs.size === 0}
+                      onClick={() => void handleInstallInspectedSkills()}
+                      className="sapbot-linear-cta inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold disabled:opacity-50"
+                    >
+                      <Download className="h-3.5 w-3.5" />
+                      {installingSkillUrl
+                        ? t("Installing...", "Memasang...")
+                        : t(
+                            `Install Selected (${selectedImportSlugs.size})`,
+                            `Pasang Terpilih (${selectedImportSlugs.size})`,
+                          )}
+                    </button>
+                  </div>
+                </div>
+                <div className="max-h-64 space-y-2 overflow-y-auto pr-1">
+                  {inspectedSkills.map((item) => {
+                    const checked = selectedImportSlugs.has(item.slug);
+                    return (
+                      <label
+                        key={item.slug}
+                        className={`flex cursor-pointer items-start gap-2.5 rounded-lg border p-2.5 transition ${
+                          item.securityPassed
+                            ? "border-[color:var(--k3-border-subtle)] bg-[color:var(--k3-bg-pane)]"
+                            : "border-rose-500/40 bg-rose-500/10"
+                        }`}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          disabled={!item.securityPassed}
+                          onChange={(e) => {
+                            setSelectedImportSlugs((prev) => {
+                              const next = new Set(prev);
+                              if (e.target.checked) next.add(item.slug);
+                              else next.delete(item.slug);
+                              return next;
+                            });
+                          }}
+                          className="mt-0.5 h-3.5 w-3.5 accent-emerald-500"
+                        />
+                        <div className="min-w-0 flex-1 space-y-1">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="font-bold text-[color:var(--k3-text-primary)]">{item.name}</span>
+                            <span className="font-mono text-[10px] text-[color:var(--k3-text-tertiary)]">
+                              {item.slug}
+                            </span>
+                            <span
+                              className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-semibold ${
+                                item.securityPassed
+                                  ? "bg-emerald-500/15 text-emerald-300"
+                                  : "bg-rose-500/20 text-rose-300"
+                              }`}
+                            >
+                              {item.securityPassed ? (
+                                <ShieldCheck className="h-3 w-3" />
+                              ) : (
+                                <AlertTriangle className="h-3 w-3" />
+                              )}
+                              {item.securityPassed
+                                ? t("Scan Passed", "Aman")
+                                : t("Blocked (Unsafe)", "Diblokir (Berbahaya)")}
+                            </span>
+                          </div>
+                          <p className="text-[11px] text-[color:var(--k3-text-secondary)]">
+                            {item.description}
+                          </p>
+                          {item.securityFindings.length > 0 ? (
+                            <div className="space-y-0.5 text-[10.5px] text-amber-300">
+                              {item.securityFindings.map((f, idx) => (
+                                <div key={`${f.id}-${idx}`}>
+                                  • [{f.severity}] {f.message}
+                                </div>
+                              ))}
+                            </div>
+                          ) : null}
+                        </div>
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
+            ) : null}
+          </div>
         ) : null}
 
         {/* TAB 1: APPS CATALOG BY CATEGORY */}
@@ -941,27 +1260,50 @@ export function MarketplaceCatalogView({
         {tab === "skills" ? (
           <div className="space-y-6">
             <section className="space-y-2.5">
-              <div className="flex items-center justify-between">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
                   <h3 className="text-sm font-bold text-[color:var(--k3-text-primary)]">
                     {t("Your skills", "Skill Anda")}
                   </h3>
                   <span className="font-mono text-xs text-[color:var(--k3-text-tertiary)]">
-                    {installedSkills.length}
+                    {installedSkills.filter((sk) => showArchivedSkills || !sk.archived).length}
                   </span>
                 </div>
+                {installedSkills.some((sk) => sk.archived) ? (
+                  <label className="flex cursor-pointer items-center gap-1.5 text-[11px] text-[color:var(--k3-text-secondary)]">
+                    <input
+                      type="checkbox"
+                      checked={showArchivedSkills}
+                      onChange={(e) => setShowArchivedSkills(e.target.checked)}
+                      className="h-3.5 w-3.5 accent-amber-500"
+                    />
+                    <span>
+                      {t(
+                        `Show archived (${installedSkills.filter((sk) => sk.archived).length})`,
+                        `Tampilkan arsip (${installedSkills.filter((sk) => sk.archived).length})`,
+                      )}
+                    </span>
+                  </label>
+                ) : null}
               </div>
               <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
                 {(() => {
                   const filteredInstalled = installedSkills.filter((sk) => {
+                    if (!showArchivedSkills && sk.archived) return false;
                     const isCurated = MARKETPLACE_SKILLS.some(
                       (ms) =>
-                        ms.name.toLowerCase() === sk.name.toLowerCase() || sk.path.includes(`/${ms.slug}/`),
+                        ms.name.toLowerCase() === sk.name.toLowerCase() ||
+                        sk.slug === ms.slug ||
+                        sk.path.includes(`/${ms.slug}/`),
                     );
                     if (filterPill === "verified" && !isCurated) return false;
                     if (filterPill === "public" && isCurated) return false;
                     if (!q) return true;
-                    return sk.name.toLowerCase().includes(q) || sk.description.toLowerCase().includes(q);
+                    return (
+                      sk.name.toLowerCase().includes(q) ||
+                      sk.description.toLowerCase().includes(q) ||
+                      (sk.category ?? "").toLowerCase().includes(q)
+                    );
                   });
                   if (filteredInstalled.length === 0) {
                     return (
@@ -976,78 +1318,203 @@ export function MarketplaceCatalogView({
                     );
                   }
                   return filteredInstalled.map((skill, idx) => {
-                    const normalizedPath = skill.path.replaceAll("\\", "/");
-                    const isSharedSkill = normalizedPath.includes("/.sapbot/skills/");
+                    const normalizedPath = skill.path.replaceAll("\\", "/").toLowerCase();
+                    const isSharedSkill =
+                      skill.scope === "shared" || normalizedPath.includes("/shared/skills/");
                     const matchingAgents = isSharedSkill
                       ? agents
                       : agents.filter((a) => {
-                          const ws = a.workspacePath.replaceAll("\\", "/").replace(/\/+$/, "");
+                          const ws = a.workspacePath.replaceAll("\\", "/").replace(/\/+$/, "").toLowerCase();
                           return ws.length > 0 && normalizedPath.startsWith(`${ws}/`);
                         });
                     const activeCount = matchingAgents.length;
                     const userAgent = matchingAgents[0] ?? null;
+                    const isConfirmingDelete = confirmDeleteSkillPath === skill.path;
                     return (
-                      <button
+                      <div
                         key={skill.path}
-                        type="button"
-                        onClick={() => {
-                          setStudioSkillPath(skill.path);
-                          setStudioOpen(true);
-                        }}
-                        className="k3-surface flex w-full items-center justify-between gap-3 rounded-xl p-3.5 text-left transition hover:border-amber-500/40"
+                        className={`k3-surface flex flex-col gap-2 rounded-xl p-3.5 transition hover:border-amber-500/40 ${
+                          skill.archived ? "opacity-75" : ""
+                        }`}
                       >
-                        <div className="flex min-w-0 flex-1 items-center gap-3">
-                          <span className="k3-elevated flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[color:var(--k3-text-primary)]">
-                            {idx % 2 === 0 ? <Code className="h-4 w-4" /> : <FileText className="h-4 w-4" />}
-                          </span>
-                          <div className="min-w-0">
-                            <div className="truncate text-xs font-bold text-[color:var(--k3-text-primary)]">
-                              {skill.name}
+                        <div className="flex items-center justify-between gap-2.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setStudioSkillPath(skill.path);
+                              setStudioOpen(true);
+                            }}
+                            className="flex min-w-0 flex-1 items-center gap-3 text-left"
+                          >
+                            <span className="k3-elevated flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[color:var(--k3-text-primary)]">
+                              {idx % 2 === 0 ? (
+                                <Code className="h-4 w-4" />
+                              ) : (
+                                <FileText className="h-4 w-4" />
+                              )}
+                            </span>
+                            <div className="min-w-0">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="truncate text-xs font-bold text-[color:var(--k3-text-primary)]">
+                                  {skill.name}
+                                </span>
+                                <span className="rounded bg-[color:var(--k3-bg-elevated)] px-1.5 py-0.5 text-[9.5px] uppercase text-[color:var(--k3-text-tertiary)]">
+                                  {isSharedSkill ? t("Shared", "Bersama") : t("Agent", "Agen")}
+                                </span>
+                                {skill.archived ? (
+                                  <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-[9.5px] font-semibold text-amber-300">
+                                    {t("Archived", "Diarsipkan")}
+                                  </span>
+                                ) : null}
+                                {(skill.bundledFileCount ?? 0) > 0 ? (
+                                  <span className="rounded bg-sky-500/15 px-1.5 py-0.5 font-mono text-[9.5px] text-sky-300">
+                                    +{skill.bundledFileCount} {t("files", "berkas")}
+                                  </span>
+                                ) : null}
+                              </div>
+                              <div className="truncate text-[11px] text-[color:var(--k3-text-secondary)]">
+                                {skill.description ||
+                                  t("Installed local SKILL.md", "SKILL.md lokal terpasang")}
+                              </div>
                             </div>
-                            <div className="truncate text-[11px] text-[color:var(--k3-text-secondary)]">
-                              {skill.description || t("Installed local SKILL.md", "SKILL.md lokal terpasang")}
+                          </button>
+                          <div className="flex shrink-0 items-center gap-1.5">
+                            <div className="hidden items-center gap-1 text-[11px] text-[color:var(--k3-text-secondary)] sm:flex">
+                              {userAgent ? (
+                                <BotAvatar
+                                  accent={userAgent.accent}
+                                  shape={userAgent.avatarShape}
+                                  color={userAgent.chatColor}
+                                  size={14}
+                                />
+                              ) : (
+                                <Users className="h-3.5 w-3.5" />
+                              )}
+                              <span>
+                                {isSharedSkill
+                                  ? t(`All (${agents.length})`, `Semua (${agents.length})`)
+                                  : `${activeCount}/${agents.length}`}
+                              </span>
                             </div>
+                            {skill.archived ? (
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  try {
+                                    await window.sapbot.restoreArchivedSkill(skill.path);
+                                    await reloadAllSkills();
+                                    onFlash(
+                                      t(`Restored "${skill.name}"`, `Skill "${skill.name}" dipulihkan`),
+                                    );
+                                  } catch (err) {
+                                    onFlash(err instanceof Error ? err.message : String(err));
+                                  }
+                                }}
+                                aria-label={t(`Restore ${skill.name}`, `Pulihkan ${skill.name}`)}
+                                className="rounded-lg border border-[#5E6AD2]/40 bg-[#5E6AD2]/15 p-1.5 text-[#8A94E8] hover:bg-[#5E6AD2]/25"
+                              >
+                                <ArchiveRestore className="h-3.5 w-3.5" />
+                              </button>
+                            ) : null}
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setConfirmDeleteSkillPath(isConfirmingDelete ? null : skill.path)
+                              }
+                              aria-label={t(`Delete ${skill.name}`, `Hapus ${skill.name}`)}
+                              className="rounded-lg p-1.5 text-[color:var(--k3-text-tertiary)] hover:bg-rose-500/15 hover:text-rose-400"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
                           </div>
                         </div>
-                        <div className="flex shrink-0 items-center gap-1.5 text-[11px] text-[color:var(--k3-text-secondary)]">
-                          {userAgent ? (
-                            <BotAvatar
-                              accent={userAgent.accent}
-                              shape={userAgent.avatarShape}
-                              color={userAgent.chatColor}
-                              size={15}
-                            />
-                          ) : (
-                            <Users className="h-3.5 w-3.5" />
-                          )}
-                          <span>
-                            {t(
-                              `On ${activeCount} of ${agents.length}`,
-                              `Aktif ${activeCount} / ${agents.length}`,
-                            )}
-                          </span>
-                        </div>
-                      </button>
+                        {isConfirmingDelete ? (
+                          <div className="flex items-center justify-between gap-2 rounded-lg border border-rose-500/35 bg-rose-500/10 px-2.5 py-1.5 text-[11px] text-rose-200">
+                            <span>{t("Delete this skill permanently?", "Hapus skill ini permanen?")}</span>
+                            <div className="flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteSkillPath(null)}
+                                className="k3-cta-secondary rounded px-2 py-0.5 text-[10.5px]"
+                              >
+                                {t("Cancel", "Batal")}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  try {
+                                    await window.sapbot.deleteSkill(skill.path);
+                                    setConfirmDeleteSkillPath(null);
+                                    await reloadAllSkills();
+                                    onFlash(t(`Deleted "${skill.name}"`, `Skill "${skill.name}" dihapus`));
+                                  } catch (err) {
+                                    onFlash(err instanceof Error ? err.message : String(err));
+                                  }
+                                }}
+                                className="rounded border border-rose-500/50 bg-rose-600/40 px-2 py-0.5 text-[10.5px] font-semibold text-rose-100 hover:bg-rose-600/60"
+                              >
+                                {t("Delete", "Hapus")}
+                              </button>
+                            </div>
+                          </div>
+                        ) : null}
+                      </div>
                     );
                   });
                 })()}
               </div>
             </section>
 
-            <section className="space-y-2.5">
-              <div className="flex items-center gap-2">
-                <Shield className="h-4 w-4 text-[#FF9829]" />
-                <h3 className="text-sm font-bold text-[color:var(--k3-text-primary)]">
-                  {t("Curated SKILL.md Catalog", "Katalog Skill Siap Pasang")}
-                </h3>
+            <section className="space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Shield className="h-4 w-4 text-[#FF9829]" />
+                  <h3 className="text-sm font-bold text-[color:var(--k3-text-primary)]">
+                    {t("Curated SKILL.md Catalog", "Katalog Skill Siap Pasang")}
+                  </h3>
+                  <span className="font-mono text-xs text-[color:var(--k3-text-tertiary)]">
+                    {MARKETPLACE_SKILLS.length}
+                  </span>
+                </div>
+                <div className="flex flex-wrap items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => setSkillCategoryFilter("all")}
+                    className={`rounded-lg px-2 py-1 text-[11px] font-medium transition ${
+                      skillCategoryFilter === "all"
+                        ? "sapbot-active-chip font-semibold"
+                        : "k3-surface text-[color:var(--k3-text-secondary)] hover:text-[color:var(--k3-text-primary)]"
+                    }`}
+                  >
+                    {t("All", "Semua")}
+                  </button>
+                  {skillCategories.map(([catKey, catLabel]) => (
+                    <button
+                      key={catKey}
+                      type="button"
+                      onClick={() => setSkillCategoryFilter(catKey)}
+                      className={`rounded-lg px-2 py-1 text-[11px] font-medium transition ${
+                        skillCategoryFilter === catKey
+                          ? "sapbot-active-chip font-semibold"
+                          : "k3-surface text-[color:var(--k3-text-secondary)] hover:text-[color:var(--k3-text-primary)]"
+                      }`}
+                    >
+                      {catLabel}
+                    </button>
+                  ))}
+                </div>
               </div>
               <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
                 {(() => {
                   const filteredCatalog = MARKETPLACE_SKILLS.filter((sk) => {
-                    if (filterPill === "public") return false;
+                    if (skillCategoryFilter !== "all" && sk.category !== skillCategoryFilter) return false;
                     if (!q) return true;
                     return (
                       sk.name.toLowerCase().includes(q) ||
+                      sk.slug.toLowerCase().includes(q) ||
+                      sk.category.toLowerCase().includes(q) ||
+                      sk.categoryId.toLowerCase().includes(q) ||
+                      sk.tags.some((tag) => tag.toLowerCase().includes(q)) ||
                       sk.description.toLowerCase().includes(q) ||
                       sk.descriptionId.toLowerCase().includes(q)
                     );
@@ -1064,10 +1531,13 @@ export function MarketplaceCatalogView({
                   }
                   return filteredCatalog.map((skill) => {
                     const desc = language === "id" ? skill.descriptionId : skill.description;
+                    const catLabel = language === "id" ? skill.categoryId : skill.category;
                     const isInstalled = installedSkills.some(
                       (s) =>
-                        s.name.toLowerCase() === skill.name.toLowerCase() ||
-                        s.path.includes(`/${skill.slug}/`),
+                        !s.archived &&
+                        (s.name.toLowerCase() === skill.name.toLowerCase() ||
+                          s.slug === skill.slug ||
+                          s.path.includes(`/${skill.slug}/`)),
                     );
                     return (
                       <div
@@ -1083,8 +1553,13 @@ export function MarketplaceCatalogView({
                             )}
                           </span>
                           <div className="min-w-0">
-                            <div className="truncate text-xs font-bold text-[color:var(--k3-text-primary)]">
-                              {skill.name}
+                            <div className="flex items-center gap-1.5">
+                              <span className="truncate text-xs font-bold text-[color:var(--k3-text-primary)]">
+                                {skill.name}
+                              </span>
+                              <span className="shrink-0 rounded bg-[color:var(--k3-bg-elevated)] px-1.5 py-0.5 text-[9.5px] text-[color:var(--k3-text-tertiary)]">
+                                {catLabel}
+                              </span>
                             </div>
                             <div className="truncate text-[11px] text-[color:var(--k3-text-secondary)]">
                               {desc}
@@ -1098,19 +1573,17 @@ export function MarketplaceCatalogView({
                               setPreviewItem({
                                 kind: "skill",
                                 title: skill.name,
-                                subtitle: desc,
+                                subtitle: `${catLabel} · ${desc}`,
                                 body: skill.instructions,
                                 onInstall: async () => {
-                                  const created = await window.sapbot.installMarketplaceSkill({
+                                  await window.sapbot.installMarketplaceSkill({
                                     slug: skill.slug,
                                     name: skill.name,
                                     description: desc,
                                     instructions: skill.instructions,
+                                    agentId: skillTargetAgentId || undefined,
                                   });
-                                  onInstalledSkillsChanged([
-                                    ...installedSkills.filter((s) => s.path !== created.path),
-                                    created,
-                                  ]);
+                                  await reloadAllSkills();
                                   onFlash(t(`Installed skill ${skill.name}`, `Skill ${skill.name} dipasang`));
                                 },
                               })
@@ -1135,16 +1608,14 @@ export function MarketplaceCatalogView({
                               type="button"
                               onClick={async () => {
                                 try {
-                                  const created = await window.sapbot.installMarketplaceSkill({
+                                  await window.sapbot.installMarketplaceSkill({
                                     slug: skill.slug,
                                     name: skill.name,
                                     description: desc,
                                     instructions: skill.instructions,
+                                    agentId: skillTargetAgentId || undefined,
                                   });
-                                  onInstalledSkillsChanged([
-                                    ...installedSkills.filter((s) => s.path !== created.path),
-                                    created,
-                                  ]);
+                                  await reloadAllSkills();
                                   onFlash(t(`Installed skill ${skill.name}`, `Skill ${skill.name} dipasang`));
                                 } catch (err) {
                                   onFlash(
@@ -1476,16 +1947,12 @@ export function MarketplaceCatalogView({
         skillPath={studioSkillPath}
         agents={agents}
         onClose={() => setStudioOpen(false)}
-        onSaved={(saved) => {
-          onInstalledSkillsChanged([
-            ...installedSkills.filter((s) => s.path !== saved.path),
-            {
-              name: saved.name,
-              description: saved.description,
-              path: saved.path,
-              scope: saved.scope,
-            },
-          ]);
+        onSaved={() => {
+          void reloadAllSkills();
+          void onRefreshData();
+        }}
+        onDeleted={(deletedPath) => {
+          onInstalledSkillsChanged(installedSkills.filter((s) => s.path !== deletedPath));
           void onRefreshData();
         }}
       />

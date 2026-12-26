@@ -1,9 +1,10 @@
-import type {
-  Agent,
-  RecordedBrowserPlaybook,
-  RunRecordedBrowserSkillResult,
-  SkillStudioDetail,
-  TestSkillStudioResult,
+import {
+  type Agent,
+  formatSkillMarkdown,
+  type RecordedBrowserPlaybook,
+  type RunRecordedBrowserSkillResult,
+  type SkillStudioDetail,
+  type TestSkillStudioResult,
 } from "@sapbot/contracts";
 import {
   AlertTriangle,
@@ -11,7 +12,9 @@ import {
   Check,
   Columns2,
   Eye,
+  FileCode2,
   History,
+  Lock,
   Maximize2,
   Minimize2,
   Pencil,
@@ -22,6 +25,7 @@ import {
   Save,
   ShieldCheck,
   Sparkles,
+  Trash2,
   Wrench,
   X,
 } from "lucide-react";
@@ -39,6 +43,7 @@ export interface SkillStudioModalProps {
   defaultAgentId?: string | null;
   onClose: () => void;
   onSaved?: (detail: SkillStudioDetail) => void;
+  onDeleted?: (skillPath: string) => void;
 }
 
 type StudioTab = "editor" | "revisions" | "test";
@@ -61,16 +66,23 @@ export function SkillStudioModal({
   defaultAgentId,
   onClose,
   onSaved,
+  onDeleted,
 }: SkillStudioModalProps) {
   const { t } = useI18n();
   const [tab, setTab] = useState<StudioTab>("editor");
   const [detail, setDetail] = useState<SkillStudioDetail | null>(null);
   const [slugDraft, setSlugDraft] = useState("my-new-skill");
+  const [newTitleDraft, setNewTitleDraft] = useState("My New Skill");
+  const [newDescDraft, setNewDescDraft] = useState("Describe when an agent should use this skill.");
+  const [newCategoryDraft, setNewCategoryDraft] = useState("Custom");
+  const [newAllowedToolsDraft, setNewAllowedToolsDraft] = useState("");
   const [scopeAgentId, setScopeAgentId] = useState<string>("");
   const [contentDraft, setContentDraft] = useState(NEW_SKILL_TEMPLATE);
   const [noteDraft, setNoteDraft] = useState("");
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [fullscreen, setFullscreen] = useState(false);
@@ -137,12 +149,17 @@ export function SkillStudioModal({
     setReplayResult(null);
     setNoteDraft("");
     setConfirmDiscardOpen(false);
+    setConfirmDeleteOpen(false);
     setExpandedRevisionIds(new Set());
     if (skillPath) {
       void loadDetail(skillPath);
     } else {
       setDetail(null);
       setSlugDraft("my-new-skill");
+      setNewTitleDraft("My New Skill");
+      setNewDescDraft("Describe when an agent should use this skill.");
+      setNewCategoryDraft("Custom");
+      setNewAllowedToolsDraft("");
       setScopeAgentId("");
       setContentDraft(NEW_SKILL_TEMPLATE);
     }
@@ -194,6 +211,51 @@ export function SkillStudioModal({
       setError(err instanceof Error ? err.message : String(err));
     } finally {
       setSaving(false);
+    }
+  };
+
+  const applyQuickCreateMetadata = (next: {
+    title?: string;
+    description?: string;
+    category?: string;
+    allowedTools?: string;
+  }) => {
+    const title = next.title ?? newTitleDraft;
+    const description = next.description ?? newDescDraft;
+    const category = next.category ?? newCategoryDraft;
+    const allowedToolsRaw = next.allowedTools ?? newAllowedToolsDraft;
+    const bodyMatch = contentDraft.match(/^---\r?\n[\s\S]*?\r?\n---\r?\n?([\s\S]*)$/);
+    const existingBody =
+      (bodyMatch?.[1] ?? contentDraft).trim() ||
+      "# Instructions\n\n1. State the exact workflow steps clearly.";
+    const tools = allowedToolsRaw
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
+    setContentDraft(
+      formatSkillMarkdown({
+        name: title.trim() || slugDraft.trim() || "my-new-skill",
+        description: description.trim() || "Describe when an agent should use this skill.",
+        category: category.trim() || undefined,
+        allowedTools: tools.length > 0 ? tools : undefined,
+        instructions: existingBody,
+      }),
+    );
+  };
+
+  const handleDeleteSkill = async () => {
+    if (!detail || detail.readOnly || deleting) return;
+    setDeleting(true);
+    setError(null);
+    try {
+      await window.sapbot.deleteSkill(detail.path);
+      setConfirmDeleteOpen(false);
+      onDeleted?.(detail.path);
+      onClose();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setDeleting(false);
     }
   };
 
@@ -405,13 +467,13 @@ export function SkillStudioModal({
             <button
               type="button"
               onClick={() => void handleTogglePin()}
-              disabled={saving}
-              className="k3-cta-secondary inline-flex items-center gap-1 px-2.5 py-1"
+              disabled={saving || detail.readOnly}
+              className="k3-cta-secondary inline-flex items-center gap-1 px-2.5 py-1 disabled:opacity-50"
             >
               {detail.pinned ? <PinOff className="h-3 w-3" /> : <Pin className="h-3 w-3" />}
               {detail.pinned ? t("Unpin", "Lepas") : t("Pin", "Sematkan")}
             </button>
-            {detail.archived ? (
+            {detail.archived && !detail.readOnly ? (
               <button
                 type="button"
                 onClick={() => void handleRestoreArchived()}
@@ -422,9 +484,60 @@ export function SkillStudioModal({
                 {t("Restore", "Pulihkan")}
               </button>
             ) : null}
+            {!detail.readOnly ? (
+              <button
+                type="button"
+                onClick={() => setConfirmDeleteOpen((v) => !v)}
+                disabled={saving || deleting}
+                className="inline-flex items-center gap-1 rounded-[8px] border border-[#E5484D]/35 bg-[#E5484D]/10 px-2.5 py-1 text-[#E5484D] hover:bg-[#E5484D]/20 disabled:opacity-50"
+              >
+                <Trash2 className="h-3 w-3" />
+                {t("Delete", "Hapus")}
+              </button>
+            ) : null}
           </div>
         ) : null}
       </div>
+
+      {confirmDeleteOpen && detail && !detail.readOnly ? (
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-rose-500/35 bg-rose-500/10 px-5 py-2.5 text-xs text-rose-200">
+          <span>
+            {t(
+              `Permanently delete "${detail.name}" and its bundled files?`,
+              `Hapus permanen "${detail.name}" beserta berkas tambahannya?`,
+            )}
+          </span>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setConfirmDeleteOpen(false)}
+              className="k3-cta-secondary rounded-lg px-2.5 py-1 text-[11px]"
+            >
+              {t("Cancel", "Batal")}
+            </button>
+            <button
+              type="button"
+              disabled={deleting}
+              onClick={() => void handleDeleteSkill()}
+              className="rounded-lg border border-rose-500/50 bg-rose-600/40 px-2.5 py-1 text-[11px] font-semibold text-rose-100 hover:bg-rose-600/60 disabled:opacity-50"
+            >
+              {deleting ? t("Deleting...", "Menghapus...") : t("Delete permanently", "Hapus permanen")}
+            </button>
+          </div>
+        </div>
+      ) : null}
+
+      {detail?.readOnly ? (
+        <div className="flex items-center gap-2 border-b border-sky-500/30 bg-sky-500/10 px-5 py-2 text-xs text-sky-200">
+          <Lock className="h-3.5 w-3.5 shrink-0" />
+          <span>
+            {t(
+              "Read-only plugin skill. Inspect instructions or run a smoke test; edits must be made in the plugin package.",
+              "Skill plugin hanya-baca. Anda dapat melihat instruksi atau menguji coba; perubahan harus dilakukan di paket plugin.",
+            )}
+          </span>
+        </div>
+      ) : null}
 
       {/* Body */}
       <div className="min-h-0 flex-1 overflow-y-auto p-5 space-y-4">
@@ -517,37 +630,144 @@ export function SkillStudioModal({
             className="space-y-3"
           >
             {!detail && !skillPath ? (
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <div>
-                  <label htmlFor="skill-studio-slug" className="k3-eyebrow mb-1 block">
-                    {t("Skill Slug (folder name)", "Slug Skill (nama folder)")}
-                  </label>
-                  <input
-                    id="skill-studio-slug"
-                    type="text"
-                    value={slugDraft}
-                    onChange={(e) => setSlugDraft(e.target.value)}
-                    placeholder="my-custom-skill"
-                    className="k3-input w-full px-3 py-1.5 font-mono text-xs"
-                  />
+              <div className="k3-surface space-y-3 rounded-[10px] p-3.5">
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div>
+                    <label htmlFor="skill-studio-title" className="k3-eyebrow mb-1 block">
+                      {t("Skill Name", "Nama Skill")}
+                    </label>
+                    <input
+                      id="skill-studio-title"
+                      type="text"
+                      value={newTitleDraft}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setNewTitleDraft(val);
+                        const autoSlug = val
+                          .toLowerCase()
+                          .replace(/[^a-z0-9-]+/g, "-")
+                          .replace(/^-+|-+$/g, "");
+                        if (autoSlug) setSlugDraft(autoSlug);
+                        applyQuickCreateMetadata({ title: val });
+                      }}
+                      placeholder="API Code Reviewer"
+                      className="k3-input w-full px-3 py-1.5 text-xs"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="skill-studio-slug" className="k3-eyebrow mb-1 block">
+                      {t("Skill Slug (folder name)", "Slug Skill (nama folder)")}
+                    </label>
+                    <input
+                      id="skill-studio-slug"
+                      type="text"
+                      value={slugDraft}
+                      onChange={(e) => setSlugDraft(e.target.value)}
+                      placeholder="my-custom-skill"
+                      className="k3-input w-full px-3 py-1.5 font-mono text-xs"
+                    />
+                  </div>
                 </div>
                 <div>
-                  <label htmlFor="skill-studio-scope" className="k3-eyebrow mb-1 block">
-                    {t("Scope (Shared or Agent)", "Cakupan (Bersama atau Agen)")}
+                  <label htmlFor="skill-studio-desc" className="k3-eyebrow mb-1 block">
+                    {t(
+                      "Trigger Description (when agents should activate this skill)",
+                      "Deskripsi Pemicu (kapan agen mengaktifkan skill ini)",
+                    )}
                   </label>
-                  <select
-                    id="skill-studio-scope"
-                    value={scopeAgentId}
-                    onChange={(e) => setScopeAgentId(e.target.value)}
+                  <input
+                    id="skill-studio-desc"
+                    type="text"
+                    value={newDescDraft}
+                    onChange={(e) => {
+                      setNewDescDraft(e.target.value);
+                      applyQuickCreateMetadata({ description: e.target.value });
+                    }}
+                    placeholder={t(
+                      "Use when reviewing REST API endpoints...",
+                      "Gunakan saat meninjau endpoint REST API...",
+                    )}
                     className="k3-input w-full px-3 py-1.5 text-xs"
-                  >
-                    <option value="">{t("Shared across all agents", "Bersama untuk semua agen")}</option>
-                    {agents.map((a) => (
-                      <option key={a.id} value={a.id}>
-                        {t("Agent only:", "Khusus agen:")} {a.name}
-                      </option>
-                    ))}
-                  </select>
+                  />
+                </div>
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                  <div>
+                    <label htmlFor="skill-studio-scope" className="k3-eyebrow mb-1 block">
+                      {t("Scope (Shared or Agent)", "Cakupan (Bersama atau Agen)")}
+                    </label>
+                    <select
+                      id="skill-studio-scope"
+                      value={scopeAgentId}
+                      onChange={(e) => setScopeAgentId(e.target.value)}
+                      className="k3-input w-full px-3 py-1.5 text-xs"
+                    >
+                      <option value="">{t("Shared across all agents", "Bersama untuk semua agen")}</option>
+                      {agents.map((a) => (
+                        <option key={a.id} value={a.id}>
+                          {t("Agent only:", "Khusus agen:")} {a.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label htmlFor="skill-studio-category" className="k3-eyebrow mb-1 block">
+                      {t("Category", "Kategori")}
+                    </label>
+                    <input
+                      id="skill-studio-category"
+                      type="text"
+                      value={newCategoryDraft}
+                      onChange={(e) => {
+                        setNewCategoryDraft(e.target.value);
+                        applyQuickCreateMetadata({ category: e.target.value });
+                      }}
+                      placeholder="Development"
+                      className="k3-input w-full px-3 py-1.5 text-xs"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="skill-studio-tools" className="k3-eyebrow mb-1 block">
+                      {t("Allowed Tools (optional)", "Alat Diizinkan (opsional)")}
+                    </label>
+                    <input
+                      id="skill-studio-tools"
+                      type="text"
+                      value={newAllowedToolsDraft}
+                      onChange={(e) => {
+                        setNewAllowedToolsDraft(e.target.value);
+                        applyQuickCreateMetadata({ allowedTools: e.target.value });
+                      }}
+                      placeholder="read_file, shell_exec"
+                      className="k3-input w-full px-3 py-1.5 font-mono text-xs"
+                    />
+                  </div>
+                </div>
+              </div>
+            ) : null}
+
+            {detail?.bundledFiles && detail.bundledFiles.length > 0 ? (
+              <div className="k3-surface space-y-1.5 rounded-[10px] p-3">
+                <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[var(--k3-text-primary)]">
+                  <FileCode2 className="h-3.5 w-3.5 text-sky-400" />
+                  <span>
+                    {t(
+                      `Bundled Package Files (${detail.bundledFiles.length})`,
+                      `Berkas Paket Terlampir (${detail.bundledFiles.length})`,
+                    )}
+                  </span>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {detail.bundledFiles.map((bf) => (
+                    <span
+                      key={bf.relativePath}
+                      className="inline-flex items-center gap-1 rounded-md border border-[var(--k3-border-subtle)] bg-[var(--k3-bg-pane)] px-2 py-0.5 font-mono text-[10.5px] text-[var(--k3-text-secondary)]"
+                    >
+                      <span>{bf.relativePath}</span>
+                      <span className="text-[var(--k3-text-tertiary)]">
+                        {bf.sizeBytes >= 1024 ? `${(bf.sizeBytes / 1024).toFixed(1)}KB` : `${bf.sizeBytes}B`}
+                      </span>
+                    </span>
+                  ))}
                 </div>
               </div>
             ) : null}
@@ -649,7 +869,7 @@ export function SkillStudioModal({
               />
               <button
                 type="submit"
-                disabled={saving || !contentDraft.trim()}
+                disabled={saving || detail?.readOnly || !contentDraft.trim()}
                 className="k3-cta-primary inline-flex items-center gap-1.5 px-4 py-1.5 text-xs disabled:opacity-50"
               >
                 <Save className="h-3.5 w-3.5" />

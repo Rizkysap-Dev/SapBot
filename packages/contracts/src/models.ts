@@ -812,6 +812,11 @@ export const SkillSummarySchema = z.object({
   description: z.string(),
   path: z.string(),
   scope: z.enum(["agent", "shared"]),
+  archived: z.boolean().optional(),
+  slug: z.string().optional(),
+  category: z.string().optional(),
+  tags: z.array(z.string()).optional(),
+  bundledFileCount: z.number().int().nonnegative().optional(),
 });
 export type SkillSummary = z.infer<typeof SkillSummarySchema>;
 
@@ -4154,6 +4159,24 @@ export type SkillOrigin = z.infer<typeof SkillOriginSchema>;
 export const SkillMaturitySchema = z.enum(["draft", "verified", "quarantined"]);
 export type SkillMaturity = z.infer<typeof SkillMaturitySchema>;
 
+export const SkillBundledFileSchema = z.object({
+  relativePath: z.string(),
+  sizeBytes: z.number().int().nonnegative(),
+});
+export type SkillBundledFile = z.infer<typeof SkillBundledFileSchema>;
+
+export const SkillSourcePreviewItemSchema = z.object({
+  slug: z.string(),
+  name: z.string(),
+  description: z.string(),
+  sourceUrl: z.string(),
+  markdown: z.string(),
+  bundledFiles: z.array(z.string()).default([]),
+  securityPassed: z.boolean(),
+  securityFindings: z.array(SkillSecurityFindingSummarySchema).default([]),
+});
+export type SkillSourcePreviewItem = z.infer<typeof SkillSourcePreviewItemSchema>;
+
 export const SkillStudioDetailSchema = z.object({
   slug: z.string(),
   name: z.string(),
@@ -4171,6 +4194,8 @@ export const SkillStudioDetailSchema = z.object({
   effectivenessRate: z.number().min(0).max(100).nullable().default(null),
   lastUsedAt: z.string().nullable().default(null),
   archived: z.boolean().default(false),
+  readOnly: z.boolean().optional(),
+  bundledFiles: z.array(SkillBundledFileSchema).default([]),
   securityPassed: z.boolean().default(true),
   securityFindings: z.array(SkillSecurityFindingSummarySchema).default([]),
   revisions: z.array(SkillRevisionEntrySchema).default([]),

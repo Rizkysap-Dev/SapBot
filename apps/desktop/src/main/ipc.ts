@@ -136,7 +136,6 @@ import {
   authorizeMediaPaths,
   authorizePickedAttachmentPaths,
   isAuthorizedPickedAttachmentPath,
-  isHttpOrHttpsUrl,
   MAX_LOCAL_MEDIA_BYTES,
 } from "./security-helpers.js";
 import { createTrustedIpcRegistrar } from "./trusted-ipc.js";
@@ -1042,6 +1041,10 @@ export function registerIpcHandlers(options: RegisterIpcOptions): RegisteredIpcC
   handleTrusted(IPC_CHANNELS.skillsList, (_ev, rawAgentId: unknown) => {
     const agentId = z.string().min(1).parse(rawAgentId);
     return orchestrator.listSkills(agentId);
+  });
+  handleTrusted(IPC_CHANNELS.skillsListAll, (_ev, rawOptions?: unknown) => {
+    const options = z.object({ includeArchived: z.boolean().optional() }).optional().parse(rawOptions);
+    return orchestrator.listAllSkills(options);
   });
 
   handleTrusted(IPC_CHANNELS.memoriesList, (_ev, rawAgentId: unknown) => {
@@ -2024,13 +2027,40 @@ export function registerIpcHandlers(options: RegisterIpcOptions): RegisteredIpcC
     const parsed = InstallMarketplaceSkillInputSchema.parse(rawInput);
     return orchestrator.installMarketplaceSkill(parsed);
   });
-  handleTrusted(IPC_CHANNELS.skillsInstallFromUrl, (_ev, rawUrl: unknown, rawAgentId?: unknown) => {
-    const url = z.string().url().parse(rawUrl);
-    if (!isHttpOrHttpsUrl(url)) {
-      throw new Error("Only http:// or https:// skill URLs are permitted.");
+  handleTrusted(
+    IPC_CHANNELS.skillsInstallFromUrl,
+    (_ev, rawUrl: unknown, rawAgentId?: unknown, rawSelectedSlugs?: unknown) => {
+      const source = z.string().trim().min(1).max(500).parse(rawUrl);
+      const isGithubShorthand = /^[a-z0-9_.-]+\/[a-z0-9_.-]+(?:\/.*)?$/i.test(source);
+      if (!isGithubShorthand && !source.toLowerCase().startsWith("https://")) {
+        throw new Error("Only https:// skill URLs or GitHub owner/repo shorthands are permitted.");
+      }
+      const agentId = z.string().min(1).optional().parse(rawAgentId);
+      const selectedSlugs = z.array(z.string().min(1)).optional().parse(rawSelectedSlugs);
+      return orchestrator.installSkillFromUrl(source, agentId, selectedSlugs);
+    },
+  );
+  handleTrusted(IPC_CHANNELS.skillsInspectSource, (_ev, rawSource: unknown) => {
+    const source = z.string().trim().min(1).max(500).parse(rawSource);
+    const isGithubShorthand = /^[a-z0-9_.-]+\/[a-z0-9_.-]+(?:\/.*)?$/i.test(source);
+    if (!isGithubShorthand && !source.toLowerCase().startsWith("https://")) {
+      throw new Error("Only https:// skill URLs or GitHub owner/repo shorthands are permitted.");
     }
-    const agentId = z.string().min(1).optional().parse(rawAgentId);
-    return orchestrator.installSkillFromUrl(url, agentId);
+    return orchestrator.inspectSkillSource(source);
+  });
+  handleTrusted(IPC_CHANNELS.skillsImportZip, (_ev, rawInput: unknown) => {
+    const parsed = z
+      .object({
+        zipBase64: z.string().min(1),
+        agentId: z.string().min(1).optional(),
+        sourceLabel: z.string().max(200).optional(),
+      })
+      .parse(rawInput);
+    return orchestrator.importSkillZipPackage(parsed);
+  });
+  handleTrusted(IPC_CHANNELS.skillsDelete, (_ev, rawSkillPath: unknown) => {
+    const skillPath = z.string().min(1).parse(rawSkillPath);
+    return orchestrator.deleteSkillFile(skillPath);
   });
   handleTrusted(IPC_CHANNELS.skillsGetStudioDetail, (_ev, rawSkillPath: unknown) => {
     const skillPath = z.string().min(1).parse(rawSkillPath);

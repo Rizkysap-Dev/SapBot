@@ -203,6 +203,8 @@ export {
   exportInstanceZipBuffer,
   extractBundlePayloadFromBuffer,
   importInstanceZipBuffer,
+  inspectSkillSource,
+  installSkillFromUrl,
   installSkillMarkdown,
   installSkillZipPackage,
   isEncryptedPortableBackupEnvelope,
@@ -363,6 +365,15 @@ export {
   upsertSkillsLockEntry,
   verifySkillsLockEntry,
 } from "./services/skill-package-guard.js";
+export {
+  deleteSkillStudioFile,
+  getSkillStudioDetail,
+  restoreArchivedSkillStudio,
+  rollbackSkillStudioRevision,
+  runSkillStudioSmokeTest,
+  saveSkillStudioContent,
+  setSkillStudioPinned,
+} from "./services/skill-studio.js";
 export { SwarmService, type SwarmServiceDeps } from "./services/swarm-service.js";
 export { ThemeManager } from "./services/theme-manager.js";
 export {

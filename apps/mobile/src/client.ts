@@ -2990,6 +2990,48 @@ export class SapBotMobileClient {
     return res.skills;
   }
 
+  async listAllSkills(options?: { includeArchived?: boolean }): Promise<SkillSummary[]> {
+    const qs = options?.includeArchived ? "?includeArchived=true" : "";
+    const res = await this.request<{ skills: SkillSummary[] }>(`/api/skills${qs}`);
+    return res.skills ?? [];
+  }
+
+  async getSkillStudioDetail(skillPath: string): Promise<SkillStudioDetail> {
+    const res = await this.request<{ detail: SkillStudioDetail }>("/api/skills/studio/detail", {
+      method: "POST",
+      body: JSON.stringify({ skillPath }),
+    });
+    return res.detail;
+  }
+
+  async deleteSkill(
+    skillPath: string,
+    adminPin?: string | null,
+  ): Promise<{ deleted: boolean; slug: string; scope: "shared" | "agent" }> {
+    const res = await this.request<{
+      result: { deleted: boolean; slug: string; scope: "shared" | "agent" };
+    }>("/api/skills/delete", {
+      method: "POST",
+      headers: this.adminHeaders(adminPin),
+      body: JSON.stringify({ skillPath }),
+    });
+    return res.result;
+  }
+
+  async installSkillFromUrl(
+    url: string,
+    agentId?: string,
+    selectedSlugs?: string[],
+    adminPin?: string | null,
+  ): Promise<SkillSummary> {
+    const res = await this.request<{ skill: SkillSummary }>("/api/skills/from-url", {
+      method: "POST",
+      headers: this.adminHeaders(adminPin),
+      body: JSON.stringify({ url, agentId, selectedSlugs }),
+    });
+    return res.skill;
+  }
+
   async listProviderCredentials(): Promise<ProviderCredentialSummary[]> {
     const res = await this.request<{ credentials: ProviderCredentialSummary[] }>(
       "/api/providers/credentials",
