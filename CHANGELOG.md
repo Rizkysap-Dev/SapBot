@@ -4,6 +4,30 @@ All notable changes to **SapBot** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.9.2] - 2026-12-26
+
+### Added & Improved
+- **Hosted Web Console — Option B V2 Flagship Redesign (`#190`, `#191`, `#192`)**:
+  - Modularized the built-in Hosted Web Console (`packages/core/src/server/web-dashboard/`) under Horizon Matte K3 V2 with a zero-`innerHTML` `createElementNS` SVG icon engine, zero external CDNs, and strict CSP (`style-src 'self'` with native `<progress>` meters and zero inline styles or scripts).
+  - Introduced the Option B Floating Pill Bottom Dock (7 modules on desktop, 5-item bar + `More` Bottom Sheet on mobile), Collapsible Live Inspector, Daily Brief Schedule Slide-Over Drawer, Fresh VPS Empty States, Interactive Approvals V2, Agent Chat V2 (tool-call pills, role avatars, token/copy footer), Team Channels V2, Kanban Board V2 (Priority Signal Bars & pill selectors), 2-column Swarms & Canvas V2, Notifications Inbox V2 filter pills, and Security & Setup V2 with monochrome provider & device icons.
+- **Multi-Account Routing, Permission Source & Outbound Delivery Clarity (`#194`)**:
+  - Extended `AccountPoolStore.pickAvailableAccount()` with structured `selectionReason` (`preferred-healthy`, `active-healthy`, `round-robin`, `quota-failover`, `cooldown-failover`, `fallback-limited`, `legacy-credential`, `none`), `skippedAccountCount`, and `nextResetAt`, plus privacy-safe failover / `model-override-no-fallback` turn notices and a routing summary + reset clock in Desktop `ProviderDetailPanel`.
+  - Added `resolveEffectivePermissionDetails()` (`global-turbo`, `agent-setting`, `guest-restricted`, `tools-disabled`) and surfaced the effective permission badge and source tooltip directly in the Desktop Chat header.
+  - Promoted timed-out or receipt-lost outbound deliveries to a first-class `"uncertain"` status (distinct from `"failed"`) to prevent blind duplicate retries on the same `deliveryKey`, with dedicated amber warnings in `AutomationHubModal`.
+  - Clarified the manual memory review option label (**"Scheduled review off (Manual remember)"**) and added an inline note explaining independent auto-profile, browsing context, and skill learning toggles.
+- **Voice Preview Transparency, Updated Cloud STT Models, Vault Target Picker & Mic Mode Indicators (`#195`)**:
+  - Fixed ElevenLabs voice preset mapping (`resolveElevenLabsVoiceId`) so `Damayanti`, `Samantha`, `Rachel`, `Victoria`, `Alex`, `Adam`, and `Daniel` resolve to distinct Voice IDs, added custom Voice ID inputs, fixed VPS routing for `piper-local` & `kokoro-local` in `remote-bridge-desktop-api.ts`, and displayed actual engine, voice, host, and fallback details inline on voice previews.
+  - Migrated cloud STT defaults to ElevenLabs `scribe_v2`, OpenAI `gpt-4o-mini-transcribe` (with custom-endpoint `whisper-1` fallback), and Gemini Flash-Lite (`gemini-3.5-flash-lite` → `2.5-flash-lite` → `2.5-flash`), reporting the active model and any local fallback explicitly.
+  - Added an explicit Vault target picker in `VoiceTab` (defaulting to a dedicated `<Vendor> Voice API Key` item so unrelated Vault keys are never overwritten), separated **"Key Saved (Not Tested Yet)"** from **"Verified Live"** badges, and added explicit **Draft vs. Auto-send (Live Voice)** indicators on the chat microphone button and recording bar.
+
+### Fixed & Hardened
+- **Core Data Integrity, Vault Scope, RAG Pruning, Browsing Privacy & ESTOP Webhooks (`#193`)**:
+  - Replaced implicit empty-list fail-open scoping in `VaultSettingsSection` with explicit `"all" | "selected"` mode, blocking Save with an inline warning when 0 agents are checked in restricted mode.
+  - Added `truncated` and `skippedOverflowFiles` reporting to `KnowledgeRagIndexResultSchema`, preventing `reindexKnowledgeBase()` from pruning still-existing on-disk files during partial scans while surfacing overflow status in Desktop Settings.
+  - Added `sanitizeBrowsingMemoryUrl()` and `redactSensitiveBrowsingSnippet()` to strip `?query` / `#fragment`, skip localhost/LAN/private hosts, and redact bearer/API token patterns before persisting browsing memory.
+  - Added field-level salvage (`#salvageSettings`) and automatic `*_corrupt_backup` snapshots with `settings.salvage` security audit logs for `getPersonalSettings()` and `getServerSettings()`.
+  - Reordered `isEstopEngaged()` ahead of webhook replay-cache insertion and `recordWebhookTrigger()` (recording `webhook.blocked_estop` security audit entries) so retries succeed cleanly after Emergency Stop is released.
+
 ## [0.9.1] - 2026-12-26
 
 ### Added & Improved

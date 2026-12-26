@@ -118,7 +118,7 @@ export function buildA2AAgentCard(params: {
     description:
       "Local-first multi-agent orchestration host supporting A2A task delegation, MCP tools, Swarms, and Daily Briefs.",
     url: `${params.baseUrl.replace(/\/+$/, "")}/api/a2a`,
-    version: params.version || "0.9.1",
+    version: params.version || "0.9.2",
     protocolVersion: "0.2.0",
     capabilities: {
       streaming: false,

@@ -609,7 +609,7 @@ class PooledStdioConnection {
             {
               protocolVersion: "2024-11-05",
               capabilities: { sampling: {}, elicitation: {} },
-              clientInfo: { name: "SapBot", version: "0.9.1" },
+              clientInfo: { name: "SapBot", version: "0.9.2" },
             },
             12_000,
             signal,
@@ -1100,7 +1100,7 @@ export class McpManager {
         params: {
           protocolVersion: "2024-11-05",
           capabilities: { sampling: {}, elicitation: {} },
-          clientInfo: { name: "SapBot", version: "0.9.1" },
+          clientInfo: { name: "SapBot", version: "0.9.2" },
         },
       },
       signal,
