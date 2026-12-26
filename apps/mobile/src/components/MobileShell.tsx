@@ -1,7 +1,7 @@
 import { LinearGradient } from "expo-linear-gradient";
 import { router, usePathname } from "expo-router";
 import { type ComponentRef, type PropsWithChildren, useRef, useState } from "react";
-import { Platform, Pressable, StyleSheet, Text, useWindowDimensions, View } from "react-native";
+import { Platform, Pressable, StyleSheet, Text, TextInput, useWindowDimensions, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useHost } from "../context/HostContext";
 import { useI18n } from "../i18n";
@@ -49,6 +49,7 @@ export function HorizonShell({
   const pathname = usePathname();
   const {
     host,
+    client,
     hostPlatform,
     connectionState,
     authError,
@@ -58,9 +59,15 @@ export function HorizonShell({
     pendingInteractions,
     unreadNotificationCount,
     outboxItems,
+    sessionAdminPin,
+    setSessionAdminPin,
+    refreshAgents,
     unpair,
   } = useHost();
   const [inboxOpen, setInboxOpen] = useState(false);
+  const [resumePinDraft, setResumePinDraft] = useState("");
+  const [resumeBusy, setResumeBusy] = useState(false);
+  const [resumeError, setResumeError] = useState<string | null>(null);
   const bellBadgeCount = unreadNotificationCount + pendingInteractions.length + outboxItems.length;
   const isLight = palette.mode === "light";
   const isVpsHost = host?.mode === "vps" || hostPlatform === "linux";
@@ -280,6 +287,71 @@ export function HorizonShell({
                 >
                   {authAlert.message}
                 </Text>
+                {authAlert.isPaused && client ? (
+                  <View style={[styles.authAlertActions, { flexDirection: "column", alignItems: "stretch" }]}>
+                    <View style={{ flexDirection: "row", gap: 8, alignItems: "center" }}>
+                      <TextInput
+                        value={resumePinDraft}
+                        onChangeText={setResumePinDraft}
+                        secureTextEntry
+                        autoCapitalize="none"
+                        autoCorrect={false}
+                        placeholder={
+                          language === "en" ? "Admin PIN (if required)" : "PIN Admin (jika diminta)"
+                        }
+                        placeholderTextColor={palette.textSubtle}
+                        style={{
+                          flex: 1,
+                          borderWidth: 1,
+                          borderColor: palette.borderStrong,
+                          borderRadius: 8,
+                          paddingHorizontal: 10,
+                          paddingVertical: 6,
+                          fontSize: 12,
+                          color: palette.text,
+                          backgroundColor: palette.surface,
+                        }}
+                      />
+                      <MotionPressable
+                        haptic="medium"
+                        disabled={resumeBusy}
+                        onPress={() => {
+                          setResumeBusy(true);
+                          setResumeError(null);
+                          const pin = resumePinDraft.trim() || sessionAdminPin || undefined;
+                          void client
+                            .setBridgePaused(false, pin)
+                            .then(async () => {
+                              if (pin) setSessionAdminPin(pin);
+                              setResumePinDraft("");
+                              await refreshAgents().catch(() => {});
+                            })
+                            .catch((err) => {
+                              setResumeError(
+                                err instanceof Error
+                                  ? err.message
+                                  : language === "en"
+                                    ? "Failed to resume bridge."
+                                    : "Gagal melanjutkan bridge.",
+                              );
+                            })
+                            .finally(() => setResumeBusy(false));
+                        }}
+                        style={[
+                          styles.authAlertBtn,
+                          { backgroundColor: palette.dockActiveBg, borderColor: palette.dockActiveBg },
+                        ]}
+                      >
+                        <Text style={[styles.authAlertBtnText, { color: palette.dockActiveFg }]}>
+                          {resumeBusy ? "..." : language === "en" ? "Resume Bridge" : "Lanjutkan Bridge"}
+                        </Text>
+                      </MotionPressable>
+                    </View>
+                    {resumeError ? (
+                      <Text style={{ fontSize: 11.5, color: palette.danger }}>{resumeError}</Text>
+                    ) : null}
+                  </View>
+                ) : null}
                 {authAlert.isRevokedOrUnauthorized ? (
                   <View style={styles.authAlertActions}>
                     <MotionPressable

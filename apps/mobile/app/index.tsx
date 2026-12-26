@@ -250,6 +250,9 @@ export default function PairingScreen() {
       triggerHaptic("error");
       const diag = diagnosePairingFailure(err, language);
       setSuggestedAuthMode(diag.suggestedAuthMode ?? null);
+      if (diag.suggestedAuthMode === "setup") {
+        setAccountModeOverride("setup");
+      }
       const transportNote = getTransportSecurityNotice([cleanUrl], Platform.OS, language);
       setError(
         transportNote && !diag.message.includes("http")
@@ -381,7 +384,12 @@ export default function PairingScreen() {
   );
 
   return (
-    <HorizonShell activeDock="hub" hostPillLabel={strings.pairReadyPill} hostPillTone="connecting">
+    <HorizonShell
+      activeDock="hub"
+      hideDock={!host || isAddHostFlow}
+      hostPillLabel={strings.pairReadyPill}
+      hostPillTone="connecting"
+    >
       <ScrollView
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}

@@ -4,12 +4,15 @@ import { ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import type { SapBotMobileClient } from "../../client";
 import { useI18n } from "../../i18n";
 import type { HorizonPalette } from "../../theme";
+import { isAdminPinRequiredError } from "../agents/shared";
+import { BiometricRemotePinButton } from "../BiometricRemotePinButton";
 import { MobileIcon } from "../MobileIcons";
 import { MotionPressable } from "../MobileMotion";
 
 export interface ProvidersVaultSectionProps {
   client: SapBotMobileClient;
   sessionAdminPin: string;
+  onSetSessionAdminPin?: (pin: string) => void;
   palette: HorizonPalette;
   cardStyle: object;
 }
@@ -27,6 +30,7 @@ const QUICK_PROVIDERS = [
 export function ProvidersVaultSection({
   client,
   sessionAdminPin,
+  onSetSessionAdminPin,
   palette,
   cardStyle,
 }: ProvidersVaultSectionProps) {
@@ -38,8 +42,12 @@ export function ProvidersVaultSection({
   const [vaultLabel, setVaultLabel] = useState("");
   const [vaultSecret, setVaultSecret] = useState("");
   const [confirmDeleteVaultId, setConfirmDeleteVaultId] = useState<string | null>(null);
+  const [pinDraft, setPinDraft] = useState("");
+  const [needsPinPrompt, setNeedsPinPrompt] = useState(false);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+
+  const effectivePin = pinDraft.trim() || sessionAdminPin || undefined;
 
   const load = useCallback(async () => {
     try {
@@ -55,22 +63,28 @@ export function ProvidersVaultSection({
     void load();
   }, [load]);
 
-  const handleSaveProviderKey = async () => {
+  const handleSaveProviderKey = async (overridePin?: string) => {
     if (!apiKeyDraft.trim()) return;
     setBusy(true);
     setNotice(null);
+    const pinToUse = overridePin?.trim() || effectivePin;
     try {
       await client.saveProviderCredential(
         {
           providerId: selectedProvider,
           apiKey: apiKeyDraft.trim(),
         },
-        sessionAdminPin || undefined,
+        pinToUse,
       );
+      if (pinToUse) onSetSessionAdminPin?.(pinToUse);
+      setNeedsPinPrompt(false);
       setApiKeyDraft("");
       await load();
       setNotice(t(`Saved API key for ${selectedProvider}.`, `Kunci API untuk ${selectedProvider} disimpan.`));
     } catch (err) {
+      if (isAdminPinRequiredError(err)) {
+        setNeedsPinPrompt(true);
+      }
       setNotice(
         err instanceof Error ? err.message : t("Failed to save API key.", "Gagal menyimpan kunci API."),
       );
@@ -79,10 +93,11 @@ export function ProvidersVaultSection({
     }
   };
 
-  const handleAddVaultSecret = async () => {
+  const handleAddVaultSecret = async (overridePin?: string) => {
     if (!vaultLabel.trim() || !vaultSecret.trim()) return;
     setBusy(true);
     setNotice(null);
+    const pinToUse = overridePin?.trim() || effectivePin;
     try {
       await client.createVaultItem(
         {
@@ -94,15 +109,45 @@ export function ProvidersVaultSection({
           notes: "Added via SapBot Mobile",
           totpSecret: "",
         },
-        sessionAdminPin || undefined,
+        pinToUse,
       );
+      if (pinToUse) onSetSessionAdminPin?.(pinToUse);
+      setNeedsPinPrompt(false);
       setVaultLabel("");
       setVaultSecret("");
       await load();
       setNotice(t("Vault secret stored (AES-256-GCM).", "Rahasia brankas disimpan (AES-256-GCM)."));
     } catch (err) {
+      if (isAdminPinRequiredError(err)) {
+        setNeedsPinPrompt(true);
+      }
       setNotice(
         err instanceof Error ? err.message : t("Failed to save vault secret.", "Gagal menyimpan brankas."),
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleDeleteVaultItem = async (id: string, overridePin?: string) => {
+    setBusy(true);
+    setNotice(null);
+    const pinToUse = overridePin?.trim() || effectivePin;
+    try {
+      await client.deleteVaultItem(id, pinToUse);
+      if (pinToUse) onSetSessionAdminPin?.(pinToUse);
+      setNeedsPinPrompt(false);
+      setConfirmDeleteVaultId(null);
+      await load();
+      setNotice(t("Vault item deleted.", "Item brankas dihapus."));
+    } catch (err) {
+      if (isAdminPinRequiredError(err)) {
+        setNeedsPinPrompt(true);
+      }
+      setNotice(
+        err instanceof Error
+          ? err.message
+          : t("Failed to delete vault item.", "Gagal menghapus item brankas."),
       );
     } finally {
       setBusy(false);
@@ -120,6 +165,67 @@ export function ProvidersVaultSection({
           "Tambah atau perbarui kunci API penyedia dan rahasia brankas AES-256-GCM langsung dari ponsel.",
         )}
       </Text>
+
+      {needsPinPrompt ? (
+        <View
+          style={{
+            gap: 8,
+            marginBottom: 10,
+            padding: 10,
+            borderRadius: 10,
+            borderWidth: 1,
+            borderColor: palette.amber,
+            backgroundColor: palette.surface,
+          }}
+        >
+          <Text style={{ fontSize: 12, fontWeight: "600", color: palette.text }}>
+            {t(
+              "Remote Admin PIN required to modify providers or vault secrets:",
+              "PIN Admin Jarak Jauh diperlukan untuk mengubah penyedia API atau brankas:",
+            )}
+          </Text>
+          <BiometricRemotePinButton
+            disabled={busy}
+            onUnlocked={(pin) => {
+              setPinDraft(pin);
+              onSetSessionAdminPin?.(pin);
+              setNeedsPinPrompt(false);
+              setNotice(
+                t(
+                  "Admin PIN unlocked — tap Save or Delete again.",
+                  "PIN Admin terbuka — ketuk Simpan atau Hapus lagi.",
+                ),
+              );
+            }}
+          />
+          <View style={{ flexDirection: "row", gap: 8, alignItems: "center" }}>
+            <TextInput
+              value={pinDraft}
+              onChangeText={setPinDraft}
+              secureTextEntry
+              autoCapitalize="none"
+              autoCorrect={false}
+              placeholder={t("Enter Admin PIN...", "Masukkan PIN Admin...")}
+              placeholderTextColor={palette.textMuted}
+              style={[localStyles.input, { flex: 1, color: palette.text, borderColor: palette.border }]}
+            />
+            <MotionPressable
+              haptic="selection"
+              disabled={!pinDraft.trim()}
+              onPress={() => {
+                const pin = pinDraft.trim();
+                if (!pin) return;
+                onSetSessionAdminPin?.(pin);
+                setNeedsPinPrompt(false);
+                setNotice(t("Admin PIN applied for this session.", "PIN Admin diterapkan untuk sesi ini."));
+              }}
+              style={[localStyles.primaryBtn, { backgroundColor: palette.accent }]}
+            >
+              <Text style={localStyles.primaryBtnText}>{t("Unlock", "Buka")}</Text>
+            </MotionPressable>
+          </View>
+        </View>
+      ) : null}
 
       {notice ? <Text style={[localStyles.notice, { color: palette.accent }]}>{notice}</Text> : null}
 
@@ -227,11 +333,8 @@ export function ProvidersVaultSection({
           {confirmDeleteVaultId === item.id ? (
             <MotionPressable
               haptic="warning"
-              onPress={async () => {
-                setConfirmDeleteVaultId(null);
-                await client.deleteVaultItem(item.id, sessionAdminPin || undefined);
-                await load();
-              }}
+              disabled={busy}
+              onPress={() => void handleDeleteVaultItem(item.id)}
               style={[localStyles.dangerBtn, { backgroundColor: palette.danger }]}
             >
               <Text style={localStyles.primaryBtnText}>{t("Confirm", "Hapus")}</Text>

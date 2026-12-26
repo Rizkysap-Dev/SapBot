@@ -6,7 +6,7 @@ import type {
   UsageSummary,
 } from "@sapbot/contracts";
 import { Redirect, router, Stack } from "expo-router";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { type ComponentRef, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ActivityIndicator, ScrollView, Text, View } from "react-native";
 import { useAppPinLock } from "../src/components/AppPinLockGate";
 import { MotionPressable } from "../src/components/MobileMotion";
@@ -37,6 +37,9 @@ export default function SettingsScreen() {
   const palette = useHorizonPalette();
   const { language, setLanguage, strings, t } = useI18n();
   const styles = useMemo(() => createSettingsStyles(palette), [palette]);
+  const scrollRef = useRef<ComponentRef<typeof ScrollView> | null>(null);
+  const [adminPinSectionY, setAdminPinSectionY] = useState(0);
+  const [openPinEditorSignal, setOpenPinEditorSignal] = useState(0);
   const {
     booting,
     host,
@@ -183,6 +186,7 @@ export default function SettingsScreen() {
     <HorizonShell activeDock="settings">
       <Stack.Screen options={{ headerShown: false }} />
       <ScrollView
+        ref={scrollRef}
         style={styles.flexOne}
         contentContainerStyle={styles.content}
         showsVerticalScrollIndicator={false}
@@ -190,6 +194,39 @@ export default function SettingsScreen() {
         keyboardDismissMode="interactive"
       >
         <Text style={styles.pageTitle}>{strings.screenSettingsTitle}</Text>
+
+        {adminPinConfigured === false ? (
+          <View
+            style={[
+              styles.card,
+              {
+                borderColor: palette.amber,
+                gap: 8,
+              },
+            ]}
+          >
+            <Text style={{ fontSize: 13.5, fontWeight: "700", color: palette.text }}>
+              {language === "en" ? "Remote Admin PIN Not Configured" : "PIN Admin Server Belum Diatur"}
+            </Text>
+            <Text style={styles.muted}>
+              {language === "en"
+                ? "Set a Remote Admin PIN first to unlock API keys, Vault secrets, MCP connectors, bridges, and ESTOP controls."
+                : "Atur PIN Admin terlebih dahulu untuk membuka Kunci API, Brankas, konektor MCP, bridge, dan kontrol ESTOP."}
+            </Text>
+            <MotionPressable
+              haptic="selection"
+              onPress={() => {
+                setOpenPinEditorSignal((n) => n + 1);
+                scrollRef.current?.scrollTo({ y: Math.max(0, adminPinSectionY - 12), animated: true });
+              }}
+              style={[styles.primaryCompactBtn, { alignSelf: "flex-start" }]}
+            >
+              <Text style={styles.primaryCompactBtnText}>
+                {language === "en" ? "Set Admin PIN Now →" : "Atur PIN Admin Sekarang →"}
+              </Text>
+            </MotionPressable>
+          </View>
+        ) : null}
 
         {loadError ? (
           <View style={styles.errorBanner}>
@@ -285,6 +322,7 @@ export default function SettingsScreen() {
           <ProvidersVaultSection
             client={client}
             sessionAdminPin={sessionAdminPin}
+            onSetSessionAdminPin={setSessionAdminPin}
             palette={palette}
             cardStyle={styles.card}
           />
@@ -322,26 +360,30 @@ export default function SettingsScreen() {
           onReleaseEstop={releaseEmergencyStop}
         />
 
-        <HostTelemetryPolicySection
-          client={client}
-          isVpsHost={isVpsHost}
-          metrics={metrics}
-          adminPinConfigured={adminPinConfigured}
-          serverSettings={serverSettings}
-          sessionAdminPin={sessionAdminPin}
-          policyNotice={policyNotice}
-          remoteAdminPinNotice={remoteAdminPinNotice}
-          palette={palette}
-          strings={strings}
-          styles={styles}
-          t={t}
-          onReloadAll={() => void loadAll()}
-          onSetAdminPinConfigured={setAdminPinConfigured}
-          onSetServerSettings={setServerSettings}
-          onSetSessionAdminPin={setSessionAdminPin}
-          onSetPolicyNotice={setPolicyNotice}
-          onSetRemoteAdminPinNotice={setRemoteAdminPinNotice}
-        />
+        <View onLayout={(ev) => setAdminPinSectionY(ev.nativeEvent.layout.y)}>
+          <HostTelemetryPolicySection
+            client={client}
+            isVpsHost={isVpsHost}
+            isDeviceSession={Boolean(host?.deviceId || host?.username)}
+            openPinEditorSignal={openPinEditorSignal}
+            metrics={metrics}
+            adminPinConfigured={adminPinConfigured}
+            serverSettings={serverSettings}
+            sessionAdminPin={sessionAdminPin}
+            policyNotice={policyNotice}
+            remoteAdminPinNotice={remoteAdminPinNotice}
+            palette={palette}
+            strings={strings}
+            styles={styles}
+            t={t}
+            onReloadAll={() => void loadAll()}
+            onSetAdminPinConfigured={setAdminPinConfigured}
+            onSetServerSettings={setServerSettings}
+            onSetSessionAdminPin={setSessionAdminPin}
+            onSetPolicyNotice={setPolicyNotice}
+            onSetRemoteAdminPinNotice={setRemoteAdminPinNotice}
+          />
+        </View>
 
         <AuditLogSection
           client={client}

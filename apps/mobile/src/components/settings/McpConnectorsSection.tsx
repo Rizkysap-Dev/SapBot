@@ -14,13 +14,9 @@ import { useI18n } from "../../i18n";
 import type { SettingsStyles } from "../../styles/settingsStyles";
 import type { HorizonPalette } from "../../theme";
 import { useOptionalAppPinLock } from "../AppPinLockGate";
+import { isAdminPinRequiredError } from "../agents/shared";
 import { BiometricRemotePinButton } from "../BiometricRemotePinButton";
 import { MotionPressable } from "../MobileMotion";
-
-function isAdminPinRequiredError(err: unknown): boolean {
-  const msg = err instanceof Error ? err.message : String(err ?? "");
-  return /admin pin|403|pin required|pin needed|wajib pin/i.test(msg);
-}
 
 interface RemoteMcpPreset {
   name: string;
