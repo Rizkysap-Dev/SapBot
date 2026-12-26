@@ -79,6 +79,16 @@ const state = {
   channels: [],
   selectedChannelId: null,
   channelMessages: [],
+  channelPinnedMessages: [],
+  channelPinnedOpen: false,
+  channelSearchOpen: false,
+  channelSearchQuery: "",
+  channelSearchHits: [],
+  channelReplyTarget: null,
+  channelStreamingByChannel: {},
+  channelStatusByChannel: {},
+  channelEditorMode: null,
+  channelStagedAttachments: [],
   projects: [],
   selectedProjectId: "all",
   issues: [],
@@ -670,8 +680,86 @@ function handleWsEvent(event) {
     void loadOverviewAndBriefs();
   } else if (event.type === "interaction.requested" || event.type === "interaction.resolved") {
     void loadInteractions();
-  } else if (event.type === "channel.message.created" && event.channelId === state.selectedChannelId) {
-    void loadChannelMessages(state.selectedChannelId, true);
+  } else if (event.type === "channel.message" && event.message) {
+    const chId = event.message.channelId;
+    if (chId === state.selectedChannelId) {
+      const existingIdx = state.channelMessages.findIndex((m) => m.id === event.message.id);
+      if (existingIdx >= 0) {
+        state.channelMessages[existingIdx] = event.message;
+      } else {
+        state.channelMessages.push(event.message);
+      }
+      if (state.activeNav === "channels") {
+        renderChannelMessagesOnly();
+        if (event.message.senderType !== "user") {
+          void api("POST", "/api/channels/" + encodeURIComponent(chId) + "/read").catch(() => {});
+        }
+      }
+    } else if (event.message.senderType !== "user") {
+      state.channels = state.channels.map((c) =>
+        c.id === chId ? { ...c, unreadCount: (c.unreadCount || 0) + 1 } : c,
+      );
+      if (state.activeNav === "channels") renderChannels();
+    }
+  } else if (event.type === "channel.message.deleted" && event.channelId === state.selectedChannelId) {
+    state.channelMessages = state.channelMessages.filter((m) => m.id !== event.messageId);
+    state.channelPinnedMessages = state.channelPinnedMessages.filter((m) => m.id !== event.messageId);
+    if (state.activeNav === "channels") renderChannelMessagesOnly();
+  } else if (event.type === "channel.agent.delta" && event.channelId && event.processId) {
+    const chId = event.channelId;
+    if (!state.channelStreamingByChannel[chId]) state.channelStreamingByChannel[chId] = {};
+    const prev = state.channelStreamingByChannel[chId][event.processId] || {
+      agentId: event.agentId,
+      agentName: event.agentName || event.agentId,
+      text: "",
+    };
+    state.channelStreamingByChannel[chId][event.processId] = {
+      agentId: event.agentId,
+      agentName: event.agentName || prev.agentName,
+      text: prev.text + (event.textDelta || ""),
+    };
+    if (chId === state.selectedChannelId && state.activeNav === "channels") {
+      renderChannelMessagesOnly();
+    }
+  } else if (event.type === "channel.agent.status" && event.channelId && event.processId) {
+    const chId = event.channelId;
+    if (!state.channelStatusByChannel[chId]) state.channelStatusByChannel[chId] = {};
+    if (event.stage === "completed" || event.stage === "failed" || event.stage === "aborted") {
+      delete state.channelStatusByChannel[chId][event.processId];
+      if (state.channelStreamingByChannel[chId]) {
+        delete state.channelStreamingByChannel[chId][event.processId];
+      }
+    } else {
+      state.channelStatusByChannel[chId][event.processId] = {
+        agentId: event.agentId,
+        agentName: event.agentName || event.agentId,
+        stage: event.stage,
+        toolName: event.toolName || "",
+      };
+    }
+    if (chId === state.selectedChannelId && state.activeNav === "channels") {
+      renderChannels();
+    }
+  } else if (event.type === "channel.upserted" && event.channel) {
+    const idx = state.channels.findIndex((c) => c.id === event.channel.id);
+    if (idx >= 0) {
+      state.channels[idx] = event.channel;
+    } else {
+      state.channels.unshift(event.channel);
+    }
+    if (event.historyChanged && event.channel.id === state.selectedChannelId) {
+      void loadChannelMessages(state.selectedChannelId, true);
+    } else if (state.activeNav === "channels") {
+      renderChannels();
+    }
+  } else if (event.type === "channel.deleted" && event.channelId) {
+    state.channels = state.channels.filter((c) => c.id !== event.channelId);
+    if (state.selectedChannelId === event.channelId) {
+      state.selectedChannelId = state.channels[0]?.id || null;
+      state.channelMessages = [];
+      if (state.selectedChannelId) void loadChannelMessages(state.selectedChannelId, false);
+    }
+    if (state.activeNav === "channels") renderChannels();
   }
 }
 
@@ -1947,36 +2035,416 @@ function renderChannelMessagesOnly() {
     }
   };
 
-  if (state.channelMessages.length === 0) {
+  const activeCh = state.channels.find((c) => c.id === state.selectedChannelId) || null;
+  if (activeCh?.compactedSummary) {
+    msgBox.appendChild(
+      el("div", { className: "channel-quote-box" }, [
+        el("div", { className: "fw-600", text: "Compacted Earlier Context" }),
+        el("div", { className: "tiny muted", text: activeCh.compactedSummary.slice(0, 320) }),
+      ]),
+    );
+  }
+
+  const msgById = new Map(state.channelMessages.map((m) => [m.id, m]));
+  const streamingEntries = Object.entries(state.channelStreamingByChannel[state.selectedChannelId] || {});
+
+  if (state.channelMessages.length === 0 && streamingEntries.length === 0) {
     msgBox.appendChild(
       el("div", { className: "empty-state-card" }, [
         el("span", { className: "empty-icon-capsule" }, [svgIcon("hash", 20)]),
         el("div", { className: "fw-600", text: "No messages in this channel yet" }),
-        el("div", { className: "tiny muted", text: "Mention agents with @AgentName to coordinate multi-agent tasks." }),
+        el("div", {
+          className: "tiny muted",
+          text: "Mention @AgentName or @all to coordinate multi-agent tasks.",
+        }),
       ]),
     );
   }
+
   for (const msg of state.channelMessages) {
     const isUser = msg.senderType === "user";
+    const isAgent = msg.senderType === "agent";
+    const isLead = Boolean(activeCh && activeCh.ownerAgentId && msg.senderId === activeCh.ownerAgentId);
     const head = el("div", { className: "msg-head" }, [
       el("div", { className: "msg-author" }, [
         isUser ? svgIcon("user", 14) : agentRoleAvatar(msg.senderName || "Agent", 22),
         el("span", { text: msg.senderName || (isUser ? "Owner" : "Agent") }),
         isUser ? el("span", { className: "msg-model-chip", text: "Owner" }) : null,
+        isLead ? el("span", { className: "pill tiny pill-ok", text: "Lead" }) : null,
+        msg.pinned ? el("span", { className: "pill tiny pill-warn", text: "Pinned" }) : null,
+        msg.editedAt ? el("span", { className: "tiny muted", text: "(edited)" }) : null,
       ]),
       el("span", { className: "tiny mono tertiary", text: new Date(msg.createdAt).toLocaleTimeString() }),
     ]);
-    const bubble = el("div", { className: "msg" + (isUser ? " user" : "") }, [
-      head,
-      renderRichContent(msg.content || "", handleUiAction),
-    ]);
+
+    const parts = [head];
+    const quotedParent = msg.replyToId ? msgById.get(msg.replyToId) : null;
+    if (quotedParent) {
+      parts.push(
+        el("div", { className: "channel-quote-box" }, [
+          el("strong", { text: quotedParent.senderName + ": " }),
+          el("span", { text: (quotedParent.content || "").replace(/s+/g, " ").slice(0, 140) }),
+        ]),
+      );
+    }
+    parts.push(renderRichContent(msg.content || "", handleUiAction));
+
     const attNode = buildMessageAttachmentsNode(msg.attachments);
-    if (attNode) bubble.appendChild(attNode);
+    if (attNode) parts.push(attNode);
+
+    const reactions = Object.entries(msg.reactions || {}).filter(([, users]) => Array.isArray(users) && users.length > 0);
+    const actionNodes = [];
+    for (const [emoji, users] of reactions) {
+      actionNodes.push(
+        el("button", {
+          type: "button",
+          className: "channel-action-chip active",
+          text: emoji + " " + users.length,
+          onClick: async () => {
+            try {
+              await api("POST", "/api/channel-messages/" + encodeURIComponent(msg.id) + "/react", {
+                emoji,
+                actor: "user",
+              });
+            } catch (err) {
+              showToast(err.message);
+            }
+          },
+        }),
+      );
+    }
+    for (const quickEmoji of ["👍", "🚀", "✅"]) {
+      actionNodes.push(
+        el("button", {
+          type: "button",
+          className: "channel-action-chip",
+          text: quickEmoji,
+          onClick: async () => {
+            try {
+              await api("POST", "/api/channel-messages/" + encodeURIComponent(msg.id) + "/react", {
+                emoji: quickEmoji,
+                actor: "user",
+              });
+            } catch (err) {
+              showToast(err.message);
+            }
+          },
+        }),
+      );
+    }
+    actionNodes.push(
+      el("button", {
+        type: "button",
+        className: "channel-action-chip" + (msg.pinned ? " active" : ""),
+        text: msg.pinned ? "Unpin" : "Pin",
+        onClick: async () => {
+          try {
+            await api("POST", "/api/channel-messages/" + encodeURIComponent(msg.id) + "/pin");
+            if (state.channelPinnedOpen && state.selectedChannelId) {
+              await loadChannelPinnedMessages(state.selectedChannelId);
+            }
+          } catch (err) {
+            showToast(err.message);
+          }
+        },
+      }),
+    );
+    actionNodes.push(
+      el("button", {
+        type: "button",
+        className: "channel-action-chip",
+        text: "Quote",
+        onClick: () => {
+          state.channelReplyTarget = {
+            id: msg.id,
+            senderName: msg.senderName || "User",
+            content: (msg.content || "").replace(/s+/g, " ").slice(0, 140),
+          };
+          renderChannels();
+        },
+      }),
+    );
+    if (isAgent) {
+      actionNodes.push(
+        el("button", {
+          type: "button",
+          className: "channel-action-chip",
+          text: "Regenerate",
+          onClick: async () => {
+            try {
+              await api("POST", "/api/channel-messages/" + encodeURIComponent(msg.id) + "/regenerate");
+              showToast("Regenerating reply...");
+            } catch (err) {
+              showToast(err.message);
+            }
+          },
+        }),
+      );
+    }
+    actionNodes.push(
+      el("button", {
+        type: "button",
+        className: "channel-action-chip",
+        text: "Delete",
+        onClick: async () => {
+          try {
+            await api("DELETE", "/api/channel-messages/" + encodeURIComponent(msg.id));
+          } catch (err) {
+            showToast(err.message);
+          }
+        },
+      }),
+    );
+    parts.push(el("div", { className: "channel-msg-actions" }, actionNodes));
+
+    const bubble = el("div", { id: "web-ch-msg-" + msg.id, className: "msg" + (isUser ? " user" : "") }, parts);
     msgBox.appendChild(bubble);
   }
+
+  for (const [, draft] of streamingEntries) {
+    if (!draft.text || !draft.text.trim()) continue;
+    const head = el("div", { className: "msg-head" }, [
+      el("div", { className: "msg-author" }, [
+        agentRoleAvatar(draft.agentName || "Agent", 22),
+        el("span", { text: draft.agentName || "Agent" }),
+        el("span", { className: "pill tiny pill-ok", text: "Streaming..." }),
+      ]),
+    ]);
+    msgBox.appendChild(el("div", { className: "msg" }, [head, renderRichContent(draft.text, handleUiAction)]));
+  }
+
   if (nearBottom) {
     msgBox.scrollTop = msgBox.scrollHeight;
   }
+}
+
+async function loadChannelPinnedMessages(channelId) {
+  if (!channelId) return;
+  try {
+    const res = await api("GET", "/api/channels/" + encodeURIComponent(channelId) + "/pinned");
+    state.channelPinnedMessages = res.messages || [];
+    if (state.activeNav === "channels") renderChannels();
+  } catch {}
+}
+
+async function runWebChannelSearch(channelId, query) {
+  state.channelSearchQuery = query;
+  if (!channelId || !query.trim()) {
+    state.channelSearchHits = [];
+    renderChannels();
+    return;
+  }
+  try {
+    const res = await api(
+      "GET",
+      "/api/channels/" + encodeURIComponent(channelId) + "/messages/search?q=" + encodeURIComponent(query.trim()),
+    );
+    state.channelSearchHits = res.hits || [];
+    renderChannels();
+  } catch (err) {
+    showToast(err.message);
+  }
+}
+
+function renderChannelEditorPanel(activeCh) {
+  const isCreate = state.channelEditorMode === "create";
+  const nameInput = el("input", {
+    type: "text",
+    className: "input input-sm",
+    value: isCreate ? "" : activeCh?.name || "",
+    placeholder: "Channel name (e.g. engineering)",
+  });
+  const topicInput = el("input", {
+    type: "text",
+    className: "input input-sm",
+    value: isCreate ? "" : activeCh?.topic || "",
+    placeholder: "Topic / purpose",
+  });
+  const routingSel = el("select", { className: "input input-sm" }, [
+    el("option", { value: "lead", text: "Routing: Lead-First (Default)" }),
+    el("option", { value: "broadcast", text: "Routing: Broadcast (@all parallel)" }),
+    el("option", { value: "round-table", text: "Routing: Round-Table (Sequential)" }),
+  ]);
+  routingSel.value = isCreate ? "lead" : activeCh?.routingMode || "lead";
+
+  const leadSel = el("select", { className: "input input-sm" }, [
+    el("option", { value: "", text: "Channel Lead: Auto (First Member)" }),
+    ...state.agents.map((ag) => el("option", { value: ag.id, text: "Lead: " + ag.name })),
+  ]);
+  leadSel.value = isCreate ? state.agents[0]?.id || "" : activeCh?.ownerAgentId || "";
+
+  const instructionsInput = el("input", {
+    type: "text",
+    className: "input input-sm",
+    value: isCreate ? "" : activeCh?.instructions || "",
+    placeholder: "Shared channel instructions (optional)",
+  });
+
+  const mirrorCheck = el("input", { type: "checkbox" });
+  mirrorCheck.checked = Boolean(!isCreate && activeCh?.mirrorToBridge);
+
+  const selectedMemberIds = new Set(
+    isCreate
+      ? state.agents.slice(0, 2).map((a) => a.id)
+      : [
+          ...(activeCh?.ownerAgentId ? [activeCh.ownerAgentId] : []),
+          ...(activeCh?.memberAgentIds || []),
+        ],
+  );
+  const memberChipsWrap = el("div", { className: "channel-member-checks" });
+  const renderMemberChips = () => {
+    memberChipsWrap.textContent = "";
+    for (const ag of state.agents) {
+      const active = selectedMemberIds.has(ag.id);
+      memberChipsWrap.appendChild(
+        el("button", {
+          type: "button",
+          className: "channel-member-chip" + (active ? " selected" : ""),
+          text: (active ? "✓ " : "+ ") + ag.name,
+          onClick: () => {
+            if (selectedMemberIds.has(ag.id)) selectedMemberIds.delete(ag.id);
+            else selectedMemberIds.add(ag.id);
+            renderMemberChips();
+          },
+        }),
+      );
+    }
+  };
+  renderMemberChips();
+
+  const actions = [
+    el("button", {
+      type: "button",
+      className: "btn btn-primary btn-sm",
+      text: isCreate ? "Create Channel" : "Save Changes",
+      onClick: async () => {
+        const cleanName = nameInput.value.trim();
+        if (!cleanName) {
+          showToast("Channel name is required.");
+          return;
+        }
+        try {
+          if (isCreate) {
+            const res = await api("POST", "/api/channels", {
+              name: cleanName,
+              topic: topicInput.value.trim(),
+              instructions: instructionsInput.value.trim(),
+              ownerAgentId: leadSel.value || null,
+              memberAgentIds: Array.from(selectedMemberIds),
+              routingMode: routingSel.value,
+              mirrorToBridge: mirrorCheck.checked,
+            });
+            state.channelEditorMode = null;
+            if (res.channel?.id) {
+              state.channels.unshift(res.channel);
+              await selectChannel(res.channel.id);
+            }
+            showToast("Channel created.");
+          } else if (activeCh) {
+            await api("PATCH", "/api/channels/" + encodeURIComponent(activeCh.id), {
+              name: cleanName,
+              topic: topicInput.value.trim(),
+              instructions: instructionsInput.value.trim(),
+              ownerAgentId: leadSel.value || null,
+              memberAgentIds: Array.from(selectedMemberIds),
+              routingMode: routingSel.value,
+              mirrorToBridge: mirrorCheck.checked,
+            });
+            state.channelEditorMode = null;
+            await loadAgentsAndChannels();
+            showToast("Channel updated.");
+          }
+        } catch (err) {
+          showToast(err.message);
+        }
+      },
+    }),
+    el("button", {
+      type: "button",
+      className: "btn btn-sm",
+      text: "Cancel",
+      onClick: () => {
+        state.channelEditorMode = null;
+        renderChannels();
+      },
+    }),
+  ];
+
+  if (!isCreate && activeCh) {
+    actions.push(
+      el("button", {
+        type: "button",
+        className: "btn btn-sm",
+        text: activeCh.status === "paused" ? "Resume" : "Pause",
+        onClick: async () => {
+          try {
+            await api("PATCH", "/api/channels/" + encodeURIComponent(activeCh.id), {
+              status: activeCh.status === "paused" ? "active" : "paused",
+            });
+            await loadAgentsAndChannels();
+          } catch (err) {
+            showToast(err.message);
+          }
+        },
+      }),
+      el("button", {
+        type: "button",
+        className: "btn btn-sm",
+        text: "Compact",
+        onClick: async () => {
+          try {
+            await api("POST", "/api/channels/" + encodeURIComponent(activeCh.id) + "/compact");
+            await loadChannelMessages(activeCh.id, true);
+            showToast("Channel compacted.");
+          } catch (err) {
+            showToast(err.message);
+          }
+        },
+      }),
+      el("button", {
+        type: "button",
+        className: "btn btn-sm",
+        text: "Clear History",
+        onClick: async () => {
+          try {
+            await api("POST", "/api/channels/" + encodeURIComponent(activeCh.id) + "/clear");
+            state.channelMessages = [];
+            renderChannels();
+            showToast("Channel history cleared.");
+          } catch (err) {
+            showToast(err.message);
+          }
+        },
+      }),
+      el("button", {
+        type: "button",
+        className: "btn btn-danger btn-sm",
+        text: "Delete Channel",
+        onClick: async () => {
+          try {
+            await api("DELETE", "/api/channels/" + encodeURIComponent(activeCh.id));
+            state.channelEditorMode = null;
+            await loadAgentsAndChannels();
+            showToast("Channel deleted.");
+          } catch (err) {
+            showToast(err.message);
+          }
+        },
+      }),
+    );
+  }
+
+  return el("div", { className: "channel-editor-panel" }, [
+    el("div", { className: "fw-600 tiny", text: isCreate ? "Create New Channel" : "Edit Channel Settings" }),
+    el("div", { className: "channel-editor-grid" }, [nameInput, topicInput, routingSel, leadSel]),
+    instructionsInput,
+    el("label", { className: "row-gap tiny muted" }, [
+      mirrorCheck,
+      el("span", { text: "Mirror messages to connected Telegram/Discord/Slack/WhatsApp bridges" }),
+    ]),
+    memberChipsWrap,
+    el("div", { className: "channel-toolbar-actions" }, actions),
+  ]);
 }
 
 function renderChannels() {
@@ -1989,13 +2457,22 @@ function renderChannels() {
   const left = el("div", { className: "list-col" }, [
     el("div", { className: "rail-head" }, [
       el("span", { className: "eyebrow", text: "Channels" }),
-      el("span", { className: "tiny mono muted", text: state.channels.length + " active" }),
+      el("button", {
+        type: "button",
+        className: "btn btn-sm",
+        text: "+ New",
+        onClick: () => {
+          state.channelEditorMode = state.channelEditorMode === "create" ? null : "create";
+          renderChannels();
+        },
+      }),
     ]),
   ]);
   if (state.channels.length === 0) {
     left.appendChild(el("div", { className: "empty-state-inline", text: "No collaboration channels yet." }));
   }
   for (const ch of state.channels) {
+    const unread = ch.id === state.selectedChannelId ? 0 : ch.unreadCount || 0;
     left.appendChild(
       el(
         "button",
@@ -2008,41 +2485,365 @@ function renderChannels() {
           el("div", { className: "row-gap" }, [
             svgIcon("hash", 13, "ico muted"),
             el("span", { className: "fw-600 truncate", text: ch.name }),
+            unread > 0 ? el("span", { className: "channel-unread-pill", text: String(unread) }) : null,
           ]),
-          el("div", { className: "muted tiny truncate", text: ch.topic || ch.status || "Channel" }),
+          el("div", {
+            className: "muted tiny truncate",
+            text:
+              (ch.routingMode && ch.routingMode !== "lead" ? "[" + ch.routingMode + "] " : "") +
+              (ch.topic || ch.status || "Channel"),
+          }),
         ],
       ),
     );
   }
 
   const activeCh = state.channels.find((c) => c.id === state.selectedChannelId) || null;
+  const activeMemberIds = activeCh
+    ? Array.from(
+        new Set([...(activeCh.ownerAgentId ? [activeCh.ownerAgentId] : []), ...(activeCh.memberAgentIds || [])]),
+      )
+    : [];
+  const activeMembers = state.agents.filter((ag) => activeMemberIds.includes(ag.id));
+  const liveStatuses = Object.entries(state.channelStatusByChannel[state.selectedChannelId] || {});
+  const runningAgentIds = new Set(liveStatuses.map(([, s]) => s.agentId));
+
   const header = el("div", { className: "channel-header" }, [
     el("div", { className: "row-gap min-w-0" }, [
       svgIcon("hash", 16),
       el("strong", { text: activeCh ? activeCh.name : "Select a channel" }),
+      activeCh?.routingMode && activeCh.routingMode !== "lead"
+        ? el("span", { className: "pill pill-muted tiny", text: activeCh.routingMode })
+        : null,
+      activeCh?.status && activeCh.status !== "active"
+        ? el("span", { className: "pill pill-warn tiny", text: activeCh.status })
+        : null,
       activeCh?.topic ? el("span", { className: "tiny muted truncate", text: activeCh.topic }) : null,
     ]),
-    el(
-      "div",
-      { className: "participant-pills" },
-      state.agents.slice(0, 4).map((ag) =>
-        el("span", { className: "pill pill-muted tiny" }, [
-          el("span", { className: "status-dot status-dot-safe" }),
-          el("span", { text: ag.name }),
-        ]),
+    el("div", { className: "channel-toolbar-actions" }, [
+      el(
+        "div",
+        { className: "participant-pills" },
+        activeMembers.slice(0, 5).map((ag) => {
+          const isRunning = runningAgentIds.has(ag.id);
+          const isLead = activeCh && ag.id === activeCh.ownerAgentId;
+          return el("span", { className: "pill pill-muted tiny" }, [
+            el("span", {
+              className:
+                "status-dot " + (isRunning ? "status-dot-warn" : ag.status === "error" ? "status-dot-danger" : "status-dot-safe"),
+            }),
+            el("span", { text: ag.name + (isLead ? " ★" : "") }),
+          ]);
+        }),
       ),
-    ),
+      activeCh
+        ? el("button", {
+            type: "button",
+            className: "btn btn-sm",
+            text: "Pinned",
+            onClick: () => {
+              state.channelPinnedOpen = !state.channelPinnedOpen;
+              if (state.channelPinnedOpen) {
+                void loadChannelPinnedMessages(activeCh.id);
+              } else {
+                renderChannels();
+              }
+            },
+          })
+        : null,
+      activeCh
+        ? el("button", {
+            type: "button",
+            className: "btn btn-sm",
+            text: "Search",
+            onClick: () => {
+              state.channelSearchOpen = !state.channelSearchOpen;
+              if (!state.channelSearchOpen) {
+                state.channelSearchQuery = "";
+                state.channelSearchHits = [];
+              }
+              renderChannels();
+            },
+          })
+        : null,
+      activeCh
+        ? el("button", {
+            type: "button",
+            className: "btn btn-sm",
+            text: "Export .md",
+            onClick: async () => {
+              try {
+                const exp = await api("GET", "/api/channels/" + encodeURIComponent(activeCh.id) + "/export");
+                const blob = new Blob([exp.markdown || ""], { type: "text/markdown;charset=utf-8" });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement("a");
+                a.href = url;
+                a.download = exp.fileName || "channel.md";
+                document.body.appendChild(a);
+                a.click();
+                a.remove();
+                setTimeout(() => URL.revokeObjectURL(url), 1000);
+              } catch (err) {
+                showToast(err.message);
+              }
+            },
+          })
+        : null,
+      activeCh
+        ? el("button", {
+            type: "button",
+            className: "btn btn-sm",
+            text: "Settings",
+            onClick: () => {
+              state.channelEditorMode = state.channelEditorMode === "edit" ? null : "edit";
+              renderChannels();
+            },
+          })
+        : null,
+      activeCh && liveStatuses.length > 0
+        ? el("button", {
+            type: "button",
+            className: "btn btn-danger btn-sm",
+            text: "Stop",
+            onClick: async () => {
+              try {
+                await api("POST", "/api/channels/" + encodeURIComponent(activeCh.id) + "/stop", {});
+                state.channelStatusByChannel[activeCh.id] = {};
+                state.channelStreamingByChannel[activeCh.id] = {};
+                renderChannels();
+              } catch (err) {
+                showToast(err.message);
+              }
+            },
+          })
+        : null,
+    ]),
   ]);
 
+  const rightChildren = [header];
+
+  if (state.channelEditorMode) {
+    rightChildren.push(renderChannelEditorPanel(activeCh));
+  }
+
+  if (state.channelPinnedOpen && activeCh) {
+    const pinnedNodes = [
+      el("div", { className: "row-gap" }, [
+        el("strong", { className: "tiny", text: "Pinned Decisions (" + state.channelPinnedMessages.length + ")" }),
+      ]),
+    ];
+    if (state.channelPinnedMessages.length === 0) {
+      pinnedNodes.push(el("div", { className: "tiny muted", text: "No pinned messages in this channel yet." }));
+    } else {
+      for (const pm of state.channelPinnedMessages) {
+        pinnedNodes.push(
+          el("div", { className: "channel-quote-box" }, [
+            el("strong", { text: pm.senderName + ": " }),
+            el("span", { text: (pm.content || "").slice(0, 220) }),
+          ]),
+        );
+      }
+    }
+    rightChildren.push(el("div", { className: "channel-pinned-drawer" }, pinnedNodes));
+  }
+
+  if (state.channelSearchOpen && activeCh) {
+    const searchInput = el("input", {
+      type: "search",
+      className: "input input-sm",
+      value: state.channelSearchQuery,
+      placeholder: "Search full channel history (FTS5)...",
+      onKeydown: (ev) => {
+        if (ev.key === "Enter") {
+          ev.preventDefault();
+          void runWebChannelSearch(activeCh.id, searchInput.value);
+        }
+      },
+    });
+    const searchRow = el("div", { className: "channel-subbar" }, [
+      searchInput,
+      el("button", {
+        type: "button",
+        className: "btn btn-sm",
+        text: "Find",
+        onClick: () => void runWebChannelSearch(activeCh.id, searchInput.value),
+      }),
+    ]);
+    rightChildren.push(searchRow);
+    if (state.channelSearchHits.length > 0) {
+      rightChildren.push(
+        el(
+          "div",
+          { className: "channel-search-results" },
+          state.channelSearchHits.slice(0, 15).map((hit) =>
+            el("button", {
+              type: "button",
+              className: "list-btn",
+              onClick: async () => {
+                const targetEl = $("web-ch-msg-" + hit.messageId);
+                if (targetEl) {
+                  targetEl.scrollIntoView({ behavior: "smooth", block: "center" });
+                  return;
+                }
+                try {
+                  const win = await api(
+                    "GET",
+                    "/api/channels/" +
+                      encodeURIComponent(activeCh.id) +
+                      "/messages/window?around=" +
+                      encodeURIComponent(hit.messageId),
+                  );
+                  if (Array.isArray(win.messages) && win.messages.length > 0) {
+                    const map = new Map(state.channelMessages.map((m) => [m.id, m]));
+                    for (const wm of win.messages) map.set(wm.id, wm);
+                    state.channelMessages = Array.from(map.values()).sort((a, b) =>
+                      a.createdAt.localeCompare(b.createdAt),
+                    );
+                    renderChannelMessagesOnly();
+                    const elAfter = $("web-ch-msg-" + hit.messageId);
+                    if (elAfter) elAfter.scrollIntoView({ behavior: "smooth", block: "center" });
+                  }
+                } catch (err) {
+                  showToast(err.message);
+                }
+              },
+            }, [
+              el("div", { className: "fw-600 tiny", text: hit.senderName + " · " + new Date(hit.createdAt).toLocaleString() }),
+              el("div", { className: "tiny muted truncate", text: hit.snippet }),
+            ]),
+          ),
+        ),
+      );
+    }
+  }
+
   const msgBox = el("div", { id: "channel-messages-box", className: "chat-messages" });
+  rightChildren.push(msgBox);
+
+  if (liveStatuses.length > 0 && activeCh) {
+    rightChildren.push(
+      el(
+        "div",
+        { className: "channel-live-strip" },
+        liveStatuses.map(([pid, st]) =>
+          el("span", { className: "pill pill-warn tiny" }, [
+            el("span", {
+              text:
+                st.agentName +
+                ": " +
+                (st.stage === "tool" && st.toolName ? "Tool " + st.toolName : st.stage),
+            }),
+            el("button", {
+              type: "button",
+              className: "channel-action-chip",
+              text: "×",
+              onClick: async () => {
+                try {
+                  await api("POST", "/api/channels/" + encodeURIComponent(activeCh.id) + "/stop", {
+                    processId: pid,
+                  });
+                } catch (err) {
+                  showToast(err.message);
+                }
+              },
+            }),
+          ]),
+        ),
+      ),
+    );
+  }
 
   const input = el("input", {
     id: "channel-composer-input",
     type: "text",
     className: "input",
     value: preservedDraft,
-    placeholder: activeCh ? "Message #" + activeCh.name + " (use @AgentName)..." : "Select a channel first",
+    placeholder: activeCh ? "Message #" + activeCh.name + " (use @AgentName or @all)..." : "Select a channel first",
   });
+
+  const fileInput = el("input", {
+    type: "file",
+    className: "channel-file-input-hidden",
+    onChange: async () => {
+      const file = fileInput.files?.[0];
+      fileInput.value = "";
+      if (!file) return;
+      if (file.size > 8 * 1024 * 1024) {
+        showToast("File too large (max 8 MB).");
+        return;
+      }
+      try {
+        const base64 = await new Promise((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => {
+            const str = String(reader.result || "");
+            const idx = str.indexOf(",");
+            resolve(idx >= 0 ? str.slice(idx + 1) : str);
+          };
+          reader.onerror = () => reject(new Error("Failed to read file."));
+          reader.readAsDataURL(file);
+        });
+        const res = await api("POST", "/api/attachments/stage", {
+          fileName: file.name,
+          content: base64,
+          isText: false,
+        });
+        if (res.attachment?.filePath) {
+          state.channelStagedAttachments.push({
+            fileName: res.attachment.fileName || file.name,
+            filePath: res.attachment.filePath,
+          });
+          renderChannels();
+        }
+      } catch (err) {
+        showToast(err.message);
+      }
+    },
+  });
+
+  const composerTopNodes = [];
+  if (state.channelReplyTarget) {
+    composerTopNodes.push(
+      el("div", { className: "channel-reply-banner" }, [
+        el("span", {
+          className: "truncate",
+          text: "Replying to " + state.channelReplyTarget.senderName + ": " + state.channelReplyTarget.content,
+        }),
+        el("button", {
+          type: "button",
+          className: "channel-action-chip",
+          text: "Cancel",
+          onClick: () => {
+            state.channelReplyTarget = null;
+            renderChannels();
+          },
+        }),
+      ]),
+    );
+  }
+  if (state.channelStagedAttachments.length > 0) {
+    composerTopNodes.push(
+      el(
+        "div",
+        { className: "channel-toolbar-actions" },
+        state.channelStagedAttachments.map((att, idx) =>
+          el("span", { className: "pill pill-muted tiny" }, [
+            el("span", { text: att.fileName }),
+            el("button", {
+              type: "button",
+              className: "channel-action-chip",
+              text: "×",
+              onClick: () => {
+                state.channelStagedAttachments.splice(idx, 1);
+                renderChannels();
+              },
+            }),
+          ]),
+        ),
+      ),
+    );
+  }
+
   const sendForm = el(
     "form",
     {
@@ -2050,11 +2851,17 @@ function renderChannels() {
       onSubmit: async (ev) => {
         ev.preventDefault();
         const content = input.value.trim();
-        if (!content || !state.selectedChannelId) return;
+        const attPaths = state.channelStagedAttachments.map((a) => a.filePath);
+        if ((!content && attPaths.length === 0) || !state.selectedChannelId) return;
+        const replyId = state.channelReplyTarget?.id || null;
         input.value = "";
+        state.channelReplyTarget = null;
+        state.channelStagedAttachments = [];
         try {
           await api("POST", "/api/channels/" + encodeURIComponent(state.selectedChannelId) + "/messages", {
             content,
+            ...(replyId ? { replyToId: replyId } : {}),
+            ...(attPaths.length > 0 ? { attachmentPaths: attPaths } : {}),
           });
           await loadChannelMessages(state.selectedChannelId, true);
         } catch (err) {
@@ -2063,6 +2870,23 @@ function renderChannels() {
       },
     },
     [
+      fileInput,
+      el("button", {
+        type: "button",
+        className: "btn btn-sm",
+        title: "Attach file",
+        onClick: () => fileInput.click(),
+      }, [svgIcon("paperclip", 13)]),
+      el("button", {
+        type: "button",
+        className: "btn btn-sm",
+        text: "@all",
+        onClick: () => {
+          const cur = input.value;
+          input.value = cur.trim() ? cur.trimEnd() + " @all " : "@all ";
+          input.focus();
+        },
+      }),
       input,
       el(
         "button",
@@ -2072,11 +2896,8 @@ function renderChannels() {
     ],
   );
 
-  const right = el("div", { className: "chat-shell" }, [
-    header,
-    msgBox,
-    el("div", { className: "composer-wrap" }, [sendForm]),
-  ]);
+  rightChildren.push(el("div", { className: "composer-wrap" }, [...composerTopNodes, sendForm]));
+  const right = el("div", { className: "chat-shell" }, rightChildren);
   panel.appendChild(el("div", { className: "split-grid" }, [left, right]));
   renderChannelMessagesOnly();
   if (hadFocus) input.focus();
@@ -2508,6 +3329,11 @@ async function loadThreadMessages(threadId, incremental = false) {
 
 async function selectChannel(channelId) {
   state.selectedChannelId = channelId;
+  state.channelReplyTarget = null;
+  state.channelSearchHits = [];
+  state.channelPinnedOpen = false;
+  state.channels = state.channels.map((c) => (c.id === channelId ? { ...c, unreadCount: 0 } : c));
+  void api("POST", "/api/channels/" + encodeURIComponent(channelId) + "/read").catch(() => {});
   await loadChannelMessages(channelId, false);
 }
 

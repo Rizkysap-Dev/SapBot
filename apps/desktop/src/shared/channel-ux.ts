@@ -85,11 +85,15 @@ export function tokenizeMentionSegments(
   text: string,
   agents: ReadonlyArray<Pick<Agent, "id" | "name">>,
 ): MentionSegment[] {
-  if (!text?.includes("@") || agents.length === 0) {
+  if (!text?.includes("@")) {
     return text ? [{ text, isMention: false }] : [];
   }
 
-  const handleVariants: Array<{ handle: string; agent: Pick<Agent, "id" | "name"> }> = [];
+  const handleVariants: Array<{ handle: string; agent?: Pick<Agent, "id" | "name">; broadcast?: boolean }> = [
+    { handle: "all", broadcast: true },
+    { handle: "everyone", broadcast: true },
+    { handle: "semua", broadcast: true },
+  ];
   for (const agent of agents) {
     const clean = agent.name.trim();
     if (!clean) continue;
@@ -104,11 +108,11 @@ export function tokenizeMentionSegments(
   }
 
   handleVariants.sort((a, b) => b.handle.length - a.handle.length);
-  const byLowerHandle = new Map<string, Pick<Agent, "id" | "name">>();
+  const byLowerHandle = new Map<string, { agent?: Pick<Agent, "id" | "name">; broadcast?: boolean }>();
   for (const variant of handleVariants) {
     const key = variant.handle.toLowerCase();
     if (!byLowerHandle.has(key)) {
-      byLowerHandle.set(key, variant.agent);
+      byLowerHandle.set(key, { agent: variant.agent, broadcast: variant.broadcast });
     }
   }
 
@@ -125,12 +129,12 @@ export function tokenizeMentionSegments(
     if (mentionStart > cursor) {
       segments.push({ text: text.slice(cursor, mentionStart), isMention: false });
     }
-    const matchedAgent = byLowerHandle.get(mentionText.slice(1).toLowerCase());
+    const matched = byLowerHandle.get(mentionText.slice(1).toLowerCase());
     segments.push({
       text: mentionText,
       isMention: true,
-      agentId: matchedAgent?.id,
-      agentName: matchedAgent?.name,
+      agentId: matched?.agent?.id ?? (matched?.broadcast ? "__all__" : undefined),
+      agentName: matched?.agent?.name ?? (matched?.broadcast ? "all" : undefined),
     });
     cursor = mentionStart + mentionText.length;
   }
