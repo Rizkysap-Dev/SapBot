@@ -67,6 +67,8 @@ interface MarketplaceCatalogViewProps {
   onOpenAgentChat: (agentId: string) => void;
   onRefreshData: () => Promise<void>;
   onInstalledSkillsChanged: (next: SkillSummary[]) => void;
+  onOpenConnectorsSettings?: () => void;
+  onOpenMcpSettings?: () => void;
   onFlash: (msg: string) => void;
 }
 
@@ -96,6 +98,8 @@ export function MarketplaceCatalogView({
   onOpenAgentChat,
   onRefreshData,
   onInstalledSkillsChanged,
+  onOpenConnectorsSettings,
+  onOpenMcpSettings,
   onFlash,
 }: MarketplaceCatalogViewProps): React.JSX.Element {
   const { language, t } = useI18n();
@@ -109,6 +113,9 @@ export function MarketplaceCatalogView({
   const [customEnvPairs, setCustomEnvPairs] = useState<McpKeyValuePair[]>([]);
   const [customHeaderPairs, setCustomHeaderPairs] = useState<McpKeyValuePair[]>([]);
   const [isRemoteLinux, setIsRemoteLinux] = useState(false);
+  const [nativeConnectors, setNativeConnectors] = useState<
+    Array<{ id: string; name: string; connected: boolean; detail: string; toolsLabel: string }>
+  >([]);
   const [configModalState, setConfigModalState] = useState<{
     appEntry: MarketplaceAppEntry | null;
     existingServer: McpServer | null;
@@ -152,6 +159,52 @@ export function MarketplaceCatalogView({
       active = false;
     };
   }, []);
+
+  useEffect(() => {
+    if (tab !== "apps") return;
+    let active = true;
+    void Promise.all([
+      window.sapbot.getGoogleWorkspaceStatus?.().catch(() => null),
+      window.sapbot.getGitHubConnectorStatus?.().catch(() => null),
+      window.sapbot.getLinkedInStatus?.().catch(() => null),
+      window.sapbot.getComposioStatus?.().catch(() => null),
+    ]).then(([google, github, linkedin, composio]) => {
+      if (!active) return;
+      setNativeConnectors([
+        {
+          id: "google",
+          name: "Google Workspace",
+          connected: Boolean(google?.connected),
+          detail: google?.accountEmail || "Gmail · Calendar · Drive · Sheets",
+          toolsLabel: "10 tools",
+        },
+        {
+          id: "github",
+          name: "GitHub",
+          connected: Boolean(github?.patConfigured || github?.ghAuthenticated),
+          detail: github?.login ? `@${github.login}` : "Repos · Issues · PRs · Code Search",
+          toolsLabel: "8 tools",
+        },
+        {
+          id: "linkedin",
+          name: "LinkedIn",
+          connected: Boolean(linkedin?.connected),
+          detail: linkedin?.displayName || linkedin?.email || "Profile & Posts",
+          toolsLabel: "3 tools",
+        },
+        {
+          id: "composio",
+          name: "Composio",
+          connected: Boolean(composio?.configured),
+          detail: composio?.accountLabel || "250+ Cloud Apps",
+          toolsLabel: "250+ apps",
+        },
+      ]);
+    });
+    return () => {
+      active = false;
+    };
+  }, [tab]);
 
   const loadGovernanceCatalog = useCallback(async () => {
     setLoadingGovernance(true);
@@ -926,6 +979,76 @@ export function MarketplaceCatalogView({
         {/* TAB 1: APPS CATALOG BY CATEGORY */}
         {tab === "apps" ? (
           <div className="space-y-6">
+            {nativeConnectors.length > 0 && selectedCategory === "all" && !q ? (
+              <section className="k3-surface space-y-2.5 rounded-xl p-3.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <div className="text-xs font-bold text-[color:var(--k3-text-primary)]">
+                      {t("Native Built-in Connectors", "Konektor Bawaan Langsung")}
+                    </div>
+                    <div className="text-[11px] text-[color:var(--k3-text-secondary)]">
+                      {t(
+                        "First-party OAuth & API integrations automatically exposed to your agents.",
+                        "Integrasi OAuth & API langsung yang otomatis tersedia bagi agen Anda.",
+                      )}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    {onOpenConnectorsSettings ? (
+                      <button
+                        type="button"
+                        onClick={onOpenConnectorsSettings}
+                        className="k3-cta-secondary inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-semibold"
+                      >
+                        <Settings2 className="h-3 w-3" />
+                        <span>{t("Manage Connectors", "Kelola Konektor")}</span>
+                      </button>
+                    ) : null}
+                    {onOpenMcpSettings ? (
+                      <button
+                        type="button"
+                        onClick={onOpenMcpSettings}
+                        className="k3-cta-secondary inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-medium"
+                      >
+                        <span>{t("MCP Settings", "Setelan MCP")}</span>
+                      </button>
+                    ) : null}
+                  </div>
+                </div>
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 xl:grid-cols-4">
+                  {nativeConnectors.map((conn) => (
+                    <button
+                      key={conn.id}
+                      type="button"
+                      onClick={() => onOpenConnectorsSettings?.()}
+                      className="k3-elevated flex items-center justify-between gap-2 rounded-lg border border-[color:var(--k3-border-subtle)] px-2.5 py-2 text-left transition hover:border-[color:var(--k3-border-strong)]"
+                    >
+                      <div className="flex min-w-0 items-center gap-2">
+                        <BrandIcon name={conn.name} size="sm" />
+                        <div className="min-w-0">
+                          <div className="truncate text-[11.5px] font-semibold text-[color:var(--k3-text-primary)]">
+                            {conn.name}
+                          </div>
+                          <div className="truncate text-[10px] text-[color:var(--k3-text-tertiary)]">
+                            {conn.detail}
+                          </div>
+                        </div>
+                      </div>
+                      <span
+                        className={`shrink-0 rounded px-1.5 py-0.5 text-[9.5px] font-semibold ${
+                          conn.connected
+                            ? "bg-emerald-500/15 text-emerald-300"
+                            : "bg-white/5 text-[color:var(--k3-text-tertiary)]"
+                        }`}
+                      >
+                        {conn.connected ? t("Active", "Aktif") : conn.toolsLabel}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </section>
+            ) : null}
+
             {selectedCategory !== "all" ? (
               <button
                 type="button"

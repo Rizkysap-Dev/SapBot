@@ -858,6 +858,148 @@ export function createConnectorTools(deps: BuiltinToolDeps): BuiltinTool[] {
       },
     },
     {
+      name: "github_list_prs",
+      description: "List open, closed, or all pull requests in a GitHub repository ('owner/repo').",
+      risk: "read",
+      parameters: {
+        type: "object",
+        properties: {
+          repo: { type: "string", description: "Repository in 'owner/repo' format." },
+          state: {
+            type: "string",
+            enum: ["open", "closed", "all"],
+            description: "Filter pull requests by state (default: open).",
+          },
+          limit: { type: "number", description: "Maximum number of PRs to return (1-50, default 20)." },
+        },
+        required: ["repo"],
+      },
+      execute: async (args) => {
+        if (!deps.connectors) throw new Error("Connectors service is not available.");
+        const state = args.state === "closed" || args.state === "all" ? args.state : ("open" as const);
+        const prs = await deps.connectors.listGitHubPullRequests(String(args.repo ?? ""), {
+          state,
+          limit: typeof args.limit === "number" ? args.limit : undefined,
+        });
+        return JSON.stringify(prs, null, 2);
+      },
+    },
+    {
+      name: "github_get_pr",
+      description:
+        "Inspect a specific GitHub pull request by number, including body, branches, additions/deletions, and changed files.",
+      risk: "read",
+      parameters: {
+        type: "object",
+        properties: {
+          repo: { type: "string", description: "Repository in 'owner/repo' format." },
+          prNumber: { type: "number", description: "Pull request number (positive integer)." },
+        },
+        required: ["repo", "prNumber"],
+      },
+      execute: async (args) => {
+        if (!deps.connectors) throw new Error("Connectors service is not available.");
+        const pr = await deps.connectors.getGitHubPullRequest(String(args.repo ?? ""), Number(args.prNumber));
+        return JSON.stringify(pr, null, 2);
+      },
+    },
+    {
+      name: "github_create_comment",
+      description: "Post a Markdown comment on a GitHub issue or pull request ('owner/repo').",
+      risk: "external",
+      parameters: {
+        type: "object",
+        properties: {
+          repo: { type: "string", description: "Repository in 'owner/repo' format." },
+          issueNumber: { type: "number", description: "Issue or PR number (positive integer)." },
+          body: { type: "string", description: "Markdown comment body." },
+        },
+        required: ["repo", "issueNumber", "body"],
+      },
+      execute: async (args) => {
+        if (!deps.connectors) throw new Error("Connectors service is not available.");
+        const created = await deps.connectors.createGitHubComment(
+          String(args.repo ?? ""),
+          Number(args.issueNumber),
+          String(args.body ?? ""),
+        );
+        return JSON.stringify(created, null, 2);
+      },
+    },
+    {
+      name: "github_search_code",
+      description:
+        "Search source code across GitHub repositories (optionally scoped to a specific 'owner/repo').",
+      risk: "read",
+      parameters: {
+        type: "object",
+        properties: {
+          query: { type: "string", description: "Code search keywords or symbol names." },
+          repo: { type: "string", description: "Optional repository filter in 'owner/repo' format." },
+          limit: { type: "number", description: "Maximum results (1-30, default 15)." },
+        },
+        required: ["query"],
+      },
+      execute: async (args) => {
+        if (!deps.connectors) throw new Error("Connectors service is not available.");
+        const matches = await deps.connectors.searchGitHubCode(String(args.query ?? ""), {
+          repo: typeof args.repo === "string" ? args.repo : undefined,
+          limit: typeof args.limit === "number" ? args.limit : undefined,
+        });
+        return JSON.stringify(matches, null, 2);
+      },
+    },
+    {
+      name: "apple_app",
+      description:
+        "Query local macOS Apple Apps (Notes, Reminders, Calendar, Mail, Contacts, Safari) directly when running on macOS.",
+      risk: "read",
+      parameters: {
+        type: "object",
+        properties: {
+          app: {
+            type: "string",
+            enum: ["Notes", "Reminders", "Calendar", "Mail", "Contacts", "Safari"],
+            description: "Target macOS Apple application.",
+          },
+          action: {
+            type: "string",
+            enum: ["list", "search", "summary"],
+            description: "Read-only query action (default: list).",
+          },
+          query: { type: "string", description: "Optional search term." },
+          limit: { type: "number", description: "Maximum number of items (default: 15)." },
+        },
+        required: ["app"],
+      },
+      execute: async (args) => {
+        if (process.platform !== "darwin") {
+          return JSON.stringify({
+            ok: false,
+            error:
+              "Local apple_app is only available on macOS hosts. If a Hybrid Mac Node is paired to this VPS, use mac_node_apple_app instead.",
+          });
+        }
+        if (!deps.connectors) throw new Error("Connectors service is not available.");
+        const app = String(args.app ?? "Notes") as
+          | "Mail"
+          | "Calendar"
+          | "Contacts"
+          | "Reminders"
+          | "Notes"
+          | "Safari";
+        const action =
+          args.action === "search" || args.action === "summary" ? args.action : ("list" as const);
+        const result = await deps.connectors.queryAppleApp({
+          app,
+          action,
+          query: typeof args.query === "string" ? args.query : undefined,
+          limit: typeof args.limit === "number" ? args.limit : undefined,
+        });
+        return JSON.stringify(result, null, 2);
+      },
+    },
+    {
       name: "composio_list_actions",
       description:
         "Discover available Composio actions across 250+ connected apps (Notion, Trello, Shopify, Slack, etc.) by query or app name.",

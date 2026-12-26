@@ -1462,6 +1462,7 @@ export class TurnRunner {
       .filter((srv) => this.deps.db.isCapabilityAllowedForAgent("mcp", srv.id, agent.id).allowed);
     const sharedKv = this.deps.db.listSharedKv();
     const allAgents = this.deps.db.listAgents();
+    const connectedConnectors = this.#buildConnectedConnectorSummaries();
     const buildPromptPartsForThread = (compactedSummary: string) => {
       const parts = this.deps.workspaceManager.buildCacheSafePromptParts(
         effectiveTurnAgent,
@@ -1471,6 +1472,7 @@ export class TurnRunner {
           compactedSummary,
           threadId: item.threadId,
           mcpServers,
+          connectedConnectors,
           sharedKv,
           serverSettings,
           activePrompt: item.prompt,
@@ -2455,6 +2457,8 @@ export class TurnRunner {
             .filter((srv) => this.deps.db.isCapabilityAllowedForAgent("mcp", srv.id, baseAgent.id).allowed);
     const sharedKv = minimalContext || overrides?.forkFromSystemPrefix ? [] : this.deps.db.listSharedKv();
     const allAgents = minimalContext || overrides?.forkFromSystemPrefix ? [] : this.deps.db.listAgents();
+    const connectedConnectors =
+      minimalContext || overrides?.forkFromSystemPrefix ? [] : this.#buildConnectedConnectorSummaries();
     const { systemPrompt: effectiveSystemPrompt, turnContext: effectiveTurnContext } =
       overrides?.forkFromSystemPrefix?.trim()
         ? {
@@ -2468,6 +2472,7 @@ export class TurnRunner {
             {
               channelId: overrides?.channelId,
               mcpServers,
+              connectedConnectors,
               sharedKv,
               serverSettings,
               activePrompt: prompt,
@@ -3136,5 +3141,72 @@ export class TurnRunner {
       `[Side Question — answer concisely without modifying thread state]:\n${question}`,
       history,
     );
+  }
+
+  #buildConnectedConnectorSummaries(): Array<{ name: string; tools: string[] }> {
+    const out: Array<{ name: string; tools: string[] }> = [];
+    try {
+      const google = this.deps.db.getConnectorConfig<{ accessToken?: string; refreshToken?: string }>(
+        "google_workspace",
+      );
+      if (google?.accessToken || google?.refreshToken) {
+        out.push({
+          name: "Google Workspace",
+          tools: [
+            "gmail_search",
+            "gmail_read",
+            "gmail_create_draft",
+            "gmail_send",
+            "gcal_list_events",
+            "gcal_create_event",
+            "gdrive_search",
+            "gdrive_read",
+            "gdrive_create_doc",
+            "gsheets_append_rows",
+          ],
+        });
+      }
+      const github = this.deps.db.getConnectorConfig<{ token?: string }>("github");
+      if (github?.token?.trim()) {
+        out.push({
+          name: "GitHub",
+          tools: [
+            "github_list_repos",
+            "github_list_issues",
+            "github_get_issue",
+            "github_create_issue",
+            "github_list_prs",
+            "github_get_pr",
+            "github_create_comment",
+            "github_search_code",
+          ],
+        });
+      }
+      const linkedin = this.deps.db.getConnectorConfig<{ accessToken?: string; refreshToken?: string }>(
+        "linkedin",
+      );
+      if (linkedin?.accessToken || linkedin?.refreshToken) {
+        out.push({
+          name: "LinkedIn",
+          tools: ["linkedin_get_profile", "linkedin_create_post", "linkedin_delete_post"],
+        });
+      }
+      const composio = this.deps.db.getConnectorConfig<{ apiKey?: string }>("composio");
+      if (composio?.apiKey?.trim()) {
+        out.push({
+          name: "Composio",
+          tools: ["composio_list_actions", "composio_execute_action"],
+        });
+      }
+      if (process.platform === "darwin") {
+        out.push({
+          name: "macOS Apple Apps",
+          tools: ["apple_app"],
+        });
+      }
+    } catch {
+      // Best-effort prompt enrichment
+    }
+    return out;
   }
 }

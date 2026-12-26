@@ -701,6 +701,7 @@ export class WorkspaceManager {
             `Shared folder across agents: ${this.sharedRoot}`,
             `Execution parameters: Reasoning Effort=${agent.reasoningEffort}, Fast Mode=${agent.fastMode ? "on" : "off"}, Ultrafast=${agent.ultrafast ? "on" : "off"}, Permission=${agent.permissionMode}.`,
             "Inline Authentication & Setup Cards: When an interactive Owner turn requires installing/connecting an MCP server, Google Workspace, LinkedIn, or entering an API secret, invoke `mcp_manage_connections`, the Google/LinkedIn connector tools, or `request_api_key` directly so SapBot displays an inline login/credential card in chat instead of sending the user to Settings.",
+            "Built-in Capabilities & Tool Discovery: Use `read_document` for PDF/DOCX/XLSX/PPTX/OCR extraction, `git_status_diff` + `apply_patch` for safe Git/code edits, `fetch_rss_feed` for RSS/Atom feeds, and `tool_search` to discover & unlock connected Google Workspace (Gmail/Calendar/Drive/Sheets), GitHub (repos/issues/PRs/code search), LinkedIn, Composio, Apple Apps, Media Generation, Artifacts, Vault, and MCP tools.",
             "Manager Delegation & Routines: When scheduling a routine for a reporting teammate during an interactive chat, prefer `create_routine({ targetAgentId, ... })` or synchronous `delegate_to_agent({ waitForCompletion: true })` rather than async `send_agent_mail`, because background mail turns cannot open interactive approval cards.",
             'Browser Automation & Profile Isolation: For repetitive multi-step click/wait/poll loops (e.g., waiting for generation/render completion), batch steps inside `browser_action({ action: "run_script", profileId, script })` instead of calling single-step snapshots on every iteration. Always pass distinct `profileId` values when parallel teammates need separate browser sessions.',
             "Structured Pipeline Checkpoints: For multi-stage production workflows (e.g., research -> raw assets -> render -> post-process -> QA), record stage status and output file paths via `update_pipeline_checkpoint` / `get_pipeline_checkpoint` so retries resume cleanly from the last incomplete stage.",
@@ -837,6 +838,15 @@ export class WorkspaceManager {
       }
       if (catalogPart) {
         parts.push(catalogPart);
+      }
+
+      if (extras?.connectedConnectors && extras.connectedConnectors.length > 0) {
+        const connLines = extras.connectedConnectors.map(
+          (conn) => `- [${conn.name}] ${conn.tools.join(", ")}`,
+        );
+        parts.push(
+          `Connected Native Connectors (call directly or unlock via tool_search):\n${connLines.join("\n")}`,
+        );
       }
 
       if (extras?.mcpServers && extras.mcpServers.length > 0) {
@@ -1226,11 +1236,17 @@ export function selectRelevantSkillsAndPreload(
   };
 }
 
+export interface ConnectedConnectorPromptSummary {
+  name: string;
+  tools: readonly string[];
+}
+
 export interface EffectivePromptOptions {
   compactedSummary?: string;
   channelId?: string;
   threadId?: string;
   mcpServers?: readonly McpServer[];
+  connectedConnectors?: readonly ConnectedConnectorPromptSummary[];
   sharedKv?: readonly SharedKvItem[];
   serverSettings?: ServerSettings;
   activePrompt?: string;

@@ -892,6 +892,391 @@ export class ConnectorsManager {
     };
   }
 
+  async listGitHubPullRequests(
+    repoFullName: string,
+    options?: { state?: "open" | "closed" | "all"; limit?: number },
+  ): Promise<
+    Array<{
+      number: number;
+      title: string;
+      state: string;
+      draft: boolean;
+      author: string;
+      headRef: string;
+      baseRef: string;
+      url: string;
+      updatedAt: string;
+    }>
+  > {
+    const cleanRepo = this.#assertValidGitHubRepo(repoFullName);
+    const state = options?.state === "closed" || options?.state === "all" ? options.state : "open";
+    const limit = Math.min(50, Math.max(1, Math.trunc(options?.limit ?? 20)));
+    const pat = this.getActiveGitHubToken();
+    if (pat) {
+      const res = await fetch(
+        `https://api.github.com/repos/${cleanRepo}/pulls?state=${state}&per_page=${limit}&sort=updated&direction=desc`,
+        {
+          headers: {
+            Authorization: `Bearer ${pat}`,
+            Accept: "application/vnd.github+json",
+            "User-Agent": "SapBot-Desktop",
+          },
+          signal: AbortSignal.timeout(12_000),
+        },
+      );
+      if (!res.ok) {
+        throw new Error(`GitHub list pull requests failed (HTTP ${res.status}).`);
+      }
+      const items = (await res.json()) as Array<{
+        number?: number;
+        title?: string;
+        state?: string;
+        draft?: boolean;
+        user?: { login?: string };
+        head?: { ref?: string };
+        base?: { ref?: string };
+        html_url?: string;
+        updated_at?: string;
+      }>;
+      return items.map((pr) => ({
+        number: pr.number ?? 0,
+        title: pr.title ?? "",
+        state: pr.state ?? state,
+        draft: Boolean(pr.draft),
+        author: pr.user?.login ?? "",
+        headRef: pr.head?.ref ?? "",
+        baseRef: pr.base?.ref ?? "",
+        url: pr.html_url ?? "",
+        updatedAt: pr.updated_at ?? "",
+      }));
+    }
+
+    const cliRes = await runCliCommand("gh", [
+      "pr",
+      "list",
+      "--repo",
+      cleanRepo,
+      "--state",
+      state,
+      "--limit",
+      String(limit),
+      "--json",
+      "number,title,state,isDraft,author,headRefName,baseRefName,url,updatedAt",
+    ]);
+    if (!cliRes.ok || !cliRes.stdout) {
+      throw new Error(cliRes.stderr || "GitHub CLI failed to list pull requests.");
+    }
+    const items = JSON.parse(cliRes.stdout) as Array<{
+      number?: number;
+      title?: string;
+      state?: string;
+      isDraft?: boolean;
+      author?: { login?: string };
+      headRefName?: string;
+      baseRefName?: string;
+      url?: string;
+      updatedAt?: string;
+    }>;
+    return items.map((pr) => ({
+      number: pr.number ?? 0,
+      title: pr.title ?? "",
+      state: (pr.state ?? state).toLowerCase(),
+      draft: Boolean(pr.isDraft),
+      author: pr.author?.login ?? "",
+      headRef: pr.headRefName ?? "",
+      baseRef: pr.baseRefName ?? "",
+      url: pr.url ?? "",
+      updatedAt: pr.updatedAt ?? "",
+    }));
+  }
+
+  async getGitHubPullRequest(
+    repoFullName: string,
+    prNumber: number,
+  ): Promise<{
+    number: number;
+    title: string;
+    state: string;
+    merged: boolean;
+    draft: boolean;
+    author: string;
+    body: string;
+    headRef: string;
+    baseRef: string;
+    additions: number;
+    deletions: number;
+    changedFiles: number;
+    files: Array<{ filename: string; status: string; additions: number; deletions: number }>;
+    url: string;
+    updatedAt: string;
+  }> {
+    const cleanRepo = this.#assertValidGitHubRepo(repoFullName);
+    const num = Math.trunc(prNumber);
+    if (!Number.isFinite(num) || num <= 0) {
+      throw new Error("Pull request number must be a positive integer.");
+    }
+    const pat = this.getActiveGitHubToken();
+    if (pat) {
+      const headers = {
+        Authorization: `Bearer ${pat}`,
+        Accept: "application/vnd.github+json",
+        "User-Agent": "SapBot-Desktop",
+      };
+      const [prRes, filesRes] = await Promise.all([
+        fetch(`https://api.github.com/repos/${cleanRepo}/pulls/${num}`, {
+          headers,
+          signal: AbortSignal.timeout(12_000),
+        }),
+        fetch(`https://api.github.com/repos/${cleanRepo}/pulls/${num}/files?per_page=50`, {
+          headers,
+          signal: AbortSignal.timeout(12_000),
+        }),
+      ]);
+      if (!prRes.ok) {
+        throw new Error(`GitHub get pull request failed (HTTP ${prRes.status}).`);
+      }
+      const pr = (await prRes.json()) as {
+        number?: number;
+        title?: string;
+        state?: string;
+        merged?: boolean;
+        draft?: boolean;
+        user?: { login?: string };
+        body?: string | null;
+        head?: { ref?: string };
+        base?: { ref?: string };
+        additions?: number;
+        deletions?: number;
+        changed_files?: number;
+        html_url?: string;
+        updated_at?: string;
+      };
+      const rawFiles = filesRes.ok
+        ? ((await filesRes.json()) as Array<{
+            filename?: string;
+            status?: string;
+            additions?: number;
+            deletions?: number;
+          }>)
+        : [];
+      return {
+        number: pr.number ?? num,
+        title: pr.title ?? "",
+        state: pr.state ?? "open",
+        merged: Boolean(pr.merged),
+        draft: Boolean(pr.draft),
+        author: pr.user?.login ?? "",
+        body: pr.body ?? "",
+        headRef: pr.head?.ref ?? "",
+        baseRef: pr.base?.ref ?? "",
+        additions: pr.additions ?? 0,
+        deletions: pr.deletions ?? 0,
+        changedFiles: pr.changed_files ?? rawFiles.length,
+        files: rawFiles.map((f) => ({
+          filename: f.filename ?? "",
+          status: f.status ?? "modified",
+          additions: f.additions ?? 0,
+          deletions: f.deletions ?? 0,
+        })),
+        url: pr.html_url ?? "",
+        updatedAt: pr.updated_at ?? "",
+      };
+    }
+
+    const cliRes = await runCliCommand("gh", [
+      "pr",
+      "view",
+      String(num),
+      "--repo",
+      cleanRepo,
+      "--json",
+      "number,title,state,isDraft,author,body,headRefName,baseRefName,additions,deletions,changedFiles,files,url,updatedAt",
+    ]);
+    if (!cliRes.ok || !cliRes.stdout) {
+      throw new Error(cliRes.stderr || "GitHub CLI failed to read pull request.");
+    }
+    const pr = JSON.parse(cliRes.stdout) as {
+      number?: number;
+      title?: string;
+      state?: string;
+      isDraft?: boolean;
+      author?: { login?: string };
+      body?: string;
+      headRefName?: string;
+      baseRefName?: string;
+      additions?: number;
+      deletions?: number;
+      changedFiles?: number;
+      files?: Array<{ path?: string; additions?: number; deletions?: number }>;
+      url?: string;
+      updatedAt?: string;
+    };
+    const normalizedState = (pr.state ?? "open").toLowerCase();
+    return {
+      number: pr.number ?? num,
+      title: pr.title ?? "",
+      state: normalizedState,
+      merged: normalizedState === "merged",
+      draft: Boolean(pr.isDraft),
+      author: pr.author?.login ?? "",
+      body: pr.body ?? "",
+      headRef: pr.headRefName ?? "",
+      baseRef: pr.baseRefName ?? "",
+      additions: pr.additions ?? 0,
+      deletions: pr.deletions ?? 0,
+      changedFiles: pr.changedFiles ?? pr.files?.length ?? 0,
+      files: (pr.files ?? []).slice(0, 50).map((f) => ({
+        filename: f.path ?? "",
+        status: "modified",
+        additions: f.additions ?? 0,
+        deletions: f.deletions ?? 0,
+      })),
+      url: pr.url ?? "",
+      updatedAt: pr.updatedAt ?? "",
+    };
+  }
+
+  async createGitHubComment(
+    repoFullName: string,
+    issueOrPrNumber: number,
+    body: string,
+  ): Promise<{ id: number; url: string; body: string }> {
+    const cleanRepo = this.#assertValidGitHubRepo(repoFullName);
+    const num = Math.trunc(issueOrPrNumber);
+    if (!Number.isFinite(num) || num <= 0) {
+      throw new Error("Issue or PR number must be a positive integer.");
+    }
+    const trimmedBody = body.trim();
+    if (!trimmedBody) {
+      throw new Error("Comment body cannot be empty.");
+    }
+    const pat = this.getActiveGitHubToken();
+    if (pat) {
+      const res = await fetch(`https://api.github.com/repos/${cleanRepo}/issues/${num}/comments`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${pat}`,
+          Accept: "application/vnd.github+json",
+          "Content-Type": "application/json",
+          "User-Agent": "SapBot-Desktop",
+        },
+        body: JSON.stringify({ body: trimmedBody }),
+        signal: AbortSignal.timeout(12_000),
+      });
+      if (!res.ok) {
+        throw new Error(`GitHub comment creation failed (HTTP ${res.status}).`);
+      }
+      const created = (await res.json()) as { id?: number; html_url?: string; body?: string };
+      return {
+        id: created.id ?? 0,
+        url: created.html_url ?? "",
+        body: created.body ?? trimmedBody,
+      };
+    }
+
+    const cliRes = await runCliCommand(
+      "gh",
+      ["issue", "comment", String(num), "--repo", cleanRepo, "--body", trimmedBody],
+      undefined,
+      15_000,
+    );
+    if (!cliRes.ok) {
+      throw new Error(cliRes.stderr || "GitHub CLI failed to create comment.");
+    }
+    return {
+      id: 0,
+      url: cliRes.stdout.trim(),
+      body: trimmedBody,
+    };
+  }
+
+  async searchGitHubCode(
+    query: string,
+    options?: { repo?: string; limit?: number },
+  ): Promise<
+    Array<{
+      repository: string;
+      path: string;
+      url: string;
+      snippets: string[];
+    }>
+  > {
+    const trimmed = query.trim();
+    if (!trimmed) {
+      throw new Error("GitHub code search query is required.");
+    }
+    const limit = Math.min(30, Math.max(1, Math.trunc(options?.limit ?? 15)));
+    const repoFilter = options?.repo?.trim() ? this.#assertValidGitHubRepo(options.repo) : null;
+    const fullQuery = repoFilter ? `${trimmed} repo:${repoFilter}` : trimmed;
+
+    const pat = this.getActiveGitHubToken();
+    if (pat) {
+      const res = await fetch(
+        `https://api.github.com/search/code?q=${encodeURIComponent(fullQuery)}&per_page=${limit}`,
+        {
+          headers: {
+            Authorization: `Bearer ${pat}`,
+            Accept: "application/vnd.github.text-match+json",
+            "User-Agent": "SapBot-Desktop",
+          },
+          signal: AbortSignal.timeout(12_000),
+        },
+      );
+      if (!res.ok) {
+        throw new Error(`GitHub code search failed (HTTP ${res.status}).`);
+      }
+      const payload = (await res.json()) as {
+        items?: Array<{
+          path?: string;
+          html_url?: string;
+          repository?: { full_name?: string };
+          text_matches?: Array<{ fragment?: string }>;
+        }>;
+      };
+      return (payload.items ?? []).map((item) => ({
+        repository: item.repository?.full_name ?? repoFilter ?? "",
+        path: item.path ?? "",
+        url: item.html_url ?? "",
+        snippets: (item.text_matches ?? [])
+          .map((m) => m.fragment?.trim() ?? "")
+          .filter(Boolean)
+          .slice(0, 3),
+      }));
+    }
+
+    const cliArgs = [
+      "search",
+      "code",
+      trimmed,
+      "--limit",
+      String(limit),
+      "--json",
+      "path,repository,url,textMatches",
+    ];
+    if (repoFilter) {
+      cliArgs.push("--repo", repoFilter);
+    }
+    const cliRes = await runCliCommand("gh", cliArgs, undefined, 15_000);
+    if (!cliRes.ok || !cliRes.stdout) {
+      throw new Error(cliRes.stderr || "GitHub CLI code search failed.");
+    }
+    const items = JSON.parse(cliRes.stdout) as Array<{
+      path?: string;
+      url?: string;
+      repository?: { nameWithOwner?: string };
+      textMatches?: Array<{ fragment?: string }>;
+    }>;
+    return items.map((item) => ({
+      repository: item.repository?.nameWithOwner ?? repoFilter ?? "",
+      path: item.path ?? "",
+      url: item.url ?? "",
+      snippets: (item.textMatches ?? [])
+        .map((m) => m.fragment?.trim() ?? "")
+        .filter(Boolean)
+        .slice(0, 3),
+    }));
+  }
+
   // ---- 1Password Connector ----
 
   async getOnePasswordStatus(): Promise<OnePasswordConnectorStatus> {
