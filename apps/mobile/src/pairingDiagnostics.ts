@@ -320,8 +320,8 @@ export function assessHostCompatibility(
   if (paused) {
     warnings.push(
       lang === "en"
-        ? "Mobile Bridge access is currently PAUSED on this host. Resume it from SapBot Desktop → Settings → Mobile Connect."
-        : "Akses Bridge Seluler di host ini sedang DIJEDA (Paused). Aktifkan kembali dari SapBot Desktop → Pengaturan → Koneksi Seluler.",
+        ? "Remote Bridge access is currently PAUSED on this host. Resume it from Server Settings → Security & Access or Hosted Web Console."
+        : "Akses Bridge di host ini sedang DIJEDA (Paused). Aktifkan kembali dari Setelan Server → Keamanan & Akses atau Konsol Web.",
     );
   }
   if (!versionCompatible && hostVersion) {
@@ -384,8 +384,8 @@ export function diagnosePairingFailure(err: unknown, lang: AppLanguage = "id"): 
     return {
       message:
         lang === "en"
-          ? "Remote/Mobile Bridge access is currently paused on the host. Resume Mobile Bridge in SapBot Desktop → Settings → Mobile Connect."
-          : "Akses Bridge pada host sedang dijeda (Paused). Lanjutkan kembali dari SapBot Desktop → Pengaturan → Koneksi Seluler.",
+          ? "Remote Bridge access is currently paused on the host. Tap Resume Bridge below, or resume it from Server Settings → Security & Access."
+          : "Akses Bridge pada host sedang dijeda (Paused). Ketuk Lanjutkan Bridge di bawah, atau aktifkan dari Setelan Server → Keamanan & Akses.",
       isRevokedOrUnauthorized: false,
       isPaused: true,
       isPendingApproval: false,
@@ -422,8 +422,9 @@ export function diagnosePairingFailure(err: unknown, lang: AppLanguage = "id"): 
     return {
       message:
         lang === "en"
-          ? "Initial remote setup requires the Bootstrap Pairing Token from your server logs (or pair via Token / Pairing Link first)."
-          : "Setup awal jarak jauh membutuhkan Bootstrap Pairing Token dari log server Anda (atau tautkan lewat Token / Tautan Pairing terlebih dahulu).",
+          ? 'Initial remote setup requires the Bootstrap Pairing Token. Run "sapbot-server --print-pairing" on your VPS host, or pair via Token / Pairing Link first.'
+          : 'Setup awal jarak jauh membutuhkan Bootstrap Pairing Token. Jalankan "sapbot-server --print-pairing" di VPS Anda, atau tautkan lewat Token / Tautan Pairing terlebih dahulu.',
+      suggestedAuthMode: "setup",
       isRevokedOrUnauthorized: false,
       isPaused: false,
       isPendingApproval: false,

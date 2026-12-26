@@ -179,7 +179,8 @@ function AgentsWorkspace() {
   const reducedMotion = useReducedMotion();
   const [activeTab, setActiveTab] = useState<MobileTab>("agents");
   const [segBarWidth, setSegBarWidth] = useState(0);
-  const segStepWidth = segBarWidth > 24 ? (segBarWidth - 22) / 4 : 0;
+  const segStepWidth =
+    segBarWidth > 24 ? (segBarWidth - (8 + (TAB_ORDER.length - 1) * 4 + 2)) / TAB_ORDER.length : 0;
   const tabIndicatorX = useSharedValue(0);
 
   useEffect(() => {
@@ -257,6 +258,7 @@ function AgentsWorkspace() {
   useEffect(() => {
     if (
       params.tab === "channels" ||
+      params.tab === "workspace" ||
       params.tab === "routines" ||
       params.tab === "workflows" ||
       params.tab === "agents"

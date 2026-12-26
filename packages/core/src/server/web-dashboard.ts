@@ -70,6 +70,10 @@ export const WEB_DASHBOARD_HTML = `<!doctype html>
             <span>Password</span>
             <input id="login-password" type="password" autocomplete="current-password" required placeholder="••••••••" />
           </label>
+          <label class="remember-row">
+            <input id="login-remember" type="checkbox" checked />
+            <span>Remember session in this browser</span>
+          </label>
           <button type="submit" class="btn btn-primary">Sign In</button>
         </form>
 
@@ -83,8 +87,13 @@ export const WEB_DASHBOARD_HTML = `<!doctype html>
             <input id="setup-password" type="password" autocomplete="new-password" required minlength="8" placeholder="Create strong password" />
           </label>
           <label class="field">
-            <span>Pairing Token (optional on localhost)</span>
+            <span id="setup-pairing-label">Pairing Token (optional on localhost)</span>
             <input id="setup-pairing" type="password" autocomplete="off" placeholder="Paste pairing token for VPS setup" />
+            <span id="setup-pairing-hint" class="muted tiny hidden">On your VPS, run: sapbot-server --print-pairing</span>
+          </label>
+          <label class="remember-row">
+            <input id="setup-remember" type="checkbox" checked />
+            <span>Remember session in this browser</span>
           </label>
           <button type="submit" class="btn btn-primary">Create Owner Account</button>
         </form>
@@ -93,6 +102,10 @@ export const WEB_DASHBOARD_HTML = `<!doctype html>
           <label class="field">
             <span>Host / Session Bearer Token</span>
             <input id="token-input" type="password" autocomplete="off" required placeholder="Paste Bearer token" />
+          </label>
+          <label class="remember-row">
+            <input id="token-remember" type="checkbox" checked />
+            <span>Remember session in this browser</span>
           </label>
           <button type="submit" class="btn btn-primary">Connect with Token</button>
         </form>
@@ -128,6 +141,10 @@ export const WEB_DASHBOARD_HTML = `<!doctype html>
             <span>Notifications</span>
             <span id="nav-unread-badge" class="badge hidden">0</span>
           </button>
+          <button type="button" class="nav-item" data-nav="security">
+            <span>Security &amp; Setup</span>
+            <span id="nav-pin-badge" class="badge hidden">!</span>
+          </button>
         </nav>
 
         <div class="sidebar-foot">
@@ -155,6 +172,10 @@ export const WEB_DASHBOARD_HTML = `<!doctype html>
           </div>
         </header>
 
+        <div id="pin-setup-banner" class="alert alert-warn hidden" role="status">
+          <span>Admin PIN is not configured yet on this host. Set an Admin PIN to enable ESTOP, approvals, and Daily Brief edits.</span>
+          <button type="button" id="pin-setup-banner-btn" class="btn btn-primary btn-sm">Set Admin PIN</button>
+        </div>
         <div id="toast-bar" class="toast hidden" role="status"></div>
         <div id="approvals-strip" class="approvals-strip hidden"></div>
 
@@ -164,7 +185,23 @@ export const WEB_DASHBOARD_HTML = `<!doctype html>
         <section id="panel-kanban" class="panel hidden"></section>
         <section id="panel-swarms" class="panel hidden"></section>
         <section id="panel-inbox" class="panel hidden"></section>
+        <section id="panel-security" class="panel hidden"></section>
       </main>
+    </div>
+
+    <div id="pin-modal-backdrop" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="pin-modal-title">
+      <form id="pin-modal-form" class="card modal-card">
+        <h3 id="pin-modal-title">Admin PIN Required</h3>
+        <p id="pin-modal-desc" class="muted tiny">Enter your Remote Admin PIN to authorize this protected action.</p>
+        <label class="field">
+          <span>Admin PIN</span>
+          <input id="pin-modal-input" type="password" autocomplete="off" required placeholder="Enter Admin PIN" />
+        </label>
+        <div class="row-gap">
+          <button type="submit" class="btn btn-primary btn-sm">Unlock &amp; Continue</button>
+          <button type="button" id="pin-modal-cancel" class="btn btn-secondary btn-sm">Cancel</button>
+        </div>
+      </form>
     </div>
   </div>
   <script type="module" src="/dashboard/app.js"></script>
@@ -356,14 +393,32 @@ html[data-theme="light"] .alert-danger { color: #b91c1c; }
   .list-col { max-height: 180px; }
   .chat-shell { height: 64vh; }
 }
+.remember-row { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); cursor: pointer; }
+.alert-warn {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+  margin: 12px 20px 0; padding: 10px 14px; border-radius: 10px;
+  border: 1px solid rgba(255, 152, 41, 0.45); background: rgba(255, 152, 41, 0.12);
+  color: #ffd399; font-size: 12px;
+}
+.modal-backdrop {
+  position: fixed; inset: 0; z-index: 80;
+  display: flex; align-items: center; justify-content: center;
+  background: rgba(0, 0, 0, 0.62); padding: 16px;
+}
+.modal-card { width: 100%; max-width: 400px; display: flex; flex-direction: column; gap: 12px; }
 `;
 
 export const WEB_DASHBOARD_JS = `const STORAGE_TOKEN_KEY = "sapbot.web.token";
 const STORAGE_THEME_KEY = "sapbot.web.theme";
 
 const state = {
-  token: sessionStorage.getItem(STORAGE_TOKEN_KEY) || "",
+  token: localStorage.getItem(STORAGE_TOKEN_KEY) || sessionStorage.getItem(STORAGE_TOKEN_KEY) || "",
   adminPin: "",
+  hostInfo: null,
+  adminPinConfigured: true,
+  bridgePaused: false,
+  devices: [],
+  providers: [],
   descriptor: null,
   activeNav: "overview",
   drawerOpen: false,
@@ -787,7 +842,17 @@ async function api(method, path, body) {
     if (res.status === 401 && state.token) {
       disconnectSession("Session expired or unauthorized. Please sign in again.");
     }
-    throw new Error(data.error || "Request failed (" + res.status + ")");
+    const errMsg = data.error || "Request failed (" + res.status + ")";
+    if (res.status === 403 && /admin pin/i.test(errMsg)) {
+      if (/not configured/i.test(errMsg)) {
+        state.adminPinConfigured = false;
+        updatePinSetupBanner();
+        switchNav("security");
+      } else {
+        openPinPromptModal(errMsg);
+      }
+    }
+    throw new Error(errMsg);
   }
   return data;
 }
@@ -814,6 +879,7 @@ async function downloadMediaFile(filePath, fileName) {
 
 function disconnectSession(reason) {
   state.token = "";
+  localStorage.removeItem(STORAGE_TOKEN_KEY);
   sessionStorage.removeItem(STORAGE_TOKEN_KEY);
   setDrawerOpen(false);
   if (state.ws) {
@@ -1055,6 +1121,52 @@ function renderApprovalsStrip() {
             className: "btn btn-danger btn-sm",
             text: "Cancel",
             onClick: () => void resolveInteraction(req.id, { approved: false }, "Form cancelled."),
+          }),
+        ]),
+      );
+    } else if (req.kind === "connect_service") {
+      let secretVal = "";
+      const cBox = el("div", { className: "stack-sm" });
+      if (req.authorizeUrl && isSafeHref(req.authorizeUrl)) {
+        cBox.appendChild(
+          el("a", {
+            href: req.authorizeUrl,
+            target: "_blank",
+            rel: "noopener noreferrer",
+            className: "btn btn-secondary btn-sm",
+            text: "Open Authorization Link",
+          }),
+        );
+      }
+      cBox.appendChild(
+        el("input", {
+          type: "password",
+          className: "input",
+          placeholder: req.secretLabel || "Optional access token / API key",
+          onInput: (ev) => {
+            secretVal = ev.target.value;
+          },
+        }),
+      );
+      card.appendChild(cBox);
+      card.appendChild(
+        el("div", { className: "row-gap" }, [
+          el("button", {
+            type: "button",
+            className: "btn btn-primary btn-sm",
+            text: req.confirmLabel || "Connect Service",
+            onClick: () =>
+              void resolveInteraction(
+                req.id,
+                { approved: true, ...(secretVal.trim() ? { secretValue: secretVal.trim() } : {}) },
+                "Service connection submitted.",
+              ),
+          }),
+          el("button", {
+            type: "button",
+            className: "btn btn-danger btn-sm",
+            text: req.cancelLabel || "Cancel",
+            onClick: () => void resolveInteraction(req.id, { approved: false }, "Connection cancelled."),
           }),
         ]),
       );
@@ -2129,6 +2241,333 @@ async function loadInteractions() {
   if (state.activeNav === "overview") renderOverview();
 }
 
+function updatePinSetupBanner() {
+  const banner = $("pin-setup-banner");
+  const badge = $("nav-pin-badge");
+  const show = state.adminPinConfigured === false;
+  if (banner) banner.classList.toggle("hidden", !show);
+  if (badge) badge.classList.toggle("hidden", !show);
+}
+
+function openPinPromptModal(descText) {
+  const backdrop = $("pin-modal-backdrop");
+  const desc = $("pin-modal-desc");
+  const input = $("pin-modal-input");
+  if (!backdrop || !input) return;
+  if (desc && descText) desc.textContent = descText;
+  input.value = state.adminPin || "";
+  backdrop.classList.remove("hidden");
+  setTimeout(() => input.focus(), 20);
+}
+
+function closePinPromptModal() {
+  const backdrop = $("pin-modal-backdrop");
+  if (backdrop) backdrop.classList.add("hidden");
+}
+
+async function loadSecurityPanel() {
+  try {
+    const [infoRes, devRes, provRes] = await Promise.all([
+      api("GET", "/api/info"),
+      api("GET", "/api/auth/devices").catch(() => ({ devices: [] })),
+      api("GET", "/api/providers").catch(() => ({ providers: [] })),
+    ]);
+    state.hostInfo = infoRes;
+    state.adminPinConfigured = infoRes.adminPinConfigured !== false;
+    state.bridgePaused = Boolean(infoRes.paused);
+    state.devices = Array.isArray(devRes.devices) ? devRes.devices : [];
+    state.providers = Array.isArray(provRes.providers) ? provRes.providers : [];
+    updatePinSetupBanner();
+  } catch {
+    // Ignore partial security fetch failures
+  }
+  renderSecurityPanel();
+}
+
+function renderSecurityPanel() {
+  const panel = $("panel-security");
+  if (!panel) return;
+  panel.textContent = "";
+
+  const grid = el("div", { className: "stack" });
+
+  // 1. Admin PIN setup & update card
+  const pinCard = el("div", { className: "card stack-sm" });
+  pinCard.appendChild(
+    el("div", { className: "row-between" }, [
+      el("strong", { text: "Remote Admin PIN" }),
+      el("span", {
+        className: "pill " + (state.adminPinConfigured ? "pill-ok" : "pill-warn"),
+        text: state.adminPinConfigured ? "Configured" : "Not Configured",
+      }),
+    ]),
+  );
+  pinCard.appendChild(
+    el("div", {
+      className: "muted tiny",
+      text: "Required on remote VPS hosts for ESTOP, privileged approvals, Daily Brief edits, provider keys, and device management.",
+    }),
+  );
+
+  let newPinVal = "";
+  let confirmPinVal = "";
+  let ownerPwVal = "";
+  let currentPinVal = state.adminPin || "";
+
+  const pinForm = el("form", {
+    className: "stack-sm",
+    onSubmit: async (ev) => {
+      ev.preventDefault();
+      const pin = newPinVal.trim();
+      if (pin.length < 4 || pin.length > 32) {
+        showToast("Admin PIN must be 4 to 32 characters.");
+        return;
+      }
+      if (pin !== confirmPinVal.trim()) {
+        showToast("Admin PIN confirmation does not match.");
+        return;
+      }
+      try {
+        if (currentPinVal.trim()) {
+          state.adminPin = currentPinVal.trim();
+          const sideInput = $("admin-pin-input");
+          if (sideInput) sideInput.value = state.adminPin;
+        }
+        await api("POST", "/api/admin/pin", {
+          pin,
+          ...(ownerPwVal.trim() ? { ownerPassword: ownerPwVal.trim() } : {}),
+        });
+        state.adminPin = pin;
+        state.adminPinConfigured = true;
+        const sideInput = $("admin-pin-input");
+        if (sideInput) sideInput.value = pin;
+        updatePinSetupBanner();
+        showToast("Remote Admin PIN saved and unlocked for this session.");
+        await loadSecurityPanel();
+      } catch (err) {
+        showToast(err.message);
+      }
+    },
+  });
+
+  if (state.adminPinConfigured) {
+    pinForm.appendChild(
+      el("label", { className: "field" }, [
+        el("span", { text: "Current Admin PIN" }),
+        el("input", {
+          type: "password",
+          className: "input",
+          value: currentPinVal,
+          placeholder: "Current Admin PIN",
+          onInput: (ev) => { currentPinVal = ev.target.value; },
+        }),
+      ]),
+    );
+  } else {
+    pinForm.appendChild(
+      el("label", { className: "field" }, [
+        el("span", { text: "Owner Password (required when signed in with Owner account)" }),
+        el("input", {
+          type: "password",
+          className: "input",
+          placeholder: "Enter Owner password (leave blank if using master token)",
+          onInput: (ev) => { ownerPwVal = ev.target.value; },
+        }),
+      ]),
+    );
+  }
+
+  pinForm.appendChild(
+    el("label", { className: "field" }, [
+      el("span", { text: state.adminPinConfigured ? "New Admin PIN (4–32 chars)" : "Set Admin PIN (4–32 chars)" }),
+      el("input", {
+        type: "password",
+        className: "input",
+        required: true,
+        placeholder: "••••••",
+        onInput: (ev) => { newPinVal = ev.target.value; },
+      }),
+    ]),
+  );
+  pinForm.appendChild(
+    el("label", { className: "field" }, [
+      el("span", { text: "Confirm Admin PIN" }),
+      el("input", {
+        type: "password",
+        className: "input",
+        required: true,
+        placeholder: "••••••",
+        onInput: (ev) => { confirmPinVal = ev.target.value; },
+      }),
+    ]),
+  );
+  pinForm.appendChild(
+    el("div", { className: "row-gap" }, [
+      el("button", {
+        type: "submit",
+        className: "btn btn-primary btn-sm",
+        text: state.adminPinConfigured ? "Update Admin PIN" : "Set Admin PIN",
+      }),
+    ]),
+  );
+  pinCard.appendChild(pinForm);
+  grid.appendChild(pinCard);
+
+  // 2. Remote Bridge Pause / Resume card
+  const bridgeCard = el("div", { className: "card row-between" }, [
+    el("div", {}, [
+      el("strong", { text: "Remote Bridge Access" }),
+      el("div", {
+        className: "muted tiny",
+        text: state.bridgePaused
+          ? "Bridge is currently PAUSED. Remote clients are blocked until resumed."
+          : "Bridge is active and accepting authenticated clients.",
+      }),
+    ]),
+    el("button", {
+      type: "button",
+      className: state.bridgePaused ? "btn btn-primary btn-sm" : "btn btn-danger btn-sm",
+      text: state.bridgePaused ? "Resume Bridge" : "Pause Bridge",
+      onClick: async () => {
+        try {
+          await api("POST", "/api/bridge/pause", { paused: !state.bridgePaused });
+          showToast(state.bridgePaused ? "Remote Bridge resumed." : "Remote Bridge paused.");
+          await loadSecurityPanel();
+        } catch (err) {
+          showToast(err.message);
+        }
+      },
+    }),
+  ]);
+  grid.appendChild(bridgeCard);
+
+  // 3. Quick Provider API Key card
+  const provCard = el("div", { className: "card stack-sm" });
+  provCard.appendChild(el("strong", { text: "Quick AI Provider API Key" }));
+  provCard.appendChild(
+    el("div", {
+      className: "muted tiny",
+      text: "Save an encrypted provider API key directly to this host (requires Admin PIN on remote VPS).",
+    }),
+  );
+  let selectedProv = "anthropic";
+  let provKeyVal = "";
+  const provOptions = [
+    ["anthropic", "Anthropic (Claude)"],
+    ["openai", "OpenAI"],
+    ["gemini", "Google Gemini"],
+    ["openrouter", "OpenRouter"],
+    ["xai", "xAI (Grok)"],
+    ["deepseek", "DeepSeek"],
+    ["groq", "Groq"],
+  ];
+  const provSelect = el(
+    "select",
+    {
+      className: "input",
+      onChange: (ev) => { selectedProv = ev.target.value; },
+    },
+    provOptions.map(([id, label]) => el("option", { value: id, text: label })),
+  );
+  const provForm = el(
+    "form",
+    {
+      className: "stack-sm",
+      onSubmit: async (ev) => {
+        ev.preventDefault();
+        if (!provKeyVal.trim()) return;
+        try {
+          await api("POST", "/api/providers/credentials", {
+            providerId: selectedProv,
+            apiKey: provKeyVal.trim(),
+          });
+          provKeyVal = "";
+          showToast("Saved encrypted API key for " + selectedProv + ".");
+          await loadSecurityPanel();
+        } catch (err) {
+          showToast(err.message);
+        }
+      },
+    },
+    [
+      el("label", { className: "field" }, [el("span", { text: "Provider" }), provSelect]),
+      el("label", { className: "field" }, [
+        el("span", { text: "API Key" }),
+        el("input", {
+          type: "password",
+          className: "input",
+          required: true,
+          placeholder: "sk-...",
+          onInput: (ev) => { provKeyVal = ev.target.value; },
+        }),
+      ]),
+      el("div", { className: "row-gap" }, [
+        el("button", { type: "submit", className: "btn btn-primary btn-sm", text: "Save API Key" }),
+      ]),
+    ],
+  );
+  provCard.appendChild(provForm);
+  grid.appendChild(provCard);
+
+  // 4. Connected Devices card
+  const devCard = el("div", { className: "card stack-sm" });
+  devCard.appendChild(el("strong", { text: "Connected Devices (" + state.devices.length + ")" }));
+  if (state.devices.length === 0) {
+    devCard.appendChild(el("div", { className: "muted tiny", text: "No registered device sessions yet." }));
+  } else {
+    for (const dev of state.devices) {
+      const actions = [];
+      if (dev.status === "pending") {
+        actions.push(
+          el("button", {
+            type: "button",
+            className: "btn btn-primary btn-sm",
+            text: "Approve",
+            onClick: async () => {
+              try {
+                await api("POST", "/api/auth/devices/" + encodeURIComponent(dev.id) + "/approve", {});
+                showToast("Approved " + dev.deviceName);
+                await loadSecurityPanel();
+              } catch (err) {
+                showToast(err.message);
+              }
+            },
+          }),
+        );
+      }
+      if (dev.status !== "revoked" && !dev.current) {
+        actions.push(
+          el("button", {
+            type: "button",
+            className: "btn btn-danger btn-sm",
+            text: "Revoke",
+            onClick: async () => {
+              try {
+                await api("POST", "/api/auth/devices/" + encodeURIComponent(dev.id) + "/revoke", {});
+                showToast("Revoked " + dev.deviceName);
+                await loadSecurityPanel();
+              } catch (err) {
+                showToast(err.message);
+              }
+            },
+          }),
+        );
+      }
+      devCard.appendChild(
+        el("div", { className: "row-between" }, [
+          el("div", {}, [
+            el("div", { text: dev.deviceName + (dev.current ? " (This Browser)" : "") }),
+            el("div", { className: "muted tiny mono", text: dev.status + " · " + (dev.platform || "web") }),
+          ]),
+          el("div", { className: "row-gap" }, actions),
+        ]),
+      );
+    }
+  }
+  grid.appendChild(devCard);
+  panel.appendChild(grid);
+}
+
 async function refreshAll() {
   await Promise.all([
     loadOverviewAndBriefs(),
@@ -2137,13 +2576,24 @@ async function refreshAll() {
     loadSwarmsAndArtifacts(),
     loadInbox(),
     loadInteractions(),
+    loadSecurityPanel(),
   ]);
 }
 
-async function enterConsole(token) {
+async function enterConsole(token, remember = true) {
   state.token = token;
-  sessionStorage.setItem(STORAGE_TOKEN_KEY, token);
+  if (remember) {
+    localStorage.setItem(STORAGE_TOKEN_KEY, token);
+    sessionStorage.removeItem(STORAGE_TOKEN_KEY);
+  } else {
+    sessionStorage.setItem(STORAGE_TOKEN_KEY, token);
+    localStorage.removeItem(STORAGE_TOKEN_KEY);
+  }
   const info = await api("GET", "/api/info");
+  state.hostInfo = info;
+  state.adminPinConfigured = info.adminPinConfigured !== false;
+  state.bridgePaused = Boolean(info.paused);
+  updatePinSetupBanner();
   $("sidebar-host").textContent = (info.hostName || info.name || "SapBot") + " · " + (info.mode || "local");
   $("auth-view").classList.add("hidden");
   $("console-view").classList.remove("hidden");
@@ -2162,6 +2612,7 @@ function switchNav(navId) {
     kanban: "Kanban Board",
     swarms: "Swarms & Canvas",
     inbox: "Notifications",
+    security: "Security & Setup",
   };
   $("page-title").textContent = titles[navId] || "SapBot";
   for (const btn of document.querySelectorAll("[data-nav]")) {
@@ -2205,10 +2656,10 @@ function wireEvents() {
         deviceName: "Web Console (" + navigator.platform + ")",
       });
       if (res.pendingApproval) {
-        showAuthError("Device pending owner approval. Approve this device from Desktop or CLI and retry.");
+        showAuthError("Device pending owner approval. Approve this device from an already signed-in SapBot Desktop, Mobile, or Web Console session and retry.");
         return;
       }
-      await enterConsole(res.token);
+      await enterConsole(res.token, Boolean($("login-remember")?.checked));
     } catch (err) {
       showAuthError(err.message);
     }
@@ -2225,7 +2676,7 @@ function wireEvents() {
         deviceName: "Web Console Owner",
         ...(pairingToken ? { pairingToken } : {}),
       });
-      await enterConsole(res.token);
+      await enterConsole(res.token, Boolean($("setup-remember")?.checked));
     } catch (err) {
       showAuthError(err.message);
     }
@@ -2237,11 +2688,31 @@ function wireEvents() {
     const tok = $("token-input").value.trim();
     if (!tok) return;
     try {
-      await enterConsole(tok);
+      await enterConsole(tok, Boolean($("token-remember")?.checked));
     } catch (err) {
       disconnectSession(err.message);
     }
   });
+
+  const pinBannerBtn = $("pin-setup-banner-btn");
+  if (pinBannerBtn) pinBannerBtn.addEventListener("click", () => switchNav("security"));
+
+  const pinModalCancel = $("pin-modal-cancel");
+  if (pinModalCancel) pinModalCancel.addEventListener("click", () => closePinPromptModal());
+
+  const pinModalForm = $("pin-modal-form");
+  if (pinModalForm) {
+    pinModalForm.addEventListener("submit", (ev) => {
+      ev.preventDefault();
+      const pinVal = $("pin-modal-input").value.trim();
+      if (!pinVal) return;
+      state.adminPin = pinVal;
+      const sideInput = $("admin-pin-input");
+      if (sideInput) sideInput.value = pinVal;
+      closePinPromptModal();
+      showToast("Admin PIN unlocked for this session — please click the action again to continue.");
+    });
+  }
 
   for (const btn of document.querySelectorAll("[data-nav]")) {
     btn.addEventListener("click", () => switchNav(btn.getAttribute("data-nav")));
@@ -2300,6 +2771,20 @@ async function boot() {
       (desc.version || "0.9.0") +
       " · " +
       (desc.mode || "local").toUpperCase();
+    const isRemoteHost =
+      desc.mode === "vps" ||
+      !["localhost", "127.0.0.1", "::1"].includes(String(window.location.hostname || "").toLowerCase());
+    if (isRemoteHost) {
+      const lbl = $("setup-pairing-label");
+      const inp = $("setup-pairing");
+      const hint = $("setup-pairing-hint");
+      if (lbl) lbl.textContent = "Bootstrap Pairing Token (required for remote VPS)";
+      if (inp) {
+        inp.required = true;
+        inp.placeholder = "Paste pairing token from sapbot-server --print-pairing";
+      }
+      if (hint) hint.classList.remove("hidden");
+    }
     if (desc.authConfigured === false) {
       const setupBtn = document.querySelector('[data-auth-tab="setup"]');
       if (setupBtn) setupBtn.click();

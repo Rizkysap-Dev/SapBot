@@ -1090,7 +1090,10 @@ export async function handleAgentsThreadsRoutes(ctx: RouteContext): Promise<bool
         pending.threadId === "remote-desktop")
     ) {
       writeJson(res, 403, {
-        error: "Remote Desktop approval must be resolved on the host Mac.",
+        error:
+          ctx.mode === "vps"
+            ? "Remote Desktop approval must be resolved on the VPS host."
+            : "Remote Desktop approval must be resolved on the host Mac.",
       });
       return true;
     }

@@ -192,7 +192,8 @@ export async function handlePublicAuthRoutes(ctx: PreAuthRouteContext): Promise<
       if (!auth.hasValidBootstrapPairingToken(req, body.pairingToken) && !allowDirectLoopbackSetup) {
         auth.recordLoginResult(req, false);
         writeJson(res, 401, {
-          error: "Bootstrap pairing token is required to initialize the owner account.",
+          error:
+            'Bootstrap pairing token is required to initialize the owner account. Run "sapbot-server --print-pairing" on your VPS host, or copy the pairing token from SapBot Desktop → Settings → Mobile Connect.',
         });
         return true;
       }
@@ -647,7 +648,7 @@ export async function handleAuthRoutes(ctx: RouteContext): Promise<boolean> {
           }
           writeJson(res, 403, {
             error:
-              "Master pairing token or verified owner password is required to set the initial Remote Admin PIN.",
+              "Enter your verified owner password (or connect with the master pairing token) to set the initial Remote Admin PIN.",
           });
           return true;
         }

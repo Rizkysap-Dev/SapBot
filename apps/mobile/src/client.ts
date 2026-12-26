@@ -407,6 +407,14 @@ export class SapBotMobileClient {
     return this.request("/api/admin/pin-status");
   }
 
+  async setBridgePaused(paused: boolean, adminPin?: string): Promise<{ paused: boolean }> {
+    return this.request<{ paused: boolean }>("/api/bridge/pause", {
+      method: "POST",
+      headers: this.adminHeaders(adminPin),
+      body: JSON.stringify({ paused }),
+    });
+  }
+
   async setAdminPin(input: {
     pin: string;
     currentPin?: string;

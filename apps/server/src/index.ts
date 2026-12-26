@@ -114,6 +114,8 @@ async function main(): Promise<void> {
       name: descriptor.name,
       listen: `${config.host}:${info.port}`,
       endpoint: primaryEndpoint,
+      webConsoleUrl: primaryEndpoint,
+      pairingHint: "Run --print-pairing to print the bootstrap pairing URL and QR code.",
       dataDir: config.dataDir,
       workspaceRoot: config.workspaceRoot,
       trustProxy: config.trustProxy,

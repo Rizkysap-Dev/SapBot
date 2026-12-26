@@ -509,6 +509,8 @@ export function AppSecuritySection({
 export function HostTelemetryPolicySection({
   client,
   isVpsHost,
+  isDeviceSession = false,
+  openPinEditorSignal = 0,
   metrics,
   adminPinConfigured,
   serverSettings,
@@ -528,6 +530,8 @@ export function HostTelemetryPolicySection({
 }: {
   client: SapBotMobileClient | null;
   isVpsHost: boolean;
+  isDeviceSession?: boolean;
+  openPinEditorSignal?: number;
   metrics: SystemMetrics | null;
   adminPinConfigured: boolean | null;
   serverSettings: ServerSettings | null;
@@ -610,6 +614,12 @@ export function HostTelemetryPolicySection({
     setHostPersonalityDraft(serverSettings?.hostPersonality ?? "");
   }, [serverSettings?.hostPersonality]);
 
+  useEffect(() => {
+    if (openPinEditorSignal > 0) {
+      setRemoteAdminPinOpen(true);
+    }
+  }, [openPinEditorSignal]);
+
   const handleSaveHostPersonality = async (nextText: string, suppliedPin?: string) => {
     if (!client || !serverSettings) return;
     setHostPersonalityNotice(null);
@@ -651,6 +661,14 @@ export function HostTelemetryPolicySection({
     }
     if (adminPinConfigured && !remoteCurrentAdminPin.trim()) {
       onSetRemoteAdminPinNotice(strings.settingsRemotePinNeedCurrentUpdate);
+      return;
+    }
+    if (!adminPinConfigured && isDeviceSession && !remoteOwnerPassword.trim()) {
+      onSetRemoteAdminPinNotice(
+        language === "en"
+          ? "Enter your Owner account password to set the initial Remote Admin PIN."
+          : "Masukkan password akun Owner Anda untuk mengatur PIN Admin pertama kali.",
+      );
       return;
     }
     setRemoteAdminPinBusy(true);
@@ -870,7 +888,7 @@ export function HostTelemetryPolicySection({
                 style={styles.pinInput}
               />
             </View>
-          ) : (
+          ) : isDeviceSession ? (
             <TextInput
               value={remoteOwnerPassword}
               onChangeText={setRemoteOwnerPassword}
@@ -878,14 +896,12 @@ export function HostTelemetryPolicySection({
               autoCapitalize="none"
               autoCorrect={false}
               placeholder={
-                isVpsHost
-                  ? strings.settingsOwnerPasswordVpsPlaceholder
-                  : strings.settingsOwnerPasswordMacPlaceholder
+                language === "en" ? "Owner account password (required)" : "Password akun Owner (wajib diisi)"
               }
               placeholderTextColor={palette.textSubtle}
               style={styles.pinInput}
             />
-          )}
+          ) : null}
           <TextInput
             value={remoteNewAdminPin}
             onChangeText={setRemoteNewAdminPin}
