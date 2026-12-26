@@ -14,6 +14,7 @@ interface PairPhoneModalProps {
   onRotateToken: (adminPin?: string) => Promise<void>;
   onTogglePaused?: (paused: boolean, adminPin?: string) => Promise<void>;
   onInitOwnerAccount?: (input: InitOwnerAccountInput, adminPin?: string) => Promise<void>;
+  onOpenSecuritySettings?: () => void;
 }
 
 export function PairPhoneModal({
@@ -23,6 +24,7 @@ export function PairPhoneModal({
   onRotateToken,
   onTogglePaused,
   onInitOwnerAccount,
+  onOpenSecuritySettings,
 }: PairPhoneModalProps) {
   const { t } = useI18n();
   const [copiedField, setCopiedField] = useState<string | null>(null);
@@ -305,7 +307,7 @@ export function PairPhoneModal({
                 </div>
               )}
 
-              <div className="flex items-center justify-between px-3 py-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5">
                 <div className="flex items-center gap-2 text-[11px]">
                   {bridgeInfo.adminPinConfigured ? (
                     <>
@@ -319,23 +321,37 @@ export function PairPhoneModal({
                       <Lock className="h-3.5 w-3.5 text-[#FF9829]" />
                       <span className="text-[var(--k3-text-secondary)]">
                         {t(
-                          "Remote Admin PIN not set (configure in Settings → Mobile Connect)",
-                          "PIN Admin belum diatur (atur di Pengaturan → Koneksi Seluler)",
+                          "Remote Admin PIN not set (configure in Server Settings → Security & Access)",
+                          "PIN Admin belum diatur (atur di Setelan Server → Keamanan & Akses)",
                         )}
                       </span>
                     </>
                   )}
                 </div>
-                {onTogglePaused && !bridgeInfo.paused ? (
-                  <button
-                    type="button"
-                    onClick={() => void handleTogglePause()}
-                    disabled={togglingPause}
-                    className="k3-cta-danger inline-flex shrink-0 items-center gap-1 px-2 py-1 text-[11px]"
-                  >
-                    <Pause className="h-3 w-3" /> {t("Pause Access", "Jeda Akses")}
-                  </button>
-                ) : null}
+                <div className="flex shrink-0 items-center gap-1.5">
+                  {!bridgeInfo.adminPinConfigured && onOpenSecuritySettings ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClose();
+                        onOpenSecuritySettings();
+                      }}
+                      className="k3-cta-secondary inline-flex shrink-0 items-center gap-1 px-2 py-1 text-[11px]"
+                    >
+                      {t("Set Admin PIN →", "Atur PIN Admin →")}
+                    </button>
+                  ) : null}
+                  {onTogglePaused && !bridgeInfo.paused ? (
+                    <button
+                      type="button"
+                      onClick={() => void handleTogglePause()}
+                      disabled={togglingPause}
+                      className="k3-cta-danger inline-flex shrink-0 items-center gap-1 px-2 py-1 text-[11px]"
+                    >
+                      <Pause className="h-3 w-3" /> {t("Pause Access", "Jeda Akses")}
+                    </button>
+                  ) : null}
+                </div>
               </div>
             </div>
 

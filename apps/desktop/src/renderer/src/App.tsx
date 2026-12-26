@@ -131,7 +131,7 @@ const LOGO_COLOR_HEX: Record<PersonalSettings["logoColor"], string> = {
 export function App() {
   const [activePage, setActivePage] = useState<RailPageId>("agents");
   const [settingsInitialServerSection, setSettingsInitialServerSection] = useState<
-    "general" | "transfer" | "agents" | "memory"
+    "general" | "transfer" | "agents" | "memory" | "security"
   >("general");
   const [settingsInitialPersonalTab, setSettingsInitialPersonalTab] = useState<"general" | "mobile-connect">(
     "general",
@@ -3031,6 +3031,7 @@ export function App() {
                 remoteState={remoteState}
                 onOpenServerSwitcher={() => setServerSwitcherOpen(true)}
                 onOpenRemoteDesktop={() => setActivePage("remote-desktop")}
+                onOpenAutomationHub={() => setHubModalOpen(true)}
                 onRefreshAutomationData={refreshAutomationData}
                 onRefreshProviders={refreshProviders}
                 onBackToWorkspace={() => setActivePage("agents")}
@@ -3822,6 +3823,10 @@ export function App() {
             setBridgeInfo(updated);
           }}
           onInitOwnerAccount={handleInitOwnerAccount}
+          onOpenSecuritySettings={() => {
+            setSettingsInitialServerSection("security");
+            setActivePage("server-settings");
+          }}
         />
 
         <ServerSwitcherModal
@@ -4440,6 +4445,7 @@ export function App() {
           <FirstRunFlow
             platform={appInfo.platform}
             hasAgents={agents.length > 0}
+            bridgeInfo={bridgeInfo}
             personalSettings={personalSettings}
             providers={providers}
             credentials={credentials}
@@ -4451,7 +4457,20 @@ export function App() {
               await window.sapbot.saveCredential(input);
               await refreshProviders(true);
             }}
+            onInstallCli={async (providerId) => {
+              const res = await window.sapbot.installCli(providerId);
+              await refreshProviders(true);
+              return {
+                ok: res.ok,
+                message: res.output || (res.ok ? "CLI installed." : "Failed to install CLI."),
+              };
+            }}
             onSignInProvider={(id, mode) => window.sapbot.signInProvider(id, mode)}
+            onInitOwnerAccount={handleInitOwnerAccount}
+            onSetBridgeAdminPin={async (pin, ownerPassword, currentPin) => {
+              const updated = await window.sapbot.setBridgeAdminPin(pin, ownerPassword, currentPin);
+              setBridgeInfo(updated);
+            }}
             onUpdatePersonal={handleUpdatePersonal}
             onApplyDefaultModel={async (providerId, model) => {
               await handleUpdateServer({
@@ -4485,8 +4504,8 @@ export function App() {
           onClose={() => setReviewingGovernanceDraft(null)}
           onConfigureAdminPin={() => {
             setReviewingGovernanceDraft(null);
-            setSettingsInitialPersonalTab("mobile-connect");
-            setActivePage("settings");
+            setSettingsInitialServerSection("security");
+            setActivePage("server-settings");
           }}
           onResolved={({ draft, agent }) => {
             setGovernanceDrafts((prev) => [draft, ...prev.filter((item) => item.id !== draft.id)]);

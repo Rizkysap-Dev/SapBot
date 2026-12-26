@@ -7,7 +7,7 @@ import type {
   RoutineItem,
   WebhookRoute,
 } from "@sapbot/contracts";
-import { RefreshCw, Trash2 } from "lucide-react";
+import { ArrowRight, RefreshCw, Trash2 } from "lucide-react";
 import type React from "react";
 import { useEffect, useState } from "react";
 import { useI18n } from "../../../i18n";
@@ -21,12 +21,14 @@ export interface RoutinesSummarySectionProps {
   routines: RoutineItem[];
   webhooks: WebhookRoute[];
   bridges: MessagingBridge[];
+  onOpenAutomationHub?: () => void;
 }
 
 export function RoutinesSummarySection({
   routines,
   webhooks,
   bridges,
+  onOpenAutomationHub,
 }: RoutinesSummarySectionProps): React.JSX.Element {
   const { t } = useI18n();
   const [health, setHealth] = useState<AutomationHealthSummary | null>(null);
@@ -46,7 +48,7 @@ export function RoutinesSummarySection({
           "Ringkasan Otomasi Host (Rutinitas · Webhook · Bridge Pesan)",
         )}
       >
-        <div className="p-4 text-xs">
+        <div className="space-y-3 p-4 text-xs">
           <K3MetricStrip
             items={[
               {
@@ -69,6 +71,24 @@ export function RoutinesSummarySection({
               },
             ]}
           />
+          {onOpenAutomationHub ? (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--k3-border-subtle)] bg-[var(--k3-bg-pane)] px-3 py-2.5">
+              <span className="text-[11px] text-[var(--k3-text-secondary)]">
+                {t(
+                  "Create or edit schedules, inbound webhooks, and Telegram/Discord/Slack/WhatsApp bridges in Automation Hub.",
+                  "Buat atau ubah jadwal cron, webhook masuk, dan bridge Telegram/Discord/Slack/WhatsApp di Automation Hub.",
+                )}
+              </span>
+              <button
+                type="button"
+                onClick={onOpenAutomationHub}
+                className="k3-cta-primary inline-flex shrink-0 items-center gap-1.5 rounded-lg px-3 py-1.5 text-[11px] font-semibold"
+              >
+                <span>{t("Open Automation Hub", "Buka Automation Hub")}</span>
+                <ArrowRight className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          ) : null}
         </div>
 
         {health && (

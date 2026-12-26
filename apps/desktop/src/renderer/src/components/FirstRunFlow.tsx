@@ -4,8 +4,11 @@ import {
   formatProviderDisplayTitle,
   getProviderCapabilities,
   getProviderDescriptor,
+  type HostBridgeInfo,
+  type InitOwnerAccountInput,
   type MacNodeMode,
   type PersonalSettings,
+  type ProviderAuthFlowState,
   type ProviderAvailability,
   type ProviderConnectionTestResult,
   type ProviderCredentialInput,
@@ -18,8 +21,10 @@ import {
   Check,
   CheckCircle2,
   Cpu,
+  Download,
   KeyRound,
   Loader2,
+  Lock,
   LogIn,
   Monitor,
   Server,
@@ -31,12 +36,14 @@ import {
   Zap,
 } from "lucide-react";
 import { useRef, useState } from "react";
+import { diagnoseRemoteConnectionError } from "../../../shared/pairing-diagnostics.js";
 import { useI18n } from "../i18n.js";
 import { BotAvatar, BotShapeAndColorPicker } from "./BotAvatar.js";
 import { ExpandablePromptEditor } from "./ExpandablePromptEditor.js";
 import { K3Checkbox } from "./K3Primitives.js";
 import { MotionDialog } from "./MotionPrimitives.js";
 import { PasswordInput } from "./PasswordInput.js";
+import { ProviderAuthFlowCard } from "./ProviderAuthFlowCard.js";
 import { ProviderModelPicker } from "./ProviderModelPicker.js";
 import { SapBotMark } from "./SapBotMark.js";
 import { K3SegmentControl, K3StatusDot } from "./ui/HorizonPrimitives";
@@ -44,6 +51,7 @@ import { K3SegmentControl, K3StatusDot } from "./ui/HorizonPrimitives";
 export interface FirstRunFlowProps {
   platform: string;
   hasAgents?: boolean;
+  bridgeInfo?: HostBridgeInfo | null;
   personalSettings: PersonalSettings;
   providers: ProviderAvailability[];
   credentials: ProviderCredentialSummary[];
@@ -52,10 +60,13 @@ export interface FirstRunFlowProps {
   hiddenModels?: string[];
   onRefreshProviders: (forceRefresh?: boolean) => Promise<void>;
   onSaveCredential: (input: ProviderCredentialInput) => Promise<void>;
+  onInstallCli?: (providerId: string) => Promise<{ ok: boolean; message: string }>;
   onSignInProvider: (
     providerId: string,
     mode?: "browser" | "terminal",
-  ) => Promise<{ ok: boolean; message: string }>;
+  ) => Promise<{ ok: boolean; message: string; flow?: ProviderAuthFlowState }>;
+  onInitOwnerAccount?: (input: InitOwnerAccountInput, adminPin?: string) => Promise<void>;
+  onSetBridgeAdminPin?: (pin: string, ownerPassword?: string, currentPin?: string) => Promise<void>;
   onUpdatePersonal: (patch: Partial<PersonalSettings>) => Promise<void>;
   onApplyDefaultModel: (providerId: string, model: string) => Promise<void>;
   onCreateAgent?: (input: CreateAgentInput) => Promise<void>;
@@ -64,7 +75,7 @@ export interface FirstRunFlowProps {
   onServerConnected?: () => Promise<void>;
 }
 
-type StepKind = "choose" | "plan" | "vps" | "computer" | "agent";
+type StepKind = "choose" | "plan" | "vps" | "vps-security" | "computer" | "agent";
 type PathKind = "free" | "plan" | "vps";
 type FirstAgentMode = "create" | "skip" | "import";
 
@@ -76,6 +87,7 @@ const LANGUAGE_CHOICES: Array<{ code: PersonalSettings["language"]; label: strin
 export function FirstRunFlow({
   platform,
   hasAgents = false,
+  bridgeInfo,
   personalSettings,
   providers,
   credentials,
@@ -84,7 +96,10 @@ export function FirstRunFlow({
   hiddenModels,
   onRefreshProviders,
   onSaveCredential,
+  onInstallCli,
   onSignInProvider,
+  onInitOwnerAccount,
+  onSetBridgeAdminPin,
   onUpdatePersonal,
   onApplyDefaultModel,
   onCreateAgent,
@@ -133,12 +148,13 @@ export function FirstRunFlow({
   const [agentRoleDraft, setAgentRoleDraft] = useState("");
   const [agentPromptDraft, setAgentPromptDraft] = useState("");
 
-  // Remote VPS + Hybrid Mac Node onboarding state
+  // Remote VPS + Hybrid Host Node onboarding state
   const [vpsAuthMode, setVpsAuthMode] = useState<"credentials" | "token">("credentials");
   const [vpsName, setVpsName] = useState("");
   const [vpsUrl, setVpsUrl] = useState("");
   const [vpsUsername, setVpsUsername] = useState("");
   const [vpsPassword, setVpsPassword] = useState("");
+  const [vpsPairingToken, setVpsPairingToken] = useState("");
   const [vpsToken, setVpsToken] = useState("");
   const [vpsAdminPin, setVpsAdminPin] = useState("");
   const [vpsMacNodeMode, setVpsMacNodeMode] = useState<MacNodeMode>("scoped");
@@ -146,9 +162,27 @@ export function FirstRunFlow({
   const [vpsConnectedProfileId, setVpsConnectedProfileId] = useState<string | null>(null);
   const [vpsConnectionSig, setVpsConnectionSig] = useState<string | null>(null);
 
+  // Fresh VPS security setup (Owner Account + Admin PIN) before Step 3
+  const [vpsNeedsOwnerSetup, setVpsNeedsOwnerSetup] = useState(false);
+  const [vpsNeedsPinSetup, setVpsNeedsPinSetup] = useState(false);
+  const [secOwnerUsername, setSecOwnerUsername] = useState("owner");
+  const [secOwnerPassword, setSecOwnerPassword] = useState("");
+  const [secAdminPin, setSecAdminPin] = useState("");
+  const [secAdminPinConfirm, setSecAdminPinConfirm] = useState("");
+  const [secExistingOwnerPassword, setSecExistingOwnerPassword] = useState("");
+  const [secSkipping, setSecSkipping] = useState(false);
+
+  // Inline provider OAuth & CLI install state on Step 3
+  const [activeAuthFlow, setActiveAuthFlow] = useState<ProviderAuthFlowState | null>(null);
+  const [installingCliId, setInstallingCliId] = useState<string | null>(null);
+
+  const showVpsSecurityStep =
+    path === "vps" && (vpsNeedsOwnerSetup || vpsNeedsPinSetup || step === "vps-security");
   const baseSteps: StepKind[] =
     path === "vps"
-      ? ["choose", "vps", "plan"]
+      ? showVpsSecurityStep
+        ? ["choose", "vps", "vps-security", "plan"]
+        : ["choose", "vps", "plan"]
       : path === "plan"
         ? isMac
           ? ["choose", "plan", "computer"]
@@ -170,12 +204,13 @@ export function FirstRunFlow({
     vpsUrl: vpsUrl.trim(),
     vpsUsername: vpsUsername.trim(),
     vpsPassword,
+    vpsPairingToken: vpsPairingToken.trim(),
     vpsToken: vpsToken.trim(),
     vpsAdminPin: vpsAdminPin.trim(),
     vpsMacNodeMode,
   });
 
-  const connectVpsStep = async (): Promise<boolean> => {
+  const connectVpsStep = async (): Promise<{ connected: boolean; needsSecurity: boolean }> => {
     setVpsError(null);
     setStatusMessage(null);
     if (!window.sapbot.remote) {
@@ -194,7 +229,7 @@ export function FirstRunFlow({
     }
 
     if (vpsConnectedProfileId && vpsConnectionSig === currentVpsSig) {
-      return true;
+      return { connected: true, needsSecurity: vpsNeedsOwnerSetup || vpsNeedsPinSetup };
     }
 
     let connectedProfileId: string;
@@ -212,6 +247,7 @@ export function FirstRunFlow({
         url: trimmedUrl,
         username: vpsUsername.trim(),
         password: vpsPassword,
+        pairingToken: vpsPairingToken.trim() || undefined,
         adminPin: vpsAdminPin.trim() || undefined,
         activate: false,
       });
@@ -222,7 +258,7 @@ export function FirstRunFlow({
             "Permintaan koneksi terkirim dan menunggu persetujuan Owner di VPS. Setujui perangkat ini dari klien yang sudah masuk, lalu klik Lanjutkan lagi.",
           ),
         );
-        return false;
+        return { connected: false, needsSecurity: false };
       }
       connectedProfileId = credResult.profile.id;
     } else {
@@ -249,6 +285,62 @@ export function FirstRunFlow({
     await onServerConnected?.();
     await onRefreshProviders(true);
     setProviderTestResult(null);
+
+    let needsOwner = false;
+    let needsPin = false;
+    try {
+      const latestBridge = (await window.sapbot.getBridgeInfo?.()) ?? bridgeInfo ?? null;
+      if (latestBridge) {
+        needsOwner = latestBridge.authConfigured === false;
+        needsPin = latestBridge.adminPinConfigured === false;
+      }
+    } catch {
+      // Ignore bridge probe failure; user can still continue to provider step
+    }
+    setVpsNeedsOwnerSetup(needsOwner);
+    setVpsNeedsPinSetup(needsPin);
+    if (vpsAuthMode === "credentials" && vpsPassword) {
+      setSecExistingOwnerPassword(vpsPassword);
+    }
+    setSecSkipping(false);
+    return { connected: true, needsSecurity: needsOwner || needsPin };
+  };
+
+  const completeVpsSecurityStep = async (): Promise<boolean> => {
+    setVpsError(null);
+    setStatusMessage(null);
+    if (secSkipping) return true;
+
+    let effectiveOwnerPassword = secExistingOwnerPassword.trim() || undefined;
+    if (vpsNeedsOwnerSetup && onInitOwnerAccount) {
+      const cleanUser = secOwnerUsername.trim();
+      if (cleanUser.length < 2) {
+        setVpsError(t("Owner username must be at least 2 characters.", "Username Owner minimal 2 karakter."));
+        return false;
+      }
+      if (secOwnerPassword.length < 8) {
+        setVpsError(t("Owner password must be at least 8 characters.", "Password Owner minimal 8 karakter."));
+        return false;
+      }
+      await onInitOwnerAccount({ username: cleanUser, password: secOwnerPassword });
+      effectiveOwnerPassword = secOwnerPassword;
+      setVpsNeedsOwnerSetup(false);
+    }
+
+    if (vpsNeedsPinSetup && onSetBridgeAdminPin) {
+      const pin = secAdminPin.trim();
+      if (pin.length < 4 || pin.length > 32) {
+        setVpsError(t("Admin PIN must be 4 to 32 characters.", "PIN Admin harus 4 sampai 32 karakter."));
+        return false;
+      }
+      if (pin !== secAdminPinConfirm.trim()) {
+        setVpsError(t("Admin PIN confirmation does not match.", "Konfirmasi PIN Admin tidak cocok."));
+        return false;
+      }
+      await onSetBridgeAdminPin(pin, effectiveOwnerPassword);
+      setVpsNeedsPinSetup(false);
+    }
+
     return true;
   };
 
@@ -408,14 +500,40 @@ export function FirstRunFlow({
     if (step === "vps") {
       setFinishing(true);
       try {
-        const connected = await connectVpsStep();
-        if (!connected) return;
+        const result = await connectVpsStep();
+        if (!result.connected) return;
+        if (result.needsSecurity) {
+          setStep("vps-security");
+          return;
+        }
+        setStep("plan");
+        return;
       } catch (err) {
-        const msg =
+        const diag = diagnoseRemoteConnectionError(err);
+        const rawMsg =
           err instanceof Error
             ? err.message
             : t("Failed to connect to remote VPS.", "Gagal menghubungkan ke Server VPS.");
-        setVpsError(msg);
+        setVpsError(diag ? t(diag.en, diag.id) : rawMsg);
+        return;
+      } finally {
+        setFinishing(false);
+      }
+    }
+
+    if (step === "vps-security") {
+      setFinishing(true);
+      try {
+        const ok = await completeVpsSecurityStep();
+        if (!ok) return;
+        setStep("plan");
+        return;
+      } catch (err) {
+        setVpsError(
+          err instanceof Error
+            ? err.message
+            : t("Failed to save VPS security settings.", "Gagal menyimpan keamanan VPS."),
+        );
         return;
       } finally {
         setFinishing(false);
@@ -495,14 +613,42 @@ export function FirstRunFlow({
     }
   };
 
+  const isUnconfiguredPinError =
+    statusMessage?.type === "error" && /admin pin is not configured/i.test(statusMessage.text);
+
   const statusBanner = statusMessage ? (
     <div
       role={statusMessage.type === "error" ? "alert" : "status"}
-      className={`rounded-[10px] border px-3 py-2 text-xs ${
+      className={`flex flex-wrap items-center justify-between gap-2 rounded-[10px] border px-3 py-2 text-xs ${
         statusMessage.type === "error" ? "k3-badge-danger" : "k3-badge-safe"
       }`}
     >
-      {statusMessage.text}
+      <span className="min-w-0 flex-1 break-words">{statusMessage.text}</span>
+      {step === "choose" && path === "free" && statusMessage.type === "error" ? (
+        <button
+          type="button"
+          onClick={() => {
+            setPath("plan");
+            setStatusMessage(null);
+          }}
+          className="shrink-0 rounded-lg border border-current/35 px-2.5 py-1 text-[11px] font-semibold transition hover:bg-white/10"
+        >
+          {t("Switch to Cloud AI / API Key", "Ganti ke Cloud AI / Kunci API")}
+        </button>
+      ) : null}
+      {isUnconfiguredPinError && vpsConnectedProfileId ? (
+        <button
+          type="button"
+          onClick={() => {
+            setVpsNeedsPinSetup(true);
+            setStatusMessage(null);
+            setStep("vps-security");
+          }}
+          className="shrink-0 rounded-lg border border-current/35 px-2.5 py-1 text-[11px] font-semibold transition hover:bg-white/10"
+        >
+          {t("Set Admin PIN Now →", "Atur PIN Admin Sekarang →")}
+        </button>
+      ) : null}
     </div>
   ) : null;
 
@@ -576,6 +722,8 @@ export function FirstRunFlow({
                   )}
                 </p>
               </div>
+
+              {statusBanner}
 
               <div className="grid gap-3.5 md:grid-cols-3">
                 <button
@@ -737,25 +885,6 @@ export function FirstRunFlow({
                   />
                 </div>
               </div>
-              <div className="flex items-center justify-between gap-2 pt-1 text-[11px] text-[var(--k3-text-secondary)]">
-                <label className="inline-flex cursor-pointer items-center gap-2">
-                  <input
-                    type="checkbox"
-                    checked={skipProviderWarning}
-                    onChange={(e) => {
-                      setSkipProviderWarning(e.target.checked);
-                      if (e.target.checked) setStatusMessage(null);
-                    }}
-                    className="h-3.5 w-3.5 rounded border-[var(--k3-border-strong)] accent-[#2CE58B]"
-                  />
-                  <span>
-                    {t(
-                      "Skip provider for now (I will add API key or CLI later in Settings)",
-                      "Lewati provider dulu (saya isi Kunci API atau login CLI nanti di Setelan)",
-                    )}
-                  </span>
-                </label>
-              </div>
             </div>
           )}
 
@@ -903,6 +1032,44 @@ export function FirstRunFlow({
                       </div>
 
                       <div className="flex shrink-0 items-center gap-1">
+                        {desc?.cliBinary && !prov.binaryPath && onInstallCli && (
+                          <button
+                            type="button"
+                            disabled={installingCliId === prov.id}
+                            onClick={() => {
+                              setStatusMessage(null);
+                              setInstallingCliId(prov.id);
+                              void onInstallCli(prov.id)
+                                .then((res) => {
+                                  setStatusMessage({
+                                    type: res.ok ? "success" : "error",
+                                    text: res.message,
+                                  });
+                                  void onRefreshProviders(true);
+                                })
+                                .catch((err) => {
+                                  setStatusMessage({
+                                    type: "error",
+                                    text:
+                                      err instanceof Error
+                                        ? err.message
+                                        : t("Failed to install CLI.", "Gagal memasang CLI."),
+                                  });
+                                })
+                                .finally(() => setInstallingCliId(null));
+                            }}
+                            className="k3-cta-secondary inline-flex items-center gap-1 px-2 py-1 text-[11px] disabled:opacity-50"
+                          >
+                            {installingCliId === prov.id ? (
+                              <Loader2 className="h-3 w-3 animate-spin" />
+                            ) : (
+                              <Download className="h-3 w-3" />
+                            )}
+                            {installingCliId === prov.id
+                              ? t("Installing...", "Memasang...")
+                              : t("Install CLI", "Pasang CLI")}
+                          </button>
+                        )}
                         {(caps.headlessAuthSupported || supportsTerminalSubscriptionLogin(prov.id)) && (
                           <button
                             type="button"
@@ -910,7 +1077,13 @@ export function FirstRunFlow({
                               setStatusMessage(null);
                               void onSignInProvider(prov.id)
                                 .then((res) => {
-                                  setStatusMessage({ type: "success", text: res.message });
+                                  if (res.flow) {
+                                    setActiveAuthFlow(res.flow);
+                                  }
+                                  setStatusMessage({
+                                    type: res.ok ? "success" : "error",
+                                    text: res.message,
+                                  });
                                   void onRefreshProviders(true);
                                 })
                                 .catch((err) => {
@@ -953,6 +1126,20 @@ export function FirstRunFlow({
                   );
                 })}
               </div>
+
+              {activeAuthFlow && (
+                <ProviderAuthFlowCard
+                  flow={activeAuthFlow}
+                  compact
+                  onRefresh={() => void onRefreshProviders(true)}
+                  onSubmitted={(updated) => {
+                    setActiveAuthFlow(updated ?? null);
+                    void onRefreshProviders(true);
+                  }}
+                  onCancelled={() => setActiveAuthFlow(null)}
+                  onDismiss={() => setActiveAuthFlow(null)}
+                />
+              )}
 
               {apiKeyProviderId && (
                 <form
@@ -1092,58 +1279,81 @@ export function FirstRunFlow({
                       type="text"
                       value={vpsUrl}
                       onChange={(e) => setVpsUrl(e.target.value)}
-                      placeholder="https://bot.domain-anda.com"
+                      placeholder={t("https://bot.example.com", "https://bot.domain-anda.com")}
                       className="k3-input w-full px-3 py-2 text-xs"
                     />
                   </div>
                 </div>
 
                 {vpsAuthMode === "credentials" ? (
-                  <div className="grid gap-3 sm:grid-cols-3">
-                    <div>
-                      <label
-                        htmlFor="onboard-vps-user"
-                        className="mb-1 block text-[11px] font-medium text-[var(--k3-text-secondary)]"
-                      >
-                        {t("Owner Username", "Username Owner")}
-                      </label>
-                      <input
-                        id="onboard-vps-user"
-                        type="text"
-                        value={vpsUsername}
-                        onChange={(e) => setVpsUsername(e.target.value)}
-                        placeholder="owner"
-                        className="k3-input w-full px-3 py-2 text-xs"
-                      />
+                  <div className="space-y-3">
+                    <div className="grid gap-3 sm:grid-cols-3">
+                      <div>
+                        <label
+                          htmlFor="onboard-vps-user"
+                          className="mb-1 block text-[11px] font-medium text-[var(--k3-text-secondary)]"
+                        >
+                          {t("Owner Username", "Username Owner")}
+                        </label>
+                        <input
+                          id="onboard-vps-user"
+                          type="text"
+                          value={vpsUsername}
+                          onChange={(e) => setVpsUsername(e.target.value)}
+                          placeholder="owner"
+                          className="k3-input w-full px-3 py-2 text-xs"
+                        />
+                      </div>
+                      <div>
+                        <label
+                          htmlFor="onboard-vps-pass"
+                          className="mb-1 block text-[11px] font-medium text-[var(--k3-text-secondary)]"
+                        >
+                          {t("Owner Password", "Password Owner")}
+                        </label>
+                        <PasswordInput
+                          id="onboard-vps-pass"
+                          value={vpsPassword}
+                          onChange={(e) => setVpsPassword(e.target.value)}
+                          placeholder="••••••••"
+                          className="k3-input w-full px-3 py-2 text-xs"
+                        />
+                      </div>
+                      <div>
+                        <label
+                          htmlFor="onboard-vps-pin-cred"
+                          className="mb-1 block text-[11px] font-medium text-[var(--k3-text-secondary)]"
+                        >
+                          {t("Admin PIN (Optional)", "PIN Admin (Opsional)")}
+                        </label>
+                        <PasswordInput
+                          id="onboard-vps-pin-cred"
+                          value={vpsAdminPin}
+                          onChange={(e) => setVpsAdminPin(e.target.value)}
+                          placeholder="1234"
+                          className="k3-input w-full px-3 py-2 text-xs"
+                        />
+                      </div>
                     </div>
                     <div>
                       <label
-                        htmlFor="onboard-vps-pass"
+                        htmlFor="onboard-vps-bootstrap-token"
                         className="mb-1 block text-[11px] font-medium text-[var(--k3-text-secondary)]"
                       >
-                        {t("Owner Password", "Password Owner")}
+                        {t(
+                          "Bootstrap Pairing Token (only required for first-time setup on a brand-new VPS)",
+                          "Bootstrap Pairing Token (hanya wajib untuk setup pertama kali di VPS baru)",
+                        )}
                       </label>
                       <PasswordInput
-                        id="onboard-vps-pass"
-                        value={vpsPassword}
-                        onChange={(e) => setVpsPassword(e.target.value)}
-                        placeholder="••••••••"
-                        className="k3-input w-full px-3 py-2 text-xs"
-                      />
-                    </div>
-                    <div>
-                      <label
-                        htmlFor="onboard-vps-pin-cred"
-                        className="mb-1 block text-[11px] font-medium text-[var(--k3-text-secondary)]"
-                      >
-                        {t("Admin PIN (Optional)", "PIN Admin (Opsional)")}
-                      </label>
-                      <PasswordInput
-                        id="onboard-vps-pin-cred"
-                        value={vpsAdminPin}
-                        onChange={(e) => setVpsAdminPin(e.target.value)}
-                        placeholder="1234"
-                        className="k3-input w-full px-3 py-2 text-xs"
+                        id="onboard-vps-bootstrap-token"
+                        value={vpsPairingToken}
+                        onChange={(e) => setVpsPairingToken(e.target.value)}
+                        placeholder={t(
+                          "Run sapbot-server --print-pairing on VPS (leave blank if Owner account already exists)",
+                          "Jalankan sapbot-server --print-pairing di VPS (kosongkan jika akun Owner sudah ada)",
+                        )}
+                        className="k3-input w-full px-3 py-2 font-mono text-xs"
                       />
                     </div>
                   </div>
@@ -1187,8 +1397,8 @@ export function FirstRunFlow({
                 <div>
                   <div className="text-xs font-semibold text-[var(--k3-text-primary)]">
                     {t(
-                      "Choose Hybrid Mac Node Mode for This Mac",
-                      "Pilih Mode Hybrid Mac Node untuk Mac Ini",
+                      `Choose Hybrid ${isMac ? "Mac" : "Host"} Node Mode for This ${hostWordEn}`,
+                      `Pilih Mode Hybrid ${isMac ? "Mac" : "Host"} Node untuk ${hostWordId} Ini`,
                     )}
                   </div>
                   <div className="mt-0.5 text-[11px] text-[var(--k3-text-secondary)]">
@@ -1206,24 +1416,24 @@ export function FirstRunFlow({
                         mode: "off" as const,
                         title: t("Off (100% Isolated)", "Off (Putus Total)"),
                         desc: t(
-                          "VPS runs 24/7 alone. Zero access to this Mac.",
-                          "VPS jalan 24/7 sendiri. Tidak bisa menyentuh Mac ini.",
+                          `VPS runs 24/7 alone. Zero access to this ${hostWordEn}.`,
+                          `VPS jalan 24/7 sendiri. Tidak bisa menyentuh ${hostWordId} ini.`,
                         ),
                       },
                       {
                         mode: "scoped" as const,
                         title: t("Scoped (Selected Folders)", "Scoped (Folder Pilihan)"),
                         desc: t(
-                          "VPS can only touch allowed folders on this Mac + Monitor Relay.",
-                          "VPS hanya bisa akses folder pilihan di Mac + Relay Layar ke HP.",
+                          `VPS can only touch allowed folders on this ${hostWordEn} + Monitor Relay.`,
+                          `VPS hanya bisa akses folder pilihan di ${hostWordId} + Relay Layar ke HP.`,
                         ),
                       },
                       {
                         mode: "full-access" as const,
                         title: t("Full Access (Trusted)", "Full Access (Akses Penuh)"),
                         desc: t(
-                          "Full Mac execution for authorized bots + Monitor Relay.",
-                          "Akses penuh Mac untuk bot yang diizinkan + Relay Layar ke HP.",
+                          `Full ${hostWordEn} execution for authorized bots + Monitor Relay.`,
+                          `Akses penuh ${hostWordId} untuk bot yang diizinkan + Relay Layar ke HP.`,
                         ),
                       },
                     ] as const
@@ -1245,6 +1455,179 @@ export function FirstRunFlow({
                     </button>
                   ))}
                 </div>
+              </div>
+            </form>
+          )}
+
+          {step === "vps-security" && (
+            <form
+              id="firstrun-step-form"
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (!finishing) void handleNext();
+              }}
+              className="space-y-4"
+            >
+              <div className="flex items-start gap-3">
+                <span className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-[12px] border border-[#2CE58B]/30 bg-[#2CE58B]/15 text-[#2CE58B]">
+                  <Lock className="h-5 w-5" />
+                </span>
+                <div>
+                  <h2 className="text-lg font-semibold text-[var(--k3-text-primary)]">
+                    {t("Secure Your New VPS", "Amankan VPS Baru Anda")}
+                  </h2>
+                  <p className="mt-0.5 text-xs leading-relaxed text-[var(--k3-text-secondary)]">
+                    {t(
+                      "Lock down your VPS with an Owner login and Remote Admin PIN before connecting AI providers. Your Admin PIN protects API keys, provider logins, Vault secrets, and privileged actions.",
+                      "Kunci VPS Anda dengan akun Owner dan PIN Admin sebelum menghubungkan penyedia AI. PIN Admin melindungi Kunci API, login penyedia AI, brankas rahasia, dan aksi sensitif.",
+                    )}
+                  </p>
+                </div>
+              </div>
+
+              {vpsError && (
+                <div
+                  role="alert"
+                  className="rounded-[10px] border border-[#E5484D]/40 bg-[#E5484D]/10 px-3 py-2 text-xs text-[#E5484D]"
+                >
+                  {vpsError}
+                </div>
+              )}
+
+              {vpsNeedsOwnerSetup && (
+                <div className="k3-surface space-y-3 p-4">
+                  <div>
+                    <div className="text-xs font-semibold text-[var(--k3-text-primary)]">
+                      {t("1. Create Owner Account", "1. Buat Akun Owner")}
+                    </div>
+                    <p className="mt-0.5 text-[11px] text-[var(--k3-text-secondary)]">
+                      {t(
+                        "Used to sign in from Desktop, Mobile, and Hosted Web Console.",
+                        "Digunakan untuk masuk dari Desktop, Mobile, dan Konsol Web.",
+                      )}
+                    </p>
+                  </div>
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <div>
+                      <label
+                        htmlFor="onboard-sec-owner-user"
+                        className="mb-1 block text-[11px] font-medium text-[var(--k3-text-secondary)]"
+                      >
+                        {t("Owner Username", "Username Owner")}
+                      </label>
+                      <input
+                        id="onboard-sec-owner-user"
+                        type="text"
+                        value={secOwnerUsername}
+                        onChange={(e) => setSecOwnerUsername(e.target.value)}
+                        placeholder="owner"
+                        className="k3-input w-full px-3 py-2 text-xs"
+                      />
+                    </div>
+                    <div>
+                      <label
+                        htmlFor="onboard-sec-owner-pass"
+                        className="mb-1 block text-[11px] font-medium text-[var(--k3-text-secondary)]"
+                      >
+                        {t("Owner Password (min 8 chars)", "Password Owner (min 8 karakter)")}
+                      </label>
+                      <PasswordInput
+                        id="onboard-sec-owner-pass"
+                        value={secOwnerPassword}
+                        onChange={(e) => setSecOwnerPassword(e.target.value)}
+                        placeholder="••••••••"
+                        className="k3-input w-full px-3 py-2 text-xs"
+                      />
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {vpsNeedsPinSetup && (
+                <div className="k3-surface space-y-3 p-4">
+                  <div>
+                    <div className="text-xs font-semibold text-[var(--k3-text-primary)]">
+                      {vpsNeedsOwnerSetup
+                        ? t("2. Set Remote Admin PIN", "2. Atur PIN Admin Server")
+                        : t("Set Remote Admin PIN", "Atur PIN Admin Server")}
+                    </div>
+                    <p className="mt-0.5 text-[11px] text-[var(--k3-text-secondary)]">
+                      {t(
+                        "Required on VPS hosts before saving API keys, installing CLIs, or creating full-access agents.",
+                        "Wajib di VPS sebelum menyimpan Kunci API, memasang CLI, atau membuat bot akses penuh.",
+                      )}
+                    </p>
+                  </div>
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <div>
+                      <label
+                        htmlFor="onboard-sec-pin"
+                        className="mb-1 block text-[11px] font-medium text-[var(--k3-text-secondary)]"
+                      >
+                        {t("Admin PIN (4–32 chars)", "PIN Admin (4–32 karakter)")}
+                      </label>
+                      <PasswordInput
+                        id="onboard-sec-pin"
+                        value={secAdminPin}
+                        onChange={(e) => setSecAdminPin(e.target.value)}
+                        placeholder="••••••"
+                        className="k3-input w-full px-3 py-2 text-xs"
+                      />
+                    </div>
+                    <div>
+                      <label
+                        htmlFor="onboard-sec-pin-confirm"
+                        className="mb-1 block text-[11px] font-medium text-[var(--k3-text-secondary)]"
+                      >
+                        {t("Confirm Admin PIN", "Konfirmasi PIN Admin")}
+                      </label>
+                      <PasswordInput
+                        id="onboard-sec-pin-confirm"
+                        value={secAdminPinConfirm}
+                        onChange={(e) => setSecAdminPinConfirm(e.target.value)}
+                        placeholder="••••••"
+                        className="k3-input w-full px-3 py-2 text-xs"
+                      />
+                    </div>
+                  </div>
+                  {!vpsNeedsOwnerSetup && vpsAuthMode === "credentials" && !secExistingOwnerPassword ? (
+                    <div>
+                      <label
+                        htmlFor="onboard-sec-existing-pw"
+                        className="mb-1 block text-[11px] font-medium text-[var(--k3-text-secondary)]"
+                      >
+                        {t("Owner Password", "Password Owner")}
+                      </label>
+                      <PasswordInput
+                        id="onboard-sec-existing-pw"
+                        value={secExistingOwnerPassword}
+                        onChange={(e) => setSecExistingOwnerPassword(e.target.value)}
+                        placeholder="••••••••"
+                        className="k3-input w-full px-3 py-2 text-xs"
+                      />
+                    </div>
+                  ) : null}
+                </div>
+              )}
+
+              <div className="flex items-center justify-between pt-1 text-[11px] text-[var(--k3-text-secondary)]">
+                <label className="inline-flex cursor-pointer items-center gap-2">
+                  <input
+                    type="checkbox"
+                    checked={secSkipping}
+                    onChange={(e) => {
+                      setSecSkipping(e.target.checked);
+                      if (e.target.checked) setVpsError(null);
+                    }}
+                    className="h-3.5 w-3.5 rounded border-[var(--k3-border-strong)] accent-[#2CE58B]"
+                  />
+                  <span>
+                    {t(
+                      "Skip security setup for now (configure later in Server Settings → Security & Access)",
+                      "Lewati dulu (atur nanti di Setelan Server → Keamanan & Akses)",
+                    )}
+                  </span>
+                </label>
               </div>
             </form>
           )}
@@ -1363,25 +1746,6 @@ export function FirstRunFlow({
                     {t("Open Screen Recording Settings", "Buka Pengaturan Perekaman Layar")}
                   </button>
                 </div>
-              </div>
-              <div className="flex items-center justify-between gap-2 pt-1 text-[11px] text-[var(--k3-text-secondary)]">
-                <label className="inline-flex cursor-pointer items-center gap-2">
-                  <input
-                    type="checkbox"
-                    checked={skipProviderWarning}
-                    onChange={(e) => {
-                      setSkipProviderWarning(e.target.checked);
-                      if (e.target.checked) setStatusMessage(null);
-                    }}
-                    className="h-3.5 w-3.5 rounded border-[var(--k3-border-strong)] accent-[#2CE58B]"
-                  />
-                  <span>
-                    {t(
-                      "Skip provider for now (I will add API key or CLI later in Settings)",
-                      "Lewati provider dulu (saya isi Kunci API atau login CLI nanti di Setelan)",
-                    )}
-                  </span>
-                </label>
               </div>
             </div>
           )}
@@ -1645,29 +2009,10 @@ export function FirstRunFlow({
                 "Re-runnable anytime from Settings → General",
                 "Dapat dijalankan ulang kapan saja dari Pengaturan → Umum",
               )}
-              <div className="flex items-center justify-between gap-2 pt-1 text-[11px] text-[var(--k3-text-secondary)]">
-                <label className="inline-flex cursor-pointer items-center gap-2">
-                  <input
-                    type="checkbox"
-                    checked={skipProviderWarning}
-                    onChange={(e) => {
-                      setSkipProviderWarning(e.target.checked);
-                      if (e.target.checked) setStatusMessage(null);
-                    }}
-                    className="h-3.5 w-3.5 rounded border-[var(--k3-border-strong)] accent-[#2CE58B]"
-                  />
-                  <span>
-                    {t(
-                      "Skip provider for now (I will add API key or CLI later in Settings)",
-                      "Lewati provider dulu (saya isi Kunci API atau login CLI nanti di Setelan)",
-                    )}
-                  </span>
-                </label>
-              </div>
             </div>
           )}
 
-          {step === "vps" || step === "agent" ? (
+          {step === "vps" || step === "vps-security" || step === "agent" ? (
             <button
               type="submit"
               form="firstrun-step-form"

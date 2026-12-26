@@ -18,6 +18,7 @@ import {
 import { Copy, Database, Pencil, RefreshCw, Search, ShieldCheck, Trash2 } from "lucide-react";
 import type React from "react";
 import { useCallback, useEffect, useState } from "react";
+import type { AppInfo } from "../../../../../shared/desktop-api.js";
 import { useI18n } from "../../../i18n";
 import { ExpandablePromptEditor } from "../../ExpandablePromptEditor.js";
 import { K3Checkbox } from "../../K3Primitives.js";
@@ -26,6 +27,7 @@ import { SettingsCardGroup, SettingsSelectRow, SettingsSwitchRow } from "../Sett
 
 export interface HostGeneralSectionProps {
   serverSettings: ServerSettings;
+  appInfo?: AppInfo | null;
   onUpdateServer: (patch: Partial<ServerSettings>) => Promise<void>;
   scheduleDebouncedUpdate: (key: string, fn: () => void, delayMs?: number) => void;
   flushDebouncedUpdate: (key: string, fn: () => void) => void;
@@ -33,6 +35,7 @@ export interface HostGeneralSectionProps {
 
 export function HostGeneralSection({
   serverSettings,
+  appInfo,
   onUpdateServer,
   scheduleDebouncedUpdate,
   flushDebouncedUpdate,
@@ -50,7 +53,7 @@ export function HostGeneralSection({
         <div className="space-y-3 p-4">
           <div>
             <div className="mb-1 block text-[11px] font-medium text-[var(--k3-text-tertiary)]">
-              {t("Computer Name", "Nama Komputer")}
+              {t("Host Name", "Nama Host")}
             </div>
             <input
               aria-label={t("Computer Name", "Nama Komputer")}
@@ -73,6 +76,16 @@ export function HostGeneralSection({
               className="k3-input w-full rounded-xl px-3 py-2 text-xs"
             />
           </div>
+          {appInfo?.workspaceRoot ? (
+            <div className="rounded-xl border border-[var(--k3-border-subtle)] bg-[var(--k3-bg-pane)] px-3 py-2 text-[11px]">
+              <div className="font-medium text-[var(--k3-text-tertiary)]">
+                {t("Workspace Root", "Direktori Induk Workspace")}
+              </div>
+              <div className="mt-0.5 truncate font-mono text-[var(--k3-text-primary)]">
+                {appInfo.workspaceRoot}
+              </div>
+            </div>
+          ) : null}
         </div>
       </SettingsCardGroup>
     </div>
@@ -216,14 +229,17 @@ export function HostAgentDefaultsSection({
   return (
     <div className="space-y-6">
       <SettingsCardGroup
-        title={t(`Agents on This Computer (${agents.length})`, `Agen di Komputer Ini (${agents.length})`)}
+        title={t(
+          `Agents on This ${hostLabelEn} (${agents.length})`,
+          `Agen di ${hostLabelId} Ini (${agents.length})`,
+        )}
       >
         <div className="divide-y divide-[var(--k3-border-subtle)]">
           {agents.length === 0 ? (
             <div className="p-4 text-xs text-[var(--k3-text-tertiary)]">
               {t(
-                "No agents remaining on this computer. Return to the workspace to create a new agent.",
-                "Tidak ada agen tersisa di komputer ini. Kembali ke ruang kerja untuk membuat agen baru.",
+                `No agents yet on this ${hostLabelEn}. Return to the workspace to create your first agent.`,
+                `Belum ada agen di ${hostLabelId} ini. Kembali ke ruang kerja untuk membuat agen pertama Anda.`,
               )}
             </div>
           ) : (
@@ -334,7 +350,10 @@ export function HostAgentDefaultsSection({
       </SettingsCardGroup>
 
       <SettingsCardGroup
-        title={t("Default Agent Behavior on This Computer", "Perilaku Agen Bawaan di Komputer Ini")}
+        title={t(
+          `Default Agent Behavior on This ${hostLabelEn}`,
+          `Perilaku Agen Bawaan di ${hostLabelId} Ini`,
+        )}
       >
         <SettingsSwitchRow
           title={t("Global Turbo Mode (All Agents)", "Mode Turbo Global (Semua Agen)")}

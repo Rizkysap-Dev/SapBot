@@ -8,6 +8,7 @@ import { SettingsCardGroup, SettingsSelectRow, SettingsSwitchRow } from "../Sett
 export interface NotificationsTabProps {
   personalSettings: PersonalSettings;
   serverSettings: ServerSettings;
+  platform?: string;
   onUpdatePersonal: (patch: Partial<PersonalSettings>) => Promise<void>;
   agents: Agent[];
   onUpdateAgent: (input: UpdateAgentInput) => Promise<void>;
@@ -17,12 +18,14 @@ export interface NotificationsTabProps {
 export function NotificationsTab({
   personalSettings,
   serverSettings,
+  platform,
   onUpdatePersonal,
   agents,
   onUpdateAgent,
   onNotify,
 }: NotificationsTabProps): React.JSX.Element {
   const { t } = useI18n();
+  const osLabel = platform === "win32" ? "Windows" : platform === "linux" ? "Linux" : "macOS";
 
   return (
     <div className="space-y-6">
@@ -111,12 +114,12 @@ export function NotificationsTab({
         </div>
       </SettingsCardGroup>
 
-      <SettingsCardGroup title={t("This Computer · Alerts & Sounds", "Komputer Ini · Peringatan & Suara")}>
+      <SettingsCardGroup title={t("This App · Alerts & Sounds", "Aplikasi Ini · Peringatan & Suara")}>
         <SettingsSwitchRow
           title={t("Desktop notifications", "Notifikasi desktop")}
           description={t(
-            "Show native macOS banner alerts when an agent completes a turn or asks a question.",
-            "Tampilkan spanduk peringatan bawaan macOS saat agen menyelesaikan giliran atau bertanya.",
+            `Show native ${osLabel} banner alerts when an agent completes a turn or asks a question.`,
+            `Tampilkan spanduk peringatan bawaan ${osLabel} saat agen menyelesaikan giliran atau bertanya.`,
           )}
           checked={personalSettings.desktopNotifications}
           onChange={(checked) => void onUpdatePersonal({ desktopNotifications: checked })}
@@ -137,8 +140,8 @@ export function NotificationsTab({
             </div>
             <div className="text-[11px] text-[var(--k3-text-secondary)]">
               {t(
-                "Send a sample notification right now to verify macOS permissions.",
-                "Kirim notifikasi contoh sekarang untuk memverifikasi izin macOS.",
+                `Send a sample notification right now to verify ${osLabel} permissions.`,
+                `Kirim notifikasi contoh sekarang untuk memverifikasi izin ${osLabel}.`,
               )}
             </div>
           </div>
