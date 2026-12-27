@@ -10,6 +10,14 @@ Native iOS and Android companion built with **Expo SDK 58** and **React Native**
 - **Workspace Hub**: Built-in **Daily Brief** viewer & generator, full **Kanban Board** CRUD (create, edit, direct status chips, delete), **Swarm** monitor & launcher, **Knowledge Base RAG** search/re-index, and **Canvas Artifacts** editor.
 - **Hardware-Accelerated Remote Desktop**: Low-latency H.264 / binary frame Remote Desktop viewer with lockable trackpad, live OS cursor, and Mac/VPS display target switching.
 
+## Offline chat delivery
+
+Check **Inbox → Offline Outbox** on the original paired host after a network failure. Each host has room for 40 queued messages. If the queue is full or storage fails, the composer keeps your current draft. The browser preview stores its queue in memory only.
+
+On reconnect, the app retries in order when the host supports message receipts. A missing or mismatched receipt stops the queue. Messages migrated from earlier versions and deliveries attempted without confirmed receipt support need manual review. Check the conversation first. Remove messages already received, then confirm **Retry All** for the remaining messages on this host. Removing an item cannot cancel a request already in flight.
+
+The first read migrates matching messages to separate host keys. Older app versions cannot read the new queues. Resolve outstanding messages before downgrading.
+
 ## Local Development
 
 ```bash

@@ -22,6 +22,7 @@ export function MobileInboxModal({ visible, onClose }: MobileInboxModalProps) {
     pushRegistration,
     registerPushNotifications,
     refreshUnreadNotifications,
+    outboxError,
     outboxItems,
     flushOutbox,
     removeOutboxItem,
@@ -31,6 +32,33 @@ export function MobileInboxModal({ visible, onClose }: MobileInboxModalProps) {
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
   const [statusNote, setStatusNote] = useState<string | null>(null);
+  const [retryConfirmedFor, setRetryConfirmedFor] = useState<string | null>(null);
+  const batch = JSON.stringify(outboxItems.map((item) => [item.hostKey, item.id]));
+  const confirming = retryConfirmedFor === batch;
+
+  const retryOutbox = async () => {
+    if (!confirming) {
+      setRetryConfirmedFor(batch);
+      return;
+    }
+    setRetryConfirmedFor(null);
+    setBusy(true);
+    try {
+      const { remaining } = await flushOutbox({ confirmedIds: outboxItems.map((item) => item.id) });
+      setStatusNote(
+        remaining.length ? t("Some messages are still queued.", "Sebagian pesan masih dalam antrean.") : null,
+      );
+    } catch {
+      setStatusNote(
+        t(
+          "Could not retry. Check the host connection and storage.",
+          "Gagal mengirim ulang. Periksa koneksi host dan penyimpanan.",
+        ),
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
   const [quietHoursOpen, setQuietHoursOpen] = useState(false);
   const [startHour, setStartHour] = useState("22");
   const [endHour, setEndHour] = useState("7");
@@ -54,6 +82,7 @@ export function MobileInboxModal({ visible, onClose }: MobileInboxModalProps) {
   }, [client, refreshUnreadNotifications, t]);
 
   useEffect(() => {
+    setRetryConfirmedFor(null);
     if (visible) {
       setStatusNote(null);
       void load();
@@ -242,6 +271,14 @@ export function MobileInboxModal({ visible, onClose }: MobileInboxModalProps) {
         </View>
 
         {/* Offline Outbox Queue */}
+        {outboxError ? (
+          <Text style={[styles.statusNote, { color: palette.danger }]}>
+            {t(
+              "Outbox unavailable. Check storage and the host connection.",
+              "Antrean tidak tersedia. Periksa penyimpanan dan koneksi host.",
+            )}
+          </Text>
+        ) : null}
         {outboxItems.length > 0 ? (
           <View style={[styles.card, { backgroundColor: palette.card, borderColor: palette.amber }]}>
             <View style={styles.cardHeaderRow}>
@@ -251,27 +288,62 @@ export function MobileInboxModal({ visible, onClose }: MobileInboxModalProps) {
               <MotionPressable
                 haptic="light"
                 disabled={busy}
-                onPress={() => void flushOutbox()}
+                onPress={() => void retryOutbox()}
                 style={[styles.secondaryBtn, { borderColor: palette.amber }]}
               >
                 <Text style={[styles.secondaryBtnText, { color: palette.amber }]}>
-                  {t("Retry All", "Kirim Ulang")}
+                  {confirming ? t("Confirm", "Konfirmasi") : t("Retry All", "Kirim Ulang Semua")}
                 </Text>
               </MotionPressable>
             </View>
+            {confirming ? (
+              <View>
+                <Text style={[styles.itemSub, { color: palette.text }]}>
+                  {t(
+                    "Retry all queued messages for this host? Older hosts may deliver duplicates. Check conversations first.",
+                    "Kirim ulang semua pesan dalam antrean host ini? Host lama bisa mengirim pesan dua kali. Periksa percakapan dahulu.",
+                  )}
+                </Text>
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={() => setRetryConfirmedFor(null)}
+                  style={styles.secondaryBtn}
+                >
+                  <Text style={{ color: palette.accent }}>{t("Cancel", "Batal")}</Text>
+                </Pressable>
+              </View>
+            ) : null}
             {outboxItems.map((item) => (
               <View key={item.id} style={[styles.itemRow, { borderColor: palette.border }]}>
                 <View style={{ flex: 1 }}>
                   <Text numberOfLines={2} style={[styles.itemTitle, { color: palette.text }]}>
                     {item.prompt}
                   </Text>
+                  {item.requiresReview ? (
+                    <Text style={[styles.itemSub, { color: palette.amber }]}>
+                      {t(
+                        "Check the conversation before retrying manually.",
+                        "Periksa percakapan sebelum mengirim ulang secara manual.",
+                      )}
+                    </Text>
+                  ) : null}
                   {item.lastError ? (
                     <Text numberOfLines={1} style={[styles.itemSub, { color: palette.danger }]}>
                       {item.lastError}
                     </Text>
                   ) : null}
                 </View>
-                <Pressable onPress={() => void removeOutboxItem(item.id)} style={styles.iconBtn}>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={t("Remove queued message", "Hapus pesan dari antrean")}
+                  disabled={busy}
+                  onPress={() =>
+                    void removeOutboxItem(item.id).catch(() =>
+                      setStatusNote(t("Could not remove message.", "Gagal menghapus pesan.")),
+                    )
+                  }
+                  style={styles.iconBtn}
+                >
                   <MobileIcon name="trash" size={14} color={palette.textMuted} />
                 </Pressable>
               </View>

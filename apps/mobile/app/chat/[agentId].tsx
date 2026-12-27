@@ -20,6 +20,7 @@ import {
   isAutonomousPermissionMode,
   selectDisplayCheckpointByMessage,
 } from "@sapbot/contracts";
+import { randomUUID } from "expo-crypto";
 import { Redirect, Stack, useLocalSearchParams, useRouter } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -34,6 +35,7 @@ import {
   useWindowDimensions,
   View,
 } from "react-native";
+import { BridgeHttpError } from "../../src/client";
 import { useAppPinLock } from "../../src/components/AppPinLockGate";
 import { isAdminPinRequiredError, isAdminPinUnconfiguredError } from "../../src/components/agents/shared";
 import { WorkspaceHubTabView } from "../../src/components/agents/WorkspaceHubTabView";
@@ -65,7 +67,7 @@ import { useChatAttachments } from "../../src/hooks/useChatAttachments";
 import { useChatVoice } from "../../src/hooks/useChatVoice";
 import { useThreadDraft } from "../../src/hooks/useThreadDraft";
 import { useI18n } from "../../src/i18n";
-import { isLikelyNetworkOfflineError } from "../../src/offline/outbox";
+import { isLikelyNetworkOfflineError, OutboxFullError } from "../../src/offline/outbox";
 import { getPairedHostKey } from "../../src/pairing";
 import { createChatStyles } from "../../src/styles/chatStyles";
 import { MOBILE_ACCENT_HEX, useHorizonPalette } from "../../src/theme";
@@ -107,10 +109,8 @@ function AgentChatWorkspace() {
     resolveInteraction,
     subscribeEvents,
     setChatVoiceActive,
-    connectionState,
     enqueueOfflineMessage,
     outboxItems,
-    flushOutbox,
   } = useHost();
   const [canvasSheetOpen, setCanvasSheetOpen] = useState(false);
   const [globalTurbo, setGlobalTurbo] = useState(false);
@@ -160,6 +160,7 @@ function AgentChatWorkspace() {
   const [workspaceFiles, setWorkspaceFiles] = useState<WorkspaceFileEntry[]>([]);
   const [draft, setDraft] = useThreadDraft(threadId, "");
   const [sending, setSending] = useState(false);
+  const sendInFlight = useRef(false);
   const [sendError, setSendError] = useState<string | null>(null);
   const [actionNotice, setActionNotice] = useState<string | null>(null);
   const [modelPickerOpen, setModelPickerOpen] = useState(false);
@@ -981,8 +982,27 @@ function AgentChatWorkspace() {
     const rawPrompt = sentDraft.trim();
     const sentAttachments = isRetryOrResend ? [] : attachments;
     const sentReplyTarget = isRetryOrResend ? null : replyTarget;
-    if ((!rawPrompt && sentAttachments.length === 0) || !agentId || sending) return;
+    if ((!rawPrompt && sentAttachments.length === 0) || !agentId || sendInFlight.current) return;
+    const operationId = randomUUID();
+    const hostKey = getPairedHostKey(host);
+    const supportsReceipts = client.supportsMessageReceipts;
+    const paths = sentAttachments.map((a) => a.path);
+    const promptWithFiles = rawPrompt || t("chatAttachedFilesPrompt", { count: sentAttachments.length });
+    const effectivePrompt = sentReplyTarget
+      ? buildQuotedMessagePrompt(sentReplyTarget, promptWithFiles)
+      : promptWithFiles;
+    const clearSubmittedDraft = () => {
+      if (!isRetryOrResend) {
+        setDraft((curr) => (curr === sentDraft ? "" : curr));
+        if (sentReplyTarget) {
+          setReplyTarget((curr) => (curr?.id === sentReplyTarget.id ? null : curr));
+        }
+        const sentIds = new Set(sentAttachments.map((a) => a.id));
+        setAttachments((curr) => curr.filter((a) => !sentIds.has(a.id)));
+      }
+    };
     setSendError(null);
+    sendInFlight.current = true;
     setSending(true);
     isNearBottomRef.current = true;
     setShowJumpToBottom(false);
@@ -992,25 +1012,20 @@ function AgentChatWorkspace() {
       awaitingFirstThreadAgentRef.current = agentId;
     }
     try {
-      const promptWithFiles = rawPrompt || t("chatAttachedFilesPrompt", { count: sentAttachments.length });
-      const effectivePrompt = sentReplyTarget
-        ? buildQuotedMessagePrompt(sentReplyTarget, promptWithFiles)
-        : promptWithFiles;
-      const res = await client.sendMessage(
-        agentId,
-        effectivePrompt,
-        threadId,
-        sentAttachments.map((a) => a.path),
-      );
+      const res = await client.sendMessage(agentId, effectivePrompt, sourceThread, paths, { operationId });
       if (!mountedRef.current) return;
-      if (!isRetryOrResend) {
-        setDraft((curr) => (curr === sentDraft ? "" : curr));
-        if (sentReplyTarget) {
-          setReplyTarget((curr) => (curr?.id === sentReplyTarget.id ? null : curr));
-        }
-        const sentIds = new Set(sentAttachments.map((a) => a.id));
-        setAttachments((curr) => curr.filter((a) => !sentIds.has(a.id)));
+      if (
+        !res.thread?.id ||
+        ((supportsReceipts || res.operationId != null) && res.operationId !== operationId)
+      ) {
+        setSendError(
+          language === "id"
+            ? "Pengiriman belum pasti. Periksa percakapan sebelum mengirim ulang."
+            : "Delivery unconfirmed. Check the conversation before retrying.",
+        );
+        return;
       }
+      clearSubmittedDraft();
       if (threadIdRef.current !== sourceThread && threadIdRef.current !== res.thread.id) return;
       awaitingFirstThreadAgentRef.current = null;
       if (res.thread.id !== threadIdRef.current || wasNewThread) {
@@ -1035,32 +1050,44 @@ function AgentChatWorkspace() {
         if (threadIdRef.current === res.thread.id) scrollMessagesToEnd(true);
       });
     } catch (err) {
-      if (threadIdRef.current !== sourceThread) return;
-      awaitingFirstThreadAgentRef.current = null;
-      if (connectionState !== "connected" || isLikelyNetworkOfflineError(err)) {
-        const promptWithFiles = rawPrompt || t("chatAttachedFilesPrompt", { count: sentAttachments.length });
-        const effectivePrompt = sentReplyTarget
-          ? buildQuotedMessagePrompt(sentReplyTarget, promptWithFiles)
-          : promptWithFiles;
-        await enqueueOfflineMessage({
-          agentId,
-          threadId,
-          prompt: effectivePrompt,
-          attachmentPaths: sentAttachments.map((a) => a.path),
-          lastError: err instanceof Error ? err.message : "Offline",
-        });
-        if (!isRetryOrResend) {
-          setDraft((curr) => (curr === sentDraft ? "" : curr));
+      if (!(err instanceof BridgeHttpError) && isLikelyNetworkOfflineError(err)) {
+        try {
+          await enqueueOfflineMessage({
+            hostKey,
+            operationId,
+            requiresReview: !supportsReceipts,
+            agentId,
+            threadId: sourceThread,
+            prompt: effectivePrompt,
+            attachmentPaths: paths,
+            lastError: err instanceof Error ? err.message : "Offline",
+          });
+        } catch (queueError) {
+          if (!mountedRef.current || threadIdRef.current !== sourceThread) return;
+          setSendError(
+            queueError instanceof OutboxFullError
+              ? language === "id"
+                ? "Antrean penuh. Kelola pesan di Inbox lalu coba lagi."
+                : "Outbox full. Manage queued messages in Inbox and try again."
+              : language === "id"
+                ? "Pesan tidak dapat disimpan. Periksa percakapan sebelum mencoba lagi."
+                : "Could not queue message. Check the conversation before retrying.",
+          );
+          return;
         }
+        if (!mountedRef.current) return;
+        clearSubmittedDraft();
+        if (threadIdRef.current !== sourceThread) return;
         setSendError(
           language === "id"
-            ? "Tersimpan di Antrean Offline — akan otomatis dikirim saat terhubung kembali."
-            : "Queued in Offline Outbox — will auto-send when reconnected.",
+            ? "Pesan masuk antrean. Periksa statusnya di Inbox."
+            : "Message queued. Check Inbox for delivery status.",
         );
-      } else {
+      } else if (mountedRef.current && threadIdRef.current === sourceThread) {
         setSendError(err instanceof Error ? err.message : strings.chatSendFailed);
       }
     } finally {
+      sendInFlight.current = false;
       awaitingFirstThreadAgentRef.current = null;
       if (mountedRef.current) {
         setSending(false);
@@ -2358,9 +2385,7 @@ function AgentChatWorkspace() {
             </MotionPressable>
           </View>
           {outboxItems.some((item) => item.agentId === agentId) ? (
-            <MotionPressable
-              haptic="light"
-              onPress={() => void flushOutbox()}
+            <View
               style={{
                 borderRadius: 10,
                 borderWidth: 1,
@@ -2372,10 +2397,10 @@ function AgentChatWorkspace() {
             >
               <Text style={{ color: palette.amber, fontSize: 12, fontWeight: "600" }}>
                 {language === "id"
-                  ? `Antrean offline (${outboxItems.filter((i) => i.agentId === agentId).length}) — ketuk untuk kirim ulang`
-                  : `Offline outbox (${outboxItems.filter((i) => i.agentId === agentId).length}) — tap to retry`}
+                  ? `Antrean offline (${outboxItems.filter((i) => i.agentId === agentId).length}) — kelola di Inbox`
+                  : `Offline outbox (${outboxItems.filter((i) => i.agentId === agentId).length}) — manage in Inbox`}
               </Text>
-            </MotionPressable>
+            </View>
           ) : null}
           <WorkspaceHubTabView
             client={client}

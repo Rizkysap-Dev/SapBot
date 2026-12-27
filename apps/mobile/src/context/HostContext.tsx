@@ -30,6 +30,8 @@ import {
   flushOfflineOutbox,
   listOfflineOutbox,
   type OfflineOutboxItem,
+  type OutboxFlushOptions,
+  type OutboxInput,
   removeOfflineOutboxItem,
 } from "../offline/outbox";
 import {
@@ -148,14 +150,12 @@ interface HostContextValue {
   pushRegistration: PushRegistrationOutcome | null;
   registerPushNotifications: (requestPermissions?: boolean) => Promise<PushRegistrationOutcome>;
   outboxItems: OfflineOutboxItem[];
-  enqueueOfflineMessage: (input: {
-    agentId: string;
-    threadId?: string | null;
-    prompt: string;
-    attachmentPaths?: string[];
-    lastError?: string | null;
-  }) => Promise<OfflineOutboxItem | null>;
-  flushOutbox: () => Promise<{ sentIds: string[]; remaining: OfflineOutboxItem[] }>;
+  outboxError: boolean;
+  enqueueOfflineMessage: (input: OutboxInput) => Promise<OfflineOutboxItem>;
+  flushOutbox: (options: OutboxFlushOptions) => Promise<{
+    sentIds: string[];
+    remaining: OfflineOutboxItem[];
+  }>;
   removeOutboxItem: (id: string) => Promise<void>;
 }
 
@@ -190,6 +190,7 @@ export function HostProvider({ children }: PropsWithChildren) {
   const [pendingDeepLinkPair, setPendingDeepLinkPair] = useState<DeepLinkPairProposal | null>(null);
   const [unreadNotificationCount, setUnreadNotificationCount] = useState(0);
   const [pushRegistration, setPushRegistration] = useState<PushRegistrationOutcome | null>(null);
+  const [outboxError, setOutboxError] = useState(false);
   const [outboxItems, setOutboxItems] = useState<OfflineOutboxItem[]>([]);
   const [wsReconnectKey, setWsReconnectKey] = useState(0);
   const listenersRef = useRef(new Set<(event: WsServerEvent) => void>());
@@ -1028,65 +1029,68 @@ export function HostProvider({ children }: PropsWithChildren) {
     [],
   );
 
+  const refreshOutbox = useCallback(async (key: string) => {
+    const isCurrent = () => hostRef.current && getPairedHostKey(hostRef.current) === key;
+    try {
+      const items = await listOfflineOutbox(key);
+      if (isCurrent()) {
+        setOutboxItems(items);
+        setOutboxError(false);
+      }
+    } catch {
+      if (isCurrent()) setOutboxError(true);
+    }
+  }, []);
+
   const enqueueOfflineMessage = useCallback(
-    async (input: {
-      agentId: string;
-      threadId?: string | null;
-      prompt: string;
-      attachmentPaths?: string[];
-      lastError?: string | null;
-    }): Promise<OfflineOutboxItem | null> => {
-      const key = hostRef.current ? getPairedHostKey(hostRef.current) : "";
-      if (!key) return null;
-      const item = await enqueueOfflineOutboxItem({ ...input, hostKey: key });
-      setOutboxItems(await listOfflineOutbox(key));
+    async (input: OutboxInput) => {
+      const item = await enqueueOfflineOutboxItem(input);
+      // The write succeeded even if refreshing the visible list fails.
+      await refreshOutbox(input.hostKey);
       return item;
     },
-    [],
+    [refreshOutbox],
   );
 
-  const flushOutbox = useCallback(async (): Promise<{
-    sentIds: string[];
-    remaining: OfflineOutboxItem[];
-  }> => {
-    const key = hostRef.current ? getPairedHostKey(hostRef.current) : "";
-    const activeClient = clientRef.current;
-    if (!key || !activeClient) return { sentIds: [], remaining: [] };
-    const result = await flushOfflineOutbox(key, activeClient);
-    if (hostRef.current && getPairedHostKey(hostRef.current) === key) {
-      setOutboxItems(result.remaining);
-    }
-    return result;
-  }, []);
+  const flushOutbox = useCallback(
+    async (options: OutboxFlushOptions) => {
+      if (!activeHostKey || !client || clientRef.current !== client) return { sentIds: [], remaining: [] };
+      try {
+        return await flushOfflineOutbox(activeHostKey, client, undefined, options);
+      } finally {
+        await refreshOutbox(activeHostKey);
+      }
+    },
+    [activeHostKey, client, refreshOutbox],
+  );
 
-  const removeOutboxItem = useCallback(async (id: string): Promise<void> => {
-    const key = hostRef.current ? getPairedHostKey(hostRef.current) : "";
-    if (!key) return;
-    const next = await removeOfflineOutboxItem(key, id);
-    setOutboxItems(next);
-  }, []);
+  const removeOutboxItem = useCallback(
+    async (id: string) => {
+      if (!activeHostKey || clientRef.current !== client) return;
+      await removeOfflineOutboxItem(activeHostKey, id);
+      await refreshOutbox(activeHostKey);
+    },
+    [activeHostKey, client, refreshOutbox],
+  );
 
   useEffect(() => {
+    setOutboxItems([]);
+    setOutboxError(false);
     if (!activeHostKey) {
-      setOutboxItems([]);
       setUnreadNotificationCount(0);
       setPushRegistration(null);
       return;
     }
-    let active = true;
-    void listOfflineOutbox(activeHostKey).then((items) => {
-      if (active) setOutboxItems(items);
-    });
-    return () => {
-      active = false;
-    };
-  }, [activeHostKey]);
+    void refreshOutbox(activeHostKey);
+  }, [activeHostKey, refreshOutbox]);
 
   useEffect(() => {
     if (connectionState !== "connected" || !client || !activeHostKey) return;
     void refreshUnreadNotifications();
     void registerPushNotifications(false);
-    void flushOutbox();
+    void flushOutbox({ automatic: true }).catch(() => {
+      if (clientRef.current === client) setOutboxError(true);
+    });
   }, [
     connectionState,
     client,
@@ -1185,7 +1189,8 @@ export function HostProvider({ children }: PropsWithChildren) {
       refreshUnreadNotifications,
       pushRegistration,
       registerPushNotifications,
-      outboxItems,
+      outboxError,
+      outboxItems: outboxItems.filter((item) => item.hostKey === activeHostKey),
       enqueueOfflineMessage,
       flushOutbox,
       removeOutboxItem,
@@ -1243,6 +1248,8 @@ export function HostProvider({ children }: PropsWithChildren) {
       refreshUnreadNotifications,
       pushRegistration,
       registerPushNotifications,
+      activeHostKey,
+      outboxError,
       outboxItems,
       enqueueOfflineMessage,
       flushOutbox,

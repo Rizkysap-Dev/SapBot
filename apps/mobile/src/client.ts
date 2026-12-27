@@ -236,6 +236,25 @@ export class BridgeHttpError extends Error {
   }
 }
 
+interface MobileSendResult {
+  agent: Agent;
+  thread: Thread;
+  queued: boolean;
+  operationId?: string;
+}
+
+interface MobileHostInfo {
+  messageOperationReceipts?: boolean;
+  hostName: string;
+  port: number;
+  primaryUrl: string;
+  paused?: boolean;
+  adminPinConfigured?: boolean;
+  environmentId?: string;
+  authConfigured?: boolean;
+  currentDeviceId?: string | null;
+}
+
 export class SapBotMobileClient {
   private readonly baseUrl: string;
   private readonly token: string;
@@ -342,17 +361,16 @@ export class SapBotMobileClient {
     return SapBotMobileClient.probeDescriptor(this.baseUrl);
   }
 
-  async getHostInfo(): Promise<{
-    hostName: string;
-    port: number;
-    primaryUrl: string;
-    paused?: boolean;
-    adminPinConfigured?: boolean;
-    environmentId?: string;
-    authConfigured?: boolean;
-    currentDeviceId?: string | null;
-  }> {
-    return this.request("/api/info");
+  private messageReceipts = false;
+
+  get supportsMessageReceipts(): boolean {
+    return this.messageReceipts;
+  }
+
+  async getHostInfo(): Promise<MobileHostInfo> {
+    const info = await this.request<MobileHostInfo>("/api/info");
+    this.messageReceipts = info.messageOperationReceipts === true;
+    return info;
   }
 
   async requestWsTicket(): Promise<WsTicketResponse> {
@@ -1295,24 +1313,32 @@ export class SapBotMobileClient {
     threadId?: string | null,
     attachmentPaths: string[] = [],
     options?: {
+      operationId?: string;
       voiceTurn?: boolean;
       overrideProviderId?: string | null;
       overrideModel?: string | null;
       overrideReasoningEffort?: ReasoningEffort | null;
     },
-  ): Promise<{ agent: Agent; thread: Thread; queued: boolean }> {
-    return this.request(`/api/agents/${encodeURIComponent(agentId)}/messages`, {
-      method: "POST",
-      body: JSON.stringify({
-        prompt,
-        threadId: threadId ?? undefined,
-        attachmentPaths,
-        voiceTurn: options?.voiceTurn,
-        overrideProviderId: options?.overrideProviderId,
-        overrideModel: options?.overrideModel,
-        overrideReasoningEffort: options?.overrideReasoningEffort,
-      }),
-    });
+  ): Promise<MobileSendResult> {
+    const result = await this.request<MobileSendResult>(
+      `/api/agents/${encodeURIComponent(agentId)}/messages`,
+      {
+        method: "POST",
+        body: JSON.stringify({
+          prompt,
+          threadId: threadId ?? undefined,
+          attachmentPaths,
+          operationId: options?.operationId,
+          voiceTurn: options?.voiceTurn,
+          overrideProviderId: options?.overrideProviderId,
+          overrideModel: options?.overrideModel,
+          overrideReasoningEffort: options?.overrideReasoningEffort,
+        }),
+      },
+    );
+    if (options?.operationId && !result?.thread?.id)
+      throw new Error("Delivery unconfirmed. Check the conversation before retrying.");
+    return result;
   }
 
   async abortAgent(agentId: string): Promise<void> {
