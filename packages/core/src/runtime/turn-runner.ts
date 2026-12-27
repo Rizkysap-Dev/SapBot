@@ -2442,6 +2442,7 @@ export class TurnRunner {
     const primaryModel = overrides?.overrideModel?.trim() || baseAgent.model;
 
     const serverSettings = this.deps.db.getServerSettings();
+    const quickThreadId = overrides?.threadId?.trim() || `ephemeral-${randomUUID()}`;
     const memories = minimalContext ? [] : this.deps.db.listAccessibleMemories(baseAgent.id);
     const skills = minimalContext
       ? []
@@ -2471,6 +2472,7 @@ export class TurnRunner {
             skills,
             {
               channelId: overrides?.channelId,
+              threadId: quickThreadId,
               mcpServers,
               connectedConnectors,
               sharedKv,
@@ -2592,7 +2594,7 @@ export class TurnRunner {
           const quickRunKey = overrides?.checkpointRunKey?.trim() || `quick-${randomUUID()}`;
           const quickCtx = {
             agent,
-            threadId: overrides?.threadId?.trim() || `ephemeral-${randomUUID()}`,
+            threadId: quickThreadId,
             channelId: overrides?.channelId,
             messageId: quickRunKey,
             runKey: quickRunKey,

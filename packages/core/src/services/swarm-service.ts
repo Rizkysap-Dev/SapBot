@@ -75,7 +75,7 @@ export class SwarmService {
       this.#activeControllers.delete(swarmId);
     }
     const existing = this.#deps.db.swarms.getSwarmDetail(swarmId);
-    if (!existing) return null;
+    if (existing?.status !== "running") return existing;
     for (const w of existing.workers) {
       if (w.status === "queued" || w.status === "running") {
         this.#deps.db.swarms.updateSwarmWorker(w.id, {
@@ -190,6 +190,7 @@ export class SwarmService {
           nonInteractive: true,
           workspacePathOverride: workspaceOverride,
         });
+        if (signal.aborted) return;
         this.#deps.db.swarms.updateSwarmWorker(worker.id, {
           status: "completed",
           output,
@@ -259,6 +260,7 @@ export class SwarmService {
       // Keep workerDigest fallback if coordinator synthesis fails
     }
 
+    if (signal.aborted || this.#deps.db.swarms.getSwarmDetail(detail.id)?.status !== "running") return;
     this.#deps.db.swarms.postBoardMessage(
       detail.id,
       "coordinator",
