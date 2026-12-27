@@ -163,6 +163,7 @@ export interface MessageDeliverableItem {
   kind: "file" | "artifact" | "url";
   label: string;
   target: string;
+  version?: number;
 }
 
 const FILE_TOOL_RE =
@@ -183,14 +184,22 @@ function extractPathFromToolArgs(rawArgs: string): string | null {
   return null;
 }
 
-function extractTitleFromToolArgs(rawArgs: string): string | null {
+function artifactResult(output: string): MessageDeliverableItem | null {
   try {
-    const parsed = JSON.parse(rawArgs) as Record<string, unknown>;
-    if (typeof parsed.title === "string" && parsed.title.trim()) return parsed.title.trim();
+    const result = JSON.parse(output);
+    if (
+      typeof result?.id !== "string" ||
+      !result.id.trim() ||
+      typeof result.title !== "string" ||
+      !result.title.trim() ||
+      !Number.isSafeInteger(result.version) ||
+      result.version < 1
+    )
+      return null;
+    return { kind: "artifact", target: result.id, label: result.title, version: result.version };
   } catch {
-    // ignore
+    return null;
   }
-  return null;
 }
 
 /**
@@ -200,29 +209,34 @@ function extractTitleFromToolArgs(rawArgs: string): string | null {
 export function extractMessageDeliverables(
   message: Pick<Message, "role" | "status" | "content" | "toolCalls">,
 ): MessageDeliverableItem[] {
-  if (message.role !== "assistant" || message.status === "streaming") return [];
+  if (message.role !== "assistant" || message.status !== "completed") return [];
   const items: MessageDeliverableItem[] = [];
   const seen = new Set<string>();
   let hasArtifactOrFile = false;
 
   const pushUnique = (item: MessageDeliverableItem) => {
-    const key = `${item.kind}:${item.target}`;
+    const key = JSON.stringify([item.kind, item.target, item.version]);
     if (seen.has(key) || items.length >= 8) return;
     seen.add(key);
     items.push(item);
   };
 
   for (const tc of message.toolCalls ?? []) {
-    if (tc.status === "error") continue;
+    if (tc.status !== "completed" || !tc.output?.trim()) continue;
     const rawArgs = typeof tc.input === "string" ? tc.input : "";
     if (ARTIFACT_TOOL_RE.test(tc.name)) {
-      const title = extractTitleFromToolArgs(rawArgs) || tc.name;
+      const artifact = artifactResult(tc.output);
+      if (!artifact) continue;
       hasArtifactOrFile = true;
-      pushUnique({ kind: "artifact", label: title, target: title });
+      pushUnique(artifact);
       continue;
     }
     if (FILE_TOOL_RE.test(tc.name)) {
-      const p = extractPathFromToolArgs(rawArgs);
+      const confirmed = /^(?:Wrote \d+ bytes to |Updated )(.+)$/.exec(tc.output.trim())?.[1];
+      const p =
+        confirmed ||
+        extractPathFromToolArgs(tc.output) ||
+        (tc.output.trim() === "ok" ? extractPathFromToolArgs(rawArgs) : null);
       if (p) {
         hasArtifactOrFile = true;
         const base = p.split("/").pop() || p;

@@ -1070,7 +1070,7 @@
   .k3-cta-danger {
     background-color: rgba(240, 82, 82, 0.1);
     border: 1px solid rgba(240, 82, 82, 0.42);
-    color: #f05252;
+    color: var(--k3-status-danger);
     border-radius: 8px;
     transition:
       background-color 140ms ease,
