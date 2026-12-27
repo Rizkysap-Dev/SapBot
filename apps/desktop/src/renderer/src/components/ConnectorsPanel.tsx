@@ -1,16 +1,19 @@
-import type {
-  AppleAppQueryResult,
-  BitwardenConnectorStatus,
-  ComposioConnectorStatus,
-  ConnectorVaultEntry,
-  GitHubConnectorStatus,
-  GitHubDeviceFlowState,
-  GitHubIssueOrPr,
-  GitHubRepoSummary,
-  GoogleWorkspaceConnectorStatus,
-  LinkedInConnectorStatus,
-  OnePasswordConnectorStatus,
-  ProtonPassConnectorStatus,
+import {
+  type AppleAppQueryResult,
+  type BitwardenConnectorStatus,
+  type ComposioConnectorStatus,
+  type ConnectorVaultEntry,
+  type GitHubConnectorStatus,
+  type GitHubDeviceFlowState,
+  type GitHubIssueOrPr,
+  type GitHubRepoSummary,
+  GOOGLE_WORKSPACE_CALENDAR_DRIVE_SCOPES,
+  GOOGLE_WORKSPACE_FULL_SCOPES,
+  GOOGLE_WORKSPACE_READ_ONLY_SCOPES,
+  type GoogleWorkspaceConnectorStatus,
+  type LinkedInConnectorStatus,
+  type OnePasswordConnectorStatus,
+  type ProtonPassConnectorStatus,
 } from "@sapbot/contracts";
 import {
   CheckCircle2,
@@ -1076,18 +1079,49 @@ export function ConnectorsPanel({
             : null
         }
         scopes={googleStatus?.scopes ?? []}
+        scopePresets={[
+          {
+            id: "read-only",
+            label: t("Read-Only", "Baca Saja"),
+            description: t(
+              "Read Gmail, Calendar & Drive only (no sending or editing)",
+              "Hanya baca Gmail, Calendar & Drive (tanpa kirim/ubah)",
+            ),
+            scopes: GOOGLE_WORKSPACE_READ_ONLY_SCOPES,
+          },
+          {
+            id: "calendar-drive",
+            label: t("Calendar + Docs/Sheets", "Calendar + Docs/Sheets"),
+            description: t(
+              "Calendar events + Drive/Docs/Sheets without Gmail access",
+              "Kelola Calendar & Drive/Docs/Sheets tanpa akses Gmail",
+            ),
+            scopes: GOOGLE_WORKSPACE_CALENDAR_DRIVE_SCOPES,
+          },
+          {
+            id: "full",
+            label: t("Full Workspace", "Workspace Penuh"),
+            description: t(
+              "Gmail read/compose/send, Calendar, Drive, Docs & Sheets",
+              "Gmail baca/draf/kirim, Calendar, Drive, Docs & Sheets",
+            ),
+            scopes: GOOGLE_WORKSPACE_FULL_SCOPES,
+          },
+        ]}
         expiresAt={googleStatus?.expiresAt ?? null}
         defaultRedirectUri={googleStatus?.defaultRedirectUri ?? "http://127.0.0.1:43820/oauth/callback"}
         error={googleStatus?.error ?? null}
         isRemote={isRemote}
         safetyHint={t(
-          "Sending Gmail (`gmail_send`) & attendee invites always require a confirmation card",
-          "Pengiriman Gmail (`gmail_send`) & undangan kalender selalu memerlukan kartu konfirmasi",
+          "Sending Gmail (`gmail_send`) & attendee invites require a confirmation card in standard/Full Access modes (auto-executed in Turbo Mode)",
+          "Pengiriman Gmail (`gmail_send`) & undangan kalender memerlukan kartu konfirmasi di mode standar/Akses Penuh (otomatis di Mode Turbo)",
         )}
         onSaveConfig={async (input) => {
           setGoogleStatus(await window.sapbot.configureGoogleWorkspace(input));
         }}
-        onStartOAuth={(redirectUri) => window.sapbot.startGoogleWorkspaceOAuth({ redirectUri })}
+        onStartOAuth={(redirectUri, scopes) =>
+          window.sapbot.startGoogleWorkspaceOAuth({ redirectUri, scopes })
+        }
         onDisconnect={async () => {
           setGoogleStatus(await window.sapbot.disconnectGoogleWorkspace(false));
         }}
@@ -1117,8 +1151,8 @@ export function ConnectorsPanel({
         error={linkedInStatus?.error ?? null}
         isRemote={isRemote}
         safetyHint={t(
-          "Publishing or deleting posts (`linkedin_create_post` / `linkedin_delete_post`) always requires approval",
-          "Terbitkan atau hapus postingan (`linkedin_create_post` / `linkedin_delete_post`) selalu butuh konfirmasi",
+          "Publishing or deleting posts (`linkedin_create_post` / `linkedin_delete_post`) requires approval in standard/Full Access modes (auto-executed in Turbo Mode)",
+          "Terbitkan atau hapus postingan (`linkedin_create_post` / `linkedin_delete_post`) butuh konfirmasi di mode standar/Akses Penuh (otomatis di Mode Turbo)",
         )}
         onSaveConfig={async (input) => {
           setLinkedInStatus(await window.sapbot.configureLinkedIn(input));

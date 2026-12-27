@@ -1071,6 +1071,7 @@ export class SapBotDatabase {
     workspacePath: string;
     workspaceRelPath?: string | null;
     permissionMode: PermissionMode;
+    crossAgentActivityAccess?: Agent["crossAgentActivityAccess"];
     executionSandbox?: ExecutionSandbox;
     allowedFolders?: string[];
     excludedFolders?: string[];
@@ -1097,6 +1098,9 @@ export class SapBotDatabase {
       ...(params.chatColor !== undefined ? { chatColor: params.chatColor } : {}),
       ...(params.chatColorLight !== undefined ? { chatColorLight: params.chatColorLight } : {}),
       ...(params.executionSandbox ? { executionSandbox: params.executionSandbox } : {}),
+      ...(params.crossAgentActivityAccess
+        ? { crossAgentActivityAccess: params.crossAgentActivityAccess }
+        : {}),
       ...(params.allowedFolders ? { allowedFolders: params.allowedFolders } : {}),
       ...(params.excludedFolders ? { excludedFolders: params.excludedFolders } : {}),
       ...(params.mandatePolicy !== undefined ? { mandatePolicy: params.mandatePolicy } : {}),
@@ -1208,6 +1212,7 @@ export class SapBotDatabase {
       parentAgentId: input.parentAgentId !== undefined ? input.parentAgentId : existing.parentAgentId,
       goals: input.goals !== undefined ? input.goals : existing.goals,
       executionSandbox: input.executionSandbox ?? existing.executionSandbox,
+      crossAgentActivityAccess: input.crossAgentActivityAccess ?? existing.crossAgentActivityAccess,
       mandatePolicy: input.mandatePolicy !== undefined ? input.mandatePolicy : existing.mandatePolicy,
       systemPromptLocked:
         input.systemPromptLocked !== undefined ? input.systemPromptLocked : existing.systemPromptLocked,
@@ -1243,6 +1248,7 @@ export class SapBotDatabase {
         workspacePath: newWorkspacePath,
         workspaceRelPath: newWorkspaceRelPath ?? null,
         permissionMode: source.permissionMode,
+        crossAgentActivityAccess: source.crossAgentActivityAccess,
         executionSandbox: source.executionSandbox,
         customCommand: source.customCommand,
       });

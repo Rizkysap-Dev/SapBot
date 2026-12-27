@@ -1934,6 +1934,7 @@ export class SapBotOrchestrator {
       workspacePath,
       workspaceRelPath: this.workspaceManager.toPortableRelativePath(workspacePath),
       permissionMode: input.permissionMode,
+      crossAgentActivityAccess: input.crossAgentActivityAccess,
       executionSandbox: input.executionSandbox,
       dailyBudgetUsd: input.dailyBudgetUsd,
       monthlyBudgetUsd: input.monthlyBudgetUsd,

@@ -41,7 +41,8 @@ function resolveServices(deps: BuiltinToolDeps): {
 /**
  * Registers native Google Workspace and LinkedIn connector tools. Read tools are
  * automatically screened for prompt injection; outbound send/publish/delete tools
- * are gated by mandatory Owner confirmation cards.
+ * require an Owner confirmation card in standard/Full Access modes and auto-execute
+ * in Turbo Mode.
  */
 export function createConnectorTools(deps: BuiltinToolDeps): BuiltinTool[] {
   const { google, linkedin } = resolveServices(deps);
@@ -137,7 +138,7 @@ export function createConnectorTools(deps: BuiltinToolDeps): BuiltinTool[] {
     {
       name: "gmail_send",
       description:
-        "Send an email via connected Gmail (either direct or by draftId). Always triggers a mandatory confirmation card before delivery.",
+        "Send an email via connected Gmail (either direct or by draftId). Requires an Owner confirmation card before delivery in standard/Full Access modes (auto-executed in Turbo Mode).",
       risk: "external",
       parameters: {
         type: "object",
@@ -207,7 +208,7 @@ export function createConnectorTools(deps: BuiltinToolDeps): BuiltinTool[] {
     {
       name: "gcal_create_event",
       description:
-        "Create an event in connected Google Calendar (triggers confirmation card when attendees are invited).",
+        "Create an event in connected Google Calendar (requires an Owner confirmation card when attendees are invited in standard/Full Access modes; auto-executed in Turbo Mode).",
       risk: "external",
       parameters: {
         type: "object",
@@ -358,7 +359,7 @@ export function createConnectorTools(deps: BuiltinToolDeps): BuiltinTool[] {
     {
       name: "linkedin_create_post",
       description:
-        "Publish a post to the connected LinkedIn profile. Always requires explicit Owner confirmation card before publishing.",
+        "Publish a post to the connected LinkedIn profile. Requires an Owner confirmation card before publishing in standard/Full Access modes (auto-executed in Turbo Mode).",
       risk: "external",
       parameters: {
         type: "object",
@@ -389,7 +390,7 @@ export function createConnectorTools(deps: BuiltinToolDeps): BuiltinTool[] {
     {
       name: "linkedin_delete_post",
       description:
-        "Delete an existing LinkedIn post by URN. Always requires explicit destructive confirmation card.",
+        "Delete an existing LinkedIn post by URN. Requires a destructive Owner confirmation card in standard/Full Access modes (auto-executed in Turbo Mode).",
       risk: "external",
       parameters: {
         type: "object",

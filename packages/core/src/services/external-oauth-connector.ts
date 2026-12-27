@@ -206,7 +206,14 @@ export class ExternalOAuthConnectorManager {
       authUrl.searchParams.set("code_challenge_method", "S256");
     }
     if (spec.extraAuthorizeParams) {
+      const requestedNarrowerScopes = Boolean(
+        options?.scopes && options.scopes.length > 0 && options.scopes.length < spec.defaultScopes.length,
+      );
       for (const [k, v] of Object.entries(spec.extraAuthorizeParams)) {
+        if (k === "include_granted_scopes" && requestedNarrowerScopes) {
+          authUrl.searchParams.set(k, "false");
+          continue;
+        }
         authUrl.searchParams.set(k, v);
       }
     }
