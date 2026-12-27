@@ -1799,12 +1799,12 @@ export function FirstRunFlow({
                 <BotAvatar accent="emerald" shape={defaultBotShape} color={botColor} size={42} />
                 <div>
                   <h2 className="text-lg font-semibold text-[var(--k3-text-primary)]">
-                    {t("Create Your First Bot", "Buat Bot Pertama Anda")}
+                    {t("Create Your First Agent", "Buat Agen Pertama Anda")}
                   </h2>
                   <p className="mt-0.5 text-xs text-[var(--k3-text-secondary)]">
                     {t(
-                      "New workspaces start clean with 0 bots. Name your first assistant below, start with an empty workspace, or import an existing setup bundle.",
-                      "Workspace baru dimulai bersih dengan 0 bot. Beri nama asisten pertama Anda di bawah, mulai dengan workspace kosong, atau impor bundel setup yang sudah ada.",
+                      "An agent is an assistant with its own tasks and isolated workspace. Name your first agent below, start with an empty workspace, or import an existing setup bundle.",
+                      "Agen adalah asisten yang memiliki tugas dan ruang kerja terisolasi sendiri. Beri nama agen pertama Anda di bawah, mulai dengan ruang kerja kosong, atau impor bundel setup yang sudah ada.",
                     )}
                   </p>
                 </div>
@@ -1825,7 +1825,7 @@ export function FirstRunFlow({
                 >
                   <Bot className="h-4 w-4 text-[#2CE58B]" />
                   <div className="mt-2 text-xs font-semibold text-[var(--k3-text-primary)]">
-                    {t("Create First Bot Now", "Buat Bot Pertama Sekarang")}
+                    {t("Create First Agent Now", "Buat Agen Pertama Sekarang")}
                   </div>
                   <div className="mt-0.5 text-[11px] text-[var(--k3-text-secondary)]">
                     {t(

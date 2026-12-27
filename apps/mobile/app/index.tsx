@@ -63,7 +63,8 @@ export default function PairingScreen() {
   const { booting, host, pairWithHost, loginWithCredentials } = useHost();
   const [permission, requestPermission] = useCameraPermissions();
 
-  const [connectTab, setConnectTab] = useState<"account" | "qr">("account");
+  const [connectTab, setConnectTab] = useState<"account" | "qr">("qr");
+  const [showAdvancedOptions, setShowAdvancedOptions] = useState(false);
   const [serverUrlDraft, setServerUrlDraft] = useState("");
   const [fallbackUrlsDraft, setFallbackUrlsDraft] = useState("");
   const [usernameDraft, setUsernameDraft] = useState("owner");
@@ -420,19 +421,6 @@ export default function PairingScreen() {
             haptic="selection"
             onPress={() => {
               setError(null);
-              setScanning(false);
-              setConnectTab("account");
-            }}
-            style={[styles.modeTabBtn, connectTab === "account" && styles.modeTabBtnActive]}
-          >
-            <Text style={[styles.modeTabText, connectTab === "account" && styles.modeTabTextActive]}>
-              {strings.pairTabAccount}
-            </Text>
-          </MotionPressable>
-          <MotionPressable
-            haptic="selection"
-            onPress={() => {
-              setError(null);
               setPendingNotice(null);
               setConnectTab("qr");
             }}
@@ -440,6 +428,19 @@ export default function PairingScreen() {
           >
             <Text style={[styles.modeTabText, connectTab === "qr" && styles.modeTabTextActive]}>
               {strings.pairTabQr}
+            </Text>
+          </MotionPressable>
+          <MotionPressable
+            haptic="selection"
+            onPress={() => {
+              setError(null);
+              setScanning(false);
+              setConnectTab("account");
+            }}
+            style={[styles.modeTabBtn, connectTab === "account" && styles.modeTabBtnActive]}
+          >
+            <Text style={[styles.modeTabText, connectTab === "account" && styles.modeTabTextActive]}>
+              {strings.pairTabAccount}
             </Text>
           </MotionPressable>
         </View>
@@ -492,23 +493,6 @@ export default function PairingScreen() {
                 <View style={styles.labelRow}>
                   <Text style={styles.inputLabel}>{strings.pairServerUrlLabel}</Text>
                   <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 6 }}>
-                    <MotionPressable
-                      haptic="light"
-                      hitSlop={6}
-                      onPress={() => {
-                        if (scanning) {
-                          setScanning(false);
-                        } else {
-                          void startScanner();
-                        }
-                      }}
-                      style={[styles.probeBtn, { flexDirection: "row", alignItems: "center", gap: 4 }]}
-                    >
-                      <MobileIcon name="qr-code" size={12} color={palette.accentSoft} />
-                      <Text style={styles.probeBtnText}>
-                        {scanning ? strings.pairCancelScan : strings.pairScanVpsQrBtn}
-                      </Text>
-                    </MotionPressable>
                     <MotionPressable
                       haptic="light"
                       hitSlop={6}
@@ -641,53 +625,69 @@ export default function PairingScreen() {
                 </View>
               ) : null}
 
-              <View style={styles.inputGroup}>
-                <Text style={styles.inputLabel}>{strings.pairFallbackUrlsLabel}</Text>
-                <TextInput
-                  value={fallbackUrlsDraft}
-                  onChangeText={setFallbackUrlsDraft}
-                  autoCapitalize="none"
-                  autoCorrect={false}
-                  keyboardType="url"
-                  placeholder="https://mac.tailnet.ts.net, http://192.168.1.50:4820"
-                  placeholderTextColor={palette.textSubtle}
-                  style={styles.input}
-                />
-                {(() => {
-                  const note = getTransportSecurityNotice(
-                    [serverUrlDraft, ...fallbackUrlsDraft.split(/[,\n\s]+/).filter(Boolean)],
-                    Platform.OS,
-                    language,
-                  );
-                  return note ? (
-                    <Text
-                      style={{
-                        color: note.tone === "error" ? palette.danger : palette.amber,
-                        fontSize: 11.5,
-                        marginTop: 4,
-                      }}
-                    >
-                      {note.message}
-                    </Text>
-                  ) : null;
-                })()}
-              </View>
+              <MotionPressable
+                haptic="selection"
+                onPress={() => setShowAdvancedOptions((prev) => !prev)}
+                style={[styles.probeBtn, { alignSelf: "flex-start" }]}
+              >
+                <Text style={styles.probeBtnText}>
+                  {showAdvancedOptions
+                    ? strings.pairAdditionalSettingsHide
+                    : strings.pairAdditionalSettingsShow}
+                </Text>
+              </MotionPressable>
 
-              <View style={styles.inputGroup}>
-                <Text style={styles.inputLabel}>{strings.pairDeviceNameLabel}</Text>
-                <TextInput
-                  value={deviceNameDraft}
-                  onChangeText={setDeviceNameDraft}
-                  autoCapitalize="words"
-                  placeholder={
-                    Platform.OS === "ios"
-                      ? strings.pairDeviceIosPlaceholder
-                      : strings.pairDeviceOtherPlaceholder
-                  }
-                  placeholderTextColor={palette.textSubtle}
-                  style={styles.input}
-                />
-              </View>
+              {showAdvancedOptions ? (
+                <>
+                  <View style={styles.inputGroup}>
+                    <Text style={styles.inputLabel}>{strings.pairFallbackUrlsLabel}</Text>
+                    <TextInput
+                      value={fallbackUrlsDraft}
+                      onChangeText={setFallbackUrlsDraft}
+                      autoCapitalize="none"
+                      autoCorrect={false}
+                      keyboardType="url"
+                      placeholder="https://mac.tailnet.ts.net, http://192.168.1.50:4820"
+                      placeholderTextColor={palette.textSubtle}
+                      style={styles.input}
+                    />
+                    {(() => {
+                      const note = getTransportSecurityNotice(
+                        [serverUrlDraft, ...fallbackUrlsDraft.split(/[,\n\s]+/).filter(Boolean)],
+                        Platform.OS,
+                        language,
+                      );
+                      return note ? (
+                        <Text
+                          style={{
+                            color: note.tone === "error" ? palette.danger : palette.amber,
+                            fontSize: 11.5,
+                            marginTop: 4,
+                          }}
+                        >
+                          {note.message}
+                        </Text>
+                      ) : null;
+                    })()}
+                  </View>
+
+                  <View style={styles.inputGroup}>
+                    <Text style={styles.inputLabel}>{strings.pairDeviceNameLabel}</Text>
+                    <TextInput
+                      value={deviceNameDraft}
+                      onChangeText={setDeviceNameDraft}
+                      autoCapitalize="words"
+                      placeholder={
+                        Platform.OS === "ios"
+                          ? strings.pairDeviceIosPlaceholder
+                          : strings.pairDeviceOtherPlaceholder
+                      }
+                      placeholderTextColor={palette.textSubtle}
+                      style={styles.input}
+                    />
+                  </View>
+                </>
+              ) : null}
 
               <MotionPressable
                 disabled={connecting || !serverUrlDraft.trim() || !usernameDraft.trim() || !passwordDraft}

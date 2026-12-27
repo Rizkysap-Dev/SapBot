@@ -336,11 +336,11 @@ export const SEARCH_INDEX: readonly SettingsSearchRow[] = [
   {
     mode: "personal",
     tab: "mobile-connect",
-    title: "Mobile Connect QR & Pairing",
+    title: "Connect Phone & QR Pairing",
     titleId: "Hubungkan Ponsel & Kode QR",
     description: "Pair SapBot Mobile companion app over LAN or Tailscale",
     descriptionId: "Pasangkan aplikasi pendamping SapBot Mobile melalui LAN atau Tailscale",
-    keywords: "mobile iphone qr pair tailscale seluler tautan",
+    keywords: "mobile connect phone iphone android qr pair tailscale seluler tautkan hubungkan ponsel",
   },
   {
     mode: "personal",

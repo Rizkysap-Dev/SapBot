@@ -85,6 +85,19 @@ export function verifyReleaseTag(options = {}) {
         `Update docs/ARCHITECTURE.md (\`v1\`–\`v${latest}\`) and docs/release-checklist.md (latest migration (\`v${latest}\`)) for database migration v${latest}.`,
       );
     }
+
+    const readmePath = path.join(rootDir, "README.md");
+    if (existsSync(readmePath)) {
+      const readme = readFileSync(readmePath, "utf8");
+      const readmeReleaseBadge = `Release-v${tagVersion}-`;
+      const readmeSchemaRangeRe = new RegExp(`\`v1\`\\s*[–-]\\s*\`v${latest}\``);
+      if (readme.includes("img.shields.io/badge/Release-v") && !readme.includes(readmeReleaseBadge)) {
+        throw new Error(`README.md release badge does not match ${normalizedTag} (${readmeReleaseBadge}).`);
+      }
+      if (readme.includes("WAL DB `v1`") && !readmeSchemaRangeRe.test(readme)) {
+        throw new Error(`README.md schema range does not match database migration v${latest}.`);
+      }
+    }
   }
 
   const mobileAppJsonPath = path.join(rootDir, "apps/mobile/app.json");
