@@ -267,6 +267,8 @@ readline.createInterface({input:process.stdin}).on("line",(line)=>{const m=JSON.
     assert.equal((await orchestrator.signOutProvider("openai", "missing")).ok, false);
     assert.equal(db.listProviderAccounts().length, 1);
     assert.equal((await orchestrator.signOutProvider("openai", account.id)).ok, true);
+    const entry = db.listAuditLogs().logs.find((log) => log.action === "Sign Out");
+    assert.equal(entry?.detail, `openai account=${account.id}`);
     assert.equal(db.listProviderAccounts().length, 0);
   });
   it("does not claim logout for a provider without a supported command", async () => {

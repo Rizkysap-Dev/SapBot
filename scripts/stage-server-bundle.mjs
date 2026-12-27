@@ -110,6 +110,8 @@ export function stageServerReleaseBundle(options = {}) {
   const prodPkg = buildServerProductionPackageJson(rootDir);
   writeFileSync(path.join(stageDir, "package.json"), `${JSON.stringify(prodPkg, null, 2)}\n`);
 
+  cpSync(path.join(rootDir, "apps/server/production-lock.json"), path.join(stageDir, "package-lock.json"));
+
   return { stageDir, dependencies: Object.keys(prodPkg.dependencies ?? {}) };
 }
 

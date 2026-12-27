@@ -1786,6 +1786,7 @@ export class SapBotOrchestrator {
       targetAccount?.profileDir ??
       existingAccounts.find((acc) => acc.authType === "subscription" && acc.profileDir)?.profileDir ??
       null;
+    const auditTarget = targetAccount ? `account=${targetAccount.id}` : "scope=provider";
     const localOnly = targetAccount && targetAccount.authType !== "subscription";
     const res = localOnly
       ? { ok: true, message: "Removed the saved SapBot account. Provider-side credentials were not revoked." }
@@ -1799,7 +1800,7 @@ export class SapBotOrchestrator {
         actor: "Owner",
         category: "provider",
         action: "Sign Out Failed",
-        detail: `${providerId}: ${res.message}`,
+        detail: `${providerId} ${auditTarget}`,
       });
       return res;
     }
@@ -1824,7 +1825,7 @@ export class SapBotOrchestrator {
       actor: "Owner",
       category: "provider",
       action: "Sign Out",
-      detail: `${providerId}${targetAccount ? ` (${targetAccount.email ?? targetAccount.label})` : ""}: ${res.message}`,
+      detail: `${providerId} ${auditTarget}`,
     });
     return res;
   }

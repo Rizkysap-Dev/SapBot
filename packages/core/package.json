@@ -14,7 +14,7 @@
   "dependencies": {
     "@jitl/quickjs-singlefile-cjs-release-sync": "^0.32.0",
     "@sapbot/contracts": "workspace:*",
-    "baileys": "^7.0.0-rc14",
+    "baileys": "7.3.1",
     "fflate": "^0.8.3",
     "pino": "^10.4.0",
     "qrcode": "catalog:",

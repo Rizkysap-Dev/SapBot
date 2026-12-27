@@ -11,6 +11,7 @@ export default defineConfig({
       }),
     ],
     build: {
+      license: { fileName: "third-party-licenses.json" },
       outDir: "out/main",
       rollupOptions: {
         external: ["node:sqlite", "electron"],
@@ -20,6 +21,7 @@ export default defineConfig({
   preload: {
     // Never externalize third-party packages here: BrowserWindow runs with sandbox: true.
     build: {
+      license: { fileName: "third-party-licenses.json" },
       outDir: "out/preload",
       externalizeDeps: false,
       rollupOptions: {
@@ -32,6 +34,8 @@ export default defineConfig({
     },
   },
   renderer: {
+    // Use the same math renderer for markdown, diagrams and styles.
+    resolve: { dedupe: ["katex"] },
     root: path.resolve(__dirname, "src/renderer"),
     plugins: [
       react(),
@@ -50,6 +54,7 @@ export default defineConfig({
       },
     ],
     build: {
+      license: { fileName: "third-party-licenses.json" },
       outDir: path.resolve(__dirname, "out/renderer"),
     },
   },

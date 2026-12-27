@@ -40,5 +40,6 @@ Zod, Tailwind CSS, Lucide, Mermaid, KaTeX, and others).
 
 Optional WhatsApp Web Bridge Notice:
   The optional WhatsApp Web integration uses `baileys` (MIT) which transitively
-  depends on `libsignal` (GPL-3.0). Third-party components remain subject to
+  depends on `libsignal` 7.0.1 (MIT) and `baileys-core` (MIT).
+  Third-party components remain subject to
   their respective upstream licenses.

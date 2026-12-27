@@ -21,11 +21,12 @@
   "dependencies": {
     "@sapbot/contracts": "workspace:*",
     "@sapbot/core": "workspace:*",
-    "baileys": "7.0.0-rc14",
+    "baileys": "7.3.1",
     "pino": "10.4.0",
     "zod": "catalog:"
   },
   "devDependencies": {
+    "@electron/asar": "3.4.1",
     "@electron/fuses": "^1.8.0",
     "@speed-highlight/core": "^2.1.0",
     "@tailwindcss/vite": "catalog:",

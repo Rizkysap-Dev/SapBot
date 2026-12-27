@@ -222,6 +222,12 @@ export class HostBridgeServer {
     const hostName = this.orchestrator.getHostName();
     const token = this.getToken();
     const environmentId = this.orchestrator.db.getOrCreateEnvironmentId();
+    // Snapshot database-backed state before QR rendering can race host shutdown.
+    const settings = {
+      paused: this.isPaused(),
+      adminPinConfigured: this.hasAdminPin(),
+      authConfigured: this.orchestrator.db.hasAuthUsers(),
+    };
     const pairingUrl = buildPairingUrl({ url: primaryUrl, token, name: hostName, environmentId });
     const qrDataUrl = await renderQrCodeDataUrl(pairingUrl);
     const connectUrl = normalizeVpsConnectUrl(primaryUrl);
@@ -236,9 +242,7 @@ export class HostBridgeServer {
       qrDataUrl,
       connectUrl,
       connectQrDataUrl,
-      paused: this.isPaused(),
-      adminPinConfigured: this.hasAdminPin(),
-      authConfigured: this.orchestrator.db.hasAuthUsers(),
+      ...settings,
       environmentId,
       publicUrl: this.publicUrl,
     };
