@@ -6,6 +6,7 @@ import type { SapBotOrchestrator } from "@sapbot/core";
 import {
   app,
   BrowserWindow,
+  dialog,
   globalShortcut,
   Menu,
   Notification,
@@ -259,7 +260,30 @@ export class DesktopHudManager {
             ? `🛑 Emergency Stop${isRemote ? ` (${hostLabel})` : ""} (Hentikan Semua)`
             : `🛑 Emergency Stop${isRemote ? ` (${hostLabel})` : ""} (Pause All)`,
         click: () => {
-          if (this.#isRemoteActive()) {
+          const currentRemote = this.#isRemoteActive();
+          if (
+            currentRemote !== isRemote ||
+            (currentRemote && remote?.getConnectionState().activeServerId !== connState?.activeServerId)
+          )
+            return;
+          const currentEstop = currentRemote
+            ? remote?.getRemoteEstopStatus()
+            : this.#orchestrator.getEstopStatus();
+          if (currentEstop?.engaged !== estopEngaged) return;
+          if (
+            estopEngaged &&
+            dialog.showMessageBoxSync({
+              type: "warning",
+              buttons: isId ? ["Batal", "Lepas ESTOP"] : ["Cancel", "Release ESTOP"],
+              defaultId: 0,
+              cancelId: 0,
+              message: isId
+                ? "Lepas penghentian darurat dan izinkan antrean berjalan?"
+                : "Release Emergency Stop and allow queued work to start?",
+            }) !== 1
+          )
+            return;
+          if (currentRemote) {
             void this.#toggleRemoteEstopFromTray();
             return;
           }

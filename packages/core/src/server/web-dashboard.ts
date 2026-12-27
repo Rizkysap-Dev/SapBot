@@ -60,7 +60,7 @@ const state = {
   wsReconnectTimer: null,
   wsReconnectAttempts: 0,
   estopEngaged: false,
-  confirmEstop: false,
+  estopBusy: false,
   overview: null,
   briefs: [],
   briefConfig: null,
@@ -800,7 +800,7 @@ function updateEstopBanner() {
   } else {
     lbl.textContent = "ESTOP Clear";
     pill.className = "estop-state-label pill-ok";
-    btn.textContent = state.confirmEstop ? "Confirm Engage ESTOP" : "Engage ESTOP";
+    btn.textContent = "Engage ESTOP";
   }
   pill.appendChild(lbl);
 }
@@ -4009,27 +4009,23 @@ function switchNav(navId) {
 }
 
 async function toggleEstopAction(forceRelease = false) {
+  if (state.estopBusy) return;
+  const release = state.estopEngaged || forceRelease;
+  if (release && !window.confirm("Release Emergency Stop and allow queued work to start?")) return;
+  state.estopBusy = true;
   try {
-    if (state.estopEngaged || forceRelease) {
-      await api("DELETE", "/api/estop");
-      state.confirmEstop = false;
-      showToast("Emergency Stop released.");
-    } else if (!state.confirmEstop) {
-      state.confirmEstop = true;
-      updateEstopBanner();
-      setTimeout(() => {
-        state.confirmEstop = false;
-        updateEstopBanner();
-      }, 5000);
-      return;
-    } else {
-      await api("POST", "/api/estop", { reason: "Triggered from Web Console", abortActiveRuns: true });
-      state.confirmEstop = false;
-      showToast("Emergency Stop engaged.");
-    }
+    const status = release
+      ? await api("DELETE", "/api/estop")
+      : await api("POST", "/api/estop", { reason: "Triggered from Web Console", abortActiveRuns: true });
+    state.estopEngaged = status.engaged;
+    updateEstopBanner();
+    if (status.engaged === release) throw new Error("The host did not confirm the change.");
+    showToast(release ? "Emergency Stop released." : "Emergency Stop engaged.");
     await loadOverviewAndBriefs();
   } catch (err) {
     showToast(err.message);
+  } finally {
+    state.estopBusy = false;
   }
 }
 

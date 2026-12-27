@@ -47,6 +47,8 @@ export function EstopAndMeetingsSection({
   const { language } = useI18n();
   const { setChatVoiceActive } = useHost();
   const isEn = language === "en";
+  const [confirmRelease, setConfirmRelease] = useState(false);
+  useEffect(() => setConfirmRelease(false), [client, estopStatus?.engagedAt]);
   const [estopBusy, setEstopBusy] = useState(false);
   const [estopPinDraft, setEstopPinDraft] = useState(sessionAdminPin);
   const [needsPinPrompt, setNeedsPinPrompt] = useState(false);
@@ -142,12 +144,19 @@ export function EstopAndMeetingsSection({
 
   const handleToggleEstop = async (pinOverride?: string) => {
     if (estopBusy) return;
+    if (estopStatus?.engaged && !confirmRelease) {
+      setConfirmRelease(true);
+      return;
+    }
+    setConfirmRelease(false);
     setEstopBusy(true);
     setEstopError(null);
     const pin = (pinOverride ?? estopPinDraft).trim() || undefined;
     try {
       if (estopStatus?.engaged) {
-        await onReleaseEstop(pin);
+        const status = await onReleaseEstop(pin);
+        if (status?.engaged !== false)
+          throw new Error(isEn ? "Emergency Stop is still active." : "Penghentian darurat masih aktif.");
       } else {
         await onEngageEstop("Triggered from SapBot Mobile", pin);
       }
@@ -347,7 +356,15 @@ export function EstopAndMeetingsSection({
                 { color: engaged && palette.mode !== "light" ? "#05060A" : "#FFFFFF" },
               ]}
             >
-              {estopBusy ? "..." : engaged ? strings.estopReleaseBtn : strings.estopEngageBtn}
+              {estopBusy
+                ? "..."
+                : engaged
+                  ? confirmRelease
+                    ? isEn
+                      ? "Confirm release"
+                      : "Konfirmasi pelepasan"
+                    : strings.estopReleaseBtn
+                  : strings.estopEngageBtn}
             </Text>
           </MotionPressable>
         </View>
@@ -389,6 +406,11 @@ export function EstopAndMeetingsSection({
           </View>
         ) : null}
 
+        {engaged && confirmRelease && (
+          <MotionPressable onPress={() => setConfirmRelease(false)}>
+            <Text style={{ color: palette.danger }}>{isEn ? "Cancel release" : "Batalkan pelepasan"}</Text>
+          </MotionPressable>
+        )}
         {estopError ? <Text style={{ color: palette.danger, fontSize: 11 }}>{estopError}</Text> : null}
 
         <View style={styles.divider} />
