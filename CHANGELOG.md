@@ -4,6 +4,40 @@ All notable changes to **SapBot** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.10.0] - 2026-12-27
+
+### Added & Improved
+- **Tools, MCP 2025-06-18, Open Agent Skills & Authentic Brand Logos (`#198`, `#199`, `#200`, `#201`, `#202`)**:
+  - Upgraded the MCP engine to protocol `2025-06-18` with negotiated version validation across stdio and HTTP transports, encrypted MCP secrets, VPS OAuth redirect handling, shared server catalog, JSON config paste, official registry discovery, and per-tool enable/disable toggles.
+  - Overhauled the Skills system to the open Agent Skills (`SKILL.md`) standard with multi-source discovery, Skill Studio management, and curated built-in skill presets.
+  - Expanded built-in tools (including document and Git workspace tools), upgraded dynamic tool discovery, and added visual permission toggles.
+  - Introduced a shared, zero-CDN, CSP-safe **Authentic Brand Logo SVG Registry** (`@sapbot/contracts/brand-icons`) across Desktop, Hosted Web Console, and Mobile covering all built-in AI providers, native connectors, bridges, and MCP catalog entries.
+- **Team Channels 4-Stage Overhaul (`#203`, `#204`, `#205`, `#206`, `#211`)**:
+  - **Core & Bridges (`v42`, `v44`)**: Owner/member synchronization, aligned Admin PIN policies, Bridge-to-Channel media staging, slash commands & interactive approval forwarding, `@all`/`@everyone`/`@semua` targeting, Channel Routing Modes (`lead`, `broadcast`, `round-table`), pinned messages with compaction protection, single-message edit/delete/transactional regenerate, FTS5 channel search (`channel_messages_fts`), auto-compaction, optional Channel-to-Bridge mirroring, channel-targeted routines, per-ID unread tracking (`channel_unread`), persisted dispatch recovery (`channel_dispatches`), and full insertion-ordered Markdown transcript streaming.
+  - **Hosted Web Console, Desktop & Mobile Parity**: Live channel streaming, member pills, search window bridging (`connectChannelHistory`) without gaps or duplicate rows, live pin reconciliation past 8 pins, full-screen Mobile Channel rooms with reply threading, reactions, voice dictation, and Admin PIN/Biometric prompts.
+- **Durable Message Receipts & Isolated Mobile Offline Outbox (`#208`, `#209`)**:
+  - Added optional `operationId` idempotent message receipts (`v43`, `client_message_receipts`) advertised via `GET /api/info` (`messageOperationReceipts: true`) so retries after dropped HTTP acknowledgements never duplicate turns.
+  - Rebuilt the Mobile offline outbox (`v2` per-host storage keys, serialized storage writes, receipt-aware auto-retry on supported hosts, and explicit Inbox review/confirmation for uncertain sends).
+- **Isolated Restore Drill, Atomic Memory Impact Preview & Delta Daily Brief (`#214`, `#215`)**:
+  - Added read-only isolated **Restore Drills** for both CLI `.db` + `.vault-key` snapshots (with `-wal` replay) and portable `.zip` archives (plaintext or encrypted), wired into `POST /api/backup/drill` (Admin-PIN gated), Desktop Backup Settings (**Test Backup File** & **Test Live Snapshot**), and `--drill-backup` CLI.
+  - Added **Memory Correction Impact Preview & Scoped Apply** (`project-only`, `global-preference`, `one-time`) with atomic multi-conflict superseding (`supersedesIds`) across Desktop, Hosted Web Console, and Mobile.
+  - Added **Delta Daily Brief** mode (`briefMode: "full" | "delta"`, `requireDailyProof`) comparing open issue IDs/statuses/timestamps (`openIssueFingerprints`) with real project names and quiet-day notification suppression across Desktop, Web Console, and Mobile.
+- **Memory Intelligence, RAG Freshness, Performance & UX Polish (`#212`, `#213`)**:
+  - Pushed Memory Graph filtering into SQLite (~140x faster on 50,000-row datasets), extracted `ThreadApplicationService` with explicit `404`/`409` branching errors, added bilingual EN/ID hybrid memory expansion, automatic profile guards + `autoProfileMemoryEnabled` toggle, on-disk RAG freshness re-indexing, subscription-aware mid-turn cost guards, Swarm partial-completion digests + `retryFailedWorkers`, bilingual negation-aware Kanban Auto-Triage, unified UI glossary & platform shortcuts, and streamlined QR-first Mobile pairing.
+
+### Fixed & Hardened
+- **Provider OAuth & Reproducible Builds (`#197`, `#210`)**:
+  - Fixed Antigravity CLI browser OAuth flow and hardened cross-provider OAuth URL capture.
+  - Upgraded WhatsApp bridge (`baileys`) to stable `7.3.1`, Electron to `45.8.2`, Expo SDK to `58.1.5` / React Native `0.88.2`, froze server Docker installs via `apps/server/production-lock.json` with CycloneDX SBOMs, fixed Mobile chat hook ordering, tightened Linux Desktop keyring requirements, and standardized CI/local secret scanning on Gitleaks `8.30.1`.
+- **Execution Isolation, Emergency Stop & Web Console Fixes (`#207`, `#208`)**:
+  - Hardened offline backup restore with exclusive SQLite locking and `wal_checkpoint(TRUNCATE)`.
+  - Fixed Web Console 1:1 chat payload (`prompt`), live streaming delta handling, device revocation (`DELETE /api/auth/devices/:id`), draft isolation, and regex escaping.
+  - Made **Emergency Stop (ESTOP)** engage immediately on 1 click while requiring 2-step confirmation to release across Desktop, Tray, Command Center, Web Console, and Mobile; added round-table deadlock protection, ambiguous Bridge approval guards, backup-model draft resets (`resetText`), and verified clickable Deliverable artifact versions.
+
+### Upgrade
+- Back up all data (`./apps/server/scripts/backup-pull.sh`, `--export-backup`, or **Test Live Snapshot**) before upgrading SQLite schema from `v41` → `v44` (forward-only migrations). Upgrade the host (VPS/Mac) before clients; Mobile requires a native iOS/Android rebuild due to Expo SDK `58.1.5` / React Native `0.88.2` native module updates.
+- Mode Turbo (`permissionMode === "turbo"` / `globalTurboModeEnabled`) remains completely unrestricted without confirmation popups.
+
 ## [0.9.2] - 2026-12-26
 
 ### Added & Improved
