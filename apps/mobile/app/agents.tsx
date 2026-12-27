@@ -63,6 +63,7 @@ import { HorizonShell, type MobileDockTab } from "../src/components/MobileShell"
 import { useHost } from "../src/context/HostContext";
 import { useI18n } from "../src/i18n";
 import { getPairedHostKey } from "../src/pairing";
+import { notificationHostKey } from "../src/push/notificationRouting";
 import { type HorizonPalette, MOBILE_ACCENT_HEX, useHorizonPalette } from "../src/theme";
 import { bytesToBase64, type WebHostGlobals } from "../src/utils/chatHelpers";
 
@@ -151,7 +152,7 @@ function AgentsWorkspace() {
   const { language, strings, t } = useI18n();
   const shared = useMemo(() => createAgentsSharedStyles(palette), [palette]);
   const styles = useMemo(() => createStyles(palette), [palette]);
-  const params = useLocalSearchParams<{ tab?: string; channelId?: string }>();
+  const params = useLocalSearchParams<{ tab?: string; channelId?: string; notificationHost?: string }>();
   const {
     booting,
     host,
@@ -255,7 +256,10 @@ function AgentsWorkspace() {
   const [automationPinError, setAutomationPinError] = useState<string | null>(null);
   const [automationPinBusy, setAutomationPinBusy] = useState(false);
 
+  const isIntendedHost =
+    !params.notificationHost || (host && notificationHostKey(host) === params.notificationHost);
   useEffect(() => {
+    if (!isIntendedHost) return;
     if (
       params.tab === "channels" ||
       params.tab === "workspace" ||
@@ -269,7 +273,7 @@ function AgentsWorkspace() {
       setSelectedChannelId(params.channelId);
       setActiveTab("channels");
     }
-  }, [params.tab, params.channelId]);
+  }, [params.tab, params.channelId, isIntendedHost]);
 
   const expandedChannelId = useMemo(() => {
     if (activeTab !== "channels") return null;

@@ -239,7 +239,7 @@ describe("Wave 18C — Interactive 2-Way Bridges, Slash Commands, Media/Voice & 
         escalateApprovalMinutes: 5,
       });
 
-      const pushedBodies: unknown[] = [];
+      const pushedBodies: Array<Array<{ data: { environmentId: string; notificationId: string } }>> = [];
       const escalatedPrompts: Array<{ interactionId: string; title: string }> = [];
       const { agent } = db.createAgent({
         name: "Escalate Agent",
@@ -324,6 +324,8 @@ describe("Wave 18C — Interactive 2-Way Bridges, Slash Commands, Media/Voice & 
       assert.equal(delivered.silencedByDnd, false);
       assert.equal(delivered.pushSent, 1);
       assert.equal(pushedBodies.length, 1);
+      assert.equal(pushedBodies[0]?.[0]?.data.environmentId, db.getOrCreateEnvironmentId());
+      assert.equal(pushedBodies[0]?.[0]?.data.notificationId, delivered.item.id);
 
       // Unanswered approval older than 5m -> escalates once to Telegram bridge (not duplicated on second tick)
       const esc1 = await notifService.checkPendingApprovalEscalations(new Date("2026-12-20T14:10:00"));

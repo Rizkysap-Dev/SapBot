@@ -186,6 +186,7 @@ export class NotificationService {
         body: item.body,
         priority: item.severity === "critical" || item.category === "approval" ? "high" : "default",
         data: {
+          environmentId: this.#deps.db.getOrCreateEnvironmentId(),
           notificationId: item.id,
           category: item.category,
           agentId: item.agentId,

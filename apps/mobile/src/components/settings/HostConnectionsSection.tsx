@@ -84,7 +84,7 @@ export function HostConnectionsSection({
   t: MobileTranslator;
   onSetLanguage: (lang: AppLanguage) => Promise<void>;
   onUpdatePersonalSettings: (patch: Partial<PersonalSettings>) => Promise<PersonalSettings | null>;
-  onSwitchHost: (key: string) => Promise<void>;
+  onSwitchHost: (key: string) => Promise<boolean>;
   onRemoveHost: (key: string) => Promise<boolean>;
   onUpdateHostRoutes: (patch: {
     url?: string;

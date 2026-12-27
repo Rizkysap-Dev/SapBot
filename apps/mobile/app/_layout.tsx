@@ -9,6 +9,7 @@ import { MobileVoiceHudProvider } from "../src/components/MobileVoiceHudModal";
 import { HostProvider, useHost } from "../src/context/HostContext";
 import { I18nProvider, useI18n } from "../src/i18n";
 import { diagnosePairingFailure } from "../src/pairingDiagnostics";
+import { useNotificationTap } from "../src/push/useNotificationTap";
 import { type HorizonPalette, loadMobileThemePreference, useHorizonPalette } from "../src/theme";
 
 function GlobalDeepLinkPairModal() {
@@ -88,6 +89,40 @@ function GlobalDeepLinkPairModal() {
   );
 }
 
+function NotificationHostPrompt() {
+  const prompt = useNotificationTap();
+  const { t, strings } = useI18n();
+  const palette = useHorizonPalette();
+  const styles = useMemo(() => createStyles(palette), [palette]);
+  if (!prompt) return null;
+  return (
+    <Modal visible transparent animationType="fade" onRequestClose={prompt.cancel}>
+      <View style={styles.confirmBackdrop}>
+        <View style={styles.confirmCard}>
+          <Text style={styles.confirmTitle}>{t("Switch hosts?", "Beralih host?")}</Text>
+          <Text style={styles.subtitle}>
+            {t(
+              "This notification belongs to another host. Switching may discard unsaved drafts.",
+              "Notifikasi ini berasal dari host lain. Draf yang belum disimpan bisa hilang jika kamu beralih.",
+            )}
+          </Text>
+          <Text style={styles.confirmValue} numberOfLines={2}>
+            {prompt.name}
+          </Text>
+          <View style={styles.confirmActions}>
+            <Pressable accessibilityRole="button" style={styles.secondaryButton} onPress={prompt.cancel}>
+              <Text style={styles.secondaryButtonText}>{strings.cancel}</Text>
+            </Pressable>
+            <Pressable accessibilityRole="button" style={styles.primaryButton} onPress={prompt.confirm}>
+              <Text style={styles.primaryButtonText}>{t("Switch host", "Beralih host")}</Text>
+            </Pressable>
+          </View>
+        </View>
+      </View>
+    </Modal>
+  );
+}
+
 function RootLayoutContent() {
   const palette = useHorizonPalette();
   const { strings } = useI18n();
@@ -109,6 +144,7 @@ function RootLayoutContent() {
             <Stack.Screen name="remote-desktop" options={{ title: strings.screenRemoteDesktopTitle }} />
             <Stack.Screen name="settings" options={{ title: strings.screenSettingsTitle }} />
           </Stack>
+          <NotificationHostPrompt />
           <GlobalDeepLinkPairModal />
           <GlobalAdminUnlockModal />
         </MobileVoiceHudProvider>

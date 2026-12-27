@@ -69,6 +69,7 @@ import { useThreadDraft } from "../../src/hooks/useThreadDraft";
 import { useI18n } from "../../src/i18n";
 import { isLikelyNetworkOfflineError, OutboxFullError } from "../../src/offline/outbox";
 import { getPairedHostKey } from "../../src/pairing";
+import { notificationHostKey } from "../../src/push/notificationRouting";
 import { createChatStyles } from "../../src/styles/chatStyles";
 import { MOBILE_ACCENT_HEX, useHorizonPalette } from "../../src/theme";
 import {
@@ -83,11 +84,24 @@ import {
 import { copyToClipboard } from "../../src/utils/clipboard";
 
 export default function AgentChatScreen() {
-  const { host } = useHost();
-  const { agentId } = useLocalSearchParams<{ agentId: string }>();
-  return <AgentChatWorkspace key={JSON.stringify([host ? getPairedHostKey(host) : null, agentId])} />;
+  const { host, booting } = useHost();
+  const { agentId, threadId, notificationHost } = useLocalSearchParams<{
+    agentId: string;
+    threadId?: string;
+    notificationHost?: string;
+  }>();
+  if (notificationHost && !booting && (!host || notificationHostKey(host) !== notificationHost)) {
+    return <Redirect href="/agents" />;
+  }
+  const requestedThread = typeof threadId === "string" && notificationHost ? threadId : null;
+  return (
+    <AgentChatWorkspace
+      key={JSON.stringify([host ? getPairedHostKey(host) : null, agentId, requestedThread])}
+      requestedThread={requestedThread}
+    />
+  );
 }
-function AgentChatWorkspace() {
+function AgentChatWorkspace({ requestedThread }: { requestedThread: string | null }) {
   const router = useRouter();
   const palette = useHorizonPalette();
   const { language, strings, t } = useI18n();
@@ -381,6 +395,8 @@ function AgentChatWorkspace() {
     return merged.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
   }, []);
 
+  const initialThread = useRef(requestedThread);
+  const [unresolvedThread, setUnresolvedThread] = useState(Boolean(requestedThread));
   const loadErrorLabel = useRef(strings.chatLoadError);
   loadErrorLabel.current = strings.chatLoadError;
   const loadInitial = useCallback(
@@ -407,7 +423,12 @@ function AgentChatWorkspace() {
         setProviders(providerList);
         setAccounts(accountList);
         setWorkspaceFiles(fileList.filter((f) => !f.isDirectory));
-        const currentId = threadIdRef.current;
+        const currentId = initialThread.current ?? threadIdRef.current;
+        if (initialThread.current && !threadList.some((thread) => thread.id === initialThread.current)) {
+          return;
+        }
+        initialThread.current = null;
+        setUnresolvedThread(false);
         const active =
           (currentId && threadList.some((t) => t.id === currentId) ? currentId : null) ??
           activeThreadFallbackRef.current ??
@@ -955,7 +976,16 @@ function AgentChatWorkspace() {
     return <Redirect href="/" />;
   }
 
-  if (agents.length > 0 && !agent) {
+  // Keep the composer hidden until the requested conversation has been verified.
+  if (unresolvedThread && loadingMessages) {
+    return (
+      <HorizonShell activeDock="chat" hideDock>
+        <ActivityIndicator color={palette.accent} size="large" />
+      </HorizonShell>
+    );
+  }
+
+  if (unresolvedThread || (agents.length > 0 && !agent)) {
     return (
       <HorizonShell
         activeDock="chat"
@@ -963,8 +993,19 @@ function AgentChatWorkspace() {
       >
         <Stack.Screen options={{ headerShown: false }} />
         <View style={styles.emptyChatBox}>
-          <Text style={styles.emptyChatTitle}>{strings.chatAgentNotFoundTitle}</Text>
-          <Text style={styles.emptyChatSub}>{strings.chatAgentNotFoundSub}</Text>
+          <Text style={styles.emptyChatTitle}>
+            {unresolvedThread
+              ? t("Conversation unavailable", "Percakapan tidak tersedia")
+              : strings.chatAgentNotFoundTitle}
+          </Text>
+          <Text style={styles.emptyChatSub}>
+            {unresolvedThread
+              ? t(
+                  "Could not open this conversation. Check your connection or return to the hub.",
+                  "Percakapan ini tidak bisa dibuka. Periksa koneksi atau kembali ke beranda.",
+                )
+              : strings.chatAgentNotFoundSub}
+          </Text>
           <MotionPressable
             haptic="light"
             onPress={() => router.replace("/agents")}
