@@ -99,7 +99,7 @@ describe("One-click Isolated Restore Drill", () => {
         permissionMode: "ask",
         workspacePath: wsPath,
       });
-      db.createMessage({
+      const message = db.createMessage({
         agentId: agent.id,
         threadId: defaultThread.id,
         role: "user",
@@ -123,7 +123,7 @@ describe("One-click Isolated Restore Drill", () => {
       assert.equal(cleanReport.sqliteIntegrityOk, true);
       assert.equal(cleanReport.vaultKeyStatus, "valid");
       assert.equal(cleanReport.matchedWorkspaces, 1);
-      assert.ok(cleanReport.latestRecordTimestamp);
+      assert.equal(cleanReport.latestRecordTimestamp, message.createdAt);
       assert.equal(cleanReport.tempDirCleaned, true);
       assert.equal(readdirSync(tempBase).length, 0);
 
@@ -204,6 +204,8 @@ describe("One-click Isolated Restore Drill", () => {
       // 5. Leftover WAL is replayed cleanly inside the isolated drill copy without touching live DB
       const walCopyDb = path.join(dir, "with-wal.db");
       const walExp = db.exportPortableBackup(walCopyDb);
+      // The WAL-only fact must sort after the snapshot message on every test date.
+      const walTimestamp = new Date(Date.parse(message.createdAt) + 1_000).toISOString();
       const rawWal = new DatabaseSync(walExp.dbPath);
       try {
         rawWal.exec("PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0;");
@@ -211,13 +213,7 @@ describe("One-click Isolated Restore Drill", () => {
           .prepare(
             "INSERT INTO memories (id, agent_id, content, tags_json, scope, shared_channels_json, shared_agents_json, needs_review, memory_type, confidence, created_at, updated_at) VALUES (?, ?, ?, '[]', 'private', '[]', '[]', 0, 'semantic', 0.9, ?, ?)",
           )
-          .run(
-            "wal-mem-1",
-            agent.id,
-            "Uncheckpointed WAL fact",
-            "2026-12-27T20:59:00.000Z",
-            "2026-12-27T20:59:00.000Z",
-          );
+          .run("wal-mem-1", agent.id, "Uncheckpointed WAL fact", walTimestamp, walTimestamp);
         assert.equal(existsSync(`${walExp.dbPath}-wal`), true);
         const walReport = runIsolatedRestoreDrill({
           backupDbPath: walExp.dbPath,
@@ -226,7 +222,7 @@ describe("One-click Isolated Restore Drill", () => {
         });
         assert.equal(walReport.sqliteIntegrityOk, true);
         assert.equal(walReport.walRecoveryStatus, "wal-replayed");
-        assert.equal(walReport.latestRecordTimestamp, "2026-12-27T20:59:00.000Z");
+        assert.equal(walReport.latestRecordTimestamp, walTimestamp);
       } finally {
         rawWal.close();
       }
