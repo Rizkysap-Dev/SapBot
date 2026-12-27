@@ -1169,3 +1169,72 @@ describe("@sapbot/server headless bootstrap", () => {
     }
   });
 });
+
+it("preserves committed WAL data, keys and workspace through import and failed verification", async () => {
+  const { readFileSync, writeFileSync } = await import("node:fs");
+  const { DatabaseSync } = await import("node:sqlite");
+  const { SapBotDatabase } = await import("@sapbot/core");
+  const { importServerBackup, getServerCliHelpText } = await import("./bootstrap.js");
+  const source = path.join(makeTempDir("restore-source-"), "source.db");
+  new SapBotDatabase(source).close();
+  for (const fail of [false, true]) {
+    const cfg = resolveServerConfig({ SAPBOT_DATA_DIR: makeTempDir("restore-target-") });
+    const db = new SapBotDatabase(cfg.dbPath);
+    db.setSetting("marker", "before");
+    db.close();
+    const live = new SapBotDatabase(cfg.dbPath);
+    live.setSetting("marker", "committed");
+    // Capture an uncheckpointed commit, then recreate the on-disk state after abrupt shutdown.
+    const base = readFileSync(cfg.dbPath);
+    const wal = readFileSync(`${cfg.dbPath}-wal`);
+    live.close();
+    writeFileSync(cfg.dbPath, base);
+    writeFileSync(`${cfg.dbPath}-wal`, wal);
+    const key = "b".repeat(64);
+    writeFileSync(cfg.vaultKeyFilePath, key);
+    const { mkdirSync } = await import("node:fs");
+    mkdirSync(cfg.workspaceRoot, { recursive: true });
+    const note = path.join(cfg.workspaceRoot, "note.txt");
+    writeFileSync(note, "keep");
+    let snapshot: string;
+    if (fail) {
+      const broken = new DatabaseSync(source);
+      broken.exec("DROP TABLE prompt_templates; DELETE FROM settings WHERE key='prompt_templates_seeded'");
+      broken.close();
+      writeFileSync(`${source}.vault-key`, "c".repeat(64));
+      assert.throws(() => importServerBackup(source, cfg), /prompt_templates/);
+      assert.equal(readFileSync(cfg.vaultKeyFilePath, "utf8"), key);
+      assert.equal(readFileSync(note, "utf8"), "keep");
+      snapshot = cfg.dbPath;
+    } else {
+      const result = importServerBackup(source, cfg);
+      assert.ok(result.previousBackupPath);
+      snapshot = result.previousBackupPath;
+    }
+    const recovered = new SapBotDatabase(snapshot);
+    try {
+      assert.equal(recovered.getSetting("marker"), "committed");
+    } finally {
+      recovered.close();
+    }
+  }
+  assert.match(getServerCliHelpText(), /database is not encrypted/i);
+});
+
+it("refuses an import while another writer owns the database", async () => {
+  const { DatabaseSync } = await import("node:sqlite");
+  const { SapBotDatabase } = await import("@sapbot/core");
+  const { importServerBackup } = await import("./bootstrap.js");
+  const cfg = resolveServerConfig({ SAPBOT_DATA_DIR: makeTempDir("busy-target-") });
+  const src = path.join(makeTempDir("busy-source-"), "source.db");
+  new SapBotDatabase(src).close();
+  new SapBotDatabase(cfg.dbPath).close();
+  const writer = new DatabaseSync(cfg.dbPath);
+  try {
+    writer.exec("BEGIN IMMEDIATE");
+    assert.throws(() => importServerBackup(src, cfg), /locked|busy|stop the server/i);
+    writer.exec("ROLLBACK");
+  } finally {
+    writer.close();
+  }
+});
