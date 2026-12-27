@@ -23,6 +23,7 @@ export function NotificationCenterInboxPanel({
   const [quietHoursOpen, setQuietHoursOpen] = useState(false);
   const [startHourDraft, setStartHourDraft] = useState(22);
   const [endHourDraft, setEndHourDraft] = useState(7);
+  const [dndTimezoneDraft, setDndTimezoneDraft] = useState("");
   const [escalateMinsDraft, setEscalateMinsDraft] = useState(5);
 
   const load = useCallback(async () => {
@@ -32,6 +33,7 @@ export function NotificationCenterInboxPanel({
       setSummary(res);
       setStartHourDraft(res.preferences.dndStartHour);
       setEndHourDraft(res.preferences.dndEndHour);
+      setDndTimezoneDraft(res.preferences.dndTimezone ?? "");
       setEscalateMinsDraft(res.preferences.escalateApprovalMinutes);
       onUnreadCountChange?.(res.unreadCount);
     } catch (err) {
@@ -181,6 +183,37 @@ export function NotificationCenterInboxPanel({
               />
             </label>
           </div>
+          <div className="space-y-1">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[9.5px] text-[color:var(--k3-text-tertiary)]">
+                {t("Quiet Hours Timezone (IANA)", "Zona Waktu Jam Tenang (IANA)")}
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  try {
+                    const localTz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+                    if (localTz) setDndTimezoneDraft(localTz);
+                  } catch {
+                    // Ignore
+                  }
+                }}
+                className="text-[9.5px] font-medium text-sky-400 hover:underline"
+              >
+                {t("Use this device's timezone", "Pakai zona perangkat ini")}
+              </button>
+            </div>
+            <input
+              type="text"
+              value={dndTimezoneDraft}
+              onChange={(e) => setDndTimezoneDraft(e.target.value)}
+              placeholder={t(
+                "Blank = follow Server Settings timezone (e.g. Asia/Jakarta, America/New_York)",
+                "Kosong = ikuti zona waktu Setelan Server (mis. Asia/Jakarta, America/New_York)",
+              )}
+              className="k3-input w-full px-1.5 py-1 text-[11px]"
+            />
+          </div>
           <div className="flex justify-end">
             <button
               type="button"
@@ -192,6 +225,7 @@ export function NotificationCenterInboxPanel({
                     dndEnabled: true,
                     dndStartHour: startHourDraft,
                     dndEndHour: endHourDraft,
+                    dndTimezone: dndTimezoneDraft.trim(),
                     escalateApprovalMinutes: escalateMinsDraft,
                   });
                   await load();

@@ -1,7 +1,9 @@
 import { execFile } from "node:child_process";
 import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import {
+  copyFileSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   readdirSync,
   readFileSync,
@@ -542,23 +544,124 @@ export function createLibraryAndSiteTools(deps: BuiltinToolDeps): BuiltinTool[] 
           join(destDir, "SKILL.md"),
           "write",
         );
-        const content = readFileSync(sourceFile, "utf8");
-        const securityScan = scanSkillSecurityRisks(content);
-        if (securityScan.verdict === "dangerous") {
-          const reasons = securityScan.findings
+        const sourceDir = path.dirname(sourceFile);
+        const realSourceDir = realpathSync(sourceDir);
+        const MAX_BUNDLE_FILES = 100;
+        const MAX_BUNDLE_BYTES = 10 * 1024 * 1024;
+        const TEXT_SCAN_EXTS = new Set([
+          ".md",
+          ".txt",
+          ".js",
+          ".mjs",
+          ".cjs",
+          ".ts",
+          ".tsx",
+          ".py",
+          ".sh",
+          ".bash",
+          ".zsh",
+          ".json",
+          ".yaml",
+          ".yml",
+          ".toml",
+        ]);
+        const collectedFiles: Array<{ relPath: string; absPath: string; size: number }> = [];
+        const skippedSymlinks: string[] = [];
+        let totalBundleBytes = 0;
+
+        const collectBundleFiles = (currentDir: string) => {
+          const entries = readdirSync(currentDir, { withFileTypes: true });
+          for (const entry of entries) {
+            const name = String(entry.name);
+            if (name === ".git" || name === "node_modules" || name === ".DS_Store") continue;
+            const absEntry = path.join(currentDir, name);
+            const relPath = path.relative(sourceDir, absEntry).replaceAll("\\", "/");
+            const lst = lstatSync(absEntry);
+            if (lst.isSymbolicLink()) {
+              skippedSymlinks.push(relPath);
+              continue;
+            }
+            if (lst.isDirectory()) {
+              collectBundleFiles(absEntry);
+              continue;
+            }
+            if (!lst.isFile()) continue;
+            const realEntry = realpathSync(absEntry);
+            if (!isWithinDir(realEntry, realSourceDir)) {
+              skippedSymlinks.push(relPath);
+              continue;
+            }
+            if (collectedFiles.length >= MAX_BUNDLE_FILES) {
+              throw new Error(
+                `Skill bundle "${located.slug}" exceeds the ${MAX_BUNDLE_FILES}-file safety limit.`,
+              );
+            }
+            totalBundleBytes += lst.size;
+            if (totalBundleBytes > MAX_BUNDLE_BYTES) {
+              throw new Error(`Skill bundle "${located.slug}" exceeds the 10 MiB safety size limit.`);
+            }
+            collectedFiles.push({ relPath, absPath: absEntry, size: lst.size });
+          }
+        };
+
+        // Always scan SKILL.md first, plus all text/script files inside the skill package directory.
+        const skillMdContent = readFileSync(sourceFile, "utf8");
+        const primaryScan = scanSkillSecurityRisks(skillMdContent);
+        if (primaryScan.verdict === "dangerous") {
+          const reasons = primaryScan.findings
             .filter((f) => f.severity === "dangerous")
             .map((f) => f.detail)
             .join("; ");
           throw new Error(`Security guardrail blocked installing skill "${located.slug}": ${reasons}`);
         }
-        mkdirSync(path.dirname(destFile), { recursive: true });
-        writeFileSync(destFile, content, "utf8");
+
+        collectBundleFiles(sourceDir);
+        for (const file of collectedFiles) {
+          if (file.absPath === sourceFile) continue;
+          const ext = path.extname(file.relPath).toLowerCase();
+          if (TEXT_SCAN_EXTS.has(ext) && file.size <= 512 * 1024) {
+            const body = readFileSync(file.absPath, "utf8");
+            const scan = scanSkillSecurityRisks(body);
+            if (scan.verdict === "dangerous") {
+              const reasons = scan.findings
+                .filter((f) => f.severity === "dangerous")
+                .map((f) => f.detail)
+                .join("; ");
+              throw new Error(
+                `Security guardrail blocked installing skill "${located.slug}" (unsafe file ${file.relPath}): ${reasons}`,
+              );
+            }
+          }
+        }
+
+        const resolvedDestDir = path.dirname(destFile);
+        const sameDir = existsSync(resolvedDestDir) && realpathSync(resolvedDestDir) === realSourceDir;
+        mkdirSync(resolvedDestDir, { recursive: true });
+        const copiedFiles: string[] = [];
+        if (sameDir) {
+          copiedFiles.push(...collectedFiles.map((f) => f.relPath));
+        } else {
+          for (const file of collectedFiles) {
+            const targetPath = resolveAuthorizedPath(
+              ctx.agent,
+              deps.workspaceManager.sharedRoot,
+              join(resolvedDestDir, file.relPath),
+              "write",
+            );
+            mkdirSync(path.dirname(targetPath), { recursive: true });
+            copyFileSync(file.absPath, targetPath);
+            copiedFiles.push(file.relPath);
+          }
+        }
         return JSON.stringify({
           ok: true,
           slug: located.slug,
           sourcePath: sourceFile,
           installedPath: destFile,
           targetScope,
+          copiedFiles: copiedFiles.sort(),
+          fileCount: copiedFiles.length,
+          ...(skippedSymlinks.length > 0 ? { skippedSymlinks } : {}),
         });
       },
     },

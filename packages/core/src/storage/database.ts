@@ -1064,6 +1064,7 @@ export class SapBotDatabase {
     chatColorLight?: string | null;
     providerId?: string;
     model: string;
+    reasoningEffort?: Agent["reasoningEffort"];
     systemPrompt: string;
     mandatePolicy?: string;
     systemPromptLocked?: boolean;
@@ -1091,6 +1092,7 @@ export class SapBotDatabase {
     const initialMeta: AgentMetadata = {
       ...(params.description ? { description: params.description } : {}),
       ...(params.preferredAccountId ? { preferredAccountId: params.preferredAccountId } : {}),
+      ...(params.reasoningEffort ? { reasoningEffort: params.reasoningEffort } : {}),
       ...(params.avatarShape ? { avatarShape: params.avatarShape } : {}),
       ...(params.chatColor !== undefined ? { chatColor: params.chatColor } : {}),
       ...(params.chatColorLight !== undefined ? { chatColorLight: params.chatColorLight } : {}),

@@ -62,6 +62,7 @@ export function MobileInboxModal({ visible, onClose }: MobileInboxModalProps) {
   const [quietHoursOpen, setQuietHoursOpen] = useState(false);
   const [startHour, setStartHour] = useState("22");
   const [endHour, setEndHour] = useState("7");
+  const [dndTimezone, setDndTimezone] = useState("");
   const [escalateMins, setEscalateMins] = useState("5");
 
   const load = useCallback(async () => {
@@ -72,6 +73,7 @@ export function MobileInboxModal({ visible, onClose }: MobileInboxModalProps) {
       setSummary(res);
       setStartHour(String(res.preferences.dndStartHour));
       setEndHour(String(res.preferences.dndEndHour));
+      setDndTimezone(res.preferences.dndTimezone ?? "");
       setEscalateMins(String(res.preferences.escalateApprovalMinutes));
       await refreshUnreadNotifications();
     } catch (err) {
@@ -123,6 +125,7 @@ export function MobileInboxModal({ visible, onClose }: MobileInboxModalProps) {
         dndEnabled: true,
         dndStartHour: Math.max(0, Math.min(23, Number(startHour) || 0)),
         dndEndHour: Math.max(0, Math.min(23, Number(endHour) || 0)),
+        dndTimezone: dndTimezone.trim(),
         escalateApprovalMinutes: Math.max(0, Math.min(1440, Number(escalateMins) || 0)),
       });
       setQuietHoursOpen(false);
@@ -254,6 +257,43 @@ export function MobileInboxModal({ visible, onClose }: MobileInboxModalProps) {
                     keyboardType="number-pad"
                     style={[styles.input, { color: palette.text, borderColor: palette.border }]}
                   />
+                </View>
+              </View>
+              <View style={{ marginTop: 8, gap: 6 }}>
+                <Text style={[styles.fieldLabel, { color: palette.textMuted }]}>
+                  {t(
+                    "Timezone (optional, defaults to Server Timezone)",
+                    "Zona waktu (opsional, bawaan Zona Waktu Server)",
+                  )}
+                </Text>
+                <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+                  <TextInput
+                    value={dndTimezone}
+                    onChangeText={setDndTimezone}
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    placeholder={t(
+                      "e.g. Asia/Jakarta, America/New_York",
+                      "mis. Asia/Jakarta, America/New_York",
+                    )}
+                    placeholderTextColor={palette.textMuted}
+                    style={[styles.input, { flex: 1, color: palette.text, borderColor: palette.border }]}
+                  />
+                  <MotionPressable
+                    haptic="light"
+                    onPress={() => {
+                      const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+                      if (tz) setDndTimezone(tz);
+                    }}
+                    style={[
+                      styles.secondaryBtn,
+                      { borderColor: palette.border, backgroundColor: palette.surface },
+                    ]}
+                  >
+                    <Text style={[styles.secondaryBtnText, { color: palette.textMuted }]}>
+                      {t("Device TZ", "Zona HP")}
+                    </Text>
+                  </MotionPressable>
                 </View>
               </View>
               <MotionPressable

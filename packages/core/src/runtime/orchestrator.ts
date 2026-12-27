@@ -1927,6 +1927,7 @@ export class SapBotOrchestrator {
       chatColorLight: input.chatColorLight,
       providerId,
       model,
+      reasoningEffort: input.reasoningEffort,
       systemPrompt: input.systemPrompt ?? "",
       mandatePolicy: input.mandatePolicy ?? "",
       systemPromptLocked: Boolean(input.systemPromptLocked),

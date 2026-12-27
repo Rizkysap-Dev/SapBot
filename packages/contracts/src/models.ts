@@ -819,6 +819,8 @@ export const KnowledgeRagIndexResultSchema = z.object({
   durationMs: z.number().int().nonnegative(),
   truncated: z.boolean().default(false),
   skippedOverflowFiles: z.number().int().nonnegative().default(0),
+  skippedUnsupportedCount: z.number().int().nonnegative().default(0),
+  skippedUnsupportedByExt: z.record(z.string(), z.number().int().nonnegative()).default({}),
   warnings: z.array(z.string()).default([]),
   status: KnowledgeRagStatusSchema,
 });
@@ -4492,6 +4494,8 @@ export const NotificationPreferencesSchema = z.object({
   dndEnabled: z.boolean().default(false),
   dndStartHour: z.number().int().min(0).max(23).default(22),
   dndEndHour: z.number().int().min(0).max(23).default(7),
+  /** Optional IANA timezone override (e.g. "America/New_York"). Empty = follow Server Settings timezone. */
+  dndTimezone: z.string().trim().max(80).default(""),
   pushEnabled: z.boolean().default(true),
   escalateApprovalMinutes: z.number().int().min(0).max(1440).default(5),
   escalateBridgeId: z.string().nullable().default(null),

@@ -52,6 +52,22 @@ const INDEXABLE_TEXT_EXTS = new Set([
   ".rb",
 ]);
 
+const UNSUPPORTED_OFFICE_EXTS = new Set([
+  ".docx",
+  ".doc",
+  ".xlsx",
+  ".xls",
+  ".pptx",
+  ".ppt",
+  ".odt",
+  ".ods",
+  ".odp",
+  ".rtf",
+  ".pages",
+  ".numbers",
+  ".key",
+]);
+
 const SKIP_DIR_NAMES = new Set([
   ".git",
   ".obsidian",
@@ -335,6 +351,8 @@ interface DiscoverRootResult {
   files: DiscoveredFile[];
   truncated: boolean;
   skippedOverflowFiles: number;
+  skippedUnsupportedCount: number;
+  skippedUnsupportedByExt: Record<string, number>;
 }
 
 const MAX_OVERFLOW_COUNT = 5_000;
@@ -346,11 +364,21 @@ export function discoverFilesInRoot(params: {
   maxFiles: number;
 }): DiscoverRootResult {
   const { rootDir, sourceKind, sharedRoot, maxFiles } = params;
-  if (!existsSync(rootDir)) return { files: [], truncated: false, skippedOverflowFiles: 0 };
+  if (!existsSync(rootDir)) {
+    return {
+      files: [],
+      truncated: false,
+      skippedOverflowFiles: 0,
+      skippedUnsupportedCount: 0,
+      skippedUnsupportedByExt: {},
+    };
+  }
 
   const out: DiscoveredFile[] = [];
   let truncated = false;
   let skippedOverflowFiles = 0;
+  let skippedUnsupportedCount = 0;
+  const skippedUnsupportedByExt: Record<string, number> = {};
 
   const walk = (dir: string) => {
     if (skippedOverflowFiles >= MAX_OVERFLOW_COUNT) return;
@@ -373,7 +401,13 @@ export function discoverFilesInRoot(params: {
       if (SECRET_FILENAME_PATTERN.test(name)) continue;
 
       const ext = path.extname(name).toLowerCase();
-      if (ext !== ".pdf" && !INDEXABLE_TEXT_EXTS.has(ext)) continue;
+      if (ext !== ".pdf" && !INDEXABLE_TEXT_EXTS.has(ext)) {
+        if (UNSUPPORTED_OFFICE_EXTS.has(ext)) {
+          skippedUnsupportedCount += 1;
+          skippedUnsupportedByExt[ext] = (skippedUnsupportedByExt[ext] ?? 0) + 1;
+        }
+        continue;
+      }
 
       const absPath = path.resolve(dir, name);
       if (
@@ -410,7 +444,13 @@ export function discoverFilesInRoot(params: {
   };
 
   walk(rootDir);
-  return { files: out, truncated, skippedOverflowFiles };
+  return {
+    files: out,
+    truncated,
+    skippedOverflowFiles,
+    skippedUnsupportedCount,
+    skippedUnsupportedByExt,
+  };
 }
 
 function sha256Buffer(buf: Buffer): string {
@@ -437,6 +477,14 @@ export async function reindexKnowledgeBase(params: {
   const discovered: DiscoveredFile[] = [];
   let truncated = false;
   let skippedOverflowFiles = 0;
+  let skippedUnsupportedCount = 0;
+  const skippedUnsupportedByExt: Record<string, number> = {};
+  const mergeUnsupported = (byExt: Record<string, number>, count: number) => {
+    skippedUnsupportedCount += count;
+    for (const [ext, n] of Object.entries(byExt)) {
+      skippedUnsupportedByExt[ext] = (skippedUnsupportedByExt[ext] ?? 0) + n;
+    }
+  };
 
   const obsidianConfiguredAndPresent = Boolean(
     config.obsidianVaultPath && existsSync(config.obsidianVaultPath),
@@ -451,6 +499,7 @@ export async function reindexKnowledgeBase(params: {
     discovered.push(...obsRes.files);
     if (obsRes.truncated) truncated = true;
     skippedOverflowFiles += obsRes.skippedOverflowFiles;
+    mergeUnsupported(obsRes.skippedUnsupportedByExt, obsRes.skippedUnsupportedCount);
   }
   const sharedDocsDir = path.join(workspaceManager.sharedRoot, "Shared");
   const effectiveSharedRoot = existsSync(sharedDocsDir) ? sharedDocsDir : workspaceManager.sharedRoot;
@@ -463,10 +512,20 @@ export async function reindexKnowledgeBase(params: {
   discovered.push(...sharedRes.files);
   if (sharedRes.truncated) truncated = true;
   skippedOverflowFiles += sharedRes.skippedOverflowFiles;
+  mergeUnsupported(sharedRes.skippedUnsupportedByExt, sharedRes.skippedUnsupportedCount);
 
   if (truncated) {
     warnings.push(
       `Partial scan: reached ${scanLimit}-file limit (${skippedOverflowFiles} additional file(s) deferred; existing index entries still present on disk were preserved).`,
+    );
+  }
+  if (skippedUnsupportedCount > 0) {
+    const extSummary = Object.entries(skippedUnsupportedByExt)
+      .sort((a, b) => b[1] - a[1])
+      .map(([ext, count]) => `${ext}: ${count}`)
+      .join(", ");
+    warnings.push(
+      `Skipped ${skippedUnsupportedCount} Office/rich-document file(s) (${extSummary}) because only text, Markdown, code, CSV, and PDF are indexed. Convert to Markdown or PDF to make them searchable.`,
     );
   }
 
@@ -609,6 +668,8 @@ export async function reindexKnowledgeBase(params: {
     durationMs: Math.max(0, Date.now() - startedAt),
     truncated,
     skippedOverflowFiles,
+    skippedUnsupportedCount,
+    skippedUnsupportedByExt,
     warnings,
     status,
   };

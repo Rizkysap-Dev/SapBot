@@ -142,8 +142,20 @@ export class WorkspaceManager {
   }
 
   ensureAgentWorkspace(agentName: string, agentId: string, requestedPath?: string): string {
-    if (requestedPath && isAbsolute(requestedPath)) {
-      const normalized = resolve(requestedPath);
+    const trimmed = requestedPath?.trim() ?? "";
+    if (trimmed.length > 0) {
+      const expanded =
+        trimmed === "~"
+          ? homedir()
+          : trimmed.startsWith("~/") || trimmed.startsWith("~\\")
+            ? join(homedir(), trimmed.slice(2))
+            : trimmed;
+      if (!isAbsolute(expanded)) {
+        throw new Error(
+          `Custom workspace path "${trimmed}" must be an absolute path or start with ~/. Leave the field blank to use an automatic SapBot workspace.`,
+        );
+      }
+      const normalized = resolve(expanded);
       if (isUnsafeWorkspaceRoot(normalized)) {
         throw new Error(`Refusing unsafe system/home root as agent workspace: ${normalized}`);
       }
