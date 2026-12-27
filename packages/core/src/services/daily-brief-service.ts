@@ -587,4 +587,205 @@ export class DailyBriefService {
       this.#checkingSchedule = false;
     }
   }
+
+  /**
+   * Generates a delta-only decision brief comparing live telemetry against the previous
+   * brief snapshot. Suppresses notifications on quiet days (unless `requireDailyProof` is set),
+   * never hides urgent decisions, marks unreachable sources as unchecked, and skips LLM synthesis
+   * when changes are short.
+   */
+  async generateDeltaBrief(options?: {
+    now?: Date;
+    previousBrief?: DailyBriefRecord | null;
+    requireDailyProof?: boolean;
+    language?: "en" | "id";
+  }): Promise<{
+    generatedAt: string;
+    lastEvidenceAt: string | null;
+    shouldNotify: boolean;
+    usedLlmSynthesis: boolean;
+    decisionsRequired: Array<{ id: string; severity: "urgent" | "attention"; label: string }>;
+    changesSinceLastSeen: Array<{ key: string; summary: string; groupedCount: number }>;
+    uncheckedSources: Array<{ id: string; name: string; status: "unchecked"; reason: string }>;
+    markdown: string;
+  }> {
+    const now = options?.now ?? new Date();
+    const config = this.#deps.db.dailyBriefs.getConfig();
+    const isId = (options?.language ?? config.language) === "id";
+    const previous =
+      options?.previousBrief !== undefined
+        ? options.previousBrief
+        : (this.#deps.db.dailyBriefs.listBriefs(1)[0] ?? null);
+
+    const estopEngaged = this.#deps.isEstopEngaged();
+    const pendingInteractions = this.#deps.listPendingInteractions();
+    const issues = this.#deps.db.listIssues();
+    const openIssues = issues.filter((i) => i.status !== "done");
+    const blockedIssues = openIssues.filter((i) => i.status === "blocked");
+    const agents = this.#deps.db.listAgents();
+    const errorAgents = agents.filter((a) => a.status === "error");
+    const bridges = this.#deps.db.listMessagingBridges();
+
+    const decisionsRequired: Array<{ id: string; severity: "urgent" | "attention"; label: string }> = [];
+    if (estopEngaged) {
+      decisionsRequired.push({
+        id: "estop",
+        severity: "urgent",
+        label: isId
+          ? "ESTOP aktif — perlu keputusan untuk melepas"
+          : "ESTOP active — release decision required",
+      });
+    }
+    for (const req of pendingInteractions) {
+      decisionsRequired.push({
+        id: `interaction:${req.id}`,
+        severity: "urgent",
+        label: summarizeInteraction(req),
+      });
+    }
+    for (const issue of blockedIssues) {
+      decisionsRequired.push({
+        id: `issue:${issue.id}`,
+        severity: "attention",
+        label: isId ? `Tiket terhambat: ${issue.title}` : `Blocked issue: ${issue.title}`,
+      });
+    }
+
+    const uncheckedSources: Array<{ id: string; name: string; status: "unchecked"; reason: string }> = [];
+    for (const bridge of bridges) {
+      if (!bridge.enabled) continue;
+      if (bridge.status !== "active") {
+        uncheckedSources.push({
+          id: bridge.id,
+          name: `${bridge.platform}:${bridge.name}`,
+          status: "unchecked",
+          reason: isId
+            ? `belum diperiksa (${bridge.lastError || bridge.status})`
+            : `unchecked (${bridge.lastError || bridge.status})`,
+        });
+      }
+    }
+
+    // Group related open issues / agent errors by project or role key to avoid noisy duplicates
+    const changesSinceLastSeen: Array<{ key: string; summary: string; groupedCount: number }> = [];
+    const prevStats = previous?.stats;
+    if (!prevStats || openIssues.length !== prevStats.openIssues) {
+      const groupedByProject = new Map<string, number>();
+      for (const issue of openIssues) {
+        const key = issue.projectId ?? "workspace";
+        groupedByProject.set(key, (groupedByProject.get(key) ?? 0) + 1);
+      }
+      for (const [projKey, count] of groupedByProject.entries()) {
+        if (prevStats && openIssues.length === prevStats.openIssues) continue;
+        changesSinceLastSeen.push({
+          key: `project:${projKey}`,
+          groupedCount: count,
+          summary: isId
+            ? `${count} tugas terbuka di kelompok ${projKey}`
+            : `${count} open issue(s) in group ${projKey}`,
+        });
+      }
+    }
+    if (!prevStats || errorAgents.length !== prevStats.errorAgents) {
+      if (errorAgents.length > 0) {
+        changesSinceLastSeen.push({
+          key: "agents:error",
+          groupedCount: errorAgents.length,
+          summary: isId
+            ? `${errorAgents.length} agen berstatus error: ${errorAgents.map((a) => a.name).join(", ")}`
+            : `${errorAgents.length} agent(s) in error: ${errorAgents.map((a) => a.name).join(", ")}`,
+        });
+      }
+    }
+    if (
+      prevStats &&
+      pendingInteractions.length !== prevStats.pendingApprovals &&
+      pendingInteractions.length > 0
+    ) {
+      changesSinceLastSeen.push({
+        key: "approvals:delta",
+        groupedCount: pendingInteractions.length,
+        summary: isId
+          ? `${pendingInteractions.length} persetujuan menunggu keputusan`
+          : `${pendingInteractions.length} approval(s) awaiting decision`,
+      });
+    }
+
+    const shouldNotify =
+      decisionsRequired.length > 0 ||
+      changesSinceLastSeen.length > 0 ||
+      uncheckedSources.length > 0 ||
+      Boolean(options?.requireDailyProof);
+
+    let synthesisLine = "";
+    let usedLlmSynthesis = false;
+    if (
+      changesSinceLastSeen.length >= 4 &&
+      config.chiefAgentId &&
+      this.#deps.runQuickPrompt &&
+      !estopEngaged
+    ) {
+      const chief = agents.find((a) => a.id === config.chiefAgentId);
+      if (chief) {
+        try {
+          const prompt = isId
+            ? `Ringkas perubahan berikut dalam maks 2 poin tanpa memakai alat:\n${changesSinceLastSeen.map((c) => `- ${c.summary}`).join("\n")}`
+            : `Summarize these changes in at most 2 bullets without tools:\n${changesSinceLastSeen.map((c) => `- ${c.summary}`).join("\n")}`;
+          synthesisLine = (
+            await this.#deps.runQuickPrompt(chief.id, prompt, {
+              disableTools: true,
+              minimalContext: true,
+              nonInteractive: true,
+              internalSystemCall: true,
+            })
+          ).trim();
+          usedLlmSynthesis = Boolean(synthesisLine);
+        } catch {
+          // Deterministic fallback
+        }
+      }
+    }
+
+    const lines: string[] = [isId ? "# Ringkasan Perubahan & Keputusan" : "# Change & Decision Brief", ""];
+    if (decisionsRequired.length > 0) {
+      lines.push(isId ? "## Keputusan Diperlukan" : "## Decisions Required");
+      for (const d of decisionsRequired) lines.push(`- [${d.severity}] ${d.label}`);
+      lines.push("");
+    }
+    if (changesSinceLastSeen.length > 0) {
+      lines.push(isId ? "## Perubahan Sejak Terakhir Dilihat" : "## Changes Since Last Seen");
+      for (const c of changesSinceLastSeen) lines.push(`- ${c.summary}`);
+      lines.push("");
+    }
+    if (uncheckedSources.length > 0) {
+      lines.push(isId ? "## Sumber Belum Diperiksa" : "## Unchecked Sources");
+      for (const u of uncheckedSources) lines.push(`- ${u.name}: ${u.reason}`);
+      lines.push("");
+    }
+    if (synthesisLine) {
+      lines.push(synthesisLine, "");
+    }
+    if (
+      decisionsRequired.length === 0 &&
+      changesSinceLastSeen.length === 0 &&
+      uncheckedSources.length === 0
+    ) {
+      lines.push(
+        isId
+          ? "Tidak ada perubahan atau keputusan baru sejak pemeriksaan terakhir."
+          : "No new changes or decisions since the last check.",
+      );
+    }
+
+    return {
+      generatedAt: now.toISOString(),
+      lastEvidenceAt: previous?.createdAt ?? null,
+      shouldNotify,
+      usedLlmSynthesis,
+      decisionsRequired,
+      changesSinceLastSeen,
+      uncheckedSources,
+      markdown: lines.join("\n").trim(),
+    };
+  }
 }
