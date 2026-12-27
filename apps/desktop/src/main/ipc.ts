@@ -51,6 +51,8 @@ import {
   LinkedInConfigInputSchema,
   MacAutomationTargetSchema,
   MacNodeConfigPatchSchema,
+  MemoryCorrectionApplyInputSchema,
+  MemoryCorrectionPreviewInputSchema,
   MemoryGraphQuerySchema,
   NotificationCategorySchema,
   type PersonalSettings,
@@ -1089,6 +1091,14 @@ export function registerIpcHandlers(options: RegisterIpcOptions): RegisteredIpcC
     const memory = orchestrator.revokeMemoryShare(parsed, "Owner");
     const access = orchestrator.previewMemoryAccess(parsed.memoryId);
     return { memory, access };
+  });
+  handleTrusted(IPC_CHANNELS.memoriesPreviewCorrectionImpact, (_ev, rawInput: unknown) => {
+    const parsed = MemoryCorrectionPreviewInputSchema.parse(rawInput);
+    return orchestrator.previewMemoryCorrectionImpact(parsed);
+  });
+  handleTrusted(IPC_CHANNELS.memoriesApplyCorrectionWithScope, (_ev, rawInput: unknown) => {
+    const parsed = MemoryCorrectionApplyInputSchema.parse(rawInput);
+    return orchestrator.applyMemoryCorrectionWithScope(parsed, "Owner");
   });
   handleTrusted(IPC_CHANNELS.knowledgeGetSummary, () => orchestrator.getKnowledgeArchitectureSummary());
   handleTrusted(IPC_CHANNELS.knowledgeUpdateConfig, (_ev, rawInput: unknown) => {

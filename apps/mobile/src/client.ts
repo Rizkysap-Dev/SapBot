@@ -73,6 +73,10 @@ import {
   type McpResourceReadResult,
   type McpServer,
   type MeetingNoteRecord,
+  type MemoryCorrectionApplyInput,
+  type MemoryCorrectionApplyResult,
+  type MemoryCorrectionImpactPreview,
+  type MemoryCorrectionPreviewInput,
   type MemoryItem,
   type Message,
   type MessageSearchHit,
@@ -3104,6 +3108,34 @@ export class SapBotMobileClient {
       method: "DELETE",
     });
     return res.deleted;
+  }
+
+  async previewMemoryCorrectionImpact(
+    input: MemoryCorrectionPreviewInput,
+  ): Promise<MemoryCorrectionImpactPreview> {
+    const res = await this.request<{ preview: MemoryCorrectionImpactPreview }>(
+      "/api/memories/correction-preview",
+      {
+        method: "POST",
+        body: JSON.stringify(input),
+      },
+    );
+    return res.preview;
+  }
+
+  async applyMemoryCorrectionWithScope(
+    input: MemoryCorrectionApplyInput,
+    adminPin?: string,
+  ): Promise<MemoryCorrectionApplyResult> {
+    const res = await this.request<{ result: MemoryCorrectionApplyResult }>(
+      "/api/memories/correction-apply",
+      {
+        method: "POST",
+        headers: adminPin ? { "X-SapBot-Admin-Pin": adminPin } : undefined,
+        body: JSON.stringify(input),
+      },
+    );
+    return res.result;
   }
 
   async listSkills(agentId: string): Promise<SkillSummary[]> {

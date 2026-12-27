@@ -1,6 +1,7 @@
 import type {
   Agent,
   Artifact,
+  DailyBriefConfig,
   DailyBriefRecord,
   IssuePriority,
   IssueStatus,
@@ -50,6 +51,8 @@ export function WorkspaceHubTabView({
 
   // Daily Brief state
   const [briefs, setBriefs] = useState<DailyBriefRecord[]>([]);
+  const [briefConfig, setBriefConfig] = useState<DailyBriefConfig | null>(null);
+  const [savingBriefMode, setSavingBriefMode] = useState(false);
   const [selectedBriefId, setSelectedBriefId] = useState<string | null>(null);
   const [generatingBrief, setGeneratingBrief] = useState(false);
   const [confirmDeleteBriefId, setConfirmDeleteBriefId] = useState<string | null>(null);
@@ -94,6 +97,7 @@ export function WorkspaceHubTabView({
       if (subTab === "brief") {
         const res = await client.listDailyBriefs(20);
         setBriefs(res.briefs);
+        setBriefConfig(res.config);
         setSelectedBriefId((prev) =>
           prev && res.briefs.some((b) => b.id === prev) ? prev : (res.briefs[0]?.id ?? null),
         );
@@ -198,7 +202,12 @@ export function WorkspaceHubTabView({
                   onPress={async () => {
                     setGeneratingBrief(true);
                     try {
-                      const created = await client.generateDailyBrief({ kind: "manual", deliver: true });
+                      const created = await client.generateDailyBrief({
+                        kind: "manual",
+                        deliver: true,
+                        mode: briefConfig?.briefMode ?? "full",
+                        requireDailyProof: briefConfig?.requireDailyProof ?? false,
+                      });
                       setBriefs((prev) => [created, ...prev.filter((b) => b.id !== created.id)]);
                       setSelectedBriefId(created.id);
                       setNotice(t("Daily Brief generated.", "Daily Brief berhasil dibuat."));
@@ -218,6 +227,58 @@ export function WorkspaceHubTabView({
                     {generatingBrief ? t("Generating...", "Membuat...") : t("Generate Now", "Buat Sekarang")}
                   </Text>
                 </MotionPressable>
+              </View>
+              <View style={styles.chipRow}>
+                {(
+                  [
+                    { id: "full", label: t("Full Brief", "Penuh") },
+                    { id: "delta", label: t("Delta (Changes Only)", "Mode Perubahan") },
+                  ] as const
+                ).map((modeOpt) => {
+                  const active = (briefConfig?.briefMode ?? "full") === modeOpt.id;
+                  return (
+                    <MotionPressable
+                      key={modeOpt.id}
+                      haptic="light"
+                      disabled={savingBriefMode}
+                      onPress={async () => {
+                        setSavingBriefMode(true);
+                        try {
+                          const updated = await client.updateDailyBriefConfig(
+                            { briefMode: modeOpt.id },
+                            sessionAdminPin || undefined,
+                          );
+                          setBriefConfig(updated);
+                          setNotice(
+                            modeOpt.id === "delta"
+                              ? t(
+                                  "Switched Daily Brief to Delta mode.",
+                                  "Daily Brief beralih ke Mode Perubahan.",
+                                )
+                              : t("Switched Daily Brief to Full mode.", "Daily Brief beralih ke Mode Penuh."),
+                          );
+                        } catch (err) {
+                          setNotice(
+                            err instanceof Error
+                              ? err.message
+                              : t("Failed to update brief mode.", "Gagal mengubah mode brief."),
+                          );
+                        } finally {
+                          setSavingBriefMode(false);
+                        }
+                      }}
+                      style={[
+                        styles.filterChip,
+                        {
+                          borderColor: active ? palette.accent : palette.border,
+                          backgroundColor: active ? palette.accentSoft : palette.surface,
+                        },
+                      ]}
+                    >
+                      <Text style={[styles.chipText, { color: palette.text }]}>{modeOpt.label}</Text>
+                    </MotionPressable>
+                  );
+                })}
               </View>
               {briefs.length > 0 ? (
                 <ScrollView

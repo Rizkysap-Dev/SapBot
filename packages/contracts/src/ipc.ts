@@ -140,6 +140,8 @@ export const IPC_CHANNELS = {
   memoriesPreviewAccess: "sapbot:memories:preview-access",
   memoriesShare: "sapbot:memories:share",
   memoriesRevokeShare: "sapbot:memories:revoke-share",
+  memoriesPreviewCorrectionImpact: "sapbot:memories:preview-correction-impact",
+  memoriesApplyCorrectionWithScope: "sapbot:memories:apply-correction-with-scope",
   knowledgeGetSummary: "sapbot:knowledge:get-summary",
   knowledgeUpdateConfig: "sapbot:knowledge:update-config",
   knowledgeRunSync: "sapbot:knowledge:run-sync",

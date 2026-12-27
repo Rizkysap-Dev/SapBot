@@ -117,6 +117,10 @@ import type {
   McpServer,
   MeetingNoteRecord,
   MemoryAccessPreview,
+  MemoryCorrectionApplyInput,
+  MemoryCorrectionApplyResult,
+  MemoryCorrectionImpactPreview,
+  MemoryCorrectionPreviewInput,
   MemoryGraphQuery,
   MemoryGraphResult,
   MemoryItem,
@@ -489,6 +493,8 @@ export interface SapBotDesktopApi {
   revokeMemoryShare(
     input: RevokeMemoryShareInput,
   ): Promise<{ memory: MemoryItem; access: MemoryAccessPreview }>;
+  previewMemoryCorrectionImpact(input: MemoryCorrectionPreviewInput): Promise<MemoryCorrectionImpactPreview>;
+  applyMemoryCorrectionWithScope(input: MemoryCorrectionApplyInput): Promise<MemoryCorrectionApplyResult>;
   getKnowledgeArchitectureSummary(): Promise<KnowledgeArchitectureSummary>;
   updateKnowledgeSyncConfig(input: UpdateKnowledgeSyncConfigInput): Promise<KnowledgeSyncConfig>;
   scanAndSyncKnowledgeVault(): Promise<KnowledgeSyncScanResult>;

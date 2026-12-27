@@ -67,6 +67,10 @@ const state = {
   selectedBriefId: null,
   briefConfigOpen: false,
   confirmDeleteBriefId: null,
+  memoryCorrectionOpen: false,
+  memoryCorrectionDraft: "",
+  memoryCorrectionMode: "project-only",
+  memoryCorrectionPreview: null,
   agents: [],
   selectedAgentId: null,
   threads: [],
@@ -1110,11 +1114,26 @@ function buildScheduleDrawer() {
   const enabledChk = el("input", { type: "checkbox", checked: Boolean(cfg.enabled) });
   const eveningChk = el("input", { type: "checkbox", checked: Boolean(cfg.eveningEnabled) });
   const inboxChk = el("input", { type: "checkbox", checked: cfg.deliverToInbox !== false });
+  const dailyProofChk = el("input", { type: "checkbox", checked: Boolean(cfg.requireDailyProof) });
+  let selectedBriefMode = cfg.briefMode === "delta" ? "delta" : "full";
   const morningHour = el("input", { type: "number", min: 0, max: 23, className: "input", value: cfg.hour ?? 8 });
   const morningMin = el("input", { type: "number", min: 0, max: 59, className: "input", value: cfg.minute ?? 0 });
   const eveningHour = el("input", { type: "number", min: 0, max: 23, className: "input", value: cfg.eveningHour ?? 18 });
   const eveningMin = el("input", { type: "number", min: 0, max: 59, className: "input", value: cfg.eveningMinute ?? 0 });
   const tzInput = el("input", { type: "text", className: "input", value: cfg.timezone || "local", placeholder: "Asia/Jakarta or local" });
+
+  const fullModeBtn = el("button", { type: "button", className: "tab-btn" + (selectedBriefMode === "full" ? " active" : ""), text: "Full" });
+  const deltaModeBtn = el("button", { type: "button", className: "tab-btn" + (selectedBriefMode === "delta" ? " active" : ""), text: "Delta (Changes Only)" });
+  fullModeBtn.addEventListener("click", () => {
+    selectedBriefMode = "full";
+    fullModeBtn.classList.add("active");
+    deltaModeBtn.classList.remove("active");
+  });
+  deltaModeBtn.addEventListener("click", () => {
+    selectedBriefMode = "delta";
+    deltaModeBtn.classList.add("active");
+    fullModeBtn.classList.remove("active");
+  });
 
   const enBtn = el("button", { type: "button", className: "tab-btn" + (selectedLang === "en" ? " active" : ""), text: "English (en)" });
   const idBtn = el("button", { type: "button", className: "tab-btn" + (selectedLang === "id" ? " active" : ""), text: "Indonesian (id)" });
@@ -1151,6 +1170,8 @@ function buildScheduleDrawer() {
             eveningMinute: Number(eveningMin.value) || 0,
             timezone: tzInput.value.trim() || "local",
             language: selectedLang,
+            briefMode: selectedBriefMode,
+            requireDailyProof: dailyProofChk.checked,
             deliverToInbox: inboxChk.checked,
           });
           state.briefConfig = res.config || state.briefConfig;
@@ -1214,6 +1235,17 @@ function buildScheduleDrawer() {
           tzInput,
         ]),
         el("div", { className: "field" }, [
+          el("span", { className: "eyebrow", text: "Brief Mode" }),
+          el("div", { className: "tab-strip" }, [fullModeBtn, deltaModeBtn]),
+        ]),
+        el("label", { className: "toggle-card" }, [
+          el("div", {}, [
+            el("div", { className: "fw-600", text: "Require Quiet-Day Proof (Delta Mode)" }),
+            el("div", { className: "tiny muted", text: "Notify even when no changes occurred since last brief" }),
+          ]),
+          dailyProofChk,
+        ]),
+        el("div", { className: "field" }, [
           el("span", { className: "eyebrow", text: "Brief Language" }),
           el("div", { className: "tab-strip" }, [enBtn, idBtn]),
         ]),
@@ -1259,7 +1291,13 @@ function renderOverview() {
 
   const generateBriefNow = async () => {
     try {
-      const res = await api("POST", "/api/briefs/generate", { kind: "manual", deliver: true });
+      const cfg = state.briefConfig || {};
+      const res = await api("POST", "/api/briefs/generate", {
+        kind: "manual",
+        deliver: true,
+        mode: cfg.briefMode === "delta" ? "delta" : "full",
+        requireDailyProof: Boolean(cfg.requireDailyProof),
+      });
       if (res.brief?.id) state.selectedBriefId = res.brief.id;
       showToast("Daily Brief generated.");
       await loadOverviewAndBriefs();
@@ -1823,6 +1861,167 @@ function renderStagedAttachmentsStrip() {
   }
 }
 
+function renderMemoryCorrectionDrawer() {
+  const closeDrawer = () => {
+    state.memoryCorrectionOpen = false;
+    state.memoryCorrectionPreview = null;
+    renderChat();
+  };
+  const activeAgent = state.agents.find((a) => a.id === state.selectedAgentId) || null;
+  const contentInput = el("textarea", {
+    className: "input",
+    rows: 3,
+    value: state.memoryCorrectionDraft || "",
+    placeholder: "Enter corrected durable fact (e.g. Release day is Thursday)...",
+    onInput: (ev) => {
+      state.memoryCorrectionDraft = ev.target.value;
+      state.memoryCorrectionPreview = null;
+    },
+  });
+  const modes = [
+    { id: "project-only", label: "This Scope" },
+    { id: "global-preference", label: "Global Preference" },
+    { id: "one-time", label: "One-Time Only" },
+  ];
+  const modeButtons = modes.map((m) =>
+    el("button", {
+      type: "button",
+      className: "tab-btn" + (state.memoryCorrectionMode === m.id ? " active" : ""),
+      text: m.label,
+      onClick: () => {
+        state.memoryCorrectionMode = m.id;
+        renderChat();
+      },
+    }),
+  );
+
+  const previewNode = state.memoryCorrectionPreview
+    ? el("div", { className: "toggle-card" }, [
+        el("div", {}, [
+          el("div", {
+            className: "fw-600",
+            text: state.memoryCorrectionPreview.hasImpact
+              ? "Impact: " +
+                state.memoryCorrectionPreview.affectedMemories.length +
+                " conflicting memory item(s), " +
+                state.memoryCorrectionPreview.readerAgentIds.length +
+                " reader agent(s), " +
+                state.memoryCorrectionPreview.potentiallyAffectedRoutines.length +
+                " routine(s)"
+              : "No conflicting memories or routines detected in this scope.",
+          }),
+          state.memoryCorrectionPreview.potentiallyAffectedRoutines.length > 0
+            ? el("div", {
+                className: "tiny muted",
+                text:
+                  "Affected routines (not auto-rescheduled): " +
+                  state.memoryCorrectionPreview.potentiallyAffectedRoutines.map((r) => r.name).join(", "),
+              })
+            : el("div", {
+                className: "tiny muted",
+                text: "All conflicting memories in the selected scope are superseded atomically.",
+              }),
+        ]),
+      ])
+    : null;
+
+  const form = el(
+    "form",
+    {
+      className: "schedule-drawer",
+      role: "dialog",
+      onSubmit: async (ev) => {
+        ev.preventDefault();
+        const text = (state.memoryCorrectionDraft || "").trim();
+        if (!text || !state.selectedAgentId) return;
+        try {
+          const res = await api("POST", "/api/memories/correction-apply", {
+            agentId: state.selectedAgentId,
+            newContent: text,
+            mode: state.memoryCorrectionMode,
+            scope: "private",
+            threadId: state.selectedThreadId || null,
+          });
+          const superseded = Array.isArray(res.result?.supersededMemoryIds)
+            ? res.result.supersededMemoryIds.length
+            : 0;
+          state.memoryCorrectionOpen = false;
+          state.memoryCorrectionDraft = "";
+          state.memoryCorrectionPreview = null;
+          showToast(
+            state.memoryCorrectionMode === "one-time"
+              ? "One-time correction noted without mutating persistent memory."
+              : "Memory correction applied (" + superseded + " superseded).",
+          );
+          renderChat();
+        } catch (err) {
+          showToast(err.message);
+        }
+      },
+    },
+    [
+      el("div", { className: "drawer-head" }, [
+        el("div", { className: "row-gap" }, [
+          el("span", { className: "agent-avatar role-indigo" }, [svgIcon("shield", 15)]),
+          el("div", {}, [
+            el("div", { className: "fw-600", text: "Memory Correction Impact" }),
+            el("div", {
+              className: "tiny mono muted",
+              text: activeAgent ? activeAgent.name : "Select an agent",
+            }),
+          ]),
+        ]),
+        el(
+          "button",
+          { type: "button", className: "btn btn-icon btn-secondary", onClick: closeDrawer },
+          [svgIcon("x", 14)],
+        ),
+      ]),
+      el("div", { className: "drawer-body" }, [
+        el("label", { className: "field" }, [
+          el("span", { className: "eyebrow", text: "Corrected Fact or Preference" }),
+          contentInput,
+        ]),
+        el("div", { className: "field" }, [
+          el("span", { className: "eyebrow", text: "Scope Mode" }),
+          el("div", { className: "tab-strip" }, modeButtons),
+        ]),
+        previewNode,
+      ]),
+      el("div", { className: "drawer-foot" }, [
+        el("button", {
+          type: "button",
+          className: "btn btn-secondary btn-sm",
+          text: "Preview Impact",
+          disabled: !state.selectedAgentId,
+          onClick: async () => {
+            const text = (state.memoryCorrectionDraft || "").trim();
+            if (!text || !state.selectedAgentId) {
+              showToast("Enter corrected memory text first.");
+              return;
+            }
+            try {
+              const res = await api("POST", "/api/memories/correction-preview", {
+                agentId: state.selectedAgentId,
+                newContent: text,
+                scope: "private",
+                threadId: state.selectedThreadId || null,
+              });
+              state.memoryCorrectionPreview = res.preview || null;
+              renderChat();
+            } catch (err) {
+              showToast(err.message);
+            }
+          },
+        }),
+        el("button", { type: "submit", className: "btn btn-primary btn-sm", text: "Apply Correction" }),
+      ]),
+    ],
+  );
+  const backdrop = el("div", { className: "drawer-backdrop", onClick: closeDrawer });
+  return el("div", { id: "memory-correction-drawer-root" }, [backdrop, form]);
+}
+
 function renderChat() {
   const panel = $("panel-chat");
   const prevInput = $("chat-composer-input");
@@ -1947,6 +2146,17 @@ function renderChat() {
         : null,
     ]),
     el("div", { className: "row-gap" }, [
+      el("button", {
+        type: "button",
+        className: "btn btn-secondary btn-sm",
+        text: "Memory Impact",
+        disabled: !state.selectedAgentId,
+        onClick: () => {
+          state.memoryCorrectionOpen = !state.memoryCorrectionOpen;
+          state.memoryCorrectionPreview = null;
+          renderChat();
+        },
+      }),
       el("span", { id: "chat-stream-pill", className: "pill pill-muted", text: "Ready" }),
       el(
         "button",
@@ -2070,6 +2280,9 @@ function renderChat() {
 
   const right = el("div", { className: "chat-shell" }, [toolbar, msgBox, composerWrap]);
   panel.appendChild(el("div", { className: "split-grid" }, [left, right]));
+  if (state.memoryCorrectionOpen) {
+    panel.appendChild(renderMemoryCorrectionDrawer());
+  }
   renderStagedAttachmentsStrip();
   renderChatMessagesOnly();
   if (hadFocus) input.focus();

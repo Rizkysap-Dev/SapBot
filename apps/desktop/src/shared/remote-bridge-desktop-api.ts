@@ -70,6 +70,8 @@ import {
   type McpServer,
   type MeetingNoteRecord,
   type MemoryAccessPreview,
+  type MemoryCorrectionApplyResult,
+  type MemoryCorrectionImpactPreview,
   type MemoryGraphQuery,
   type MemoryGraphResult,
   type MemoryItem,
@@ -1103,6 +1105,17 @@ export function createRemoteBridgeDesktopApi(transport: RemoteBridgeTransport): 
         rest,
       );
     },
+    previewMemoryCorrectionImpact: async (input) =>
+      (
+        await req<{ preview: MemoryCorrectionImpactPreview }>(
+          "POST",
+          "/api/memories/correction-preview",
+          input,
+        )
+      ).preview,
+    applyMemoryCorrectionWithScope: async (input) =>
+      (await req<{ result: MemoryCorrectionApplyResult }>("POST", "/api/memories/correction-apply", input))
+        .result,
     getKnowledgeArchitectureSummary: async () =>
       (await req<{ summary: KnowledgeArchitectureSummary }>("GET", "/api/knowledge/architecture")).summary,
     updateKnowledgeSyncConfig: async (input) =>
