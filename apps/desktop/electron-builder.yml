@@ -52,6 +52,7 @@ extraResources:
   - from: ../../bin/sapbot-cli.mjs
     to: bin/sapbot-cli.mjs
 
+afterPack: build/component-inventory.mjs
 afterSign: build/notarize.mjs
 
 mac:

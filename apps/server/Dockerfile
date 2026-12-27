@@ -23,7 +23,8 @@ FROM node:22-bookworm-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48
 WORKDIR /prod-server
 COPY --from=builder /app/prod-server/package.json ./package.json
 COPY apps/server/production-lock.json ./package-lock.json
-RUN npm ci --omit=dev --no-audit --no-fund
+RUN npm ci --omit=dev --no-audit --no-fund \
+  && npm sbom --omit=dev --sbom-format=cyclonedx > components.cdx.json
 
 FROM node:22-bookworm-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb AS runner
 WORKDIR /app
@@ -77,6 +78,7 @@ COPY --from=ghcr.io/astral-sh/uv:0.6.14@sha256:3362a526af7eca2fcd8604e6a07e873fb
 COPY --from=builder /usr/local/bin/bun /usr/local/bin/bun
 COPY --from=builder /app/package.json ./package.json
 COPY --from=prod-deps /prod-server/package.json ./apps/server/package.json
+COPY --from=prod-deps /prod-server/components.cdx.json ./apps/server/components.cdx.json
 COPY --from=prod-deps /prod-server/node_modules ./apps/server/node_modules
 COPY --from=builder /app/apps/server/dist ./apps/server/dist
 COPY bin/sapbot-cli.mjs ./bin/sapbot-cli.mjs
@@ -97,6 +99,7 @@ RUN chmod 755 /usr/local/bin/sapbot-entrypoint.sh /usr/local/bin/sapbot-chromium
   && ln -sf /app/bin/sapbot-cli.mjs /usr/local/bin/sapbot-cli \
   && chown -R sapbot:sapbot /home/sapbot /app/bin
 
+RUN dpkg-query -W -f='${binary:Package}\t${Version}\n' > /app/system-packages.tsv
 USER sapbot
 
 ENV NODE_ENV=production \
@@ -144,6 +147,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     adwaita-icon-theme \
     hicolor-icon-theme \
   && rm -rf /var/lib/apt/lists/*
+RUN dpkg-query -W -f='${binary:Package}\t${Version}\n' > /app/system-packages.tsv
 USER sapbot
 ENV SAPBOT_DESKTOP_MODE=1 \
     SAPBOT_BROWSER_HEADLESS=false \
