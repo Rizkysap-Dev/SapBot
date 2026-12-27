@@ -260,6 +260,36 @@ async function executeSingleSafeHttpMcpRequest(
 
 const MCP_SUPPORTED_PROTOCOL_VERSION = "2025-06-18";
 
+export const MCP_ACCEPTED_PROTOCOL_VERSIONS = new Set<string>([
+  "2025-11-25",
+  "2025-06-18",
+  "2025-03-26",
+  "2024-11-05",
+]);
+
+/**
+ * Validates the `protocolVersion` returned by an MCP server's `initialize` response
+ * across both stdio and HTTP transports. Rejects missing or unsupported revisions
+ * before invoking tools or caching the session.
+ */
+export function validateNegotiatedMcpProtocolVersion(
+  initResult: Record<string, unknown> | undefined,
+): string {
+  const raw = initResult?.protocolVersion;
+  if (typeof raw !== "string" || !raw.trim()) {
+    throw new Error(
+      `MCP initialize response did not include a protocolVersion (expected one of: ${Array.from(MCP_ACCEPTED_PROTOCOL_VERSIONS).join(", ")}).`,
+    );
+  }
+  const version = raw.trim();
+  if (!MCP_ACCEPTED_PROTOCOL_VERSIONS.has(version)) {
+    throw new Error(
+      `Unsupported MCP protocol version "${version}" (supported: ${Array.from(MCP_ACCEPTED_PROTOCOL_VERSIONS).join(", ")}).`,
+    );
+  }
+  return version;
+}
+
 async function postHttpMcpJsonRpc(
   rawUrl: string | null | undefined,
   headers: Record<string, string>,
@@ -646,7 +676,7 @@ class PooledStdioConnection {
       this.clearIdleTimer();
       try {
         if (!this.initialized) {
-          await this.sendRpc(
+          const initResult = await this.sendRpc(
             1,
             "initialize",
             {
@@ -657,7 +687,14 @@ class PooledStdioConnection {
             45_000,
             signal,
           );
+          try {
+            validateNegotiatedMcpProtocolVersion(initResult);
+          } catch (err) {
+            this.close();
+            throw err;
+          }
           if (!safeWriteJsonLine(this.child, { jsonrpc: "2.0", method: "notifications/initialized" })) {
+            this.close();
             throw new Error("Failed to write notifications/initialized to MCP stdio process");
           }
           this.initialized = true;
@@ -1257,23 +1294,35 @@ export class McpManager {
       throw new Error(initRpc.error.message ?? "MCP initialize error");
     }
 
-    const negotiatedVersion =
-      typeof initRpc.result?.protocolVersion === "string" && initRpc.result.protocolVersion.trim().length > 0
-        ? initRpc.result.protocolVersion.trim()
-        : MCP_SUPPORTED_PROTOCOL_VERSION;
+    const negotiatedVersion = validateNegotiatedMcpProtocolVersion(initRpc.result);
 
-    const notifyRes = await postHttpMcpJsonRpc(
-      server.url,
-      resolvedHeaders,
-      {
-        jsonrpc: "2.0",
-        method: "notifications/initialized",
-      },
-      signal,
-      sessionId,
-      negotiatedVersion,
-    ).catch(() => null);
-    await notifyRes?.body?.cancel().catch(() => {});
+    let notifyRes: Response | null = null;
+    try {
+      notifyRes = await postHttpMcpJsonRpc(
+        server.url,
+        resolvedHeaders,
+        {
+          jsonrpc: "2.0",
+          method: "notifications/initialized",
+        },
+        signal,
+        sessionId,
+        negotiatedVersion,
+      );
+    } catch (err) {
+      this.httpSessions.delete(server.id);
+      throw new Error(
+        `MCP notifications/initialized failed: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+    if (notifyRes.status >= 400 && notifyRes.status !== 404 && notifyRes.status !== 405) {
+      const detail = await readHttpErrorDetail(notifyRes);
+      this.httpSessions.delete(server.id);
+      throw new Error(
+        `MCP notifications/initialized rejected with HTTP ${notifyRes.status}${detail ? `: ${detail}` : ""}`,
+      );
+    }
+    await notifyRes.body?.cancel().catch(() => {});
 
     const session: CachedHttpMcpSession = {
       configHash,

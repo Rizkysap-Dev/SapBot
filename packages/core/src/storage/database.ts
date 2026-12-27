@@ -2749,6 +2749,65 @@ export class SapBotDatabase {
     return mapped;
   }
 
+  getMemoryQuotaSummary(agentId: string): {
+    limit: number;
+    total: number;
+    regularCount: number;
+    protectedCount: number;
+    profileCount: number;
+    pinnedCount: number;
+    staleCount: number;
+  } {
+    const limit = Math.max(10, this.getServerSettings().memoryLimitPerAgent || 200);
+    const now = nowIso();
+    const rows = this.#db
+      .prepare(
+        `SELECT memory_type, tags_json, superseded_by_id, valid_until
+         FROM memories
+         WHERE agent_id = ?`,
+      )
+      .all(agentId) as Array<{
+      memory_type: string;
+      tags_json: string;
+      superseded_by_id: string | null;
+      valid_until: string | null;
+    }>;
+
+    let profileCount = 0;
+    let pinnedCount = 0;
+    let protectedCount = 0;
+    let staleCount = 0;
+    let regularCount = 0;
+
+    for (const row of rows) {
+      const isStale = Boolean(row.superseded_by_id) || (row.valid_until !== null && row.valid_until <= now);
+      if (isStale) {
+        staleCount += 1;
+        continue;
+      }
+      const tags = parseJsonArray<string>(row.tags_json).map((t) => t.toLowerCase());
+      const isProfile = row.memory_type === "user_profile" || tags.includes("user-profile");
+      const isPinned = tags.includes("pinned") || tags.includes("essential") || tags.includes("core");
+      if (isProfile) profileCount += 1;
+      if (isPinned) pinnedCount += 1;
+      if (isProfile || isPinned) {
+        protectedCount += 1;
+      } else {
+        regularCount += 1;
+      }
+    }
+
+    return {
+      limit,
+      total: rows.length,
+      regularCount,
+      protectedCount,
+      profileCount,
+      pinnedCount,
+      staleCount,
+    };
+  }
+
   getMemory(memoryId: string): MemoryItem | null {
     const row = this.#db.prepare("SELECT * FROM memories WHERE id = ?").get(memoryId) as
       | MemoryRow

@@ -531,23 +531,23 @@ export function matchWakeWordCommand(
     ]),
   ).sort((a, b) => b.length - a.length);
 
-  const strippedLead = cleaned.replace(/^[^a-zA-Z0-9]+/, "");
+  const strippedLead = cleaned.replace(/^[^\p{L}\p{N}]+/u, "");
   const normalized = strippedLead.toLowerCase().replace(/\s+/g, " ");
 
   const stripTrailingWakeRepeats = (rawCmd: string): string => {
     let current = rawCmd
-      .replace(/^[^a-zA-Z0-9]+/, "")
+      .replace(/^[^\p{L}\p{N}]+/u, "")
       .replace(/[.,!?;:-]+$/, "")
       .trim();
     for (let pass = 0; pass < 3 && current; pass += 1) {
       let stripped = false;
       for (const p of phrases) {
         const esc = p.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\s+/g, "[\\s,.-]+");
-        const leadRx = new RegExp(`^${esc}(?:$|[\\s,.:;!?-]+(.*))`, "i");
+        const leadRx = new RegExp(`^${esc}(?:$|(?![\\p{L}\\p{N}])[\\s,.:;!?-]*(.*))`, "iu");
         const lm = leadRx.exec(current);
         if (lm) {
           current = (lm[1] ?? "")
-            .replace(/^[^a-zA-Z0-9]+/, "")
+            .replace(/^[^\p{L}\p{N}]+/u, "")
             .replace(/[.,!?;:-]+$/, "")
             .trim();
           stripped = true;
@@ -563,7 +563,7 @@ export function matchWakeWordCommand(
 
   for (const phrase of phrases) {
     const escaped = phrase.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\s+/g, "[\\s,.-]+");
-    const rx = new RegExp(`^${escaped}(?:$|(?=[\\s,.:;!?-])[\\s,.:;!?-]*(.*))`, "i");
+    const rx = new RegExp(`^${escaped}(?:$|(?![\\p{L}\\p{N}])[\\s,.:;!?-]*(.*))`, "iu");
     const m = rx.exec(strippedLead);
     if (m) {
       return {
@@ -581,22 +581,27 @@ export function matchWakeWordCommand(
     }
   }
 
-  // Also check if a wake phrase appears anywhere inside a short greeting burst (e.g. "Halo, hai sap, oi sap!")
-  for (const phrase of phrases) {
-    const escaped = phrase.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\s+/g, "[\\s,.-]+");
-    const inlineRx = new RegExp(`\\b${escaped}\\b(?:[\\s,.:;!?-]*(.*))?$`, "i");
-    const inlineMatch = inlineRx.exec(strippedLead);
-    if (inlineMatch) {
-      return {
-        matched: true,
-        wakePhrase: phrase,
-        commandText: stripTrailingWakeRepeats((inlineMatch[1] ?? "").trim()),
-      };
+  // Allow a short greeting prefix before a wake phrase (e.g. "Halo, hai sap, oi sap!")
+  // while ignoring quoted mentions or mid-sentence occurrences.
+  const greetingPrefixRx = /^(?:(?:halo|hello|hi|hey|eh|permisi|excuse\s+me)[\s,!.:-]+){1,2}?(.+)$/iu;
+  const greetingRest = greetingPrefixRx.exec(strippedLead)?.[1]?.trim();
+  if (greetingRest && !/^["'“«]/u.test(greetingRest)) {
+    for (const phrase of phrases) {
+      const escaped = phrase.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\s+/g, "[\\s,.-]+");
+      const rx = new RegExp(`^${escaped}(?:$|(?![\\p{L}\\p{N}])[\\s,.:;!?-]*(.*))`, "iu");
+      const m = rx.exec(greetingRest);
+      if (m) {
+        return {
+          matched: true,
+          wakePhrase: phrase,
+          commandText: stripTrailingWakeRepeats((m[1] ?? "").trim()),
+        };
+      }
     }
   }
 
-  // Standalone "Sap" or "Sap!" in a very short wake burst (1-2 words)
-  const standaloneSapRx = /^(?:sap|saap|saab|isap|hisap|sub|sab|saf)(?:[\s,.:;!?-]+(.*))?$/i;
+  // Standalone "Sap" / "Saap" / "Saab" at the start of an utterance (never matching unrelated words like "sub judul")
+  const standaloneSapRx = /^(?:sap|saap|saab)(?:$|(?![\p{L}\p{N}])[\s,.:;!?-]*(.*))$/iu;
   const standaloneMatch = standaloneSapRx.exec(strippedLead);
   if (standaloneMatch) {
     return {

@@ -118,6 +118,54 @@ describe("Desktop Productivity — Spotlight Quick Actions, Kanban Auto-Triage &
     assert.equal(creativeTask.priority, "low");
     assert.equal(creativeTask.assigneeAgentId, "ag-creative");
 
+    // Bilingual EN/ID parity and negation guards
+    const idUrgent = suggestIssueAutoTriage(
+      {
+        title: "Kehilangan data kritis saat ekspor",
+        description: "",
+        acceptanceCriteria: "",
+        priority: "medium",
+        assigneeAgentId: null,
+      },
+      [],
+    );
+    const enUrgent = suggestIssueAutoTriage(
+      {
+        title: "Critical data loss during export",
+        description: "",
+        acceptanceCriteria: "",
+        priority: "medium",
+        assigneeAgentId: null,
+      },
+      [],
+    );
+    assert.equal(idUrgent.priority, "urgent");
+    assert.equal(enUrgent.priority, "urgent");
+    assert.ok(idUrgent.reasonId.includes("kritis"));
+
+    const negatedEn = suggestIssueAutoTriage(
+      {
+        title: "Verify no data loss after upgrade",
+        description: "Confirmed not critical",
+        acceptanceCriteria: "",
+        priority: "medium",
+        assigneeAgentId: null,
+      },
+      [],
+    );
+    const negatedId = suggestIssueAutoTriage(
+      {
+        title: "Pastikan tidak ada kehilangan data setelah pembaruan",
+        description: "Bukan masalah kritis",
+        acceptanceCriteria: "",
+        priority: "medium",
+        assigneeAgentId: null,
+      },
+      [],
+    );
+    assert.equal(negatedEn.priority, "medium");
+    assert.equal(negatedId.priority, "medium");
+
     const boardSrc = readFileSync(
       path.join(REPO_ROOT, "apps/desktop/src/renderer/src/components/ProjectKanbanBoard.tsx"),
       "utf8",

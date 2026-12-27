@@ -128,6 +128,33 @@ export function selectLightweightUtilityModel(
   }
 }
 
+const PROFILE_TRANSFORM_PREFIX_RE =
+  /^\s*(?:translate|terjemahkan|paraphrase|parafrase|rewrite|tulis\s+ulang|summarize|ringkas|quote|kutip(?:an)?|example|contoh|convert|ubah\s+ke|format|proofread|cek\s+ejaan|baca(?:kan)?)\b[^.\n]{0,60}[:\n]/iu;
+const PROFILE_NAME_RE =
+  /\b(?:my\s+name\s+is|nama\s+saya(?:\s+adalah)?)\s+([\p{L}\p{N}._-]{2,40}(?:\s+[\p{L}\p{N}._-]{2,40})?)/iu;
+const PROFILE_ROLE_RE = /\b(?:i\s+am\s+a|i'm\s+a|saya\s+(?:seorang|bekerja\s+sebagai))\s+([^.\n,;]{3,80})/iu;
+const PROFILE_NEGATED_IDENTITY_RE =
+  /\b(?:not\s+my\s+name|my\s+name\s+is\s+not|don'?t\s+call\s+me|bukan\s+nama\s+saya|nama\s+saya\s+bukan|jangan\s+panggil\s+saya|i\s+am\s+not\s+a|saya\s+bukan(?:\s+seorang)?)\b/iu;
+
+function stripQuotedTextForProfile(input: string): string {
+  return input
+    .replace(/```[\s\S]*?```/g, " ")
+    .replace(/`[^`\n]+`/g, " ")
+    .replace(/"[^"\n]{1,400}"/g, " ")
+    .replace(/“[^”\n]{1,400}”/g, " ")
+    .replace(/«[^»\n]{1,400}»/g, " ")
+    .replace(/(^|[\s(:])'[^'\n]{2,400}'(?=[\s.,!?;:)]|$)/g, "$1 ")
+    .replace(/^\s*>.*$/gm, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function classifyProfileSlot(line: string): "name" | "role" | null {
+  if (PROFILE_NAME_RE.test(line)) return "name";
+  if (PROFILE_ROLE_RE.test(line)) return "role";
+  return null;
+}
+
 /**
  * Deterministically extracts durable user profile facts (identity, conventions,
  * language/tooling preferences) from a user prompt and merges them into a bounded
@@ -136,26 +163,30 @@ export function selectLightweightUtilityModel(
 export function extractUserProfileUpdates(prompt: string, existingProfile = ""): string | null {
   const trimmed = prompt.trim();
   if (!trimmed || trimmed.length > 4000) return null;
+  if (PROFILE_TRANSFORM_PREFIX_RE.test(trimmed)) return null;
 
-  const candidates: string[] = [];
+  const unquoted = stripQuotedTextForProfile(trimmed);
+  if (!unquoted) return null;
 
-  const identityPatterns = [
-    /\b(?:my\s+name\s+is|nama\s+saya(?:\s+adalah)?)\s+([\p{L}\p{N}._-]{2,40}(?:\s+[\p{L}\p{N}._-]{2,40})?)/iu,
-    /\b(?:i\s+am\s+a|i'm\s+a|saya\s+(?:seorang|bekerja\s+sebagai))\s+([^.\n,;]{3,80})/iu,
-  ];
-  for (const rx of identityPatterns) {
-    const match = trimmed.match(rx);
-    if (match?.[0]) {
-      candidates.push(match[0].replace(/\s+/g, " ").trim());
+  const candidates: Array<{ text: string; slot: "name" | "role" | null }> = [];
+
+  if (!PROFILE_NEGATED_IDENTITY_RE.test(unquoted)) {
+    const nameMatch = unquoted.match(PROFILE_NAME_RE);
+    if (nameMatch?.[0]) {
+      candidates.push({ text: nameMatch[0].replace(/\s+/g, " ").trim(), slot: "name" });
+    }
+    const roleMatch = unquoted.match(PROFILE_ROLE_RE);
+    if (roleMatch?.[0]) {
+      candidates.push({ text: roleMatch[0].replace(/\s+/g, " ").trim(), slot: "role" });
     }
   }
 
   const preferenceRegex =
     /(?:^|[\s.!?,;])((?:i\s+prefer|always\s+use|never\s+use|always\s+reply\s+in|please\s+always|saya\s+lebih\s+suka|selalu\s+(?:pakai|gunakan|jawab\s+(?:pakai|dengan))|jangan\s+(?:pernah\s+)?(?:pakai|gunakan)|our\s+convention\s+is|konvensi\s+kita(?:\s+adalah)?)\s+[^.\n]{4,180})/giu;
-  for (const match of trimmed.matchAll(preferenceRegex)) {
+  for (const match of unquoted.matchAll(preferenceRegex)) {
     const captured = match[1]?.replace(/\s+/g, " ").trim();
     if (captured && captured.length >= 10) {
-      candidates.push(captured.slice(0, 200));
+      candidates.push({ text: captured.slice(0, 200), slot: null });
     }
   }
 
@@ -178,19 +209,23 @@ export function extractUserProfileUpdates(prompt: string, existingProfile = ""):
       .replace(/\s+/g, " ")
       .trim();
 
-  const existingKeys = new Set(existingLines.map(normalizeKey));
-  const merged = [...existingLines];
-  let added = false;
+  let merged = [...existingLines];
+  let changed = false;
 
   for (const candidate of candidates) {
-    const key = normalizeKey(candidate);
-    if (!key || existingKeys.has(key)) continue;
-    existingKeys.add(key);
-    merged.push(candidate);
-    added = true;
+    const key = normalizeKey(candidate.text);
+    if (!key) continue;
+    const existingKeys = new Set(merged.map(normalizeKey));
+    if (existingKeys.has(key)) continue;
+
+    if (candidate.slot) {
+      merged = merged.filter((line) => classifyProfileSlot(line) !== candidate.slot);
+    }
+    merged.push(candidate.text);
+    changed = true;
   }
 
-  if (!added) return null;
+  if (!changed) return null;
 
   const bounded = merged.slice(-12);
   let output = `User Profile:\n${bounded.map((item) => `- ${item}`).join("\n")}`;
@@ -290,6 +325,24 @@ export function hasNearDuplicateMemory(candidate: string, existingContents: read
     const hay = normalizeMemoryFingerprint(existing);
     if (!hay) continue;
     if (hay === needle || hay.includes(needle) || needle.includes(hay)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Deduplicates explicit "remember / ingat" directives strictly within the active
+ * scope without rejecting short facts or collapsing substrings across unrelated threads.
+ */
+export function hasExactScopedDuplicateMemory(
+  candidate: string,
+  scopedActiveContents: readonly string[],
+): boolean {
+  const needle = normalizeMemoryFingerprint(candidate);
+  if (!needle || needle.length < 2) return true;
+  for (const existing of scopedActiveContents) {
+    if (normalizeMemoryFingerprint(existing) === needle) {
       return true;
     }
   }
@@ -705,7 +758,28 @@ export class CompactionAndReviewService {
     let memoryCreated = false;
     const embCfg = this.deps.db.resolveEmbeddingProviderConfig();
     const hasRemoteEmbed = Boolean(embCfg.openaiApiKey || embCfg.geminiApiKey || embCfg.ollamaBaseUrl);
-    const existingMemoryContents = this.deps.db.listMemories(agent.id).map((m) => m.content);
+    const allAgentMemories = this.deps.db.listMemories(agent.id);
+    const existingMemoryContents = allAgentMemories.map((m) => m.content);
+    const targetChannelId = channelId ?? null;
+    const targetThreadId = channelId ? null : (threadId ?? null);
+    const reviewNowMs = Date.now();
+    const scopedActiveMemoryContents = allAgentMemories
+      .filter((m) => {
+        if (m.supersededById) return false;
+        if (
+          m.validUntil &&
+          Number.isFinite(Date.parse(m.validUntil)) &&
+          Date.parse(m.validUntil) <= reviewNowMs
+        ) {
+          return false;
+        }
+        return (
+          (m.scope ?? "private") === originScope &&
+          (m.channelId ?? null) === targetChannelId &&
+          (m.threadId ?? null) === targetThreadId
+        );
+      })
+      .map((m) => m.content);
     const scheduleMemoryEmbed = (mem: ReturnType<SapBotDatabase["createMemory"]>) => {
       if (!hasRemoteEmbed) return;
       void ensureMemoryEmbedding(this.deps.db, mem, embCfg).catch(() => {});
@@ -717,16 +791,18 @@ export class CompactionAndReviewService {
     );
     if (explicitMatch?.[1]?.trim()) {
       const candidateText = explicitMatch[1].trim().slice(0, 1000);
-      if (!hasNearDuplicateMemory(candidateText, existingMemoryContents)) {
+      if (!hasExactScopedDuplicateMemory(candidateText, scopedActiveMemoryContents)) {
         const createdMem = this.deps.db.createMemory({
           agentId: agent.id,
           content: candidateText,
-          tags: ["auto-learned", "user-preference"],
+          tags: ["auto-learned", "explicit-remember"],
+          memoryType: "semantic",
           scope: originScope,
-          channelId: channelId ?? null,
-          threadId: channelId ? null : (threadId ?? null),
+          channelId: targetChannelId,
+          threadId: targetThreadId,
         });
         existingMemoryContents.push(candidateText);
+        scopedActiveMemoryContents.push(candidateText);
         scheduleMemoryEmbed(createdMem);
         memoryCreated = true;
       }
@@ -734,7 +810,7 @@ export class CompactionAndReviewService {
 
     // 1b. Structured User Modeling: maintain a single deduplicated `user-profile` memory per agent (only in direct private turns, never from channel context)
     let updatedProfile: string | null = null;
-    if (!channelId) {
+    if (!channelId && serverSettings.autoProfileMemoryEnabled !== false) {
       const existingProfile =
         this.deps.db
           .listMemories(agent.id)

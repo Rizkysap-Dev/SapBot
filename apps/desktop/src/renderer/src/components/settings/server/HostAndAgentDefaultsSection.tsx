@@ -814,11 +814,20 @@ export function HostMemorySection({
             className="border-t border-[var(--k3-border-subtle)] bg-[var(--k3-bg-surface)] px-4 py-2.5 text-[11px] text-[var(--k3-text-secondary)]"
           >
             {t(
-              "Scheduled turn-review is off. Explicit remember commands, auto-profile notes, and any enabled toggles below (skill learning / browsing context) still run independently.",
-              "Peninjauan berkala nonaktif. Perintah ingat manual, catatan profil otomatis, dan tombol di bawah yang masih aktif (pembelajaran skill / konteks peramban) tetap berjalan secara terpisah.",
+              "Scheduled turn-review is off. Explicit remember commands and any enabled toggles below (auto-profile / skill learning / browsing context) still run independently.",
+              "Peninjauan berkala nonaktif. Perintah ingat manual dan tombol di bawah yang masih aktif (profil otomatis / pembelajaran skill / konteks peramban) tetap berjalan secara terpisah.",
             )}
           </div>
         )}
+        <SettingsSwitchRow
+          title={t("Automatic user profile learning", "Pembelajaran profil pengguna otomatis")}
+          description={t(
+            "Update the agent's user profile memory when you directly state your name, role, or working preferences.",
+            "Perbarui memori profil pengguna saat Anda menyatakan langsung nama, peran, atau preferensi kerja.",
+          )}
+          checked={serverSettings.autoProfileMemoryEnabled !== false}
+          onChange={(checked) => void onUpdateServer({ autoProfileMemoryEnabled: checked })}
+        />
         <SettingsSwitchRow
           title={t(
             "Automatic skill learning from memory review",

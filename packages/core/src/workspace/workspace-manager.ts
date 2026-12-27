@@ -819,17 +819,13 @@ export class WorkspaceManager {
           (extras?.serverSettings?.browsingMemoryEnabled !== false || !m.tags.includes("browsing")),
       );
       if (visibleMemories.length > 0) {
-        const selectedMemories = selectRelevantMemoriesWithinBudget(
+        const selection = selectRelevantMemoriesWithReport(
           visibleMemories,
           extras?.activePrompt ?? "",
           extras?.memoryBudgetChars ?? 6000,
         );
-        if (selectedMemories.length > 0) {
-          const memoryLines = selectedMemories.map((m) => {
-            const tagSuffix = m.tags.length > 0 ? ` [${m.tags.slice(0, 3).join(", ")}]` : "";
-            return `- ${m.content}${tagSuffix}`;
-          });
-          parts.push(`Persistent Memories:\n${memoryLines.join("\n")}`);
+        if (selection.block) {
+          parts.push(selection.block);
         }
       }
 
@@ -889,12 +885,45 @@ export class WorkspaceManager {
   }
 }
 
-export function selectRelevantMemoriesWithinBudget(
+export interface MemorySelectionReport {
+  items: MemoryItem[];
+  block: string;
+  totalChars: number;
+  truncatedIds: string[];
+  reasonsById: Record<string, string[]>;
+}
+
+const PERSISTENT_MEMORIES_HEADER = "Persistent Memories:\n";
+
+function formatMemoryTagSuffix(tags: readonly string[]): string {
+  return tags.length > 0 ? ` [${tags.slice(0, 3).join(", ")}]` : "";
+}
+
+export function formatMemoryPromptLine(memory: Pick<MemoryItem, "content" | "tags">): string {
+  return `- ${memory.content}${formatMemoryTagSuffix(memory.tags)}`;
+}
+
+function truncateUnicodeExcerpt(text: string, maxChars: number, refId: string): string {
+  const marker = `… [truncated, ref:${refId}]`;
+  if (maxChars <= marker.length + 8) {
+    return Array.from(marker).slice(0, Math.max(1, maxChars)).join("");
+  }
+  const contentBudget = maxChars - marker.length;
+  const chars = Array.from(text);
+  let excerpt = "";
+  for (const ch of chars) {
+    if (excerpt.length + ch.length > contentBudget) break;
+    excerpt += ch;
+  }
+  return `${excerpt.trimEnd()}${marker}`;
+}
+
+export function selectRelevantMemoriesWithReport(
   memories: readonly MemoryItem[],
   activePrompt: string,
   budgetChars = 6000,
   maxItems = 35,
-): MemoryItem[] {
+): MemorySelectionReport {
   const safeBudget = Math.max(400, budgetChars);
   const nowMs = Date.now();
   const activeMemories = memories.filter((m) => isMemoryActive(m, nowMs));
@@ -908,10 +937,12 @@ export function selectRelevantMemoriesWithinBudget(
     const contentLower = memory.content.toLowerCase();
     const tagsLower = memory.tags.map((t) => t.toLowerCase());
     let score = 0;
+    const reasons: string[] = [];
 
     // 1. Priority types & tags always float to top (user_profile highest, then procedural/pinned)
     if (memory.memoryType === "user_profile" || tagsLower.includes("user-profile")) {
       score += 65;
+      reasons.push("user_profile");
     } else if (
       tagsLower.includes("pinned") ||
       tagsLower.includes("essential") ||
@@ -919,8 +950,10 @@ export function selectRelevantMemoriesWithinBudget(
       tagsLower.includes("user-preference")
     ) {
       score += 50;
+      reasons.push("pinned");
     } else if (memory.memoryType === "procedural") {
       score += 20;
+      reasons.push("procedural");
     }
 
     // 2. Lexical overlap + semantic cosine similarity with active prompt
@@ -937,13 +970,17 @@ export function selectRelevantMemoriesWithinBudget(
           overlap += 1.2;
         }
       }
-      score += overlap * 10;
+      if (overlap > 0) {
+        score += overlap * 10;
+        reasons.push("lexical");
+      }
 
       if (promptVec) {
         const memVec = computeLocalSemanticVector(`${memory.content} ${memory.tags.join(" ")}`);
         const sim = cosineSimilarity(promptVec, memVec);
         if (sim >= 0.16) {
           score += sim * 22;
+          reasons.push("semantic");
         }
       }
     }
@@ -951,8 +988,9 @@ export function selectRelevantMemoriesWithinBudget(
     // 3. Confidence & recency tie-breaker (listMemories is ordered by updated_at DESC)
     score += (memory.confidence ?? 0.85) * 6;
     score += Math.max(0, 15 - index * 0.25);
+    if (reasons.length === 0) reasons.push("recency");
 
-    return { memory, score, index };
+    return { memory, score, index, reasons };
   });
 
   scored.sort((a, b) => {
@@ -961,18 +999,61 @@ export function selectRelevantMemoriesWithinBudget(
   });
 
   const selected: MemoryItem[] = [];
-  let usedChars = 0;
+  const lines: string[] = [];
+  const truncatedIds: string[] = [];
+  const reasonsById: Record<string, string[]> = {};
+  let usedChars = PERSISTENT_MEMORIES_HEADER.length;
+
   for (const entry of scored) {
     if (selected.length >= maxItems) break;
-    const itemCost = entry.memory.content.length + 16;
-    if (usedChars + itemCost > safeBudget && selected.length > 0) {
+    const separatorChars = lines.length > 0 ? 1 : 0;
+    const remaining = safeBudget - usedChars - separatorChars;
+    if (remaining <= 0) break;
+
+    const fullLine = formatMemoryPromptLine(entry.memory);
+    if (fullLine.length <= remaining) {
+      selected.push(entry.memory);
+      lines.push(fullLine);
+      reasonsById[entry.memory.id] = entry.reasons;
+      usedChars += separatorChars + fullLine.length;
       continue;
     }
-    selected.push(entry.memory);
-    usedChars += itemCost;
+
+    // Truncate oversized facts (including the very first item) into a labeled excerpt with reference ID
+    const tagSuffix = formatMemoryTagSuffix(entry.memory.tags);
+    const maxContentChars = remaining - 2 - tagSuffix.length;
+    if (selected.length === 0 || maxContentChars >= 96) {
+      const effectiveTagSuffix = maxContentChars >= 48 ? tagSuffix : "";
+      const contentLimit = Math.max(24, remaining - 2 - effectiveTagSuffix.length);
+      const excerpt = truncateUnicodeExcerpt(entry.memory.content, contentLimit, entry.memory.id);
+      const truncatedLine = `- ${excerpt}${effectiveTagSuffix}`;
+      if (truncatedLine.length <= remaining) {
+        selected.push({ ...entry.memory, content: excerpt });
+        lines.push(truncatedLine);
+        truncatedIds.push(entry.memory.id);
+        reasonsById[entry.memory.id] = [...entry.reasons, "truncated"];
+        usedChars += separatorChars + truncatedLine.length;
+      }
+    }
   }
 
-  return selected;
+  const block = lines.length > 0 ? `${PERSISTENT_MEMORIES_HEADER}${lines.join("\n")}` : "";
+  return {
+    items: selected,
+    block,
+    totalChars: block.length,
+    truncatedIds,
+    reasonsById,
+  };
+}
+
+export function selectRelevantMemoriesWithinBudget(
+  memories: readonly MemoryItem[],
+  activePrompt: string,
+  budgetChars = 6000,
+  maxItems = 35,
+): MemoryItem[] {
+  return selectRelevantMemoriesWithReport(memories, activePrompt, budgetChars, maxItems).items;
 }
 
 function slugify(value: string): string {

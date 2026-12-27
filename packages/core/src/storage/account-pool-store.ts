@@ -181,6 +181,40 @@ export interface TokenCacheBreakdown {
   cacheCreationTokens?: number;
 }
 
+export interface ModelCostEstimateDetail {
+  costUsd: number;
+  pricingStatus: "known" | "free-local" | "included-subscription" | "unknown";
+}
+
+export function describeModelCostEstimate(
+  providerId: string,
+  model: string,
+  inputTokens: number,
+  outputTokens: number,
+  authType?: "api-key" | "subscription" | "custom-endpoint" | "local" | null,
+  cacheBreakdown?: TokenCacheBreakdown | null,
+): ModelCostEstimateDetail {
+  if (providerId === "ollama" || providerId === "lmstudio" || authType === "local") {
+    return { costUsd: 0, pricingStatus: "free-local" };
+  }
+  if (authType === "subscription") {
+    return { costUsd: 0, pricingStatus: "included-subscription" };
+  }
+  const rates = resolveStandardTokenRates(providerId, model);
+  if (!rates) {
+    return { costUsd: 0, pricingStatus: "unknown" };
+  }
+  const costUsd = estimateModelCostUsd(
+    providerId,
+    model,
+    inputTokens,
+    outputTokens,
+    authType,
+    cacheBreakdown,
+  );
+  return { costUsd, pricingStatus: "known" };
+}
+
 export function estimateModelCostUsd(
   providerId: string,
   model: string,

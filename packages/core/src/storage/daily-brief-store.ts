@@ -201,6 +201,13 @@ export class DailyBriefStore {
     return row ? mapDailyBriefRow(row) : null;
   }
 
+  findBriefBySlot(kind: "morning" | "evening", dateKey: string): DailyBriefRecord | null {
+    const row = this.#db
+      .prepare("SELECT * FROM daily_briefs WHERE kind = ? AND date_key = ? ORDER BY created_at DESC LIMIT 1")
+      .get(kind, dateKey) as unknown as DailyBriefRow | undefined;
+    return row ? mapDailyBriefRow(row) : null;
+  }
+
   deleteBrief(id: string): boolean {
     const res = this.#db.prepare("DELETE FROM daily_briefs WHERE id = ?").run(id);
     return Number(res.changes ?? 0) > 0;
