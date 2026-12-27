@@ -178,8 +178,10 @@ it("reconciles interrupted local tasks twice and ignores late worker completion"
         artifacts: [],
         metadata: {},
       });
+    db.reload();
     db.recoverInterruptedState();
     db.swarms.updateSwarmWorker(worker.id, { status: "completed", output: "late" });
+    db.reload();
     db.recoverInterruptedState();
     const recovered = db.swarms.getSwarmDetail(swarm.id);
     assert.equal(recovered?.status, "failed");
@@ -254,6 +256,7 @@ it("preserves a single active fact when reverting a correction", () => {
     const facts = [9000, 9001, 9000].map((port) =>
       db.createMemory({ agentId: agent.id, content: `Default port is ${port}`, tags: [] }),
     );
+    db.reload();
     assert.deepEqual(
       db.listVisibleMemories(agent.id).map((m) => m.content),
       ["Default port is 9000"],
@@ -359,6 +362,79 @@ it("replaces failed attempt text in both the stream and durable reply", async ()
     const reply = db.getMessage(await done);
     assert.equal(reply?.content, "corrected answer");
     assert.equal(stream, "corrected answer");
+  } finally {
+    await host.disposeAsync();
+    close();
+  }
+});
+
+it("restores delegation ancestry before dispatching queued mail after restart", async () => {
+  const { db, agent, defaultThread, root, close } = fixture();
+  const peers = ["Beta", "Gamma"].map(
+    (name) =>
+      db.createAgent({
+        name,
+        role: "Editor",
+        accent: "sky",
+        providerId: "openai",
+        model: "gpt-4o",
+        systemPrompt: "",
+        workspacePath: root,
+        permissionMode: "workspace-only",
+      }).agent,
+  );
+  const target = peers[0];
+  const intermediate = peers[1];
+  assert.ok(target && intermediate);
+  const message = db.createMessage({
+    agentId: agent.id,
+    threadId: defaultThread.id,
+    role: "user",
+    content: "mail",
+    status: "completed",
+  });
+  db.enqueueMessage({
+    agentId: agent.id,
+    threadId: defaultThread.id,
+    prompt: "mail",
+    attachments: [],
+    context: {
+      userMessageId: message.id,
+      nonInteractive: true,
+      triggerOrigin: "bridge",
+      trace: { rootId: "first", chain: [target.id, intermediate.id, agent.id] },
+    },
+  });
+  db.reload();
+  const registry = new ProviderRegistry();
+  const driver = registry.getDriver("openai");
+  let blocked = false;
+  registry.getDriver = () => ({
+    id: driver.id,
+    checkAvailability: driver.checkAvailability.bind(driver),
+    async *runTurn(_, input) {
+      if (input.agent.id === agent.id) {
+        const outcome = await input.executeTool?.("delegate_to_agent", {
+          targetAgent: target.id,
+          taskPrompt: "cycle",
+          waitForCompletion: false,
+        });
+        blocked = Boolean(outcome?.isError);
+      }
+      yield { type: "text-delta", text: "ok" };
+    },
+  });
+  const host = new SapBotOrchestrator({
+    db,
+    registry,
+    workspaceManager: new WorkspaceManager(root),
+    routinePollMs: 0,
+  });
+  try {
+    for (let i = 0; i < 100 && db.listPendingQueue(agent.id).length; i++)
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    assert.equal(blocked, true);
+    assert.equal(db.listAgentMail(target.id).length, 0);
   } finally {
     await host.disposeAsync();
     close();
