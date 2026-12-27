@@ -906,7 +906,13 @@ export class SapBotOrchestrator {
       emit: (event) => this.emit(event),
       listPendingInteractions: () => this.interactions.listPending(),
       isEstopEngaged: () => this.estop.isEngaged(),
-      runQuickPrompt: (agentId, prompt) => this.runQuickPrompt(agentId, prompt),
+      runQuickPrompt: (agentId, prompt, options) =>
+        this.runQuickPrompt(agentId, prompt, [], {
+          disableTools: options?.disableTools ?? true,
+          minimalContext: options?.minimalContext ?? true,
+          nonInteractive: options?.nonInteractive ?? true,
+          internalSystemCall: options?.internalSystemCall ?? true,
+        }),
     });
 
     this.realtimeVoice = new RealtimeVoiceService({

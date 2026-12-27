@@ -96,7 +96,16 @@ export interface DailyBriefServiceDeps {
   emit: (event: WsServerEvent) => void;
   listPendingInteractions: () => InteractionRequest[];
   isEstopEngaged: () => boolean;
-  runQuickPrompt?: (agentId: string, prompt: string) => Promise<string>;
+  runQuickPrompt?: (
+    agentId: string,
+    prompt: string,
+    options?: {
+      disableTools?: boolean;
+      minimalContext?: boolean;
+      nonInteractive?: boolean;
+      internalSystemCall?: boolean;
+    },
+  ) => Promise<string>;
 }
 
 /**
@@ -316,7 +325,14 @@ export class DailyBriefService {
           const synthesisPrompt = isId
             ? `Sebagai Chief-of-Staff untuk workspace SapBot, tulis ringkasan eksekutif singkat (maks 3 poin bullet) tentang prioritas utama berdasarkan telemetri berikut:\n${telemetryDigest}`
             : `As Chief-of-Staff for this SapBot workspace, write a concise executive synthesis (max 3 bullet points) highlighting top priorities and risks from this telemetry:\n${telemetryDigest}`;
-          const commentary = (await this.#deps.runQuickPrompt(chief.id, synthesisPrompt)).trim();
+          const commentary = (
+            await this.#deps.runQuickPrompt(chief.id, synthesisPrompt, {
+              disableTools: true,
+              minimalContext: true,
+              nonInteractive: true,
+              internalSystemCall: true,
+            })
+          ).trim();
           if (commentary) {
             const lines = commentary
               .split(/\r?\n/)
@@ -409,56 +425,95 @@ export class DailyBriefService {
     });
 
     const shouldDeliver = input?.deliver !== false;
-    let deliveredInbox = false;
-    const deliveredBridges: string[] = [];
-
     if (shouldDeliver) {
-      if (config.deliverToInbox) {
-        const severity =
-          estopEngaged || stats.pendingApprovals > 0 || stats.errorAgents > 0 ? "warning" : "info";
-        await this.#deps.notificationService.notify(
-          {
-            category: "system",
-            severity,
-            title: brief.title,
-            body: brief.summary,
-          },
-          { now },
-        );
-        deliveredInbox = true;
-      }
-
-      if (config.deliverToBridgeIds.length > 0) {
-        const targetIds = new Set(config.deliverToBridgeIds);
-        const bridges = this.#deps.db
-          .listMessagingBridgesWithTokens()
-          .filter((b) => b.bridge.enabled && targetIds.has(b.bridge.id));
-        const bridgeMessage = `${brief.title}\n${brief.summary}\n\n${sections
-          .map((sec) => `• ${sec.title}: ${sec.highlights[0] ?? ""}`)
-          .join("\n")}`;
-
-        for (const { bridge, botToken } of bridges) {
-          const sent = await this.#deps.bridgeManager
-            .sendOutbound(bridge, botToken, bridgeMessage)
-            .catch(() => ({ ok: false, error: "delivery failed" }));
-          if (sent.ok) {
-            deliveredBridges.push(`${bridge.platform}:${bridge.name}`);
-          }
-        }
-      }
-
-      if (deliveredInbox || deliveredBridges.length > 0) {
-        brief = this.#deps.db.dailyBriefs.updateDelivery(brief.id, deliveredInbox, deliveredBridges) ?? brief;
-      }
+      const delivered = await this.#deliverBrief(brief, config, stats, estopEngaged, now);
+      brief = delivered.brief;
     }
 
     this.#deps.emit({ type: "brief.created", brief });
     return brief;
   }
 
+  async #deliverBrief(
+    initialBrief: DailyBriefRecord,
+    config: DailyBriefConfig,
+    stats: DailyBriefStats,
+    estopEngaged: boolean,
+    now: Date,
+  ): Promise<{ brief: DailyBriefRecord; allDestinationsDelivered: boolean }> {
+    let brief = initialBrief;
+    let deliveredInbox = brief.deliveredInbox;
+    const deliveredBridgeSet = new Set<string>(brief.deliveredBridges);
+    let inboxExpected = false;
+    let bridgesExpected = 0;
+    let bridgesConfirmed = 0;
+
+    if (config.deliverToInbox) {
+      inboxExpected = true;
+      if (!deliveredInbox) {
+        const severity =
+          estopEngaged || stats.pendingApprovals > 0 || stats.errorAgents > 0 ? "warning" : "info";
+        try {
+          await this.#deps.notificationService.notify(
+            {
+              category: "system",
+              severity,
+              title: brief.title,
+              body: brief.summary,
+            },
+            { now },
+          );
+          deliveredInbox = true;
+        } catch {
+          // Leave deliveredInbox false so a subsequent tick can retry
+        }
+      }
+    }
+
+    if (config.deliverToBridgeIds.length > 0) {
+      const targetIds = new Set(config.deliverToBridgeIds);
+      const bridges = this.#deps.db
+        .listMessagingBridgesWithTokens()
+        .filter((b) => b.bridge.enabled && targetIds.has(b.bridge.id));
+      bridgesExpected = bridges.length;
+      const bridgeMessage = `${brief.title}\n${brief.summary}\n\n${brief.sections
+        .map((sec) => `• ${sec.title}: ${sec.highlights[0] ?? ""}`)
+        .join("\n")}`;
+
+      for (const { bridge, botToken } of bridges) {
+        const key = `${bridge.platform}:${bridge.name}`;
+        if (deliveredBridgeSet.has(key)) {
+          bridgesConfirmed += 1;
+          continue;
+        }
+        const sent = await this.#deps.bridgeManager
+          .sendOutbound(bridge, botToken, bridgeMessage)
+          .catch(() => ({ ok: false, error: "delivery failed" }));
+        if (sent.ok) {
+          deliveredBridgeSet.add(key);
+          bridgesConfirmed += 1;
+        }
+      }
+    }
+
+    const deliveredBridges = Array.from(deliveredBridgeSet);
+    if (
+      deliveredInbox !== brief.deliveredInbox ||
+      deliveredBridges.length !== brief.deliveredBridges.length
+    ) {
+      brief = this.#deps.db.dailyBriefs.updateDelivery(brief.id, deliveredInbox, deliveredBridges) ?? brief;
+    }
+
+    const inboxOk = !inboxExpected || deliveredInbox;
+    const bridgesOk = bridgesConfirmed >= bridgesExpected;
+    const allDestinationsDelivered = inboxOk && bridgesOk;
+    return { brief, allDestinationsDelivered };
+  }
+
   /**
    * Idempotent scheduler tick invoked by `SapBotOrchestrator`'s routine interval.
-   * Fires at most once per local calendar day for Morning and (optionally) Evening slots.
+   * Deduplicates brief creation per (slot, local dateKey) and retries failed destinations
+   * until all configured active destinations confirm delivery.
    */
   async checkScheduledBrief(now: Date = new Date()): Promise<DailyBriefRecord | null> {
     if (this.#checkingSchedule) return null;
@@ -470,22 +525,61 @@ export class DailyBriefService {
       }
       const local = resolveLocalDateParts(now, config.timezone);
 
-      if (config.enabled) {
-        const targetMinutes = config.hour * 60 + config.minute;
-        if (local.minutesOfDay >= targetMinutes && config.lastScheduledDateKey !== local.dateKey) {
-          const brief = await this.generateBrief({ kind: "morning", deliver: true, now });
-          this.#deps.db.dailyBriefs.markSlotDelivered("morning", local.dateKey);
+      const processSlot = async (
+        slot: "morning" | "evening",
+        targetMinutes: number,
+        lastDeliveredKey: string | null,
+      ): Promise<DailyBriefRecord | null> => {
+        if (local.minutesOfDay < targetMinutes || lastDeliveredKey === local.dateKey) {
+          return null;
+        }
+        const existing = this.#deps.db.dailyBriefs.findBriefBySlot(slot, local.dateKey);
+        if (existing) {
+          const estopEngaged = this.#deps.isEstopEngaged();
+          const { brief, allDestinationsDelivered } = await this.#deliverBrief(
+            existing,
+            config,
+            existing.stats,
+            estopEngaged,
+            now,
+          );
+          if (allDestinationsDelivered) {
+            this.#deps.db.dailyBriefs.markSlotDelivered(slot, local.dateKey);
+          }
           return brief;
         }
+
+        const brief = await this.generateBrief({ kind: slot, deliver: false, now });
+        const estopEngaged = this.#deps.isEstopEngaged();
+        const { brief: deliveredBrief, allDestinationsDelivered } = await this.#deliverBrief(
+          brief,
+          config,
+          brief.stats,
+          estopEngaged,
+          now,
+        );
+        if (allDestinationsDelivered) {
+          this.#deps.db.dailyBriefs.markSlotDelivered(slot, local.dateKey);
+        }
+        return deliveredBrief;
+      };
+
+      if (config.enabled) {
+        const morning = await processSlot(
+          "morning",
+          config.hour * 60 + config.minute,
+          config.lastScheduledDateKey ?? null,
+        );
+        if (morning) return morning;
       }
 
       if (config.eveningEnabled) {
-        const eveningTarget = config.eveningHour * 60 + config.eveningMinute;
-        if (local.minutesOfDay >= eveningTarget && config.lastEveningDateKey !== local.dateKey) {
-          const brief = await this.generateBrief({ kind: "evening", deliver: true, now });
-          this.#deps.db.dailyBriefs.markSlotDelivered("evening", local.dateKey);
-          return brief;
-        }
+        const evening = await processSlot(
+          "evening",
+          config.eveningHour * 60 + config.eveningMinute,
+          config.lastEveningDateKey ?? null,
+        );
+        if (evening) return evening;
       }
 
       return null;

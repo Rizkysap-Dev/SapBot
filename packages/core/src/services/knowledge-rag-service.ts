@@ -625,6 +625,25 @@ export function getKnowledgeRagStatus(params: {
   });
 }
 
+function isIndexedDocumentFreshOnDisk(
+  doc: { filePath: string; mtimeIso: string; byteSize: number } | undefined,
+  fallbackFilePath: string,
+): "fresh" | "changed" | "missing" {
+  const targetPath = doc?.filePath || fallbackFilePath;
+  if (!targetPath) return "missing";
+  try {
+    const stat = statSync(targetPath);
+    if (!stat.isFile()) return "missing";
+    if (!doc) return "fresh";
+    if (stat.size !== doc.byteSize || stat.mtime.toISOString() !== doc.mtimeIso) {
+      return "changed";
+    }
+    return "fresh";
+  } catch {
+    return "missing";
+  }
+}
+
 /**
  * Hybrid RAG search over indexed Obsidian + `Shared/` documents combining SQLite FTS5 BM25
  * and Cosine Vector Similarity via Reciprocal Rank Fusion (RRF), returning exact file & line citations.
@@ -642,6 +661,7 @@ export async function searchKnowledgeBase(params: {
   const limit = Math.max(1, Math.min(30, Math.floor(params.limit ?? 8)));
   if (!query) return [];
 
+  let reindexedThisCall = false;
   if (params.autoIndex !== false) {
     const status = getKnowledgeRagStatus({
       db: params.db,
@@ -655,119 +675,156 @@ export async function searchKnowledgeBase(params: {
         workspaceManager: params.workspaceManager,
         embeddingConfig: params.embeddingConfig,
       });
+      reindexedThisCall = true;
     }
   }
 
-  // 1. FTS5 BM25 retrieval
-  const ftsHits = params.db.knowledgeRag.searchChunksFts(query, {
-    limit: Math.min(60, limit * 4),
-    sourceKind: params.sourceKind,
-  });
-  const bm25ScoreById = new Map<string, number>();
-  const bm25Ranks = ftsHits.map((h, idx) => {
-    bm25ScoreById.set(h.id, h.bm25Score);
-    return { id: h.id, rank: idx + 1 };
-  });
+  const runQueryPass = async (allowReindexOnDrift: boolean): Promise<KnowledgeSearchHit[]> => {
+    const docs = params.db.knowledgeRag.listDocuments(params.sourceKind);
+    const docById = new Map(docs.map((d) => [d.id, d]));
 
-  // 2. Vector Cosine retrieval — use real neural embeddings when chunks are indexed with a remote provider
-  const allChunks = params.db.knowledgeRag.listAllChunks({
-    sourceKind: params.sourceKind,
-    limit: 2000,
-  });
-  const chunkById = new Map(allChunks.map((c) => [c.id, c]));
-  for (const h of ftsHits) {
-    if (!chunkById.has(h.id)) chunkById.set(h.id, h);
-  }
-
-  const hasRemoteIndexedChunks = Array.from(chunkById.values()).some(
-    (c) => c.embeddingProvider !== LOCAL_EMBEDDING_PROVIDER && c.vector.length > 0,
-  );
-  const queryVecRes =
-    hasRemoteIndexedChunks && hasRemoteEmbeddingProvider(params.embeddingConfig)
-      ? await generateEmbeddingVector(query, params.embeddingConfig)
-      : {
-          provider: LOCAL_EMBEDDING_PROVIDER,
-          model: LOCAL_EMBEDDING_MODEL,
-          dimensions: LOCAL_EMBEDDING_DIMS,
-          vector: computeLocalSemanticVector(query, LOCAL_EMBEDDING_DIMS),
-        };
-  const localQueryVec =
-    queryVecRes.provider === LOCAL_EMBEDDING_PROVIDER
-      ? queryVecRes.vector
-      : computeLocalSemanticVector(query, LOCAL_EMBEDDING_DIMS);
-
-  const vectorScored: Array<{ id: string; sim: number }> = [];
-  for (const ch of chunkById.values()) {
-    let sim = 0;
-    if (
-      ch.embeddingProvider === queryVecRes.provider &&
-      ch.embeddingModel === queryVecRes.model &&
-      ch.vector.length === queryVecRes.vector.length
-    ) {
-      sim = cosineSimilarity(queryVecRes.vector, ch.vector);
-    } else if (
-      ch.embeddingProvider === LOCAL_EMBEDDING_PROVIDER &&
-      ch.vector.length === localQueryVec.length
-    ) {
-      sim = cosineSimilarity(localQueryVec, ch.vector);
-    } else {
-      const localFallback = computeLocalSemanticVector(
-        `${ch.title}\n${ch.heading}\n${ch.content}`,
-        LOCAL_EMBEDDING_DIMS,
-      );
-      sim = cosineSimilarity(localQueryVec, localFallback);
-    }
-    if (sim >= 0.14) {
-      vectorScored.push({ id: ch.id, sim });
-    }
-  }
-  vectorScored.sort((a, b) => b.sim - a.sim);
-
-  const vectorScoreById = new Map<string, number>();
-  const vectorRanks = vectorScored.slice(0, Math.min(60, limit * 4)).map((entry, idx) => {
-    vectorScoreById.set(entry.id, Math.round(entry.sim * 1000) / 1000);
-    return { id: entry.id, rank: idx + 1 };
-  });
-
-  // 3. Reciprocal Rank Fusion (RRF)
-  const rrfScores = reciprocalRankFusion(
-    [
-      { weight: 1.0, items: bm25Ranks },
-      { weight: 1.05, items: vectorRanks },
-    ],
-    60,
-  );
-
-  const ranked = Array.from(rrfScores.entries())
-    .map(([id, score]) => ({ id, score: Math.round(score * 10_000) / 10_000 }))
-    .sort((a, b) => b.score - a.score);
-
-  const out: KnowledgeSearchHit[] = [];
-  for (const item of ranked) {
-    const ch = chunkById.get(item.id);
-    if (!ch) continue;
-    const hasBm25 = bm25ScoreById.has(ch.id);
-    const hasVec = vectorScoreById.has(ch.id);
-    const citation = `[${ch.relativePath}:L${ch.lineStart}-L${ch.lineEnd}]`;
-    out.push({
-      chunkId: ch.id,
-      documentId: ch.documentId,
-      sourceKind: ch.sourceKind,
-      filePath: ch.filePath,
-      relativePath: ch.relativePath,
-      title: ch.title,
-      heading: ch.heading,
-      lineStart: ch.lineStart,
-      lineEnd: ch.lineEnd,
-      excerpt: ch.content.slice(0, 700),
-      citation,
-      score: item.score,
-      searchMode: hasBm25 && hasVec ? "hybrid" : hasVec ? "vector" : "bm25",
-      ...(hasBm25 ? { bm25Score: bm25ScoreById.get(ch.id) } : {}),
-      ...(hasVec ? { vectorScore: vectorScoreById.get(ch.id) } : {}),
+    // 1. FTS5 BM25 retrieval
+    const ftsHits = params.db.knowledgeRag.searchChunksFts(query, {
+      limit: Math.min(60, limit * 4),
+      sourceKind: params.sourceKind,
     });
-    if (out.length >= limit) break;
-  }
+    const bm25ScoreById = new Map<string, number>();
+    const bm25Ranks = ftsHits.map((h, idx) => {
+      bm25ScoreById.set(h.id, h.bm25Score);
+      return { id: h.id, rank: idx + 1 };
+    });
 
-  return out;
+    // 2. Vector Cosine retrieval — use real neural embeddings when chunks are indexed with a remote provider
+    const allChunks = params.db.knowledgeRag.listAllChunks({
+      sourceKind: params.sourceKind,
+      limit: 2000,
+    });
+    const chunkById = new Map(allChunks.map((c) => [c.id, c]));
+    for (const h of ftsHits) {
+      if (!chunkById.has(h.id)) chunkById.set(h.id, h);
+    }
+
+    const hasRemoteIndexedChunks = Array.from(chunkById.values()).some(
+      (c) => c.embeddingProvider !== LOCAL_EMBEDDING_PROVIDER && c.vector.length > 0,
+    );
+    const queryVecRes =
+      hasRemoteIndexedChunks && hasRemoteEmbeddingProvider(params.embeddingConfig)
+        ? await generateEmbeddingVector(query, params.embeddingConfig)
+        : {
+            provider: LOCAL_EMBEDDING_PROVIDER,
+            model: LOCAL_EMBEDDING_MODEL,
+            dimensions: LOCAL_EMBEDDING_DIMS,
+            vector: computeLocalSemanticVector(query, LOCAL_EMBEDDING_DIMS),
+          };
+    const localQueryVec =
+      queryVecRes.provider === LOCAL_EMBEDDING_PROVIDER
+        ? queryVecRes.vector
+        : computeLocalSemanticVector(query, LOCAL_EMBEDDING_DIMS);
+
+    const vectorScored: Array<{ id: string; sim: number }> = [];
+    for (const ch of chunkById.values()) {
+      let sim = 0;
+      if (
+        ch.embeddingProvider === queryVecRes.provider &&
+        ch.embeddingModel === queryVecRes.model &&
+        ch.vector.length === queryVecRes.vector.length
+      ) {
+        sim = cosineSimilarity(queryVecRes.vector, ch.vector);
+      } else if (
+        ch.embeddingProvider === LOCAL_EMBEDDING_PROVIDER &&
+        ch.vector.length === localQueryVec.length
+      ) {
+        sim = cosineSimilarity(localQueryVec, ch.vector);
+      } else {
+        const localFallback = computeLocalSemanticVector(
+          `${ch.title}\n${ch.heading}\n${ch.content}`,
+          LOCAL_EMBEDDING_DIMS,
+        );
+        sim = cosineSimilarity(localQueryVec, localFallback);
+      }
+      if (sim >= 0.14) {
+        vectorScored.push({ id: ch.id, sim });
+      }
+    }
+    vectorScored.sort((a, b) => b.sim - a.sim);
+
+    const vectorScoreById = new Map<string, number>();
+    const vectorRanks = vectorScored.slice(0, Math.min(60, limit * 4)).map((entry, idx) => {
+      vectorScoreById.set(entry.id, Math.round(entry.sim * 1000) / 1000);
+      return { id: entry.id, rank: idx + 1 };
+    });
+
+    // 3. Reciprocal Rank Fusion (RRF)
+    const rrfScores = reciprocalRankFusion(
+      [
+        { weight: 1.0, items: bm25Ranks },
+        { weight: 1.05, items: vectorRanks },
+      ],
+      60,
+    );
+
+    const ranked = Array.from(rrfScores.entries())
+      .map(([id, score]) => ({ id, score: Math.round(score * 10_000) / 10_000 }))
+      .sort((a, b) => b.score - a.score);
+
+    // Verify source file existence & version (mtime + size) before returning citations.
+    // Also detect newly modified/deleted indexed docs even if the new content hasn't been indexed yet.
+    const freshnessCache = new Map<string, "fresh" | "changed" | "missing">();
+    let driftDetected = false;
+    for (const doc of docs) {
+      const state = isIndexedDocumentFreshOnDisk(doc, doc.filePath);
+      freshnessCache.set(doc.id, state);
+      if (state !== "fresh") {
+        driftDetected = true;
+      }
+    }
+
+    if (driftDetected && allowReindexOnDrift) {
+      await reindexKnowledgeBase({
+        db: params.db,
+        workspaceManager: params.workspaceManager,
+        embeddingConfig: params.embeddingConfig,
+      });
+      return runQueryPass(false);
+    }
+
+    const out: KnowledgeSearchHit[] = [];
+    for (const item of ranked) {
+      const ch = chunkById.get(item.id);
+      if (!ch) continue;
+      const doc = docById.get(ch.documentId);
+      let state = freshnessCache.get(ch.documentId);
+      if (!state) {
+        state = isIndexedDocumentFreshOnDisk(doc, ch.filePath);
+        freshnessCache.set(ch.documentId, state);
+      }
+      if (state !== "fresh") continue;
+
+      const hasBm25 = bm25ScoreById.has(ch.id);
+      const hasVec = vectorScoreById.has(ch.id);
+      const citation = `[${ch.relativePath}:L${ch.lineStart}-L${ch.lineEnd}]`;
+      out.push({
+        chunkId: ch.id,
+        documentId: ch.documentId,
+        sourceKind: ch.sourceKind,
+        filePath: ch.filePath,
+        relativePath: ch.relativePath,
+        title: ch.title,
+        heading: ch.heading,
+        lineStart: ch.lineStart,
+        lineEnd: ch.lineEnd,
+        excerpt: ch.content.slice(0, 700),
+        citation,
+        score: item.score,
+        searchMode: hasBm25 && hasVec ? "hybrid" : hasVec ? "vector" : "bm25",
+        ...(hasBm25 ? { bm25Score: bm25ScoreById.get(ch.id) } : {}),
+        ...(hasVec ? { vectorScore: vectorScoreById.get(ch.id) } : {}),
+      });
+      if (out.length >= limit) break;
+    }
+
+    return out;
+  };
+
+  return runQueryPass(params.autoIndex !== false && !reindexedThisCall);
 }

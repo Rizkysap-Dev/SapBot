@@ -246,33 +246,48 @@ export class SwarmService {
     const latest = this.#deps.db.swarms.getSwarmDetail(detail.id);
     if (!latest) return;
 
-    const allFailed = latest.workers.every((w) => w.status === "failed");
+    const completedWorkers = latest.workers.filter((w) => w.status === "completed");
+    const failedWorkers = latest.workers.filter((w) => w.status === "failed");
+    const allFailed = latest.workers.length > 0 && failedWorkers.length === latest.workers.length;
+    const perWorkerCap = Math.max(800, Math.floor(12_000 / Math.max(1, latest.workers.length)));
     const workerDigest = latest.workers
-      .map(
-        (w) =>
-          `### Worker ${w.name} (${w.status}${w.worktreeBranch ? `, branch: ${w.worktreeBranch}` : ""})\n${w.output || w.error || "(no output)"}`,
-      )
+      .map((w) => {
+        const rawBody = w.output || w.error || "(no output)";
+        const boundedBody =
+          rawBody.length > perWorkerCap
+            ? `${rawBody.slice(0, perWorkerCap - 24)}… [truncated ${rawBody.length} chars]`
+            : rawBody;
+        return `### Worker ${w.name} (${w.status}${w.worktreeBranch ? `, branch: ${w.worktreeBranch}` : ""})\n${boundedBody}`;
+      })
       .join("\n\n");
+
+    const partialHeader =
+      failedWorkers.length > 0 && completedWorkers.length > 0
+        ? `Partial completion (${completedWorkers.length}/${latest.workers.length} succeeded, ${failedWorkers.length} failed: ${failedWorkers.map((w) => w.name).join(", ")}).`
+        : "";
 
     if (allFailed) {
       this.#deps.db.swarms.updateSwarmSession(detail.id, { status: "failed", summary: workerDigest });
       return;
     }
-    let summary = workerDigest;
+    let summary = partialHeader ? `${partialHeader}\n\n${workerDigest}` : workerDigest;
     try {
       const synthPrompt = [
         `<swarm_synthesis swarm_id="${detail.id}">`,
         `Goal: ${detail.goal}`,
-        "Worker results:",
-        workerDigest.slice(0, 12_000),
-        "Synthesize one crisp executive summary for the Owner highlighting completed results, any branches/worktrees ready to merge, and any failed worker items.",
+        partialHeader || `All ${completedWorkers.length} workers succeeded.`,
+        "Worker results (balanced per-worker excerpts):",
+        workerDigest.slice(0, 12_500),
+        "Synthesize one crisp executive summary for the Owner highlighting completed results, any branches/worktrees ready to merge, and explicitly listing every failed worker item.",
         "</swarm_synthesis>",
       ].join("\n\n");
       const synth = await this.#deps.runQuickPrompt(detail.coordinatorAgentId, synthPrompt, [], {
         signal,
         nonInteractive: true,
       });
-      if (synth.trim()) summary = synth.trim();
+      if (synth.trim()) {
+        summary = partialHeader ? `${partialHeader}\n\n${synth.trim()}` : synth.trim();
+      }
     } catch {
       // Keep workerDigest fallback if coordinator synthesis fails
     }
@@ -287,5 +302,39 @@ export class SwarmService {
       status: "completed",
       summary,
     });
+  }
+
+  /**
+   * Re-runs only failed workers in a Swarm session without repeating workers that already succeeded.
+   */
+  async retryFailedWorkers(swarmId: string): Promise<SwarmSessionDetail | null> {
+    const existing = this.#deps.db.swarms.getSwarmDetail(swarmId);
+    if (!existing) return null;
+    if (this.#activeControllers.has(swarmId)) return existing;
+    const failed = existing.workers.filter((w) => w.status === "failed");
+    if (failed.length === 0) return existing;
+
+    const reopened = this.#deps.db.swarms.reopenSwarmSessionForRetry(swarmId);
+    if (!reopened) return existing;
+    this.#deps.db.swarms.postBoardMessage(
+      swarmId,
+      "coordinator",
+      `Retrying ${failed.length} failed worker(s): ${failed.map((w) => w.name).join(", ")}`,
+    );
+
+    const controller = new AbortController();
+    this.#activeControllers.set(swarmId, controller);
+    try {
+      const updatedDetail = this.#deps.db.swarms.getSwarmDetail(swarmId);
+      if (!updatedDetail) return null;
+      const retryOnly: SwarmSessionDetail = {
+        ...updatedDetail,
+        workers: updatedDetail.workers.filter((w) => w.status === "queued"),
+      };
+      await this.#executeSwarm(retryOnly, controller.signal);
+      return this.#deps.db.swarms.getSwarmDetail(swarmId);
+    } finally {
+      this.#activeControllers.delete(swarmId);
+    }
   }
 }

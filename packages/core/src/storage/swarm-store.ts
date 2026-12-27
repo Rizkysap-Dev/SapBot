@@ -241,6 +241,34 @@ export class SwarmAndByoaStore {
       .run(patch.status ?? null, patch.summary ?? null, completedAt, swarmId);
   }
 
+  reopenSwarmSessionForRetry(swarmId: string): boolean {
+    let reopened = false;
+    this.#withTransaction(() => {
+      const res = this.#db
+        .prepare(
+          `UPDATE swarm_sessions
+           SET status = 'running',
+               completed_at = NULL
+           WHERE id = ? AND status IN ('completed', 'failed')`,
+        )
+        .run(swarmId);
+      if (Number(res.changes ?? 0) === 0) return;
+      const workerRes = this.#db
+        .prepare(
+          `UPDATE swarm_workers
+           SET status = 'queued',
+               output = '',
+               error = NULL,
+               started_at = NULL,
+               completed_at = NULL
+           WHERE swarm_id = ? AND status = 'failed'`,
+        )
+        .run(swarmId);
+      reopened = Number(workerRes.changes ?? 0) > 0;
+    });
+    return reopened;
+  }
+
   updateSwarmWorker(
     workerId: string,
     patch: {

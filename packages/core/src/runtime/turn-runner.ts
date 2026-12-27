@@ -44,6 +44,7 @@ export function resolveTextDeltaAfterToolBoundary(
   return `\n\n${incomingDelta}`;
 }
 
+import { estimateTextTokens } from "../providers/history-window.js";
 import { pruneTurnHistoryForContext } from "../providers/loop-guard.js";
 import type { ProviderRegistry } from "../providers/registry.js";
 import type { MacNodeTriggerOrigin } from "../services/mac-node-hub.js";
@@ -1161,6 +1162,44 @@ export class TurnRunner {
     };
   }
 
+  #resolveEffectiveAccountAuthType(
+    providerId: string,
+    accountId: string | null | undefined,
+    descriptorAuthType?: string,
+  ): "api-key" | "subscription" | "custom-endpoint" | "local" | null {
+    if (accountId) {
+      const acct = this.deps.db.listProviderAccounts(providerId).find((a) => a.id === accountId);
+      if (acct?.authType) return acct.authType;
+    }
+    if (providerId === "ollama" || providerId === "lmstudio" || descriptorAuthType === "local") {
+      return "local";
+    }
+    if (descriptorAuthType === "subscription") return "subscription";
+    return null;
+  }
+
+  #estimateSerializedInputTokens(params: {
+    systemPrompt: string;
+    prompt: string;
+    history?: readonly TurnHistoryEntry[];
+    toolSpecs?: readonly unknown[];
+  }): number {
+    let total = estimateTextTokens(params.systemPrompt) + estimateTextTokens(params.prompt);
+    if (params.history) {
+      for (const entry of params.history) {
+        total += estimateTextTokens(entry.content ?? "") + 12;
+      }
+    }
+    if (params.toolSpecs && params.toolSpecs.length > 0) {
+      try {
+        total += estimateTextTokens(JSON.stringify(params.toolSpecs));
+      } catch {
+        total += params.toolSpecs.length * 40;
+      }
+    }
+    return Math.max(1, total);
+  }
+
   #recordUsageEvent(params: {
     agentId: string;
     agentName: string;
@@ -1976,12 +2015,17 @@ export class TurnRunner {
                     attemptCacheCreationTokens += event.cacheCreationTokens;
                   }
                   if (typeof event.model === "string" && event.model.trim()) usedModel = event.model;
+                  const activeAuthType = this.#resolveEffectiveAccountAuthType(
+                    usedProviderId,
+                    pickedAccount.accountId,
+                    descriptor.authType,
+                  );
                   const inFlightCostUsd = estimateModelCostUsd(
                     usedProviderId,
                     usedModel,
                     attemptInputTokens,
                     attemptOutputTokens,
-                    null,
+                    activeAuthType,
                     attemptCacheReadTokens || attemptCacheCreationTokens
                       ? {
                           cacheReadTokens: attemptCacheReadTokens,
@@ -2577,6 +2621,7 @@ export class TurnRunner {
     let usedProviderId = primaryProviderId;
     let usedAccountId: string | null = null;
     let usedModel = primaryModel;
+    let lastQuickToolSpecs: readonly unknown[] | undefined;
 
     try {
       outer: for (const candidate of candidates) {
@@ -2686,6 +2731,16 @@ export class TurnRunner {
             !disableTools &&
             (descriptor.transport === "openai-api" || descriptor.transport === "anthropic-api");
 
+          const quickOpenAiTools = supportsOpenAiTools
+            ? this.deps.toolEngine
+                .listOpenAiToolSpecs(agent, {
+                  threadId: quickCtx.threadId,
+                  deferBuiltins: true,
+                  deferMcpThreshold: 8,
+                })
+                .filter((spec) => !allowedToolSet || allowedToolSet.has(spec.function.name))
+            : undefined;
+          lastQuickToolSpecs = quickOpenAiTools;
           const useNativeTurnContext =
             descriptor.transport === "anthropic-api" || descriptor.transport === "openai-api";
           try {
@@ -2709,15 +2764,7 @@ export class TurnRunner {
               mcpBridge: quickMcp,
               additionalMcpServers: disableTools ? [] : mcpServers.filter((s) => s.enabled),
               disableTools,
-              openAiTools: supportsOpenAiTools
-                ? this.deps.toolEngine
-                    .listOpenAiToolSpecs(agent, {
-                      threadId: quickCtx.threadId,
-                      deferBuiltins: true,
-                      deferMcpThreshold: 8,
-                    })
-                    .filter((spec) => !allowedToolSet || allowedToolSet.has(spec.function.name))
-                : undefined,
+              openAiTools: quickOpenAiTools,
               getOpenAiTools: supportsOpenAiTools
                 ? () =>
                     this.deps.toolEngine
@@ -2808,12 +2855,17 @@ export class TurnRunner {
                   cacheCreationTokens += event.cacheCreationTokens;
                 }
                 if (typeof event.model === "string" && event.model.trim()) usedModel = event.model;
+                const quickAuthType = this.#resolveEffectiveAccountAuthType(
+                  usedProviderId,
+                  usedAccountId,
+                  descriptor.authType,
+                );
                 const liveQuickCost = estimateModelCostUsd(
                   usedProviderId,
                   usedModel,
                   inputTokens,
                   outputTokens,
-                  null,
+                  quickAuthType,
                   cacheReadTokens || cacheCreationTokens ? { cacheReadTokens, cacheCreationTokens } : null,
                 );
                 if (liveQuickCost > 0) {
@@ -2927,6 +2979,12 @@ export class TurnRunner {
     if (output.trim() || inputTokens > 0 || outputTokens > 0) {
       const durationMs = Date.now() - startedAt;
       const { toolMs, llmMs } = quickToolTimer.finalize(durationMs);
+      const fallbackInputTokens = this.#estimateSerializedInputTokens({
+        systemPrompt: effectiveSystemPrompt,
+        prompt,
+        history: effectiveHistory,
+        toolSpecs: lastQuickToolSpecs,
+      });
       this.#recordUsageEvent({
         agentId: baseAgent.id,
         agentName: baseAgent.name,
@@ -2934,8 +2992,8 @@ export class TurnRunner {
         providerId: usedProviderId,
         accountId: usedAccountId,
         model: usedModel,
-        inputTokens: inputTokens || Math.ceil((effectiveSystemPrompt.length + prompt.length) / 4),
-        outputTokens: outputTokens || Math.ceil(output.length / 4),
+        inputTokens: inputTokens || fallbackInputTokens,
+        outputTokens: outputTokens || Math.max(1, estimateTextTokens(output)),
         cacheReadTokens,
         cacheCreationTokens,
         durationMs,
