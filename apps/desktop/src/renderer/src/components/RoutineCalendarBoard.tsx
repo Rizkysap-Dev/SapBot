@@ -724,9 +724,15 @@ export function RoutineCalendarBoard({
                         isToday
                           ? "border-[#5E6AD2]/60 bg-[#5E6AD2]/10"
                           : "border-[var(--k3-border-subtle)] bg-[var(--k3-bg-surface)] hover:border-[var(--k3-border-strong)]"
-                      } ${!inMonth ? "opacity-45" : ""}`}
+                      } ${inMonth ? "" : "border-dashed"}`}
                     >
-                      <div className="font-mono text-[11px] font-semibold text-[var(--k3-text-primary)]">
+                      <div
+                        className={`font-mono text-[11px] font-semibold ${
+                          inMonth || isToday
+                            ? "text-[var(--k3-text-primary)]"
+                            : "text-[var(--k3-text-tertiary)]"
+                        }`}
+                      >
                         {day.getDate()}
                       </div>
                       <div className="mt-1 space-y-0.5">
