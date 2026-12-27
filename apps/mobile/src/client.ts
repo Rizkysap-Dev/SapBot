@@ -16,6 +16,7 @@ import {
   type AuthSetupInput,
   type AutomationHealthSummary,
   type BitwardenConnectorStatus,
+  buildBranchThreadRequest,
   type Channel,
   type ChannelMessage,
   type CheckpointDiffResult,
@@ -685,13 +686,11 @@ export class SapBotMobileClient {
   }
 
   async branchThread(threadId: string, upToMessageId?: string, title?: string): Promise<Thread | null> {
-    const res = await this.request<{ thread: Thread | null }>(
-      `/api/threads/${encodeURIComponent(threadId)}/branch`,
-      {
-        method: "POST",
-        body: JSON.stringify({ upToMessageId, title }),
-      },
-    );
+    const spec = buildBranchThreadRequest(threadId, upToMessageId, title);
+    const res = await this.request<{ thread: Thread | null }>(spec.path, {
+      method: spec.method,
+      body: JSON.stringify(spec.body),
+    });
     return res.thread;
   }
 

@@ -12,6 +12,7 @@ import {
   type MemoryGraphNode,
   type MemoryGraphQuery,
   type MemoryGraphResult,
+  type MemoryItem,
   type ServerSettings,
   ServerSettingsSchema,
   type SystemMetrics,
@@ -366,46 +367,109 @@ export function buildMemoryGraph(params: {
     const allChannels = channelRows.map(mapChannelRow);
     const channelById = new Map(allChannels.map((c) => [c.id, c]));
 
-    const memRows = readDb
-      .prepare("SELECT * FROM memories ORDER BY updated_at DESC")
-      .all() as unknown as MemoryRow[];
-    const allMemories = memRows.map(mapMemoryRow);
-
     const includeSuperseded = query.includeSuperseded ?? true;
     const asOfIso = query.asOf?.trim() || null;
-
-    const filteredMemories = allMemories.filter((mem) => {
-      if (query.agentId) {
-        const accessible =
-          mem.agentId === query.agentId ||
-          mem.scope === "shared-global" ||
-          (mem.sharedWithAgents ?? []).includes(query.agentId);
-        if (!accessible) return false;
-      }
-      if (query.scope && mem.scope !== query.scope) {
-        return false;
-      }
-      if (asOfIso) {
-        const validFrom = mem.createdAt;
-        if (validFrom > asOfIso) return false;
-        if (mem.validUntil && mem.validUntil <= asOfIso) return false;
-        if (!includeSuperseded && mem.supersededById && !mem.validUntil) {
-          return false;
-        }
-      } else if (!includeSuperseded && mem.supersededById) {
-        return false;
-      }
-      if (query.since && mem.updatedAt < query.since) {
-        return false;
-      }
-      if (query.until && mem.updatedAt > query.until) {
-        return false;
-      }
-      return true;
-    });
-
     const maxMemories = Math.max(10, limit - Math.min(40, allAgents.length + allChannels.length));
-    const selectedMemories = filteredMemories.slice(0, maxMemories);
+
+    const baseClauses: string[] = [];
+    const baseParams: Array<string | number> = [];
+
+    if (query.scope) {
+      baseClauses.push("scope = ?");
+      baseParams.push(query.scope);
+    }
+    if (asOfIso) {
+      baseClauses.push("created_at <= ?");
+      baseParams.push(asOfIso);
+      baseClauses.push("(valid_until IS NULL OR valid_until > ?)");
+      baseParams.push(asOfIso);
+      if (!includeSuperseded) {
+        baseClauses.push("NOT (superseded_by_id IS NOT NULL AND valid_until IS NULL)");
+      }
+    } else if (!includeSuperseded) {
+      baseClauses.push("superseded_by_id IS NULL");
+    }
+    if (query.since) {
+      baseClauses.push("updated_at >= ?");
+      baseParams.push(query.since);
+    }
+    if (query.until) {
+      baseClauses.push("updated_at <= ?");
+      baseParams.push(query.until);
+    }
+
+    const selectedMemories: MemoryItem[] = [];
+
+    if (!query.agentId) {
+      const whereSql = baseClauses.length > 0 ? `WHERE ${baseClauses.join(" AND ")}` : "";
+      const memRows = readDb
+        .prepare(`SELECT * FROM memories ${whereSql} ORDER BY updated_at DESC, rowid DESC LIMIT ?`)
+        .all(...baseParams, maxMemories) as unknown as MemoryRow[];
+      for (const row of memRows) {
+        selectedMemories.push(mapMemoryRow(row));
+      }
+    } else {
+      // Split into index-backed own-agent lookup (uses idx_memories_agent(agent_id, updated_at DESC))
+      // plus bounded cross-agent shared lookup, then merge-sort by (updated_at DESC, rowid DESC).
+      const ownClauses = ["agent_id = ?", ...baseClauses];
+      const ownRows = readDb
+        .prepare(
+          `SELECT rowid AS _rowid, * FROM memories WHERE ${ownClauses.join(" AND ")} ORDER BY updated_at DESC, rowid DESC LIMIT ?`,
+        )
+        .all(query.agentId, ...baseParams, maxMemories) as unknown as Array<MemoryRow & { _rowid: number }>;
+
+      const candidates: Array<{ mem: MemoryItem; rowid: number }> = ownRows.map((row) => ({
+        mem: mapMemoryRow(row),
+        rowid: row._rowid,
+      }));
+
+      const hasOtherAgentRows = Boolean(
+        readDb.prepare("SELECT 1 FROM memories WHERE agent_id != ? LIMIT 1").get(query.agentId),
+      );
+      if (hasOtherAgentRows) {
+        const sharedClauses = [
+          "agent_id != ?",
+          "(scope = 'shared-global' OR shared_agents_json != '[]')",
+          ...baseClauses,
+        ];
+        const batchSize = Math.max(maxMemories * 2, 100);
+        const batchStmt = readDb.prepare(
+          `SELECT rowid AS _rowid, * FROM memories WHERE ${sharedClauses.join(" AND ")} ORDER BY updated_at DESC, rowid DESC LIMIT ? OFFSET ?`,
+        );
+        let sharedMatched = 0;
+        let offset = 0;
+        while (sharedMatched < maxMemories) {
+          const batchRows = batchStmt.all(
+            query.agentId,
+            ...baseParams,
+            batchSize,
+            offset,
+          ) as unknown as Array<MemoryRow & { _rowid: number }>;
+          if (batchRows.length === 0) break;
+          for (const row of batchRows) {
+            const mem = mapMemoryRow(row);
+            const accessible =
+              mem.scope === "shared-global" || (mem.sharedWithAgents ?? []).includes(query.agentId);
+            if (!accessible) continue;
+            candidates.push({ mem, rowid: row._rowid });
+            sharedMatched += 1;
+            if (sharedMatched >= maxMemories) break;
+          }
+          if (batchRows.length < batchSize) break;
+          offset += batchRows.length;
+        }
+      }
+
+      candidates.sort((a, b) => {
+        if (b.mem.updatedAt !== a.mem.updatedAt) {
+          return b.mem.updatedAt < a.mem.updatedAt ? -1 : 1;
+        }
+        return b.rowid - a.rowid;
+      });
+      for (const entry of candidates.slice(0, maxMemories)) {
+        selectedMemories.push(entry.mem);
+      }
+    }
 
     const nodeMap = new Map<string, MemoryGraphNode>();
     const edgeMap = new Map<string, MemoryGraphEdge>();

@@ -950,8 +950,18 @@ export async function handleAgentsThreadsRoutes(ctx: RouteContext): Promise<bool
   if (branchMatch && method === "POST") {
     const threadId = decodeRouteParam(branchMatch[1], "threadId");
     const body = BranchThreadBodySchema.parse(await readJsonBody(req));
-    const thread = orchestrator.branchThread(threadId, body.upToMessageId, body.title);
-    writeJson(res, 201, { thread });
+    try {
+      const thread = orchestrator.branchThread(threadId, body.upToMessageId, body.title);
+      writeJson(res, 201, { thread });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      const status = /not found/i.test(message)
+        ? 404
+        : /branch point is no longer/i.test(message)
+          ? 409
+          : 400;
+      writeJson(res, status, { error: message });
+    }
     return true;
   }
 
