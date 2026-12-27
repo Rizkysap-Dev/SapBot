@@ -38,6 +38,11 @@ import type { ShadowCheckpointManager } from "./checkpoint-manager.js";
 import type { InteractionManager } from "./interaction-manager";
 import type { ToolRisk } from "./tool-security";
 
+export interface DelegationTrace {
+  rootId: string;
+  chain: string[];
+}
+
 export interface DelegateToAgentInput {
   fromAgentId: string;
   fromAgentName: string;
@@ -47,6 +52,7 @@ export interface DelegateToAgentInput {
   timeoutMs?: number;
   worktreeIsolation?: boolean;
   delegationChain?: readonly string[];
+  delegationRootId?: string;
   nonInteractive?: boolean;
   triggerOrigin?: MacNodeTriggerOrigin;
   signal?: AbortSignal;
@@ -79,6 +85,7 @@ export interface ToolExecutionContext {
   nonInteractive?: boolean;
   triggerOrigin?: MacNodeTriggerOrigin;
   delegationChain?: readonly string[];
+  delegationRootId?: string;
   emitBlock: (block: MessageBlock) => void;
   addAttachment: (attachment: AttachmentRef) => void;
 }
@@ -123,7 +130,7 @@ export interface BuiltinToolDeps {
     triggerOrigin?: MacNodeTriggerOrigin;
   }) => AgentGovernanceDraft;
   sendChannelMessage: (input: SendChannelMessageInput) => Promise<ChannelMessage>;
-  sendAgentMail: (input: SendAgentMailInput) => Promise<AgentMailItem>;
+  sendAgentMail: (input: SendAgentMailInput, options?: { trace?: DelegationTrace }) => Promise<AgentMailItem>;
   delegateToAgent?: (input: DelegateToAgentInput) => Promise<DelegateToAgentResult>;
   runWorkflow: (workflowId: string, input: string) => Promise<WorkflowRun>;
   runRoutineNow: (routineId: string) => Promise<RoutineItem | null>;

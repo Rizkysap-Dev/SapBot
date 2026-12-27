@@ -714,6 +714,12 @@ export class BridgeIngressService {
         : "Permintaan persetujuan sudah kedaluwarsa atau telah diproses.";
     }
 
+    const choose = (items: InteractionRequest[]) =>
+      [
+        "Multiple requests are pending. Use /approve or /deny followed by the full request ID.",
+        ...items.map((p) => `${p.id} — ${p.kind === "permission" ? p.actionSummary.slice(0, 120) : p.kind}`),
+      ].join("\n");
+
     // 2. Slash /approve [idPrefix] or /deny [idPrefix]
     const slashDecision = rawInput.match(/^\/(approve|deny|setuju|tolak)(?:\s+([a-zA-Z0-9-]+))?$/i);
     if (slashDecision?.[1]) {
@@ -723,9 +729,10 @@ export class BridgeIngressService {
       const scopedPending = this.deps
         .listPendingInteractions()
         .filter((p) => this.#isInteractionAuthorizedForBridgeChat(bridge, chatId, p, true));
-      const target = prefix
-        ? scopedPending.find((p) => p.id === prefix || p.id.startsWith(prefix))
-        : scopedPending[0];
+      const exact = scopedPending.find((p) => p.id === prefix);
+      const matches = exact ? [exact] : scopedPending.filter((p) => !prefix || p.id.startsWith(prefix));
+      if (matches.length > 1) return choose(matches);
+      const target = matches[0];
       if (!target) {
         return "Tidak ada permintaan persetujuan yang sedang menunggu untuk percakapan ini.";
       }
@@ -745,6 +752,7 @@ export class BridgeIngressService {
       const strictPending = this.deps
         .listPendingInteractions()
         .filter((p) => this.#isInteractionAuthorizedForBridgeChat(bridge, chatId, p, false));
+      if (strictPending.length > 1) return choose(strictPending);
       const target = strictPending[0];
       if (!target) return null;
       const approved = rawInput === "1";

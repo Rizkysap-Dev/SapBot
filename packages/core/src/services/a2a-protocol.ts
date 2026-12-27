@@ -141,7 +141,6 @@ export interface A2ATaskManagerDeps {
   listAgents: () => Agent[];
   isEstopEngaged: () => boolean;
   executeAgentPrompt?: (agentId: string, prompt: string, signal?: AbortSignal) => Promise<string>;
-  abortAgent?: (agentId: string) => void;
   store?: A2ATaskPersistence;
 }
 
@@ -218,13 +217,6 @@ export class A2ATaskManager {
           // ignore
         }
         this.#aborts.delete(id);
-      }
-      if (task.agentId) {
-        try {
-          this.#deps.abortAgent?.(task.agentId);
-        } catch {
-          // ignore
-        }
       }
       task.status = {
         state: "canceled",

@@ -431,4 +431,69 @@ describe("Stage 2: Channel routing modes, @all, pins, edit/delete/regenerate, FT
     assert.ok(replacement);
     assert.equal(replacement.replyToId, originalParent);
   });
+  it("finishes a round table when the first participant mentions the next", async () => {
+    const { orchestrator, alpha, beta } = await setupEnv();
+    const channel = orchestrator.createChannel({
+      name: "round",
+      topic: "Review",
+      ownerAgentId: alpha.id,
+      memberAgentIds: [alpha.id, beta.id],
+      routingMode: "round-table",
+    });
+    const seen: string[] = [];
+    orchestrator.runQuickPrompt = async (id) => {
+      seen.push(id);
+      return id === alpha.id ? "@Beta please review" : "done";
+    };
+    const send = () =>
+      orchestrator.sendChannelMessageAndCollectReplies(
+        {
+          channelId: channel.id,
+          senderType: "user",
+          senderId: "user",
+          senderName: "Owner",
+          content: "Review",
+          attachmentPaths: [],
+        },
+        { ownerAuthenticated: true },
+      );
+    const timer = setTimeout(() => orchestrator.stopChannelDispatch(channel.id), 1000);
+    try {
+      await send();
+      assert.deepEqual(seen, [alpha.id, beta.id]);
+    } finally {
+      clearTimeout(timer);
+    }
+  });
+
+  it("avoids private fallback and false delivery when a routine target is unavailable", async () => {
+    const { orchestrator, alpha, db } = await setupEnv();
+    const channel = orchestrator.createChannel({
+      name: "reports",
+      topic: "Reports",
+      ownerAgentId: alpha.id,
+      memberAgentIds: [alpha.id],
+    });
+    const routine = orchestrator.createRoutine({
+      agentId: alpha.id,
+      targetChannelId: channel.id,
+      name: "Report",
+      prompt: "Daily",
+      intervalMinutes: 60,
+      enabled: true,
+    });
+    let calls = 0;
+    orchestrator.runQuickPrompt = async () => {
+      calls++;
+      return "";
+    };
+    orchestrator.updateChannel({ id: channel.id, status: "paused" });
+    assert.notEqual((await orchestrator.runRoutineNow(routine.id))?.lastStatus, "completed");
+    assert.equal(calls, 0);
+    orchestrator.updateChannel({ id: channel.id, status: "active" });
+    assert.equal((await orchestrator.runRoutineNow(routine.id))?.lastStatus, "error");
+    assert.equal(db.listChannelMessages(channel.id).length, 0);
+    orchestrator.deleteChannel(channel.id);
+    assert.equal(db.getRoutine(routine.id)?.enabled, false);
+  });
 });

@@ -779,7 +779,12 @@ function AgentChatWorkspace() {
               : msg.toolCalls;
             return {
               ...msg,
-              content: event.textDelta ? msg.content + event.textDelta : msg.content,
+              ...(event.resetText ? { blocks: [], attachments: [] } : {}),
+              content: event.resetText
+                ? (event.textDelta ?? "")
+                : event.textDelta
+                  ? msg.content + event.textDelta
+                  : msg.content,
               reasoning: event.reasoningDelta ? (msg.reasoning ?? "") + event.reasoningDelta : msg.reasoning,
               toolCalls: nextToolCalls,
             };

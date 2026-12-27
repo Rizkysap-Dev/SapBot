@@ -21,6 +21,7 @@ import { BotLoopGuard } from "../providers/loop-guard.js";
 import type { MacNodeTriggerOrigin } from "../services/mac-node-hub.js";
 import { formatUserErrorWithReference } from "../services/user-errors.js";
 import type { SapBotDatabase } from "../storage/database.js";
+import type { DelegationTrace } from "../tools/builtin-types.js";
 import {
   assertAuthorizedChannelAttachmentPaths,
   assertSafeSystemAttachmentPaths,
@@ -121,7 +122,7 @@ export interface ChannelDispatchDeps {
   ) => Promise<string>;
   sendMessage: (
     input: SendMessageInput,
-    options?: { nonInteractive?: boolean; triggerOrigin?: MacNodeTriggerOrigin },
+    options?: { nonInteractive?: boolean; triggerOrigin?: MacNodeTriggerOrigin; trace?: DelegationTrace },
   ) => Promise<SendMessageResult>;
 }
 
@@ -1221,6 +1222,10 @@ export class ChannelDispatchService {
         !controller.signal.aborted
       ) {
         const memberMentions = nextMentions.filter((id) => {
+          // A later seat already receives this message in its transcript. Awaiting its
+          // rerun here would prevent the sequential dispatcher from reaching it.
+          if (channel.routingMode === "round-table" && this.activeChannelAgentRuns.has(`${channel.id}:${id}`))
+            return false;
           if (id !== currentChannel.ownerAgentId && !currentChannel.memberAgentIds.includes(id)) {
             return false;
           }
@@ -1327,7 +1332,7 @@ export class ChannelDispatchService {
 
   async sendAgentMail(
     input: SendAgentMailInput,
-    options?: { triggerOrigin?: MacNodeTriggerOrigin },
+    options?: { triggerOrigin?: MacNodeTriggerOrigin; trace?: DelegationTrace },
   ): Promise<AgentMailItem> {
     if (this.deps.isEstopEngaged?.()) {
       throw new Error("Emergency Stop (ESTOP) is active. Release ESTOP before dispatching agent mail.");
@@ -1366,16 +1371,31 @@ export class ChannelDispatchService {
     }
     const sanitizedInput: SendAgentMailInput =
       sanitizedAttachmentPaths.length > 0 ? { ...input, attachmentPaths: sanitizedAttachmentPaths } : input;
+    const trace = options?.trace;
+    if (
+      input.autoTriggerTurn &&
+      trace &&
+      (trace.chain.at(-1) !== input.fromAgentId ||
+        trace.chain.length >= 3 ||
+        trace.chain.includes(targetAgent.id))
+    ) {
+      throw new Error("Loop guard: circular or over-depth mailbox delegation.");
+    }
     const mail = this.deps.db.createAgentMail(sanitizedInput);
     this.deps.emit({ type: "mailbox.updated", mail });
     if (sanitizedInput.autoTriggerTurn) {
       await this.deps.sendMessage(
         {
           agentId: sanitizedInput.toAgentId,
+          separateTurn: true,
           prompt: `[Agent Mail from ${sanitizedInput.fromName} — Subject: ${sanitizedInput.subject}]\n${sanitizedInput.body}`,
           attachmentPaths: sanitizedInput.attachmentPaths ?? [],
         },
-        { nonInteractive: true, triggerOrigin: options?.triggerOrigin ?? "bridge" },
+        {
+          nonInteractive: true,
+          triggerOrigin: options?.triggerOrigin ?? "bridge",
+          trace: trace ? { rootId: trace.rootId, chain: [...trace.chain, targetAgent.id] } : undefined,
+        },
       );
     }
     return mail;

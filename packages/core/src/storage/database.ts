@@ -623,6 +623,24 @@ export class SapBotDatabase {
   recoverInterruptedState(): void {
     const now = nowIso();
     this.#withTransaction(() => {
+      // These executions are owned by the local orchestrator. Leave submitted requests
+      // and separately managed external agents alone. Never replay an uncertain effect.
+      const reason = "Host stopped during execution. Verify results before retrying.";
+      this.#db
+        .prepare(
+          "UPDATE swarm_workers SET status='failed', error=?, completed_at=? WHERE status IN ('queued','running')",
+        )
+        .run(reason, now);
+      this.#db
+        .prepare(
+          "UPDATE swarm_sessions SET status='failed', summary=?, completed_at=? WHERE status='running'",
+        )
+        .run(reason, now);
+      this.#db
+        .prepare(
+          "UPDATE a2a_tasks SET state='failed', status_message=?, status_timestamp=?, updated_at=? WHERE state='working' AND agent_id IN (SELECT id FROM agents)",
+        )
+        .run(reason, now, now);
       this.#db.prepare("UPDATE agents SET status = 'idle', updated_at = ? WHERE status = 'running'").run(now);
       this.#db
         .prepare(
@@ -2447,6 +2465,7 @@ export class SapBotDatabase {
         .prepare(
           `SELECT * FROM memories
            WHERE agent_id = ?
+             AND superseded_by_id IS NULL
              AND LOWER(TRIM(content)) = LOWER(?)
              AND scope = ?
              AND COALESCE(channel_id, '') = COALESCE(?, '')

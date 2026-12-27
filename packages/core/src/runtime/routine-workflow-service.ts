@@ -540,6 +540,16 @@ export class RoutineWorkflowService {
       return;
     }
 
+    const targetChannel = routine.targetChannelId ? this.deps.db.getChannel(routine.targetChannelId) : null;
+    if (routine.targetChannelId && targetChannel?.status !== "active") {
+      markStatus(
+        targetChannel ? "skipped" : "error",
+        targetChannel
+          ? "Target channel paused. No message sent."
+          : "Target channel missing. Choose a new destination.",
+      );
+      return;
+    }
     const wokenWaits = this.deps.db.wakeMatchingWaits(routine.agentId, routine.id);
     for (const wait of wokenWaits) {
       this.deps.emit({ type: "wait.upserted", wait });
@@ -565,10 +575,11 @@ export class RoutineWorkflowService {
     markStatus("running", `${triggerLabel} trigger`);
 
     try {
-      const targetChannel = routine.targetChannelId ? this.deps.db.getChannel(routine.targetChannelId) : null;
       const postRoutineOutputToChannel = async (content: string) => {
-        if (targetChannel?.status !== "active" || !content.trim()) return;
-        await this.deps.sendChannelMessage(
+        if (!content.trim()) throw new Error("Empty routine output. No message sent.");
+        if (!targetChannel || this.deps.db.getChannel(targetChannel.id)?.status !== "active")
+          throw new Error("Channel unavailable. No message sent.");
+        const sent = await this.deps.sendChannelMessage(
           {
             channelId: targetChannel.id,
             senderType: "agent",
@@ -579,6 +590,8 @@ export class RoutineWorkflowService {
           },
           { nonInteractive: true },
         );
+        if (sent?.channelId !== targetChannel.id || !this.deps.db.getChannelMessage(sent.id))
+          throw new Error("Channel delivery unconfirmed. Check the channel before retrying.");
       };
 
       if (links.length > 0) {

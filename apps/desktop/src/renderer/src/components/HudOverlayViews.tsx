@@ -1330,6 +1330,10 @@ function VoiceSpotlightHud() {
             streamingRawContentRef.current = "";
             streamingReasoningRef.current = "";
           }
+          if (event.resetText) {
+            streamingRawContentRef.current = "";
+            setAnswerContent("");
+          }
           if (event.textDelta) {
             streamingRawContentRef.current += event.textDelta;
             const { displayMarkdown } = extractSpokenAndDisplay(streamingRawContentRef.current);
@@ -1356,7 +1360,7 @@ function VoiceSpotlightHud() {
             const updated = [...voiceTurnsRef.current];
             const currentTurn = updated[turnIdx];
             if (currentTurn) {
-              const nextRaw = currentTurn.rawContent + (event.textDelta ?? "");
+              const nextRaw = (event.resetText ? "" : currentTurn.rawContent) + (event.textDelta ?? "");
               const { displayMarkdown } = extractSpokenAndDisplay(nextRaw);
               const nextReasoning = currentTurn.answerReasoning + (event.reasoningDelta ?? "");
               const nextBadges =

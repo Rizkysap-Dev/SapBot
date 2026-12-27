@@ -624,6 +624,10 @@ export function MobileVoiceHudProvider({ children }: PropsWithChildren) {
           activeMessageIdRef.current = event.messageId;
           streamingRawContentRef.current = "";
         }
+        if (event.resetText) {
+          streamingRawContentRef.current = "";
+          setAnswerContent("");
+        }
         if (event.textDelta) {
           streamingRawContentRef.current += event.textDelta;
           const { displayMarkdown } = extractSpokenAndDisplay(streamingRawContentRef.current);

@@ -365,6 +365,20 @@ describe("Stage 1: Channel membership sync and Bridge-to-Channel hardening", () 
     assert.equal(forwardedPrompts[0]?.chatId, "ops-chat-99");
     assert.equal(forwardedPrompts[0]?.interactionId, "ix-chan-1");
 
+    pendingList.push({ ...channelInteraction, id: "ix-chan-2" });
+    for (const text of ["1", "2", "/approve ix-chan", "/deny"]) {
+      const response = await ingress.handleIncomingBridgeMessage({
+        bridge,
+        senderName: "Owner",
+        chatId: "ops-chat-99",
+        text,
+      });
+      assert.match(response ?? "", /ix-chan-1/);
+      assert.match(response ?? "", /ix-chan-2/);
+      assert.equal(resolvedDecisions.length, 0);
+      pendingList.reverse();
+    }
+    pendingList.pop();
     const approveReply = await ingress.handleIncomingBridgeMessage({
       bridge,
       senderName: "Owner",

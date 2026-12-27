@@ -673,9 +673,9 @@ function handleWsEvent(event) {
   if (event.type === "message.delta" && event.threadId) {
     const tid = event.threadId;
     const mid = event.messageId;
-    if (!mid || !event.textDelta) return;
+    if (!mid || (!event.textDelta && !event.resetText)) return;
     if (!state.streamingByThread[tid]) state.streamingByThread[tid] = {};
-    state.streamingByThread[tid][mid] = (state.streamingByThread[tid][mid] || "") + event.textDelta;
+    state.streamingByThread[tid][mid] = (event.resetText ? "" : state.streamingByThread[tid][mid] || "") + (event.textDelta || "");
     if (tid === state.selectedThreadId && state.activeNav === "chat") {
       renderChatMessagesOnly();
     }

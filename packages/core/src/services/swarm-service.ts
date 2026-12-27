@@ -147,14 +147,27 @@ export class SwarmService {
       let worktreeBranch: string | null = null;
       let worktreePath: string | null = null;
 
-      if (worker.workspaceMode === "worktree" && agent.workspacePath) {
-        const wt = prepareSubagentWorktree(agent.workspacePath, `swarm-${worker.name}`);
-        if (wt) {
-          worktreeHandle = wt;
-          workspaceOverride = wt.worktreePath;
-          worktreeBranch = wt.branchName;
-          worktreePath = wt.worktreePath;
+      if (worker.workspaceMode === "worktree") {
+        try {
+          if (agent.workspacePath)
+            worktreeHandle = prepareSubagentWorktree(agent.workspacePath, `swarm-${worker.name}`);
+        } catch {
+          // Setup can fail on a missing commit, permissions or an unavailable Git binary.
         }
+        if (!worktreeHandle) {
+          const error =
+            "Could not create an isolated Git worktree. Check the repository, HEAD and write permissions before retrying.";
+          this.#deps.db.swarms.updateSwarmWorker(worker.id, {
+            status: "failed",
+            error,
+            completedAt: new Date().toISOString(),
+          });
+          this.#deps.db.swarms.postBoardMessage(detail.id, worker.name, error);
+          return;
+        }
+        workspaceOverride = worktreeHandle.worktreePath;
+        worktreeBranch = worktreeHandle.branchName;
+        worktreePath = worktreeHandle.worktreePath;
       }
 
       this.#deps.db.swarms.updateSwarmWorker(worker.id, {
@@ -241,6 +254,10 @@ export class SwarmService {
       )
       .join("\n\n");
 
+    if (allFailed) {
+      this.#deps.db.swarms.updateSwarmSession(detail.id, { status: "failed", summary: workerDigest });
+      return;
+    }
     let summary = workerDigest;
     try {
       const synthPrompt = [
@@ -267,7 +284,7 @@ export class SwarmService {
       `Final Summary:\n${summary.slice(0, 3000)}`,
     );
     this.#deps.db.swarms.updateSwarmSession(detail.id, {
-      status: allFailed ? "failed" : "completed",
+      status: "completed",
       summary,
     });
   }

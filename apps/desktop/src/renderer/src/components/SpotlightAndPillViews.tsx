@@ -146,6 +146,7 @@ export function QuickSpotlightHud() {
         setReplyText(event.message.content ?? "");
         setReplyStatus("streaming");
       } else if (event.type === "message.delta" && event.threadId === tid) {
+        if (event.resetText) setReplyText("");
         if (event.textDelta) {
           setReplyText((prev) => prev + event.textDelta);
           setReplyStatus("streaming");

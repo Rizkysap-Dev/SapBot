@@ -1009,15 +1009,23 @@ export function createCollabTools(deps: BuiltinToolDeps): BuiltinTool[] {
         }
         const autoTriggerTurn =
           senderRestricted && targetIsFullAccess ? false : args.autoTriggerTurn !== false;
-        const mail = await deps.sendAgentMail({
-          fromAgentId: ctx.agent.id,
-          fromName: ctx.agent.name,
-          toAgentId: target?.id ?? rawTargetId,
-          subject: String(args.subject ?? "Handoff"),
-          body: String(args.body ?? ""),
-          attachmentPaths: [],
-          autoTriggerTurn,
-        });
+        const mail = await deps.sendAgentMail(
+          {
+            fromAgentId: ctx.agent.id,
+            fromName: ctx.agent.name,
+            toAgentId: target?.id ?? rawTargetId,
+            subject: String(args.subject ?? "Handoff"),
+            body: String(args.body ?? ""),
+            attachmentPaths: [],
+            autoTriggerTurn,
+          },
+          {
+            trace: {
+              rootId: ctx.delegationRootId ?? ctx.messageId,
+              chain: [...(ctx.delegationChain ?? [ctx.agent.id])],
+            },
+          },
+        );
         return `Sent mail ${mail.id} to ${mail.toAgentId}.`;
       },
     },
@@ -1752,6 +1760,7 @@ export function createCollabTools(deps: BuiltinToolDeps): BuiltinTool[] {
             timeoutMs,
             worktreeIsolation: args.worktreeIsolation === true,
             delegationChain: currentChain,
+            delegationRootId: ctx.delegationRootId ?? ctx.messageId,
             nonInteractive: ctx.nonInteractive,
             triggerOrigin: ctx.triggerOrigin,
             signal: ctx.signal,
@@ -1780,15 +1789,23 @@ export function createCollabTools(deps: BuiltinToolDeps): BuiltinTool[] {
             `Loop guard: maximum delegation depth (2 hops) exceeded (${currentChain.join(" -> ")}).`,
           );
         }
-        const mail = await deps.sendAgentMail({
-          fromAgentId: ctx.agent.id,
-          fromName: ctx.agent.name,
-          toAgentId: target.id,
-          subject: `Delegated task from ${ctx.agent.name}`,
-          body: taskPrompt,
-          attachmentPaths: [],
-          autoTriggerTurn: true,
-        });
+        const mail = await deps.sendAgentMail(
+          {
+            fromAgentId: ctx.agent.id,
+            fromName: ctx.agent.name,
+            toAgentId: target.id,
+            subject: `Delegated task from ${ctx.agent.name}`,
+            body: taskPrompt,
+            attachmentPaths: [],
+            autoTriggerTurn: true,
+          },
+          {
+            trace: {
+              rootId: ctx.delegationRootId ?? ctx.messageId,
+              chain: [...(ctx.delegationChain ?? [ctx.agent.id])],
+            },
+          },
+        );
         return JSON.stringify(
           {
             ok: true,
