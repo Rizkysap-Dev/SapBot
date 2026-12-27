@@ -765,6 +765,8 @@ export function SettingsPage({
           {mode === "server" && serverSection === "security" ? (
             <ServerSecurityAccessSection
               bridgeInfo={bridgeInfo}
+              serverSettings={serverSettings}
+              onUpdateServer={onUpdateServer}
               isRemote={isRemote}
               activeServerId={activeServerId}
               platform={localDesktopPlatform}

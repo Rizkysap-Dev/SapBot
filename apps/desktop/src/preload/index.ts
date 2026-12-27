@@ -1,4 +1,4 @@
-import type { RemoteDesktopFrame, WsServerEvent } from "@sapbot/contracts";
+import type { AdminUnlockStatus, RemoteDesktopFrame, WsServerEvent } from "@sapbot/contracts";
 import { IPC_CHANNELS } from "@sapbot/contracts/ipc";
 import { contextBridge, ipcRenderer } from "electron";
 import {
@@ -703,6 +703,31 @@ const remoteControlApi: SapBotRemoteControlApi = {
   setSessionAdminPin: (pin) => {
     preloadSessionAdminPin = pin?.trim() || null;
   },
+  getAdminUnlockStatus: () =>
+    remoteControlApi.httpRequest({
+      method: "GET",
+      path: "/api/admin/unlock-status",
+    }) as Promise<AdminUnlockStatus>,
+  unlockAdminSession: async (pin, ttlMinutes) => {
+    const clean = pin.trim();
+    const res = (await remoteControlApi.httpRequest({
+      method: "POST",
+      path: "/api/admin/unlock",
+      body: { pin: clean, ...(ttlMinutes !== undefined ? { ttlMinutes } : {}) },
+    })) as AdminUnlockStatus;
+    if (res?.unlocked) {
+      preloadSessionAdminPin = clean;
+    }
+    return res;
+  },
+  lockAdminSession: async (all = false) => {
+    preloadSessionAdminPin = null;
+    return (await remoteControlApi.httpRequest({
+      method: "POST",
+      path: "/api/admin/lock",
+      body: all ? { all: true } : {},
+    })) as AdminUnlockStatus;
+  },
   exportBundleFile: () => ipcRenderer.invoke(IPC_CHANNELS.remoteExportBundleFile),
   importBundleFile: () => ipcRenderer.invoke(IPC_CHANNELS.remoteImportBundleFile),
   pullFullBackupToLocal: async (input) => {
@@ -884,6 +909,7 @@ const remoteApi: SapBotDesktopApi = createRemoteBridgeDesktopApi({
     if (!result?.pin?.trim()) return null;
     const cleanPin = result.pin.trim();
     preloadSessionAdminPin = cleanPin;
+    await remoteControlApi.unlockAdminSession?.(cleanPin).catch(() => {});
     if (result.saveToProfile && state?.activeProfile?.id) {
       await remoteControlApi
         .updateProfile({

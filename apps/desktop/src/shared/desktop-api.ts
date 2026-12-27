@@ -1,6 +1,7 @@
 import type {
   AddArtifactCommentInput,
   AddIssueCommentInput,
+  AdminUnlockStatus,
   Agent,
   AgentDataQueryResult,
   AgentDataTableSummary,
@@ -1077,6 +1078,9 @@ export interface SapBotRemoteControlApi {
       | null,
   ): () => void;
   setSessionAdminPin?(pin: string | null): void;
+  getAdminUnlockStatus?(): Promise<AdminUnlockStatus>;
+  unlockAdminSession?(pin: string, ttlMinutes?: number): Promise<AdminUnlockStatus>;
+  lockAdminSession?(all?: boolean): Promise<AdminUnlockStatus>;
   exportBundleFile(): Promise<{ ok: boolean; filePath: string | null }>;
   importBundleFile(): Promise<BundleImportResult | null>;
   pullFullBackupToLocal(input?: {
