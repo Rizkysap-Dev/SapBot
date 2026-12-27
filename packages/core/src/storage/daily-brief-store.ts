@@ -9,6 +9,7 @@ import {
   DailyBriefSectionSchema,
   type DailyBriefStats,
   DailyBriefStatsSchema,
+  type ProjectIssue,
   type UpdateDailyBriefConfigInput,
   UpdateDailyBriefConfigInputSchema,
 } from "@sapbot/contracts";
@@ -85,6 +86,11 @@ export interface CreateDailyBriefInput {
   createdAt?: string;
 }
 
+export type BriefIssue = Pick<
+  ProjectIssue,
+  "id" | "title" | "priority" | "status" | "projectId" | "createdAt" | "updatedAt"
+>;
+
 export class DailyBriefStore {
   readonly #db: DatabaseSync;
   readonly #getSetting: (key: string) => string | null;
@@ -100,6 +106,21 @@ export class DailyBriefStore {
     this.#db = db;
     this.#getSetting = settings.getSetting;
     this.#setSetting = settings.setSetting;
+  }
+
+  // One consistent projection, independent of the interactive board's page limit.
+  // Only previously open IDs need a completion check.
+  issueSnapshot(previous: DailyBriefRecord | null): BriefIssue[] {
+    const ids = previous?.stats.openIssueFingerprints?.map((issue) => issue.id) ?? [];
+    return this.#db
+      .prepare(`
+      SELECT id, title, priority, status, project_id AS projectId, created_at AS createdAt, updated_at AS updatedAt
+      FROM project_issues
+      WHERE status <> 'done' OR id IN (SELECT value FROM json_each(?))
+      ORDER BY CASE priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2 ELSE 3 END,
+               updated_at DESC, id
+    `)
+      .all(JSON.stringify(ids)) as unknown as BriefIssue[];
   }
 
   getConfig(): DailyBriefConfig {
@@ -189,7 +210,7 @@ export class DailyBriefStore {
   listBriefs(limit = 20): DailyBriefRecord[] {
     const safeLimit = Math.max(1, Math.min(120, Math.floor(limit)));
     const rows = this.#db
-      .prepare("SELECT * FROM daily_briefs ORDER BY created_at DESC LIMIT ?")
+      .prepare("SELECT * FROM daily_briefs ORDER BY created_at DESC, rowid DESC LIMIT ?")
       .all(safeLimit) as unknown as DailyBriefRow[];
     return rows.map(mapDailyBriefRow);
   }

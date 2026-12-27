@@ -549,15 +549,19 @@ export function DailyBriefPanel({ onFlash }: DailyBriefPanelProps): React.JSX.El
                       {t("Inbox", "Kotak Masuk")}
                     </span>
                   )}
-                  {activeBrief.deliveredBridges.map((label) => (
-                    <span
-                      key={label}
-                      className="inline-flex items-center gap-1 rounded-full bg-sky-500/10 px-2 py-0.5 text-[10px] text-sky-300"
-                    >
-                      <CheckCircle2 className="h-2.5 w-2.5" />
-                      {label}
-                    </span>
-                  ))}
+                  {activeBrief.deliveredBridges.map((receipt) => {
+                    const destination = bridges.find((bridge) => bridge.id === receipt);
+                    const label = destination ? `${destination.platform}:${destination.name}` : receipt;
+                    return (
+                      <span
+                        key={receipt}
+                        className="inline-flex items-center gap-1 rounded-full bg-sky-500/10 px-2 py-0.5 text-[10px] text-sky-300"
+                      >
+                        <CheckCircle2 className="h-2.5 w-2.5" />
+                        {label}
+                      </span>
+                    );
+                  })}
                 </div>
               </div>
               {confirmDeleteId === activeBrief.id ? (
