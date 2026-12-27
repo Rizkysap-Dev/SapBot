@@ -260,6 +260,22 @@ export {
 } from "./services/meeting-notes.js";
 export { buildCommandCenterOverview, buildMemoryGraph } from "./services/memory-graph.js";
 export {
+  applyMemoryCorrectionWithScope,
+  type MemoryCorrectionApplyMode,
+  type MemoryCorrectionApplyResult,
+  type MemoryCorrectionImpactPreview,
+  type MemoryCorrectionRoutineImpact,
+  previewMemoryCorrectionImpact,
+} from "./services/memory-impact-service.js";
+export {
+  type EfficiencyPrivacyScope,
+  evaluateModelEfficiency,
+  type ModelAdvisoryRecommendation,
+  type ModelEfficiencySummary,
+  type ModelOutcomeSample,
+  recommendModelForTaskCategory,
+} from "./services/model-efficiency-service.js";
+export {
   type ExpoPushPayload,
   isWithinDndWindow,
   NotificationService,
@@ -311,6 +327,12 @@ export {
   saveRecordedBrowserSkill,
 } from "./services/recorded-skill-service.js";
 export { RemoteDesktopService, readJpegDimensions } from "./services/remote-desktop.js";
+export {
+  cleanupStaleRestoreDrillDirs,
+  type RestoreDrillOptions,
+  type RestoreDrillReport,
+  runIsolatedRestoreDrill,
+} from "./services/restore-drill-service.js";
 export {
   captureMacInteractiveAreaToFile,
   captureMacWindowToFile,
@@ -410,6 +432,14 @@ export {
   type WebSearchResultItem,
   type WebSearchRuntimeDeps,
 } from "./services/web-search-service.js";
+export {
+  type BuildWorkProofInput,
+  buildWorkProof,
+  formatWorkProofSummaryLine,
+  type WorkProofOutput,
+  type WorkProofRecord,
+  type WorkProofUncheckedItem,
+} from "./services/work-proof-service.js";
 export {
   evaluateWorkflowCondition,
   executeWorkflowGraph,
