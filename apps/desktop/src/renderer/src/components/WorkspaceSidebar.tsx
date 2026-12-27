@@ -949,8 +949,8 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
           <button
             type="button"
             onClick={onOpenPairModal}
-            title={t("Pair iPhone", "Tautkan Ponsel")}
-            aria-label={t("Pair iPhone", "Tautkan Ponsel")}
+            title={t("Connect Phone", "Hubungkan Ponsel")}
+            aria-label={t("Connect Phone", "Hubungkan Ponsel")}
             className="k3-cta-secondary flex h-8 w-8 items-center justify-center rounded-xl"
           >
             <Smartphone className="h-3.5 w-3.5" />
@@ -1728,10 +1728,10 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
             onClick={onOpenPairModal}
             title={
               remoteState && remoteState.activeServerId !== "local"
-                ? t("VPS Connection & Pair iPhone", "Koneksi VPS & Tautkan Ponsel")
-                : t("Pair iPhone", "Tautkan Ponsel")
+                ? t("VPS Connection & Connect Phone", "Koneksi VPS & Hubungkan Ponsel")
+                : t("Connect Phone", "Hubungkan Ponsel")
             }
-            aria-label={t("Pair iPhone", "Tautkan Ponsel")}
+            aria-label={t("Connect Phone", "Hubungkan Ponsel")}
             className="k3-cta-secondary relative flex h-8 w-8 items-center justify-center rounded-xl transition"
           >
             <Smartphone className="h-3.5 w-3.5" />

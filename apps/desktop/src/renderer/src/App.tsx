@@ -72,6 +72,7 @@ import { motion } from "motion/react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { originalPrompt } from "../../shared/chat-recovery.js";
 import type { AppInfo } from "../../shared/desktop-api.js";
+import { formatPlatformShortcut } from "../../shared/ui-glossary.js";
 import { AdminPinUnlockModal } from "./components/AdminPinUnlockModal.js";
 import { AgentModal } from "./components/AgentModal.js";
 import { ArtifactCanvasPanel } from "./components/ArtifactCanvasPanel.js";
@@ -3496,7 +3497,7 @@ export function App() {
                   : activePage === "workflows"
                     ? t("DAG Workflows", "Alur Kerja DAG")
                     : activePage === "usage"
-                      ? t("Usage & Telemetry", "Usage & Telemetri")
+                      ? t("Usage & Costs", "Penggunaan & Biaya")
                       : activePage === "tasks"
                         ? t("Tasks & Queue", "Tugas & Antrean")
                         : activePage === "meetings"
@@ -3632,7 +3633,7 @@ export function App() {
                     [
                       {
                         id: "usage" as const,
-                        label: t("Usage & Telemetry", "Usage & Telemetri"),
+                        label: t("Usage & Costs", "Penggunaan & Biaya"),
                         icon: ChartArea,
                       },
                       {
@@ -3728,7 +3729,11 @@ export function App() {
           </div>
 
           <div className="flex min-w-0 flex-1 items-center justify-end gap-2">
-            <K3Tooltip content={t("Quick Spotlight", "Quick Spotlight")} shortcut="⌘⇧Space" side="top">
+            <K3Tooltip
+              content={t("Quick Spotlight", "Quick Spotlight")}
+              shortcut={formatPlatformShortcut("⌘⇧Space")}
+              side="top"
+            >
               <button
                 type="button"
                 onClick={() => void window.sapbot.spotlightToggle("ui", "chat")}
@@ -3763,17 +3768,21 @@ export function App() {
                 )}
               </button>
             </K3Tooltip>
-            <K3Tooltip content={t("Pair iPhone QR", "Tautkan iPhone QR")} side="top">
+            <K3Tooltip content={t("Connect Phone", "Hubungkan Ponsel")} side="top">
               <button
                 type="button"
                 onClick={() => setPairModalOpen(true)}
-                aria-label={t("Pair iPhone QR", "Tautkan iPhone QR")}
+                aria-label={t("Connect Phone", "Hubungkan Ponsel")}
                 className="k3-cta-secondary flex h-8 w-8 items-center justify-center rounded-full text-[color:var(--k3-text-secondary)] transition hover:text-[color:var(--k3-text-primary)]"
               >
                 <QrCode className="h-3.5 w-3.5" />
               </button>
             </K3Tooltip>
-            <K3Tooltip content={t("Settings", "Pengaturan")} shortcut="⌘," side="top">
+            <K3Tooltip
+              content={t("Settings", "Pengaturan")}
+              shortcut={formatPlatformShortcut("⌘,")}
+              side="top"
+            >
               <button
                 type="button"
                 onClick={() => {

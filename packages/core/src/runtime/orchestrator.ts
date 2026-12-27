@@ -378,6 +378,7 @@ import {
 } from "./compaction-and-review.js";
 import { EstopManager } from "./estop.js";
 import { RoutineWorkflowService } from "./routine-workflow-service.js";
+import { ThreadApplicationService } from "./thread-service.js";
 import { type SendMessageResult, TurnRunner } from "./turn-runner.js";
 
 export type { SendMessageResult };
@@ -450,6 +451,7 @@ export class SapBotOrchestrator {
   private readonly remoteDesktopSessionTargets = new Map<string, RemoteDesktopResolvedTarget>();
   private readonly compactionAndReview: CompactionAndReviewService;
   private readonly turnRunner: TurnRunner;
+  private readonly threadService: ThreadApplicationService;
   private readonly channelDispatch: ChannelDispatchService;
   private readonly routineWorkflows: RoutineWorkflowService;
   private readonly bridgeIngress: BridgeIngressService;
@@ -828,6 +830,14 @@ export class SapBotOrchestrator {
         const updated = this.db.updateWorkflowRun(runId, "interrupted", patchedSteps, null);
         if (updated) this.emit({ type: "workflow.run.updated", run: updated });
       },
+    });
+
+    this.threadService = new ThreadApplicationService({
+      db: this.db,
+      emit: (event) => this.emit(event),
+      clearToolThreadScope: (threadId) => this.toolEngine.clearThreadScope(threadId),
+      reconcileClearedThread: (agentId) => this.turnRunner.reconcileClearedThread(agentId),
+      clearCompactionThreadState: (threadId) => this.compactionAndReview.clearThreadState(threadId),
     });
 
     this.db.recoverInterruptedState();
@@ -2203,73 +2213,35 @@ export class SapBotOrchestrator {
   // ---- Threads, Branching, Compaction, Messages, Pins, Reactions & Queue ----
 
   listThreads(agentId: string): Thread[] {
-    return this.db.listThreads(agentId);
+    return this.threadService.listThreads(agentId);
   }
 
   clearThreadMessages(threadId: string): Thread {
-    const updated = this.db.clearThreadMessages(threadId);
-    this.toolEngine.clearThreadScope(threadId);
-    this.turnRunner.reconcileClearedThread(updated.agentId);
-    this.emit({ type: "thread.upserted", historyChanged: true, thread: updated });
-    return updated;
+    return this.threadService.clearThreadMessages(threadId);
   }
 
   createThread(agentId: string, title?: string): Thread {
-    const agent = this.db.getAgent(agentId);
-    const existing = this.db.listThreads(agentId);
-    if (existing.length >= 1 && agent && !agent.allowNewChat) {
-      throw new Error(`New chats are disabled for agent "${agent.name}".`);
-    }
-    const resolvedTitle = title?.trim() || `Thread ${existing.length + 1}`;
-    const thread = this.db.createThread(agentId, resolvedTitle);
-    const refreshedAgent = this.db.getAgent(agentId);
-    if (refreshedAgent) {
-      this.emit({ type: "agent.upserted", agent: refreshedAgent });
-    }
-    this.emit({ type: "thread.upserted", thread });
-    return thread;
+    return this.threadService.createThread(agentId, title);
   }
 
   renameThread(threadId: string, title: string): Thread {
-    const updated = this.db.renameThread(threadId, title);
-    this.emit({ type: "thread.upserted", thread: updated });
-    return updated;
+    return this.threadService.renameThread(threadId, title);
   }
 
   setThreadHidden(threadId: string, isHidden: boolean): Thread {
-    const updated = this.db.setThreadHidden(threadId, isHidden);
-    this.emit({ type: "thread.upserted", thread: updated });
-    return updated;
+    return this.threadService.setThreadHidden(threadId, isHidden);
   }
 
   setThreadPinned(threadId: string, isPinned: boolean): Thread {
-    const updated = this.db.setThreadPinned(threadId, isPinned);
-    this.emit({ type: "thread.upserted", thread: updated });
-    return updated;
+    return this.threadService.setThreadPinned(threadId, isPinned);
   }
 
   deleteThread(threadId: string): boolean {
-    const existing = this.db.getThread(threadId);
-    this.toolEngine.clearThreadScope(threadId);
-    this.compactionAndReview.clearThreadState(threadId);
-    const ok = this.db.deleteThread(threadId);
-    if (ok && existing) {
-      const agent = this.db.getAgent(existing.agentId);
-      if (agent) {
-        this.emit({ type: "agent.upserted", agent });
-      }
-    }
-    return ok;
+    return this.threadService.deleteThread(threadId);
   }
 
   branchThread(threadId: string, upToMessageId?: string, title?: string): Thread {
-    const branched = this.db.branchThread(threadId, upToMessageId, title);
-    const agent = this.db.getAgent(branched.agentId);
-    if (agent) {
-      this.emit({ type: "agent.upserted", agent });
-    }
-    this.emit({ type: "thread.upserted", thread: branched });
-    return branched;
+    return this.threadService.branchThread(threadId, upToMessageId, title);
   }
 
   listThreadCheckpoints(threadId: string, limit = 100): TurnCheckpoint[] {

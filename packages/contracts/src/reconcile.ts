@@ -122,3 +122,31 @@ export function reconcileChannelPin<T extends { id: string; pinned?: boolean }>(
     return index < 0 ? pins : pins.filter((item) => item.id !== change.id);
   return index < 0 ? [change, ...pins] : pins.map((item) => (item.id === change.id ? change : item));
 }
+
+export interface BranchThreadHttpRequestSpec {
+  method: "POST";
+  path: string;
+  body: {
+    upToMessageId?: string;
+    title?: string;
+  };
+}
+
+/**
+ * Shared inert HTTP request builder for branching a thread so desktop remote
+ * and mobile clients construct identical paths and payloads.
+ */
+export function buildBranchThreadRequest(
+  threadId: string,
+  upToMessageId?: string,
+  title?: string,
+): BranchThreadHttpRequestSpec {
+  const body: BranchThreadHttpRequestSpec["body"] = {};
+  if (upToMessageId !== undefined) body.upToMessageId = upToMessageId;
+  if (title !== undefined) body.title = title;
+  return {
+    method: "POST",
+    path: `/api/threads/${encodeURIComponent(threadId)}/branch`,
+    body,
+  };
+}

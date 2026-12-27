@@ -190,6 +190,8 @@ export interface SapBotMobileStrings {
   pairSubtitle: string;
   pairTabAccount: string;
   pairTabQr: string;
+  pairAdditionalSettingsShow: string;
+  pairAdditionalSettingsHide: string;
   pairPendingTitle: string;
   pairPendingBody: string;
   pairServerUrlLabel: string;
@@ -1232,8 +1234,10 @@ const ID: SapBotMobileStrings = {
   pairAddHostTitle: "Tambah Host SapBot",
   pairConnectTitle: "Hubungkan ke SapBot",
   pairSubtitle: "Masuk via akun server VPS HTTPS atau pindai kode QR untuk mode Local Mac",
-  pairTabAccount: "Login Server / VPS",
-  pairTabQr: "Scan QR / Token",
+  pairTabAccount: "Masuk dengan alamat server",
+  pairTabQr: "Pindai QR dari SapBot",
+  pairAdditionalSettingsShow: "Pengaturan tambahan (URL cadangan & nama perangkat)",
+  pairAdditionalSettingsHide: "Sembunyikan pengaturan tambahan",
   pairPendingTitle: "Menunggu Persetujuan Perangkat",
   pairPendingBody:
     'Perangkat "{deviceName}" menunggu persetujuan dari perangkat utama. Buka Pengaturan → Perangkat Aktif di perangkat utama lalu ketuk Setujui, kemudian tekan Masuk lagi.',
@@ -2293,8 +2297,10 @@ const EN: SapBotMobileStrings = {
   pairAddHostTitle: "Add SapBot Host",
   pairConnectTitle: "Connect to SapBot",
   pairSubtitle: "Sign in via VPS HTTPS server account or scan QR code for Local Mac mode",
-  pairTabAccount: "Server / VPS Login",
-  pairTabQr: "Scan QR / Token",
+  pairTabAccount: "Sign in with server address",
+  pairTabQr: "Scan QR from SapBot",
+  pairAdditionalSettingsShow: "Additional settings (backup URLs & device name)",
+  pairAdditionalSettingsHide: "Hide additional settings",
   pairPendingTitle: "Waiting for Device Approval",
   pairPendingBody:
     'Device "{deviceName}" is waiting for approval from a primary device. Open Settings → Active Devices on the primary device and tap Approve, then tap Sign In again.',
