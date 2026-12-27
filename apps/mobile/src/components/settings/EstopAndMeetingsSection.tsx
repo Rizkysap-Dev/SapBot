@@ -6,7 +6,7 @@ import {
   useAudioRecorder,
 } from "expo-audio";
 import { File as ExpoFile } from "expo-file-system";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ActivityIndicator, Platform, Text, TextInput, View } from "react-native";
 import type { SapBotMobileClient } from "../../client";
 import { useHost } from "../../context/HostContext";
@@ -31,6 +31,9 @@ interface EstopAndMeetingsSectionProps {
   onEngageEstop: (reason?: string, adminPin?: string | null) => Promise<EstopStatus | null>;
   onReleaseEstop: (adminPin?: string | null) => Promise<EstopStatus | null>;
 }
+
+const MAX_MEETING_DURATION_MS = 15 * 60 * 1000;
+const MAX_MEETING_AUDIO_BYTES = 18 * 1024 * 1024;
 
 export function EstopAndMeetingsSection({
   client,
@@ -69,8 +72,26 @@ export function EstopAndMeetingsSection({
   const maxDurationTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const mountedRef = useRef(true);
 
-  const MAX_MEETING_DURATION_MS = 15 * 60 * 1000;
-  const MAX_MEETING_AUDIO_BYTES = 18 * 1024 * 1024;
+  const clientRef = useRef(client);
+  clientRef.current = client;
+  const agentsRef = useRef(agents);
+  agentsRef.current = agents;
+  const meetingTitleRef = useRef(meetingTitle);
+  meetingTitleRef.current = meetingTitle;
+  const isEnRef = useRef(isEn);
+  isEnRef.current = isEn;
+  const sessionAdminPinRef = useRef(sessionAdminPin);
+  sessionAdminPinRef.current = sessionAdminPin;
+
+  const hostSessionRef = useRef(0);
+  const loadNotesSeqRef = useRef(0);
+  const meetingSessionRef = useRef(0);
+  const startingMeetingSessionRef = useRef<number | null>(null);
+  const activeMeetingSessionRef = useRef<number | null>(null);
+  const summarizingSessionRef = useRef<number | null>(null);
+  const estopBusySessionRef = useRef<number | null>(null);
+  const deletingNoteIdsRef = useRef(new Set<string>());
+  const nativeAudioRecordingModeRef = useRef(false);
 
   useEffect(() => {
     recordingRef.current = recording;
@@ -84,40 +105,92 @@ export function EstopAndMeetingsSection({
     };
   }, [recording, summarizing, setChatVoiceActive]);
 
+  const resetNativeAudioModeIfIdle = useCallback(async () => {
+    if (Platform.OS === "web") return;
+    if (startingMeetingSessionRef.current !== null || activeMeetingSessionRef.current !== null) return;
+    if (!nativeAudioRecordingModeRef.current && !recorderRef.current.isRecording) return;
+    nativeAudioRecordingModeRef.current = false;
+    await setAudioModeAsync({
+      allowsRecording: false,
+      playsInSilentMode: true,
+    }).catch(() => {});
+  }, []);
+
+  const cleanupMeetingRecording = useCallback(() => {
+    const hadNativeRecording =
+      Platform.OS !== "web" &&
+      (recordingRef.current || recorderRef.current.isRecording || nativeAudioRecordingModeRef.current);
+
+    meetingSessionRef.current += 1;
+    startingMeetingSessionRef.current = null;
+    activeMeetingSessionRef.current = null;
+    recordingRef.current = false;
+
+    if (maxDurationTimerRef.current) {
+      clearTimeout(maxDurationTimerRef.current);
+      maxDurationTimerRef.current = null;
+    }
+
+    const rec = recorderRef.current;
+    if (rec.isRecording) {
+      void Promise.resolve(rec.stop())
+        .then(() => {
+          const uri = rec.uri;
+          if (uri) {
+            try {
+              new ExpoFile(uri).delete();
+            } catch {
+              // Ignore temp cleanup errors
+            }
+          }
+        })
+        .catch(() => {});
+    }
+
+    if (hadNativeRecording) {
+      nativeAudioRecordingModeRef.current = false;
+      void setAudioModeAsync({
+        allowsRecording: false,
+        playsInSilentMode: true,
+      }).catch(() => {});
+    }
+  }, []);
+
   // Ensure recorder, temp audio file, timer, and audio mode are cleaned up on unmount.
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
-      if (maxDurationTimerRef.current) {
-        clearTimeout(maxDurationTimerRef.current);
-        maxDurationTimerRef.current = null;
-      }
-      if (recordingRef.current) {
-        recordingRef.current = false;
-        const rec = recorderRef.current;
-        void Promise.resolve(rec.stop())
-          .then(() => {
-            const uri = rec.uri;
-            if (uri) {
-              try {
-                new ExpoFile(uri).delete();
-              } catch {
-                // Ignore temp cleanup errors on unmount
-              }
-            }
-          })
-          .catch(() => {})
-          .finally(() => {
-            void setAudioModeAsync({
-              allowsRecording: false,
-              playsInSilentMode: true,
-            }).catch(() => {});
-          });
-      }
+      hostSessionRef.current += 1;
+      loadNotesSeqRef.current += 1;
+      cleanupMeetingRecording();
       setChatVoiceActive(false);
     };
-  }, [setChatVoiceActive]);
+  }, [cleanupMeetingRecording, setChatVoiceActive]);
+
+  useLayoutEffect(() => {
+    hostSessionRef.current += 1;
+    loadNotesSeqRef.current += 1;
+    summarizingSessionRef.current = null;
+    estopBusySessionRef.current = null;
+    deletingNoteIdsRef.current.clear();
+    cleanupMeetingRecording();
+    setConfirmRelease(false);
+    setEstopBusy(false);
+    setEstopPinDraft(sessionAdminPinRef.current);
+    setNeedsPinPrompt(false);
+    setEstopError(null);
+    setNotes([]);
+    setLoadingNotes(false);
+    setMeetingTitle("");
+    setManualTranscript("");
+    setRecording(false);
+    setSummarizing(false);
+    setMeetingError(null);
+    return () => {
+      cleanupMeetingRecording();
+    };
+  }, [client, cleanupMeetingRecording]);
 
   useEffect(() => {
     if (sessionAdminPin && !estopPinDraft) {
@@ -127,14 +200,21 @@ export function EstopAndMeetingsSection({
 
   const loadNotes = useCallback(async () => {
     if (!client) return;
+    const hostSession = hostSessionRef.current;
+    const seq = ++loadNotesSeqRef.current;
+    const isCurrent = () =>
+      mountedRef.current && hostSessionRef.current === hostSession && loadNotesSeqRef.current === seq;
     setLoadingNotes(true);
     try {
       const list = await client.listMeetingNotes(undefined, 15);
+      if (!isCurrent()) return;
       setNotes(list);
     } catch {
       // Ignore on legacy hosts that don't expose /api/meetings yet
     } finally {
-      setLoadingNotes(false);
+      if (isCurrent()) {
+        setLoadingNotes(false);
+      }
     }
   }, [client]);
 
@@ -143,98 +223,126 @@ export function EstopAndMeetingsSection({
   }, [loadNotes]);
 
   const handleToggleEstop = async (pinOverride?: string) => {
-    if (estopBusy) return;
+    const hostSession = hostSessionRef.current;
+    if (estopBusy || estopBusySessionRef.current === hostSession) return;
     if (estopStatus?.engaged && !confirmRelease) {
       setConfirmRelease(true);
       return;
     }
+    const isCurrent = () => mountedRef.current && hostSessionRef.current === hostSession;
     setConfirmRelease(false);
+    estopBusySessionRef.current = hostSession;
     setEstopBusy(true);
     setEstopError(null);
     const pin = (pinOverride ?? estopPinDraft).trim() || undefined;
     try {
       if (estopStatus?.engaged) {
         const status = await onReleaseEstop(pin);
+        if (!isCurrent()) return;
         if (status?.engaged !== false)
           throw new Error(isEn ? "Emergency Stop is still active." : "Penghentian darurat masih aktif.");
       } else {
         await onEngageEstop("Triggered from SapBot Mobile", pin);
+        if (!isCurrent()) return;
       }
       if (pin) onSetSessionAdminPin(pin);
       setNeedsPinPrompt(false);
     } catch (err) {
+      if (!isCurrent()) return;
       if (isAdminPinRequiredError(err)) {
         setNeedsPinPrompt(true);
       }
       setEstopError(err instanceof Error ? err.message : String(err));
     } finally {
-      setEstopBusy(false);
+      if (estopBusySessionRef.current === hostSession) {
+        estopBusySessionRef.current = null;
+      }
+      if (isCurrent()) {
+        setEstopBusy(false);
+      }
     }
   };
 
-  const handleRecordMeeting = async () => {
-    if (!client || summarizing) return;
-    if (Platform.OS === "web") {
-      setMeetingError(
-        isEn
-          ? "Paste transcript or use desktop app on Web preview."
-          : "Tempel transkrip atau gunakan aplikasi desktop saat pratinjau Web.",
-      );
-      return;
-    }
+  const stopAndSummarizeMeeting = useCallback(
+    async (sessionOverride?: number, reachedLimit = false) => {
+      const activeClient = clientRef.current;
+      const hostSession = hostSessionRef.current;
+      const session = sessionOverride ?? activeMeetingSessionRef.current;
+      if (
+        !activeClient ||
+        session === null ||
+        activeMeetingSessionRef.current !== session ||
+        meetingSessionRef.current !== session ||
+        summarizingSessionRef.current === hostSession
+      ) {
+        return;
+      }
 
-    if (recording) {
+      const isHostCurrent = () =>
+        mountedRef.current && hostSessionRef.current === hostSession && clientRef.current === activeClient;
+      const isMeetingCurrent = () => isHostCurrent() && meetingSessionRef.current === session;
+
       if (maxDurationTimerRef.current) {
         clearTimeout(maxDurationTimerRef.current);
         maxDurationTimerRef.current = null;
       }
+      activeMeetingSessionRef.current = null;
       recordingRef.current = false;
-      setRecording(false);
-      setSummarizing(true);
-      setMeetingError(null);
+      summarizingSessionRef.current = hostSession;
+      if (mountedRef.current) {
+        setRecording(false);
+        setSummarizing(true);
+        setMeetingError(
+          reachedLimit
+            ? isEnRef.current
+              ? "Reached 15-minute safety limit — stopping and summarizing recording..."
+              : "Mencapai batas aman 15 menit — menghentikan dan merangkum rekaman..."
+            : null,
+        );
+      }
+
       let recordedUri: string | null = null;
       try {
-        await nativeRecorder.stop();
-        recordedUri = nativeRecorder.uri ?? null;
+        const rec = recorderRef.current;
+        await rec.stop();
+        recordedUri = rec.uri ?? null;
+        if (!isMeetingCurrent()) return;
         if (!recordedUri) {
-          if (mountedRef.current) {
-            setMeetingError(isEn ? "No audio captured." : "Tidak ada audio yang terekam.");
-          }
+          setMeetingError(isEnRef.current ? "No audio captured." : "Tidak ada audio yang terekam.");
           return;
         }
         const buf = await new ExpoFile(recordedUri).arrayBuffer();
+        if (!isMeetingCurrent()) return;
         if (buf.byteLength === 0) {
-          if (mountedRef.current) {
-            setMeetingError(isEn ? "Recorded audio was empty." : "Rekaman audio kosong.");
-          }
+          setMeetingError(isEnRef.current ? "Recorded audio was empty." : "Rekaman audio kosong.");
           return;
         }
         if (buf.byteLength > MAX_MEETING_AUDIO_BYTES) {
-          if (mountedRef.current) {
-            setMeetingError(
-              isEn
-                ? "Recording exceeds 18 MB limit. Try a shorter clip or paste a transcript."
-                : "Rekaman melebihi batas 18 MB. Coba rekaman lebih singkat atau tempel transkrip.",
-            );
-          }
+          setMeetingError(
+            isEnRef.current
+              ? "Recording exceeds 18 MB limit. Try a shorter clip or paste a transcript."
+              : "Rekaman melebihi batas 18 MB. Coba rekaman lebih singkat atau tempel transkrip.",
+          );
           return;
         }
         const mimeType = getNativeAudioMime(recordedUri);
-        const note = await client.summarizeMeetingAudio({
-          agentId: agents[0]?.id,
-          title: meetingTitle.trim() || undefined,
+        const note = await activeClient.summarizeMeetingAudio({
+          agentId: agentsRef.current[0]?.id,
+          title: meetingTitleRef.current.trim() || undefined,
           audioBase64: bytesToBase64(new Uint8Array(buf)),
           mimeType,
           audioSources: ["microphone"],
           postToThread: false,
           saveToMemory: true,
         });
-        if (mountedRef.current) {
-          setNotes((prev) => [note, ...prev]);
-          setMeetingTitle("");
+        if (!isHostCurrent()) return;
+        setNotes((prev) => [note, ...prev]);
+        setMeetingTitle("");
+        if (reachedLimit) {
+          setMeetingError(null);
         }
       } catch (err) {
-        if (mountedRef.current) {
+        if (isHostCurrent()) {
           setMeetingError(err instanceof Error ? err.message : String(err));
         }
       } finally {
@@ -245,30 +353,66 @@ export function EstopAndMeetingsSection({
             // Ignore cleanup failure
           }
         }
-        await setAudioModeAsync({
-          allowsRecording: false,
-          playsInSilentMode: true,
-        }).catch(() => {});
-        if (mountedRef.current) {
+        if (summarizingSessionRef.current === hostSession) {
+          summarizingSessionRef.current = null;
+        }
+        await resetNativeAudioModeIfIdle();
+        if (isHostCurrent()) {
           setSummarizing(false);
         }
       }
+    },
+    [resetNativeAudioModeIfIdle],
+  );
+
+  const handleRecordMeeting = async () => {
+    const activeClient = clientRef.current;
+    const hostSession = hostSessionRef.current;
+    if (!activeClient || summarizing || summarizingSessionRef.current === hostSession) return;
+    if (Platform.OS === "web") {
+      setMeetingError(
+        isEn
+          ? "Paste transcript or use desktop app on Web preview."
+          : "Tempel transkrip atau gunakan aplikasi desktop saat pratinjau Web.",
+      );
       return;
     }
 
+    if (recording || recordingRef.current || activeMeetingSessionRef.current !== null) {
+      await stopAndSummarizeMeeting();
+      return;
+    }
+
+    if (startingMeetingSessionRef.current !== null) return;
+
+    const session = ++meetingSessionRef.current;
+    const isMeetingCurrent = () =>
+      mountedRef.current &&
+      hostSessionRef.current === hostSession &&
+      clientRef.current === activeClient &&
+      meetingSessionRef.current === session;
+
+    startingMeetingSessionRef.current = session;
     setMeetingError(null);
+    let audioModeEnabled = false;
     try {
       const perm = await requestRecordingPermissionsAsync();
+      if (!isMeetingCurrent()) return;
       if (!perm.granted) {
         setMeetingError(strings.chatMicPermDictation);
         return;
       }
+      nativeAudioRecordingModeRef.current = true;
       await setAudioModeAsync({
         allowsRecording: true,
         playsInSilentMode: true,
       });
-      await nativeRecorder.prepareToRecordAsync();
-      nativeRecorder.record();
+      audioModeEnabled = true;
+      if (!isMeetingCurrent()) return;
+      await recorderRef.current.prepareToRecordAsync();
+      if (!isMeetingCurrent()) return;
+      recorderRef.current.record();
+      activeMeetingSessionRef.current = session;
       recordingRef.current = true;
       setRecording(true);
       if (maxDurationTimerRef.current) {
@@ -276,27 +420,34 @@ export function EstopAndMeetingsSection({
       }
       maxDurationTimerRef.current = setTimeout(() => {
         maxDurationTimerRef.current = null;
-        if (!mountedRef.current || !recordingRef.current) return;
-        setMeetingError(
-          isEn
-            ? "Reached 15-minute safety limit — stopping and summarizing recording..."
-            : "Mencapai batas aman 15 menit — menghentikan dan merangkum rekaman...",
-        );
-        void handleRecordMeeting();
+        if (!isMeetingCurrent() || !recordingRef.current) return;
+        void stopAndSummarizeMeeting(session, true);
       }, MAX_MEETING_DURATION_MS);
     } catch (err) {
+      if (activeMeetingSessionRef.current === session) {
+        activeMeetingSessionRef.current = null;
+      }
       recordingRef.current = false;
-      await setAudioModeAsync({
-        allowsRecording: false,
-        playsInSilentMode: true,
-      }).catch(() => {});
-      setMeetingError(err instanceof Error ? err.message : String(err));
+      if (isMeetingCurrent()) {
+        setRecording(false);
+        setMeetingError(err instanceof Error ? err.message : String(err));
+      }
+    } finally {
+      if (startingMeetingSessionRef.current === session) {
+        startingMeetingSessionRef.current = null;
+      }
+      if (audioModeEnabled && activeMeetingSessionRef.current !== session) {
+        await resetNativeAudioModeIfIdle();
+      }
     }
   };
 
   const handleSummarizeTranscript = async () => {
     const clean = manualTranscript.trim();
-    if (!client || !clean || summarizing) return;
+    const hostSession = hostSessionRef.current;
+    if (!client || !clean || summarizing || summarizingSessionRef.current === hostSession) return;
+    const isCurrent = () => mountedRef.current && hostSessionRef.current === hostSession;
+    summarizingSessionRef.current = hostSession;
     setSummarizing(true);
     setMeetingError(null);
     try {
@@ -309,13 +460,40 @@ export function EstopAndMeetingsSection({
         postToThread: false,
         saveToMemory: true,
       });
+      if (!isCurrent()) return;
       setNotes((prev) => [note, ...prev]);
       setManualTranscript("");
       setMeetingTitle("");
     } catch (err) {
+      if (!isCurrent()) return;
       setMeetingError(err instanceof Error ? err.message : String(err));
     } finally {
-      setSummarizing(false);
+      if (summarizingSessionRef.current === hostSession) {
+        summarizingSessionRef.current = null;
+      }
+      if (isCurrent()) {
+        setSummarizing(false);
+      }
+    }
+  };
+
+  const handleDeleteNote = async (noteId: string) => {
+    const hostSession = hostSessionRef.current;
+    if (!client || deletingNoteIdsRef.current.has(noteId)) return;
+    const isCurrent = () => mountedRef.current && hostSessionRef.current === hostSession;
+    deletingNoteIdsRef.current.add(noteId);
+    setMeetingError(null);
+    try {
+      const ok = await client.deleteMeetingNote(noteId);
+      if (!isCurrent()) return;
+      if (ok) {
+        setNotes((prev) => prev.filter((n) => n.id !== noteId));
+      }
+    } catch (err) {
+      if (!isCurrent()) return;
+      setMeetingError(err instanceof Error ? err.message : String(err));
+    } finally {
+      deletingNoteIdsRef.current.delete(noteId);
     }
   };
 
@@ -512,15 +690,7 @@ export function EstopAndMeetingsSection({
               <Text style={[styles.kvTitle, { flex: 1 }]} numberOfLines={1}>
                 {note.title}
               </Text>
-              <MotionPressable
-                haptic="warning"
-                onPress={() => {
-                  if (!client) return;
-                  void client.deleteMeetingNote(note.id).then((ok) => {
-                    if (ok) setNotes((prev) => prev.filter((n) => n.id !== note.id));
-                  });
-                }}
-              >
+              <MotionPressable haptic="warning" onPress={() => void handleDeleteNote(note.id)}>
                 <Text style={{ color: palette.danger, fontSize: 11, fontWeight: "600" }}>
                   {strings.deleteText}
                 </Text>
