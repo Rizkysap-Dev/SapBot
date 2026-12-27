@@ -36,6 +36,7 @@ import {
 } from "lucide-react";
 import { useRef, useState } from "react";
 import { diagnoseRemoteConnectionError } from "../../../shared/pairing-diagnostics.js";
+import { providerCheckTarget } from "../../../shared/productivity-helpers.js";
 import { useI18n } from "../i18n.js";
 import { BotAvatar, BotShapeAndColorPicker } from "./BotAvatar.js";
 import { BrandIcon } from "./BrandIcon.js";
@@ -137,6 +138,7 @@ export function FirstRunFlow({
     type: "error" | "success";
     text: string;
   } | null>(null);
+  const providerRevision = useRef(0);
   const [testingProvider, setTestingProvider] = useState(false);
   const [providerTestResult, setProviderTestResult] = useState<ProviderConnectionTestResult | null>(null);
   const [computerUseConsent, setComputerUseConsent] = useState(true);
@@ -550,12 +552,15 @@ export function FirstRunFlow({
   };
 
   const handleSaveInlineKey = async () => {
-    if (!apiKeyProviderId || !apiKeyDraft.trim()) return;
+    if (!apiKeyProviderId || !apiKeyDraft.trim() || testingProvider) return;
+    const revision = ++providerRevision.current;
     setStatusMessage(null);
     setProviderTestResult(null);
     try {
       await onSaveCredential({ providerId: apiKeyProviderId, apiKey: apiKeyDraft.trim() });
       await onRefreshProviders(true);
+      if (revision !== providerRevision.current) return;
+      if (apiKeyProviderId !== selectedProviderId) setSelectedModel("");
       setSelectedProviderId(apiKeyProviderId);
       setStatusMessage({
         type: "success",
@@ -574,34 +579,45 @@ export function FirstRunFlow({
     }
   };
 
+  const checkTarget = providerCheckTarget(
+    selectedProviderId,
+    selectedModel,
+    apiKeyDraft.trim() ? apiKeyProviderId : null,
+  );
   const handleTestProviderConnection = async () => {
-    if (!selectedProviderId) return;
+    if (!checkTarget.providerId || testingProvider) return;
+    const revision = ++providerRevision.current;
+    const target = checkTarget;
     setTestingProvider(true);
     setStatusMessage(null);
     setProviderTestResult(null);
     try {
       if (apiKeyProviderId && apiKeyDraft.trim()) {
         await onSaveCredential({ providerId: apiKeyProviderId, apiKey: apiKeyDraft.trim() });
-        setSelectedProviderId(apiKeyProviderId);
+        if (revision !== providerRevision.current) return;
+        setSelectedProviderId(target.providerId);
+        setSelectedModel(target.model);
         setApiKeyDraft("");
         setApiKeyProviderId(null);
       }
-      const res = await window.sapbot.testProviderConnection(selectedProviderId, {
-        model: selectedModel.trim() || undefined,
+      const res = await window.sapbot.testProviderConnection(target.providerId, {
+        model: target.model || undefined,
         liveTurn: true,
       });
+      if (revision !== providerRevision.current) return;
       setProviderTestResult(res);
       await onRefreshProviders(true);
     } catch (err) {
+      if (revision !== providerRevision.current) return;
       const message =
         err instanceof Error
           ? err.message
           : t("Failed to test provider connection.", "Gagal menguji koneksi penyedia AI.");
       setProviderTestResult({
         ok: false,
-        providerId: selectedProviderId,
-        displayName: getProviderDescriptor(selectedProviderId)?.displayName ?? selectedProviderId,
-        model: selectedModel.trim() || getProviderDescriptor(selectedProviderId)?.defaultModel || "",
+        providerId: target.providerId,
+        displayName: getProviderDescriptor(target.providerId)?.displayName ?? target.providerId,
+        model: target.model || getProviderDescriptor(target.providerId)?.defaultModel || "",
         configured: false,
         available: false,
         liveChecked: false,
@@ -717,8 +733,8 @@ export function FirstRunFlow({
                 </h2>
                 <p className="mt-1 text-xs text-[var(--k3-text-secondary)]">
                   {t(
-                    `Choose whether to run 100% locally on this ${hostWordEn}, or connect this ${hostWordEn} to your 24/7 Remote VPS (with optional Hybrid ${isMac ? "Mac" : "Host"} Node).`,
-                    `Pilih apakah ingin berjalan 100% lokal di ${hostWordId} ini, atau hubungkan ${hostWordId} ini ke Server VPS 24/7 Anda (dengan opsi Hybrid ${isMac ? "Mac" : "Komputer"} Node).`,
+                    `Choose where to host your workspace. Run it on this ${hostWordEn} or connect to a remote server.`,
+                    `Pilih lokasi ruang kerja. Gunakan ${hostWordId} ini atau hubungkan ke server jarak jauh.`,
                   )}
                 </p>
               </div>
@@ -743,18 +759,18 @@ export function FirstRunFlow({
                     {path === "plan" && <CheckCircle2 className="h-5 w-5 text-[#2CE58B]" />}
                   </div>
                   <div className="mt-3.5 text-sm font-semibold text-[var(--k3-text-primary)]">
-                    {t(`Local ${hostWordEn} • Cloud AI / CLI`, `${hostWordId} Lokal • Paket AI / CLI`)}
+                    {t(`Local ${hostWordEn} • Cloud AI / CLI`, `${hostWordId} Lokal • AI Cloud / CLI`)}
                   </div>
                   <p className="mt-1 text-xs leading-relaxed text-[var(--k3-text-secondary)]">
                     {t(
-                      `Run 100% on this ${hostWordEn} using Claude Code, Codex / ChatGPT, Gemini CLI, Copilot, OpenCode, or API keys.`,
-                      `Jalan 100% di ${hostWordId} ini menggunakan Claude Code, Codex / ChatGPT, Gemini CLI, Copilot, OpenCode, atau kunci API.`,
+                      `Your workspace stays on this ${hostWordEn}. Cloud providers process prompts and any attachments sent to them.`,
+                      `Ruang kerja tersimpan di ${hostWordId} ini. Penyedia cloud memproses prompt dan lampiran yang dikirim kepadanya.`,
                     )}
                   </p>
                   <div className="mt-auto pt-3 font-mono text-[11px] font-medium text-[#2CE58B]">
                     {t(
-                      `${connectedProviders.length} provider${connectedProviders.length === 1 ? "" : "s"} detected ready`,
-                      `${connectedProviders.length} penyedia terdeteksi siap`,
+                      `${connectedProviders.length} provider${connectedProviders.length === 1 ? "" : "s"} configured or available`,
+                      `${connectedProviders.length} penyedia dikonfigurasi atau tersedia`,
                     )}
                   </div>
                 </button>
@@ -776,16 +792,16 @@ export function FirstRunFlow({
                     {path === "free" && <CheckCircle2 className="h-5 w-5 text-[#2CE58B]" />}
                   </div>
                   <div className="mt-3.5 text-sm font-semibold text-[var(--k3-text-primary)]">
-                    {t(`Local ${hostWordEn} • Offline Free`, `${hostWordId} Lokal • Model Gratis`)}
+                    {t(`Local ${hostWordEn} • Local model`, `${hostWordId} Lokal • Model Gratis`)}
                   </div>
                   <p className="mt-1 text-xs leading-relaxed text-[var(--k3-text-secondary)]">
                     {t(
-                      `Zero sign-in required. Run completely offline on Ollama or LM Studio on this ${hostWordEn}.`,
-                      `Tanpa login. Berjalan 100% luring dengan Ollama atau LM Studio langsung di ${hostWordId} ini.`,
+                      `Run a downloaded model on this ${hostWordEn}. Web tools and connected services may still send data online.`,
+                      `Jalankan model yang sudah diunduh di ${hostWordId} ini. Alat web dan layanan terhubung tetap dapat mengirim data ke luar.`,
                     )}
                   </p>
                   <div className="mt-auto pt-3 font-mono text-[11px] font-medium text-[var(--k3-text-secondary)]">
-                    {t("100% offline · No subscription", "100% luring · Tanpa langganan")}
+                    {t("Local inference · No subscription", "Model lokal · Tanpa langganan")}
                   </div>
                 </button>
 
@@ -938,6 +954,11 @@ export function FirstRunFlow({
                   variant="form"
                   onRefreshProviders={onRefreshProviders}
                   onSelect={(nextProv, nextModel) => {
+                    providerRevision.current++;
+                    if (apiKeyProviderId && apiKeyProviderId !== nextProv) {
+                      setApiKeyProviderId(null);
+                      setApiKeyDraft("");
+                    }
                     setSelectedProviderId(nextProv);
                     setSelectedModel(nextModel);
                     setProviderTestResult(null);
@@ -953,7 +974,7 @@ export function FirstRunFlow({
                   </div>
                   <button
                     type="button"
-                    disabled={testingProvider || !selectedProviderId}
+                    disabled={testingProvider || !checkTarget.providerId}
                     onClick={() => void handleTestProviderConnection()}
                     className="inline-flex items-center gap-1.5 rounded-[8px] border border-[#5E6AD2]/40 bg-[#5E6AD2]/15 px-3 py-1.5 text-xs font-semibold text-[#8A94E8] transition hover:bg-[#5E6AD2]/25 disabled:opacity-50"
                   >
@@ -964,7 +985,8 @@ export function FirstRunFlow({
                     )}
                     {testingProvider
                       ? t("Testing Connection...", "Menguji Koneksi...")
-                      : t("Test AI Connection", "Uji Koneksi AI")}
+                      : t("Test AI Connection", "Uji Koneksi AI")}{" "}
+                    {getProviderDescriptor(checkTarget.providerId)?.displayName ?? checkTarget.providerId}
                   </button>
                 </div>
 
@@ -1106,6 +1128,8 @@ export function FirstRunFlow({
                           <button
                             type="button"
                             onClick={() => {
+                              providerRevision.current++;
+                              setProviderTestResult(null);
                               setApiKeyProviderId(prov.id);
                               setApiKeyDraft("");
                               requestAnimationFrame(() => {
@@ -1157,7 +1181,11 @@ export function FirstRunFlow({
                     </span>
                     <button
                       type="button"
-                      onClick={() => setApiKeyProviderId(null)}
+                      onClick={() => {
+                        providerRevision.current++;
+                        setApiKeyDraft("");
+                        setApiKeyProviderId(null);
+                      }}
                       className="text-[var(--k3-text-secondary)] hover:text-[var(--k3-text-primary)]"
                     >
                       {t("Cancel", "Batal")}
@@ -1167,7 +1195,11 @@ export function FirstRunFlow({
                     <PasswordInput
                       wrapperClassName="flex-1"
                       value={apiKeyDraft}
-                      onChange={(e) => setApiKeyDraft(e.target.value)}
+                      onChange={(e) => {
+                        providerRevision.current++;
+                        setProviderTestResult(null);
+                        setApiKeyDraft(e.target.value);
+                      }}
                       aria-label={t(
                         `API Key for ${getProviderDescriptor(apiKeyProviderId)?.displayName ?? apiKeyProviderId}`,
                         `Kunci API untuk ${getProviderDescriptor(apiKeyProviderId)?.displayName ?? apiKeyProviderId}`,
@@ -1175,7 +1207,11 @@ export function FirstRunFlow({
                       placeholder="sk-..."
                       className="k3-input w-full px-3 py-1.5 text-xs"
                     />
-                    <button type="submit" className="k3-cta-primary px-3 py-1.5 text-xs transition">
+                    <button
+                      type="submit"
+                      disabled={testingProvider}
+                      className="k3-cta-primary px-3 py-1.5 text-xs transition"
+                    >
                       {t("Save Key", "Simpan Kunci")}
                     </button>
                   </div>

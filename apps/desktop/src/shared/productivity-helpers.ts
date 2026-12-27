@@ -16,6 +16,22 @@ export const SPOTLIGHT_QUICK_ACTIONS: readonly SpotlightQuickActionDef[] = [
   { id: "review", labelEn: "Review Code", labelId: "Review Kode" },
 ];
 
+export function spotlightSource(prompt: string, capture: { ocrText: string } | null) {
+  if (capture)
+    return {
+      kind: prompt.trim() ? "screen-and-text" : "screen",
+      text: prompt.trim() || capture.ocrText.trim(),
+    } as const;
+  if (prompt.trim()) return { kind: "text", text: prompt.trim() } as const;
+  return { kind: "clipboard", text: "" } as const;
+}
+
+export function providerCheckTarget(providerId: string, model: string, credentialProvider: string | null) {
+  if (credentialProvider && credentialProvider !== providerId)
+    return { providerId: credentialProvider, model: "" };
+  return { providerId, model: model.trim() };
+}
+
 export function buildSpotlightQuickActionPrompt(
   actionId: SpotlightQuickActionId,
   sourceText: string,

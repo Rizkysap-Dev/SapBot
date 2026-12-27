@@ -6,7 +6,9 @@ import type { Agent, Message } from "@sapbot/contracts";
 import {
   buildSpotlightQuickActionPrompt,
   extractMessageDeliverables,
+  providerCheckTarget,
   SPOTLIGHT_QUICK_ACTIONS,
+  spotlightSource,
   suggestIssueAutoTriage,
 } from "../shared/productivity-helpers.js";
 
@@ -164,5 +166,25 @@ describe("Desktop Productivity — Spotlight Quick Actions, Kanban Auto-Triage &
       "utf8",
     );
     assert.ok(msgCardSrc.includes("extractMessageDeliverables"));
+  });
+});
+
+it("keeps an image-only action separate from clipboard text", () => {
+  assert.deepEqual(spotlightSource("", { ocrText: "" }), { kind: "screen", text: "" });
+  assert.equal(spotlightSource("", { ocrText: "caption" }).text, "caption");
+  assert.equal(spotlightSource("typed", { ocrText: "caption" }).kind, "screen-and-text");
+  assert.equal(spotlightSource("typed", null).kind, "text");
+  assert.equal(spotlightSource("", null).kind, "clipboard");
+});
+
+it("resets a provider-specific model only when the credential target changes", () => {
+  assert.deepEqual(providerCheckTarget("primary", "model-a", "other"), { providerId: "other", model: "" });
+  assert.deepEqual(providerCheckTarget("primary", "model-a", "primary"), {
+    providerId: "primary",
+    model: "model-a",
+  });
+  assert.deepEqual(providerCheckTarget("primary", "model-a", null), {
+    providerId: "primary",
+    model: "model-a",
   });
 });
