@@ -2055,4 +2055,95 @@ describe("Mobile pairing, storage, crypto lock, client & color helpers", () => {
       globalThis.fetch = origFetch;
     }
   });
+
+  it("supports Delta Brief config/generate and Memory Correction Impact preview/apply in SapBotMobileClient", async () => {
+    const { SapBotMobileClient } = await import("../client");
+    const origFetch = globalThis.fetch;
+    const calls: Array<{ url: string; method: string; headers: Record<string, string>; body: string }> = [];
+
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input.toString();
+      const method = (init?.method ?? "GET").toUpperCase();
+      const hdrs: Record<string, string> = {};
+      if (init?.headers) {
+        for (const [k, v] of Object.entries(init.headers as Record<string, string>)) {
+          hdrs[k.toLowerCase()] = v;
+        }
+      }
+      const body = typeof init?.body === "string" ? init.body : "";
+      calls.push({ url, method, headers: hdrs, body });
+      if (url.endsWith("/api/memories/correction-preview")) {
+        return new Response(
+          JSON.stringify({
+            preview: {
+              hasImpact: true,
+              subject: "release day",
+              proposedValue: "Thursday",
+              targetScope: "private",
+              targetChannelId: null,
+              targetThreadId: null,
+              affectedMemories: [],
+              readerAgentIds: ["a-1"],
+              potentiallyAffectedRoutines: [],
+              recommendedModes: ["project-only", "global-preference", "one-time"],
+            },
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.endsWith("/api/memories/correction-apply")) {
+        return new Response(
+          JSON.stringify({
+            result: {
+              mode: "global-preference",
+              applied: true,
+              createdMemory: null,
+              supersededMemoryIds: ["m-1"],
+            },
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.endsWith("/api/briefs/config")) {
+        return new Response(JSON.stringify({ config: { briefMode: "delta", requireDailyProof: false } }), {
+          status: 200,
+        });
+      }
+      return new Response(JSON.stringify({ brief: { id: "b-1", title: "SapBot Delta Brief" } }), {
+        status: 201,
+      });
+    }) as unknown as typeof fetch;
+
+    try {
+      const client = new SapBotMobileClient({ url: "https://vps.example.com", token: "tok-1" });
+      const preview = await client.previewMemoryCorrectionImpact({
+        agentId: "a-1",
+        newContent: "Release day is Thursday",
+        scope: "private",
+      });
+      expect(preview.hasImpact).toBe(true);
+
+      const applied = await client.applyMemoryCorrectionWithScope(
+        {
+          agentId: "a-1",
+          newContent: "Release day is Thursday",
+          mode: "global-preference",
+          scope: "private",
+        },
+        "4321",
+      );
+      expect(applied.supersededMemoryIds).toEqual(["m-1"]);
+      expect(calls[1]?.headers["x-sapbot-admin-pin"]).toBe("4321");
+
+      const cfg = await client.updateDailyBriefConfig({ briefMode: "delta" }, "4321");
+      expect(cfg.briefMode).toBe("delta");
+      expect(calls[2]?.headers["x-sapbot-admin-pin"]).toBe("4321");
+
+      const brief = await client.generateDailyBrief({ kind: "manual", deliver: true, mode: "delta" });
+      expect(brief.id).toBe("b-1");
+      expect(JSON.parse(calls[3]?.body ?? "{}").mode).toBe("delta");
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+  });
 });
