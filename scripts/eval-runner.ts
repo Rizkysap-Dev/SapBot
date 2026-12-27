@@ -65,18 +65,38 @@ async function runOptionalLiveProbe(): Promise<LiveCheckResult | null> {
 async function main(): Promise<void> {
   const args = new Set(process.argv.slice(2));
   const jsonOutput = args.has("--json");
-  const liveMode = args.has("--live");
+  const requireLive = args.has("--require-live");
+  const liveMode = args.has("--live") || requireLive;
 
   const report = runOfflineEvalSuite();
   const liveProbe = liveMode ? await runOptionalLiveProbe() : null;
-  const allPassed = report.passed && (!liveMode || !liveProbe || liveProbe.passed);
+  const liveSkipReason =
+    liveMode && !liveProbe ? "Missing ANTHROPIC_API_KEY or OPENAI_API_KEY credentials." : null;
+  const liveStatus: "passed" | "failed" | "skipped" | "not-requested" = !liveMode
+    ? "not-requested"
+    : liveProbe
+      ? liveProbe.passed
+        ? "passed"
+        : "failed"
+      : requireLive
+        ? "failed"
+        : "skipped";
+  const allPassed = report.passed && liveStatus !== "failed";
 
   if (jsonOutput) {
     console.log(
       JSON.stringify(
         {
           ...report,
-          ...(liveMode ? { mode: "live", liveProbe } : {}),
+          ...(liveMode
+            ? {
+                mode: "live",
+                requireLive,
+                liveStatus,
+                ...(liveSkipReason ? { liveSkipReason } : {}),
+                liveProbe,
+              }
+            : {}),
           passed: allPassed,
         },
         null,
@@ -85,7 +105,7 @@ async function main(): Promise<void> {
     );
   } else {
     console.log(
-      `\n[SapBot Eval] mode=${liveMode ? "live" : "offline"} duration=${report.durationMs}ms passed=${report.summary.passedSuites}/${report.summary.totalSuites}`,
+      `\n[SapBot Eval] mode=${liveMode ? "live" : "offline"} duration=${report.durationMs}ms passed=${report.summary.passedSuites}/${report.summary.totalSuites}${liveMode ? ` live=${liveStatus}` : ""}`,
     );
     for (const suite of report.suites) {
       const icon = suite.passed ? "PASS" : "FAIL";
@@ -96,9 +116,13 @@ async function main(): Promise<void> {
         console.log(
           `  [${liveProbe.passed ? "PASS" : "FAIL"}] live_provider_probe (${liveProbe.provider}/${liveProbe.model}, ${liveProbe.latencyMs}ms) — ${liveProbe.detail}`,
         );
+      } else if (requireLive) {
+        console.log(
+          `  [FAIL] live_provider_probe — ${liveSkipReason} (--require-live requires real provider credentials)`,
+        );
       } else {
         console.log(
-          "  [SKIP] live_provider_probe — Set ANTHROPIC_API_KEY or OPENAI_API_KEY to run live API probe.",
+          `  [SKIP] live_provider_probe — ${liveSkipReason} Pass --require-live to fail when credentials are absent.`,
         );
       }
     }

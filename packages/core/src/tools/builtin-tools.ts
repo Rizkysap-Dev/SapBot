@@ -749,6 +749,182 @@ export class SapBotToolEngine {
     return evalRes.allowed;
   }
 
+  /**
+   * Resolves the effective permission status and rule origin for every registered
+   * built-in and connected MCP tool given an agent, host mode, and runtime policy.
+   */
+  resolveEffectiveToolPermissions(
+    agent: Agent,
+    options?: { platform?: NodeJS.Platform; hostMode?: "local" | "vps" },
+  ): Array<{
+    name: string;
+    source: "builtin" | "mcp";
+    risk: BuiltinTool["risk"];
+    status: "available" | "conditional" | "denied";
+    ruleSource: "platform" | "capability-flag" | "host-mode" | "policy-deny" | "policy-approval" | "default";
+    reason: string;
+    exposedInSchema: boolean;
+  }> {
+    const platform = options?.platform ?? process.platform;
+    const hostMode = options?.hostMode ?? this.#deps.hostMode ?? "local";
+    const entries: Array<{
+      name: string;
+      source: "builtin" | "mcp";
+      risk: BuiltinTool["risk"];
+      status: "available" | "conditional" | "denied";
+      ruleSource:
+        | "platform"
+        | "capability-flag"
+        | "host-mode"
+        | "policy-deny"
+        | "policy-approval"
+        | "default";
+      reason: string;
+      exposedInSchema: boolean;
+    }> = [];
+
+    for (const tool of this.#builtins.values()) {
+      if (tool.name === "apple_app" && platform !== "darwin") {
+        entries.push({
+          name: tool.name,
+          source: "builtin",
+          risk: tool.risk,
+          status: "denied",
+          ruleSource: "platform",
+          reason: "macOS-only built-in tool is hidden on non-darwin hosts.",
+          exposedInSchema: false,
+        });
+        continue;
+      }
+      if (tool.name === "computer_use" && !agent.computerUse) {
+        entries.push({
+          name: tool.name,
+          source: "builtin",
+          risk: tool.risk,
+          status: "denied",
+          ruleSource: "capability-flag",
+          reason: "Disabled because agent computerUse capability is off.",
+          exposedInSchema: false,
+        });
+        continue;
+      }
+      if ((tool.name === "create_routine" || tool.name === "run_workflow") && !agent.allowAutomation) {
+        entries.push({
+          name: tool.name,
+          source: "builtin",
+          risk: tool.risk,
+          status: "denied",
+          ruleSource: "capability-flag",
+          reason: "Disabled because agent allowAutomation capability is off.",
+          exposedInSchema: false,
+        });
+        continue;
+      }
+
+      const evalRes = evaluateAgentRuntimePolicy({
+        agent,
+        toolName: tool.name,
+        toolRisk: tool.risk,
+        hostMode,
+        skipCategoryCheckForSchema: false,
+      });
+      const schemaEval = evaluateAgentRuntimePolicy({
+        agent,
+        toolName: tool.name,
+        toolRisk: tool.risk,
+        hostMode,
+        skipCategoryCheckForSchema: true,
+      });
+
+      if (!evalRes.allowed) {
+        const isHostBlock =
+          hostMode === "vps" && Boolean(evalRes.denialReason?.toLowerCase().includes("vps"));
+        entries.push({
+          name: tool.name,
+          source: "builtin",
+          risk: tool.risk,
+          status: "denied",
+          ruleSource: isHostBlock ? "host-mode" : "policy-deny",
+          reason: evalRes.denialReason ?? `Blocked by ${agent.permissionMode} policy.`,
+          exposedInSchema: schemaEval.allowed,
+        });
+      } else if (evalRes.approvalRequired) {
+        entries.push({
+          name: tool.name,
+          source: "builtin",
+          risk: tool.risk,
+          status: "conditional",
+          ruleSource: "policy-approval",
+          reason: evalRes.approvalReason ?? `Requires Owner approval in ${agent.permissionMode} mode.`,
+          exposedInSchema: schemaEval.allowed,
+        });
+      } else {
+        entries.push({
+          name: tool.name,
+          source: "builtin",
+          risk: tool.risk,
+          status: "available",
+          ruleSource: "default",
+          reason: `Allowed automatically in ${agent.permissionMode} mode on ${hostMode} host.`,
+          exposedInSchema: schemaEval.allowed,
+        });
+      }
+    }
+
+    for (const [alias, target] of this.#listConnectedMcpTargets().entries()) {
+      const risk = isReadOnlyMcpToolName(alias) ? "read" : "external";
+      const evalRes = evaluateAgentRuntimePolicy({
+        agent,
+        toolName: alias,
+        toolRisk: risk,
+        hostMode,
+        mcpServerName: target.server.name,
+        skipCategoryCheckForSchema: false,
+      });
+      const schemaEval = evaluateAgentRuntimePolicy({
+        agent,
+        toolName: alias,
+        toolRisk: risk,
+        hostMode,
+        mcpServerName: target.server.name,
+        skipCategoryCheckForSchema: true,
+      });
+      if (!evalRes.allowed) {
+        entries.push({
+          name: alias,
+          source: "mcp",
+          risk,
+          status: "denied",
+          ruleSource: "policy-deny",
+          reason: evalRes.denialReason ?? `Blocked MCP tool from ${target.server.name}.`,
+          exposedInSchema: schemaEval.allowed,
+        });
+      } else if (evalRes.approvalRequired) {
+        entries.push({
+          name: alias,
+          source: "mcp",
+          risk,
+          status: "conditional",
+          ruleSource: "policy-approval",
+          reason: evalRes.approvalReason ?? `MCP tool requires approval in ${agent.permissionMode} mode.`,
+          exposedInSchema: schemaEval.allowed,
+        });
+      } else {
+        entries.push({
+          name: alias,
+          source: "mcp",
+          risk,
+          status: "available",
+          ruleSource: "default",
+          reason: `Allowed MCP tool from ${target.server.name} in ${agent.permissionMode} mode.`,
+          exposedInSchema: schemaEval.allowed,
+        });
+      }
+    }
+
+    return entries;
+  }
+
   async #enforcePermissionGate(
     tool: BuiltinTool,
     args: Record<string, unknown>,

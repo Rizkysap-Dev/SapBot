@@ -188,7 +188,13 @@ describe("MCP Autonomy, Live Full-Access & Per-Server Approvals", () => {
       };
       if (body.method === "initialize") {
         res.writeHead(200, { "Content-Type": "application/json", "mcp-session-id": "s-1" });
-        res.end(JSON.stringify({ jsonrpc: "2.0", id: body.id, result: { capabilities: {} } }));
+        res.end(
+          JSON.stringify({
+            jsonrpc: "2.0",
+            id: body.id,
+            result: { protocolVersion: "2025-06-18", capabilities: {} },
+          }),
+        );
         return;
       }
       if (body.method === "notifications/initialized") {
@@ -326,7 +332,13 @@ describe("MCP Autonomy, Live Full-Access & Per-Server Approvals", () => {
       };
       if (body.method === "initialize") {
         res.writeHead(200, { "Content-Type": "application/json", "mcp-session-id": "s-2" });
-        res.end(JSON.stringify({ jsonrpc: "2.0", id: body.id, result: { capabilities: {} } }));
+        res.end(
+          JSON.stringify({
+            jsonrpc: "2.0",
+            id: body.id,
+            result: { protocolVersion: "2025-06-18", capabilities: {} },
+          }),
+        );
         return;
       }
       if (body.method === "notifications/initialized") {

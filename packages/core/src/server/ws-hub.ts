@@ -345,10 +345,12 @@ export class BridgeWsHub {
       }
     };
 
+    let speechGeneration = 0;
     const runVoiceTurn = async (sessionId: string, directText?: string) => {
       const session = this.orchestrator.realtimeVoice.getSession(sessionId);
       if (!session || session.state === "closed") return;
       const startedAt = Date.now();
+      const turnSpeechGen = ++speechGeneration;
 
       const thinkingSession = this.orchestrator.realtimeVoice.setState(sessionId, "thinking");
       sendJson({ type: "session.state", session: thinkingSession });
@@ -395,7 +397,10 @@ export class BridgeWsHub {
 
       let reply = "";
       try {
-        reply = await this.orchestrator.runQuickPrompt(session.agentId, transcript);
+        reply = await this.orchestrator.runQuickPrompt(session.agentId, transcript, [], {
+          threadId: session.threadId ?? undefined,
+          signal: abortCtrl.signal,
+        });
       } catch (err) {
         if (abortCtrl.signal.aborted) return;
         this.orchestrator.realtimeVoice.setState(sessionId, "listening");
@@ -407,7 +412,9 @@ export class BridgeWsHub {
         return;
       }
 
-      if (abortCtrl.signal.aborted || activeSessionId !== sessionId) return;
+      if (abortCtrl.signal.aborted || activeSessionId !== sessionId || speechGeneration !== turnSpeechGen) {
+        return;
+      }
 
       this.orchestrator.realtimeVoice.recordTurnMetrics(sessionId, Date.now() - startedAt);
       const speakingSession = this.orchestrator.realtimeVoice.setState(sessionId, "speaking");
@@ -416,7 +423,9 @@ export class BridgeWsHub {
       const { readySentences, remainder } = splitIncrementalSpeechSentences(reply);
       const chunks = [...readySentences, ...(remainder.trim() ? [remainder.trim()] : [])];
       for (let i = 0; i < chunks.length; i += 1) {
-        if (abortCtrl.signal.aborted || activeSessionId !== sessionId) return;
+        if (abortCtrl.signal.aborted || activeSessionId !== sessionId || speechGeneration !== turnSpeechGen) {
+          return;
+        }
         const sentence = chunks[i] ?? "";
         if (!sentence) continue;
         let audioBase64: string | undefined;
@@ -430,7 +439,9 @@ export class BridgeWsHub {
         } catch {
           // Graceful text-only fallback when TTS provider is not configured
         }
-        if (abortCtrl.signal.aborted || activeSessionId !== sessionId) return;
+        if (abortCtrl.signal.aborted || activeSessionId !== sessionId || speechGeneration !== turnSpeechGen) {
+          return;
+        }
         sendJson({
           type: "speech.chunk",
           sessionId,
@@ -440,7 +451,9 @@ export class BridgeWsHub {
         });
       }
 
-      if (abortCtrl.signal.aborted || activeSessionId !== sessionId) return;
+      if (abortCtrl.signal.aborted || activeSessionId !== sessionId || speechGeneration !== turnSpeechGen) {
+        return;
+      }
       const doneSession = this.orchestrator.realtimeVoice.setState(sessionId, "listening");
       sendJson({ type: "turn.completed", sessionId, transcript, reply, session: doneSession });
     };
@@ -472,7 +485,7 @@ export class BridgeWsHub {
           sampleRateHz: typeof msg.sampleRateHz === "number" ? msg.sampleRateHz : undefined,
         });
         activeSessionId = session.id;
-        sendJson({ type: "session.ready", session });
+        sendJson({ type: "session.ready", session, standaloneSession: !session.threadId });
         return;
       }
 
@@ -503,8 +516,22 @@ export class BridgeWsHub {
       }
 
       if (kind === "barge_in") {
-        const session = this.orchestrator.triggerVoiceBargeIn(targetSessionId);
-        sendJson({ type: "barge_in.ack", session });
+        speechGeneration += 1;
+        const cancelTurn = !(msg.mode === "mute" || msg.cancelTurn === false);
+        const session = this.orchestrator.realtimeVoice.triggerBargeIn(targetSessionId, { cancelTurn });
+        sendJson({
+          type: "barge_in.ack",
+          mode: cancelTurn ? "cancel" : "mute",
+          turnCancelled: cancelTurn,
+          session,
+        });
+        return;
+      }
+
+      if (kind === "turn.cancel") {
+        speechGeneration += 1;
+        const session = this.orchestrator.realtimeVoice.triggerBargeIn(targetSessionId, { cancelTurn: true });
+        sendJson({ type: "turn.cancelled", turnCancelled: true, session });
         return;
       }
 
@@ -514,7 +541,14 @@ export class BridgeWsHub {
         const pcmBytes = Buffer.from(b64, "base64");
         const result = this.orchestrator.realtimeVoice.ingestAudioChunk(targetSessionId, pcmBytes);
         if (result.bargedIn) {
-          sendJson({ type: "barge_in.ack", rms: result.rms, session: result.session });
+          speechGeneration += 1;
+          sendJson({
+            type: "barge_in.ack",
+            mode: "cancel",
+            turnCancelled: true,
+            rms: result.rms,
+            session: result.session,
+          });
         } else if (result.speechDetected) {
           sendJson({ type: "vad.speech", rms: result.rms, sessionId: targetSessionId });
         }

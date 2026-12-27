@@ -264,21 +264,26 @@ export class RealtimeVoiceService {
   }
 
   /**
-   * Immediately halts active TTS playback and aborts any in-flight voice turn for the session.
+   * Immediately halts active TTS playback. When `cancelTurn` is true (default),
+   * also aborts any in-flight agent turn; when false, mutes audio only so callers
+   * can distinguish audio interruption from explicit task cancellation.
    */
-  triggerBargeIn(sessionId: string): RealtimeVoiceSession | null {
+  triggerBargeIn(sessionId: string, options?: { cancelTurn?: boolean }): RealtimeVoiceSession | null {
     const session = this.#sessions.get(sessionId);
     if (!session || session.state === "closed") return null;
 
+    const cancelTurn = options?.cancelTurn !== false;
     this.#deps.stopSpeaking();
-    const abortCtrl = this.#turnAborts.get(sessionId);
-    if (abortCtrl) {
-      try {
-        abortCtrl.abort("barge_in");
-      } catch {
-        // ignore
+    if (cancelTurn) {
+      const abortCtrl = this.#turnAborts.get(sessionId);
+      if (abortCtrl) {
+        try {
+          abortCtrl.abort("barge_in");
+        } catch {
+          // ignore
+        }
+        this.#turnAborts.delete(sessionId);
       }
-      this.#turnAborts.delete(sessionId);
     }
 
     session.bargeInCount += 1;

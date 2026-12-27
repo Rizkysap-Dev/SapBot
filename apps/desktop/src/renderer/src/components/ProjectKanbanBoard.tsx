@@ -1120,11 +1120,12 @@ export function ProjectKanbanBoard({
                     void handleUpdateIssue(activeIssue.id, {
                       priority: suggestion.priority,
                       assigneeAgentId: suggestion.assigneeAgentId,
-                    }).then(() => {
+                    }).then((saved) => {
+                      if (!saved) return;
                       onFlash(
                         t(
                           `Auto-Triage applied: ${suggestion.reason}`,
-                          `Auto-Triage diterapkan: ${suggestion.reason}`,
+                          `Auto-Triage diterapkan: ${suggestion.reasonId}`,
                         ),
                       );
                     });

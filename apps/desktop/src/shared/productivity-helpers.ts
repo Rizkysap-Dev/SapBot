@@ -70,42 +70,73 @@ export interface IssueAutoTriageSuggestion {
   assigneeAgentId: string | null;
   assigneeName: string | null;
   reason: string;
+  reasonId: string;
+  matchedSignals: string[];
 }
 
+const NEGATION_PREFIX_RE =
+  /(?:^|[\s,.;:!?()[\]-])(?:no|not|without|never|isn'?t|aren'?t|wasn'?t|weren'?t|won'?t|zero|tidak(?:\s+ada)?|tak(?:\s+ada)?|bukan|tanpa|belum(?:\s+ada)?|nihil)\s+(?:[\p{L}\p{N}_-]+\s+){0,2}$/iu;
+
 const URGENT_RE =
-  /\b(p0|urgent|critical|outage|down|crash|security|vulnerability|exploit|data loss|hotfix)\b/i;
-const HIGH_RE = /\b(p1|bug|error|broken|fail|failing|regression|blocker|blocked|timeout|high)\b/i;
-const LOW_RE = /\b(typo|cleanup|chore|docs|readme|nit|polish|low|minor|refactor)\b/i;
+  /\b(p0|urgent|critical|outage|down|crash|security|vulnerability|exploit|data\s+loss|hotfix|darurat|mendesak|kritis|lumpuh|padam|kerentanan|celah\s+keamanan|kehilangan\s+data|hilang\s+data)\b/giu;
+const HIGH_RE =
+  /\b(p1|bug|error|broken|fail|failing|failure|regression|blocker|blocked|timeout|high|galat|rusak|gagal|regresi|terhambat|pemblokir|tinggi)\b/giu;
+const LOW_RE =
+  /\b(typo|cleanup|chore|docs|readme|nit|polish|low|minor|refactor|salah\s+ketik|rapikan|dokumentasi|kosmetik|rendah)\b/giu;
+
+function findNonNegatedMatches(text: string, rx: RegExp): string[] {
+  const matches: string[] = [];
+  const clone = new RegExp(rx.source, rx.flags);
+  for (const m of text.matchAll(clone)) {
+    const idx = m.index ?? 0;
+    const prefixWindow = text.slice(Math.max(0, idx - 48), idx);
+    if (NEGATION_PREFIX_RE.test(prefixWindow)) continue;
+    if (m[0]) matches.push(m[0].toLowerCase());
+  }
+  return Array.from(new Set(matches));
+}
 
 function tokenizeForMatch(text: string): string[] {
   return text
     .toLowerCase()
-    .replace(/[^a-z0-9]+/g, " ")
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
     .split(" ")
     .filter((w) => w.length >= 3);
 }
 
 /**
  * Recommends optimal priority and best-fit specialist agent for a Kanban issue
- * based on title/description severity cues and agent role/description overlap.
+ * based on bilingual EN/ID severity cues (with negation guards) and agent role overlap.
  */
 export function suggestIssueAutoTriage(
   issue: Pick<ProjectIssue, "title" | "description" | "acceptanceCriteria" | "priority" | "assigneeAgentId">,
   agents: readonly Agent[],
 ): IssueAutoTriageSuggestion {
   const combined = `${issue.title} ${issue.description ?? ""} ${issue.acceptanceCriteria ?? ""}`.trim();
+  const urgentHits = findNonNegatedMatches(combined, URGENT_RE);
+  const highHits = findNonNegatedMatches(combined, HIGH_RE);
+  const lowHits = findNonNegatedMatches(combined, LOW_RE);
+
   let priority: IssuePriority = "medium";
   let priorityReason = "standard feature/task scope";
+  let priorityReasonId = "cakupan fitur/tugas standar";
+  let matchedSignals: string[] = [];
 
-  if (URGENT_RE.test(combined)) {
+  if (urgentHits.length > 0) {
     priority = "urgent";
-    priorityReason = "critical/security/crash keywords detected";
-  } else if (HIGH_RE.test(combined)) {
+    matchedSignals = urgentHits;
+    priorityReason = `critical/security/crash cues (${urgentHits.slice(0, 3).join(", ")})`;
+    priorityReasonId = `sinyal kritis/keamanan/crash (${urgentHits.slice(0, 3).join(", ")})`;
+  } else if (highHits.length > 0) {
     priority = "high";
-    priorityReason = "bug/failure/blocker keywords detected";
-  } else if (LOW_RE.test(combined)) {
+    matchedSignals = highHits;
+    priorityReason = `bug/failure/blocker cues (${highHits.slice(0, 3).join(", ")})`;
+    priorityReasonId = `sinyal bug/gagal/hambatan (${highHits.slice(0, 3).join(", ")})`;
+  } else if (lowHits.length > 0) {
     priority = "low";
-    priorityReason = "docs/polish/cleanup scope detected";
+    matchedSignals = lowHits;
+    priorityReason = `docs/polish/cleanup cues (${lowHits.slice(0, 3).join(", ")})`;
+    priorityReasonId = `sinyal dokumentasi/rapikan (${lowHits.slice(0, 3).join(", ")})`;
   }
 
   const issueTokens = new Set(tokenizeForMatch(combined));
@@ -143,11 +174,17 @@ export function suggestIssueAutoTriage(
 
   const chosen = bestAgent ?? agents[0] ?? null;
   const reasonParts = [`Priority → ${priority} (${priorityReason})`];
+  const reasonPartsId = [`Prioritas → ${priority} (${priorityReasonId})`];
   if (chosen) {
     reasonParts.push(
       bestScore > 0
         ? `Assignee → ${chosen.name} (matched role/expertise)`
         : `Assignee → ${chosen.name} (default lead)`,
+    );
+    reasonPartsId.push(
+      bestScore > 0
+        ? `Penanggung jawab → ${chosen.name} (cocok dengan peran/keahlian)`
+        : `Penanggung jawab → ${chosen.name} (penanggung jawab bawaan)`,
     );
   }
 
@@ -156,6 +193,8 @@ export function suggestIssueAutoTriage(
     assigneeAgentId: chosen?.id ?? null,
     assigneeName: chosen?.name ?? null,
     reason: reasonParts.join(" · "),
+    reasonId: reasonPartsId.join(" · "),
+    matchedSignals,
   };
 }
 
