@@ -107,6 +107,7 @@ describe("Stage 4 — Build, CI/CD, Docker, Release & Rollback Hardening", () =>
       readFileSync(path.join(REPO_ROOT, "apps/server/package.json")),
     );
     for (const file of [
+      "production-lock.json",
       "Dockerfile.bundle",
       "docker-compose.yml",
       "Caddyfile",
@@ -140,6 +141,15 @@ describe("Stage 4 — Build, CI/CD, Docker, Release & Rollback Hardening", () =>
     assert.ok(!standaloneCompose.includes("context: ../.."));
 
     const bundleDockerfile = readFileSync(path.join(stageOut, "Dockerfile"), "utf8");
+    const lock = JSON.parse(readFileSync(path.join(stageOut, "package-lock.json"), "utf8"));
+    assert.deepEqual(lock.packages[""].dependencies, prodPkg.dependencies);
+    for (const recipe of [
+      bundleDockerfile,
+      readFileSync(path.join(REPO_ROOT, "apps/server/Dockerfile"), "utf8"),
+    ]) {
+      assert.match(recipe, /COPY .*lock.json .*package-lock.json/);
+      assert.ok(recipe.includes("npm ci --omit=dev"));
+    }
     assert.ok(bundleDockerfile.includes("COPY dist ./apps/server/dist"));
     assert.ok(!bundleDockerfile.includes("COPY packages ./packages"));
   });

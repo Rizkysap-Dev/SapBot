@@ -22,7 +22,8 @@ RUN bun run --cwd apps/server typecheck \
 FROM node:22-bookworm-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb AS prod-deps
 WORKDIR /prod-server
 COPY --from=builder /app/prod-server/package.json ./package.json
-RUN npm install --omit=dev --no-audit --no-fund
+COPY apps/server/production-lock.json ./package-lock.json
+RUN npm ci --omit=dev --no-audit --no-fund
 
 FROM node:22-bookworm-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb AS runner
 WORKDIR /app
