@@ -598,7 +598,7 @@ export async function handleAgentsThreadsRoutes(ctx: RouteContext): Promise<bool
   if (pathname === "/api/memories/correction-apply" && method === "POST") {
     const body = MemoryCorrectionApplyInputSchema.parse(await readJsonBody(req));
     if (
-      body.mode === "global-preference" &&
+      (body.mode === "global-preference" || body.scope === "shared-global") &&
       !auth.requireAdminPinHttp(req, res, "Apply global-preference memory correction", { tier: "sensitive" })
     ) {
       return true;
@@ -627,7 +627,7 @@ export async function handleAgentsThreadsRoutes(ctx: RouteContext): Promise<bool
     const body = JsonRecordSchema.parse(await readJsonBody(req));
     const parsed = MemoryCorrectionApplyInputSchema.parse({ ...body, agentId });
     if (
-      parsed.mode === "global-preference" &&
+      (parsed.mode === "global-preference" || parsed.scope === "shared-global") &&
       !auth.requireAdminPinHttp(req, res, "Apply global-preference memory correction", { tier: "sensitive" })
     ) {
       return true;

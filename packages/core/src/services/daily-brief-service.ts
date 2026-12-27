@@ -10,6 +10,7 @@ import type {
   WsServerEvent,
 } from "@sapbot/contracts";
 import type { MessagingBridgeManager } from "../bridges/messaging-bridge-manager.js";
+import type { BriefIssue } from "../storage/daily-brief-store.js";
 import type { SapBotDatabase } from "../storage/database.js";
 import type { NotificationService } from "./notification-service.js";
 
@@ -89,6 +90,8 @@ function summarizeInteraction(req: InteractionRequest): string {
   return (req.title || "Waiting for confirmation").slice(0, 120);
 }
 
+type BriefInput = Partial<GenerateDailyBriefInput> & { now?: Date };
+
 export interface DailyBriefServiceDeps {
   db: SapBotDatabase;
   bridgeManager: MessagingBridgeManager;
@@ -127,7 +130,13 @@ export class DailyBriefService {
     return this.#deps.db.dailyBriefs.getConfig();
   }
 
-  async generateBrief(input?: Partial<GenerateDailyBriefInput> & { now?: Date }): Promise<DailyBriefRecord> {
+  generateBrief(input: BriefInput = {}): Promise<DailyBriefRecord> {
+    return this.#buildBrief(input, false);
+  }
+
+  #buildBrief(input: BriefInput, skipQuiet: false): Promise<DailyBriefRecord>;
+  #buildBrief(input: BriefInput, skipQuiet: true): Promise<DailyBriefRecord | null>;
+  async #buildBrief(input: BriefInput, skipQuiet: boolean): Promise<DailyBriefRecord | null> {
     const config = this.#deps.db.dailyBriefs.getConfig();
     const now = input?.now ?? new Date();
     const kind: DailyBriefKind = input?.kind ?? "manual";
@@ -136,24 +145,31 @@ export class DailyBriefService {
     const localParts = resolveLocalDateParts(now, config.timezone);
 
     const agents = this.#deps.db.listAgents();
-    const pendingInteractions = this.#deps
-      .listPendingInteractions()
-      .filter((item) => item.status === "pending");
-    const issues = this.#deps.db.listIssues({ limit: 500 });
+    const pendingInteractions = config.includePendingApprovals
+      ? this.#deps.listPendingInteractions().filter((item) => item.status === "pending")
+      : [];
+    const effectiveMode = input.mode ?? config.briefMode;
+    const previousBrief =
+      effectiveMode === "delta" ? (this.#deps.db.dailyBriefs.listBriefs(1)[0] ?? null) : null;
+    const issues = config.includeKanbanSummary ? this.#deps.db.dailyBriefs.issueSnapshot(previousBrief) : [];
     const usage24h = this.#deps.db.getUsageSummary(1);
     const usage30d = this.#deps.db.getUsageSummary(30);
-    const routines = agents.flatMap((ag) => this.#deps.db.listRoutines(ag.id));
-    const recentMeetings = this.#deps.db.listMeetingNotes(undefined, 10).filter((note) => {
-      const ts = Date.parse(note.createdAt);
-      return Number.isFinite(ts) && now.getTime() - ts <= 48 * 60 * 60_000;
-    });
+    const routines = config.includeRoutinesHealth
+      ? agents.flatMap((ag) => this.#deps.db.listRoutines(ag.id))
+      : [];
+    const recentMeetings = !config.includeMeetings
+      ? []
+      : this.#deps.db.listMeetingNotes(undefined, 10).filter((note) => {
+          const ts = Date.parse(note.createdAt);
+          return Number.isFinite(ts) && now.getTime() - ts <= 48 * 60 * 60_000;
+        });
 
     const openIssues = issues.filter((i) => i.status !== "done");
     const inProgressIssues = issues.filter((i) => i.status === "in_progress");
     const blockedIssues = issues.filter((i) => i.status === "blocked");
     const reviewIssues = issues.filter((i) => i.status === "review");
-    const activeAgents = agents.filter((a) => a.status === "running");
-    const errorAgents = agents.filter((a) => a.status === "error");
+    const activeAgents = config.includeAgentStatus ? agents.filter((a) => a.status === "running") : [];
+    const errorAgents = config.includeAgentStatus ? agents.filter((a) => a.status === "error") : [];
     const enabledRoutines = routines.filter((r) => r.enabled);
     const estopEngaged = this.#deps.isEstopEngaged();
 
@@ -162,8 +178,8 @@ export class DailyBriefService {
       openIssues: openIssues.length,
       inProgressIssues: inProgressIssues.length,
       blockedIssues: blockedIssues.length,
-      spend24hUsd: Number(usage24h.totalCostUsd.toFixed(6)),
-      spend30dUsd: Number(usage30d.totalCostUsd.toFixed(6)),
+      spend24hUsd: config.includeUsageSpend ? Number(usage24h.totalCostUsd.toFixed(6)) : 0,
+      spend30dUsd: config.includeUsageSpend ? Number(usage30d.totalCostUsd.toFixed(6)) : 0,
       activeAgents: activeAgents.length,
       errorAgents: errorAgents.length,
       enabledRoutines: enabledRoutines.length,
@@ -176,13 +192,17 @@ export class DailyBriefService {
       })),
     };
 
-    const effectiveMode = input?.mode ?? config.briefMode ?? "full";
     if (effectiveMode === "delta") {
-      const delta = await this.generateDeltaBrief({
-        now,
-        language: lang,
-        requireDailyProof: input?.requireDailyProof ?? config.requireDailyProof,
-      });
+      const delta = await this.generateDeltaBrief(
+        {
+          previousBrief,
+          now,
+          language: lang,
+          requireDailyProof: input?.requireDailyProof ?? config.requireDailyProof,
+        },
+        issues,
+      );
+      if (skipQuiet && !delta.shouldNotify) return null;
       const deltaSections: DailyBriefSection[] = [];
       if (delta.decisionsRequired.length > 0) {
         deltaSections.push({
@@ -465,9 +485,10 @@ export class DailyBriefService {
     } else if (stats.openIssues > 0) {
       summaryParts.push(isId ? `${stats.openIssues} tugas aktif` : `${stats.openIssues} open issues`);
     }
-    summaryParts.push(
-      isId ? `biaya 24j ${formatUsd(stats.spend24hUsd)}` : `24h spend ${formatUsd(stats.spend24hUsd)}`,
-    );
+    if (config.includeUsageSpend)
+      summaryParts.push(
+        isId ? `biaya 24j ${formatUsd(stats.spend24hUsd)}` : `24h spend ${formatUsd(stats.spend24hUsd)}`,
+      );
     if (stats.errorAgents > 0) {
       summaryParts.push(isId ? `${stats.errorAgents} agen error` : `${stats.errorAgents} agents in error`);
     }
@@ -522,7 +543,11 @@ export class DailyBriefService {
   ): Promise<{ brief: DailyBriefRecord; allDestinationsDelivered: boolean }> {
     let brief = initialBrief;
     let deliveredInbox = brief.deliveredInbox;
-    const deliveredBridgeSet = new Set<string>(brief.deliveredBridges);
+    const deliveredBridgeSet = new Set(brief.deliveredBridges);
+    const saveReceipt = () => {
+      brief =
+        this.#deps.db.dailyBriefs.updateDelivery(brief.id, deliveredInbox, [...deliveredBridgeSet]) ?? brief;
+    };
     let inboxExpected = false;
     let bridgesExpected = 0;
     let bridgesConfirmed = 0;
@@ -546,21 +571,33 @@ export class DailyBriefService {
         } catch {
           // Leave deliveredInbox false so a subsequent tick can retry
         }
+        if (deliveredInbox) saveReceipt();
       }
     }
 
     if (config.deliverToBridgeIds.length > 0) {
       const targetIds = new Set(config.deliverToBridgeIds);
-      const bridges = this.#deps.db
-        .listMessagingBridgesWithTokens()
-        .filter((b) => b.bridge.enabled && targetIds.has(b.bridge.id));
+      const allBridges = this.#deps.db.listMessagingBridgesWithTokens();
+      const bridges = allBridges.filter((b) => b.bridge.enabled && targetIds.has(b.bridge.id));
       bridgesExpected = bridges.length;
       const bridgeMessage = `${brief.title}\n${brief.summary}\n\n${brief.sections
         .map((sec) => `• ${sec.title}: ${sec.highlights[0] ?? ""}`)
         .join("\n")}`;
 
       for (const { bridge, botToken } of bridges) {
-        const key = `${bridge.platform}:${bridge.name}`;
+        const key = bridge.id;
+        // Upgrade a legacy display label only if it identifies a single destination.
+        const legacy = `${bridge.platform}:${bridge.name}`;
+        if (deliveredBridgeSet.has(legacy)) {
+          deliveredBridgeSet.delete(legacy);
+          if (
+            allBridges.filter((b) => b.bridge.platform === bridge.platform && b.bridge.name === bridge.name)
+              .length === 1
+          ) {
+            deliveredBridgeSet.add(key);
+          }
+          saveReceipt();
+        }
         if (deliveredBridgeSet.has(key)) {
           bridgesConfirmed += 1;
           continue;
@@ -570,17 +607,10 @@ export class DailyBriefService {
           .catch(() => ({ ok: false, error: "delivery failed" }));
         if (sent.ok) {
           deliveredBridgeSet.add(key);
+          saveReceipt();
           bridgesConfirmed += 1;
         }
       }
-    }
-
-    const deliveredBridges = Array.from(deliveredBridgeSet);
-    if (
-      deliveredInbox !== brief.deliveredInbox ||
-      deliveredBridges.length !== brief.deliveredBridges.length
-    ) {
-      brief = this.#deps.db.dailyBriefs.updateDelivery(brief.id, deliveredInbox, deliveredBridges) ?? brief;
     }
 
     const inboxOk = !inboxExpected || deliveredInbox;
@@ -628,25 +658,11 @@ export class DailyBriefService {
           return brief;
         }
 
-        if (config.briefMode === "delta" && !config.requireDailyProof) {
-          const deltaPreview = await this.generateDeltaBrief({
-            now,
-            language: config.language,
-            requireDailyProof: false,
-          });
-          if (!deltaPreview.shouldNotify) {
-            this.#deps.db.dailyBriefs.markSlotDelivered(slot, local.dateKey);
-            return null;
-          }
+        const brief = await this.#buildBrief({ kind: slot, deliver: false, now }, true);
+        if (!brief) {
+          this.#deps.db.dailyBriefs.markSlotDelivered(slot, local.dateKey);
+          return null;
         }
-
-        const brief = await this.generateBrief({
-          kind: slot,
-          deliver: false,
-          now,
-          mode: config.briefMode,
-          requireDailyProof: config.requireDailyProof,
-        });
         const estopEngaged = this.#deps.isEstopEngaged();
         const { brief: deliveredBrief, allDestinationsDelivered } = await this.#deliverBrief(
           brief,
@@ -691,12 +707,15 @@ export class DailyBriefService {
    * never hides urgent decisions, marks unreachable sources as unchecked, and skips LLM synthesis
    * when changes are short.
    */
-  async generateDeltaBrief(options?: {
-    now?: Date;
-    previousBrief?: DailyBriefRecord | null;
-    requireDailyProof?: boolean;
-    language?: "en" | "id";
-  }): Promise<{
+  async generateDeltaBrief(
+    options?: {
+      now?: Date;
+      previousBrief?: DailyBriefRecord | null;
+      requireDailyProof?: boolean;
+      language?: "en" | "id";
+    },
+    snapshot?: BriefIssue[],
+  ): Promise<{
     generatedAt: string;
     lastEvidenceAt: string | null;
     shouldNotify: boolean;
@@ -715,12 +734,16 @@ export class DailyBriefService {
         : (this.#deps.db.dailyBriefs.listBriefs(1)[0] ?? null);
 
     const estopEngaged = this.#deps.isEstopEngaged();
-    const pendingInteractions = this.#deps.listPendingInteractions();
-    const issues = this.#deps.db.listIssues();
+    const pendingInteractions = config.includePendingApprovals
+      ? this.#deps.listPendingInteractions().filter((item) => item.status === "pending")
+      : [];
+    const issues = config.includeKanbanSummary
+      ? (snapshot ?? this.#deps.db.dailyBriefs.issueSnapshot(previous))
+      : [];
     const openIssues = issues.filter((i) => i.status !== "done");
     const blockedIssues = openIssues.filter((i) => i.status === "blocked");
     const agents = this.#deps.db.listAgents();
-    const errorAgents = agents.filter((a) => a.status === "error");
+    const errorAgents = config.includeAgentStatus ? agents.filter((a) => a.status === "error") : [];
     const bridges = this.#deps.db.listMessagingBridges();
 
     const decisionsRequired: Array<{ id: string; severity: "urgent" | "attention"; label: string }> = [];
@@ -765,7 +788,7 @@ export class DailyBriefService {
 
     // Compare actual open issue IDs & timestamps against the previous snapshot (never count-only)
     // and label groups with real project names instead of raw project IDs.
-    const projects = this.#deps.db.listProjects();
+    const projects = config.includeKanbanSummary ? this.#deps.db.listProjects() : [];
     const projectNameById = new Map<string, string>(projects.map((p) => [p.id, p.name]));
     const resolveProjectLabel = (projectId: string | null | undefined): string => {
       if (!projectId) return isId ? "Ruang Kerja" : "Workspace";
@@ -777,7 +800,7 @@ export class DailyBriefService {
     const prevFingerprints = prevStats?.openIssueFingerprints;
     const prevTimestamp = previous?.createdAt ?? null;
 
-    if (!previous) {
+    if (!previous || !config.includeKanbanSummary) {
       if (openIssues.length > 0) {
         const groupedByProject = new Map<string, { label: string; count: number }>();
         for (const issue of openIssues) {
@@ -844,7 +867,22 @@ export class DailyBriefService {
         });
       }
 
-      const closedFromPrevious = prevFingerprints.filter((fp) => !currentOpenIds.has(fp.id));
+      const completedIds = new Set(
+        issues.filter((issue) => issue.status === "done").map((issue) => issue.id),
+      );
+      const closedFromPrevious = prevFingerprints.filter((fp) => completedIds.has(fp.id));
+      const unavailable = prevFingerprints.filter(
+        (fp) => !currentOpenIds.has(fp.id) && !completedIds.has(fp.id),
+      );
+      if (unavailable.length) {
+        changesSinceLastSeen.push({
+          key: "issues:unavailable",
+          groupedCount: unavailable.length,
+          summary: isId
+            ? `${unavailable.length} tugas dihapus atau tidak lagi tersedia`
+            : `${unavailable.length} issue(s) deleted or no longer available`,
+        });
+      }
       if (closedFromPrevious.length > 0) {
         changesSinceLastSeen.push({
           key: "issues:closed",

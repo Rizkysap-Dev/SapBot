@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type {
   MemoryCorrectionApplyMode,
   MemoryCorrectionApplyResult,
@@ -33,12 +34,14 @@ export function previewMemoryCorrectionImpact(
     scope?: MemoryScope;
     channelId?: string | null;
     threadId?: string | null;
+    mode?: MemoryCorrectionApplyMode;
     nowMs?: number;
   },
 ): MemoryCorrectionImpactPreview {
-  const scope: MemoryScope = params.scope ?? (params.channelId ? "channel" : "private");
-  const channelId = params.channelId ?? null;
-  const threadId = params.channelId ? null : (params.threadId ?? null);
+  const global = params.mode === "global-preference";
+  const channelId = global ? null : params.channelId?.trim() || null;
+  const threadId = global || channelId ? null : params.threadId?.trim() || null;
+  const scope: MemoryScope = global ? "shared-global" : channelId ? "channel" : (params.scope ?? "private");
   const nowMs = params.nowMs ?? Date.now();
 
   const fact = extractDeclarativeFact(params.newContent);
@@ -75,20 +78,31 @@ export function previewMemoryCorrectionImpact(
     }
   }
 
+  // Keep only explicit grants shared by every replaced fact. An identical
+  // existing destination retains its own grants when createMemory deduplicates.
+  const destination = activeScoped.find(
+    (m) => m.content.trim().toLowerCase() === params.newContent.trim().toLowerCase(),
+  );
+  const grants = (field: "sharedWithAgents" | "sharedWithChannels") => {
+    const prior = new Set(affectedMemories.flatMap((m) => m[field] ?? []));
+    const retained = new Set(destination?.[field] ?? []);
+    for (const id of prior) {
+      if (affectedMemories.every((m) => !m.needsReview && m[field]?.includes(id))) retained.add(id);
+    }
+    return {
+      retained: [...retained].sort(),
+      removed: [...prior].filter((id) => !retained.has(id)).sort(),
+    };
+  };
+  const agents = grants("sharedWithAgents");
+  const channels = grants("sharedWithChannels");
   const readerAgentSet = new Set<string>();
-  if (affectedMemories.length > 0) {
-    readerAgentSet.add(params.agentId);
-  }
+  if (affectedMemories.length) readerAgentSet.add(params.agentId);
   for (const mem of affectedMemories) {
-    readerAgentSet.add(mem.agentId);
-    for (const sharedId of mem.sharedWithAgents ?? []) {
-      readerAgentSet.add(sharedId);
-    }
-    if (mem.scope === "shared-global") {
-      for (const a of db.listAgents()) {
-        readerAgentSet.add(a.id);
-      }
-    }
+    for (const id of mem.sharedWithAgents ?? []) readerAgentSet.add(id);
+  }
+  if (scope === "shared-global") {
+    for (const agent of db.listAgents()) readerAgentSet.add(agent.id);
   }
 
   const subjectTokens = new Set(
@@ -115,7 +129,11 @@ export function previewMemoryCorrectionImpact(
   }
 
   const hasImpact = affectedMemories.length > 0 || potentiallyAffectedRoutines.length > 0;
-  return {
+  const impact = {
+    retainedAgentIds: agents.retained,
+    retainedChannelIds: channels.retained,
+    removedAgentIds: agents.removed,
+    removedChannelIds: channels.removed,
     hasImpact,
     subject: fact?.subject ?? null,
     proposedValue: fact?.value ?? null,
@@ -132,8 +150,22 @@ export function previewMemoryCorrectionImpact(
     })),
     readerAgentIds: Array.from(readerAgentSet),
     potentiallyAffectedRoutines,
-    recommendedModes: ["project-only", "global-preference", "one-time"],
-  };
+    recommendedModes: ["project-only", "global-preference"],
+  } satisfies Omit<MemoryCorrectionImpactPreview, "revision">;
+  const revision = createHash("sha256")
+    .update(
+      JSON.stringify([
+        params.agentId,
+        params.newContent.trim(),
+        params.mode ?? "project-only",
+        impact,
+        destination?.id,
+        destination?.updatedAt,
+        affectedMemories.map((m) => m.updatedAt),
+      ]),
+    )
+    .digest("hex");
+  return { ...impact, revision };
 }
 
 /**
@@ -149,6 +181,7 @@ export function applyMemoryCorrectionWithScope(
     newContent: string;
     mode: MemoryCorrectionApplyMode;
     tags?: string[];
+    expectedRevision?: string;
     scope?: MemoryScope;
     channelId?: string | null;
     threadId?: string | null;
@@ -163,30 +196,27 @@ export function applyMemoryCorrectionWithScope(
     };
   }
 
-  const targetScope: MemoryScope =
-    params.mode === "global-preference"
-      ? "shared-global"
-      : (params.scope ?? (params.channelId ? "channel" : "private"));
-  const targetChannelId = params.mode === "global-preference" ? null : (params.channelId ?? null);
-  const targetThreadId =
-    params.mode === "global-preference" || params.channelId ? null : (params.threadId ?? null);
-
-  const preview = previewMemoryCorrectionImpact(db, {
-    agentId: params.agentId,
-    newContent: params.newContent,
-    scope: targetScope,
-    channelId: targetChannelId,
-    threadId: targetThreadId,
-  });
+  const preview = previewMemoryCorrectionImpact(db, params);
+  if (params.expectedRevision !== undefined && params.expectedRevision !== preview.revision) {
+    throw new Error("Memory impact changed. Preview the correction again before applying it.");
+  }
 
   const affectedIds = preview.affectedMemories.map((m) => m.id);
   const created = db.createMemory({
     agentId: params.agentId,
     content: params.newContent,
-    tags: params.tags ?? ["corrected"],
-    scope: targetScope,
-    channelId: targetChannelId,
-    threadId: targetThreadId,
+    // Legacy origin tags must not override the scope the user previewed.
+    tags: (params.tags ?? ["corrected"]).filter(
+      (tag) =>
+        !/^(channel:|thread:|(?:channel-private|thread-private|shared-global|shared-agent|global)$)/.test(
+          tag.trim(),
+        ),
+    ),
+    scope: preview.targetScope,
+    channelId: preview.targetChannelId,
+    threadId: preview.targetThreadId,
+    sharedWithAgents: preview.retainedAgentIds,
+    sharedWithChannels: preview.retainedChannelIds,
     supersedesId: affectedIds[0],
     supersedesIds: affectedIds,
   });

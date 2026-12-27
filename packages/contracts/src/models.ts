@@ -647,6 +647,7 @@ export const MemoryCorrectionApplyModeSchema = z.enum(["project-only", "global-p
 export type MemoryCorrectionApplyMode = z.infer<typeof MemoryCorrectionApplyModeSchema>;
 
 export const MemoryCorrectionPreviewInputSchema = z.object({
+  mode: MemoryCorrectionApplyModeSchema.optional(),
   agentId: z.string().min(1),
   newContent: z.string().trim().min(1).max(4_000),
   scope: MemoryScopeSchema.optional(),
@@ -656,6 +657,7 @@ export const MemoryCorrectionPreviewInputSchema = z.object({
 export type MemoryCorrectionPreviewInput = z.infer<typeof MemoryCorrectionPreviewInputSchema>;
 
 export const MemoryCorrectionApplyInputSchema = MemoryCorrectionPreviewInputSchema.extend({
+  expectedRevision: z.string().length(64).optional(),
   mode: MemoryCorrectionApplyModeSchema,
   tags: z.array(z.string().trim().min(1).max(40)).max(10).optional(),
 });
@@ -671,6 +673,11 @@ export const MemoryCorrectionRoutineImpactSchema = z.object({
 export type MemoryCorrectionRoutineImpact = z.infer<typeof MemoryCorrectionRoutineImpactSchema>;
 
 export const MemoryCorrectionImpactPreviewSchema = z.object({
+  revision: z.string(),
+  retainedAgentIds: z.array(z.string()),
+  retainedChannelIds: z.array(z.string()),
+  removedAgentIds: z.array(z.string()),
+  removedChannelIds: z.array(z.string()),
   hasImpact: z.boolean(),
   subject: z.string().nullable(),
   proposedValue: z.string().nullable(),
@@ -767,7 +774,7 @@ export const KnowledgeSyncConfigSchema = z.object({
 });
 export type KnowledgeSyncConfig = z.infer<typeof KnowledgeSyncConfigSchema>;
 
-export const UpdateKnowledgeSyncConfigInputSchema = KnowledgeSyncConfigSchema.partial();
+export const UpdateKnowledgeSyncConfigInputSchema = stripDefaultsToPatch(KnowledgeSyncConfigSchema);
 export type UpdateKnowledgeSyncConfigInput = z.infer<typeof UpdateKnowledgeSyncConfigInputSchema>;
 
 export const KnowledgeSyncConflictSchema = z.object({
@@ -4542,7 +4549,7 @@ export const NotificationPreferencesSchema = z.object({
 });
 export type NotificationPreferences = z.infer<typeof NotificationPreferencesSchema>;
 
-export const UpdateNotificationPreferencesInputSchema = NotificationPreferencesSchema.partial();
+export const UpdateNotificationPreferencesInputSchema = stripDefaultsToPatch(NotificationPreferencesSchema);
 export type UpdateNotificationPreferencesInput = z.infer<typeof UpdateNotificationPreferencesInputSchema>;
 
 export const PushDevicePlatformSchema = z.enum(["ios", "android", "web"]);
@@ -5438,10 +5445,12 @@ export const DailyBriefConfigSchema = z.object({
 });
 export type DailyBriefConfig = z.infer<typeof DailyBriefConfigSchema>;
 
-export const UpdateDailyBriefConfigInputSchema = DailyBriefConfigSchema.omit({
-  lastScheduledDateKey: true,
-  lastEveningDateKey: true,
-}).partial();
+export const UpdateDailyBriefConfigInputSchema = stripDefaultsToPatch(
+  DailyBriefConfigSchema.omit({
+    lastScheduledDateKey: true,
+    lastEveningDateKey: true,
+  }),
+);
 export type UpdateDailyBriefConfigInput = z.infer<typeof UpdateDailyBriefConfigInputSchema>;
 
 export const DailyBriefRecordSchema = z.object({
@@ -5484,7 +5493,7 @@ export const RestoreDrillReportSchema = z.object({
   missingWorkspacePaths: z.array(z.string()),
   workspaceFilesCount: z.number().int().nonnegative(),
   encrypted: z.boolean(),
-  vaultKeyStatus: z.enum(["valid", "wrong-passphrase", "missing", "corrupt"]),
+  vaultKeyStatus: z.enum(["valid", "wrong-passphrase", "missing", "corrupt", "unverified", "mismatch"]),
   walRecoveryStatus: z.enum(["clean", "wal-replayed", "wal-orphaned"]),
   rollbackLimitations: z.array(z.string()),
   warnings: z.array(z.string()),

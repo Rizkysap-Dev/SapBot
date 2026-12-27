@@ -35,6 +35,7 @@ export interface VaultKeyProtector {
 
 export const ENCRYPTED_SECRET_PREFIX = "enc:v1:";
 export const VAULT_MASTER_KEY_HEX_SETTING = "vault_master_key_hex";
+const BACKUP_KEY_CHECK = "backup_vault_check_v1";
 const VAULT_KEY_ENVELOPE_FORMAT = "sapbot-encrypted-vault-key-v1" as const;
 
 export interface EncryptedVaultKeyEnvelope {
@@ -408,6 +409,10 @@ export class VaultStore {
     try {
       snapshotDb.prepare("DELETE FROM settings WHERE key = ?").run(VAULT_MASTER_KEY_SEALED_SETTING);
       snapshotDb.prepare("DELETE FROM settings WHERE key = ?").run(VAULT_MASTER_KEY_HEX_SETTING);
+      // Bind new snapshots to their key even when the user has no saved logins.
+      snapshotDb
+        .prepare("INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES (?, ?, ?)")
+        .run(BACKUP_KEY_CHECK, this.encryptSecret(BACKUP_KEY_CHECK), nowIso());
       for (const ftsTable of ["messages_fts", "memories_fts", "channel_messages_fts"]) {
         const exists = snapshotDb
           .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ? LIMIT 1")
@@ -443,18 +448,39 @@ export class VaultStore {
     return `${iv.toString("hex")}:${tag.toString("hex")}:${encrypted.toString("hex")}`;
   }
 
+  static checkBackupKey(db: DatabaseSync, keyHex: string): "valid" | "mismatch" | "unverified" {
+    const check = db.prepare("SELECT value FROM settings WHERE key = ?").get(BACKUP_KEY_CHECK);
+    const sample = db.prepare("SELECT encrypted_secret FROM vault_items LIMIT 1").get();
+    if (!check && !sample) return "unverified";
+    const key = Buffer.from(keyHex, "hex");
+    try {
+      if (check && VaultStore.#openSecret(String(check.value), key) !== BACKUP_KEY_CHECK) return "mismatch";
+      if (sample) VaultStore.#openSecret(String(sample.encrypted_secret), key);
+      return "valid";
+    } catch {
+      return "mismatch";
+    } finally {
+      key.fill(0);
+    }
+  }
+
   decryptSecret(payload: string): string {
     const parts = payload.split(":");
-    if (parts.length !== 3) return "";
+    if (parts.length !== 3 || !parts[0] || !parts[1]) return "";
+    return VaultStore.#openSecret(payload, this.getMasterKey());
+  }
+
+  static #openSecret(payload: string, key: Buffer): string {
+    const parts = payload.split(":");
+    if (parts.length !== 3) throw new Error("Invalid encrypted payload.");
     const [ivHex, tagHex, dataHex] = parts;
-    if (!ivHex || !tagHex || dataHex === undefined) return "";
+    if (!ivHex || !tagHex || dataHex === undefined) throw new Error("Invalid encrypted payload.");
     if (!/^[0-9a-f]{24}$/i.test(ivHex) || !/^[0-9a-f]{32}$/i.test(tagHex)) {
       throw new Error("Invalid encrypted payload header format.");
     }
     if (dataHex.length % 2 !== 0 || (dataHex.length > 0 && !/^[0-9a-f]+$/i.test(dataHex))) {
       throw new Error("Invalid encrypted payload body format.");
     }
-    const key = this.getMasterKey();
     const decipher = createDecipheriv("aes-256-gcm", key, Buffer.from(ivHex, "hex"));
     decipher.setAuthTag(Buffer.from(tagHex, "hex"));
     const decrypted = Buffer.concat([decipher.update(Buffer.from(dataHex, "hex")), decipher.final()]);

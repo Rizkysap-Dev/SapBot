@@ -1,5 +1,14 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -7,12 +16,67 @@ import { describe, it } from "node:test";
 import { ProviderRegistry } from "./providers/registry.js";
 import { SapBotOrchestrator } from "./runtime/orchestrator.js";
 import { HostBridgeServer } from "./server/host-bridge-server.js";
-import { exportFullPortableBackupZip } from "./services/instance-transfer.js";
+import { createZipArchive, exportFullPortableBackupZip } from "./services/instance-transfer.js";
 import { cleanupStaleRestoreDrillDirs, runIsolatedRestoreDrill } from "./services/restore-drill-service.js";
 import { SapBotDatabase } from "./storage/database.js";
 import { WorkspaceManager } from "./workspace/workspace-manager.js";
 
 describe("One-click Isolated Restore Drill", () => {
+  it("checks both portable formats against the staged vault and handles legacy snapshots", () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), "drill-pairing-"));
+    const db = new SapBotDatabase(path.join(dir, "live.db"));
+    const other = new SapBotDatabase(path.join(dir, "other.db"));
+    try {
+      const wrong = other.exportPortableBackup(path.join(dir, "other-copy.db"));
+      const backupDbPath = path.join(dir, "test.db");
+      const read = (keyFilePath: string) =>
+        runIsolatedRestoreDrill({ backupDbPath, keyFilePath, tempBaseDir: dir });
+      const removeMarker = () => {
+        const copy = new DatabaseSync(backupDbPath);
+        try {
+          copy.exec("DELETE FROM settings WHERE key = 'backup_vault_check_v1'");
+        } finally {
+          copy.close();
+        }
+      };
+      const empty = db.exportPortableBackup(backupDbPath);
+      assert.equal(read(wrong.keyFilePath).vaultKeyStatus, "mismatch");
+      removeMarker();
+      assert.equal(read(empty.keyFilePath).vaultKeyStatus, "unverified");
+      assert.equal(read(empty.keyFilePath).ok, false);
+      db.createVaultItem({
+        label: "Example",
+        username: "demo",
+        secret: "sample-value",
+        domain: "example.invalid",
+        notes: "",
+      });
+      const current = db.exportPortableBackup(backupDbPath);
+      for (const legacy of [false, true]) {
+        if (legacy) removeMarker();
+        assert.equal(read(current.keyFilePath).ok, true);
+        const zipBuffer = createZipArchive([
+          { name: "sapbot.db", data: readFileSync(backupDbPath) },
+          { name: "sapbot.db.vault-key", data: readFileSync(wrong.keyFilePath) },
+        ]);
+        for (const report of [
+          read(wrong.keyFilePath),
+          runIsolatedRestoreDrill({ zipBuffer, tempBaseDir: dir }),
+        ]) {
+          assert.equal(report.sqliteIntegrityOk, true);
+          assert.equal(report.ok, false);
+          assert.equal(report.vaultKeyStatus, "mismatch");
+          assert.equal(report.tempDirCleaned, true);
+          assert.ok(!JSON.stringify(report).includes("sample-value"));
+        }
+      }
+    } finally {
+      db.close();
+      other.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("supports CLI .db + .vault-key and portable .zip backups, treats cross-OS missing workspaces as warnings, replays WAL, and cleans temp dirs", () => {
     const dir = mkdtempSync(path.join(os.tmpdir(), "sapbot-drill-test-"));
     const tempBase = path.join(dir, "drill-tmp");

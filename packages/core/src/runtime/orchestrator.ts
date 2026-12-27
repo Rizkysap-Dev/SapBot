@@ -2782,28 +2782,14 @@ export class SapBotOrchestrator {
   }
 
   previewMemoryCorrectionImpact(input: MemoryCorrectionPreviewInput): MemoryCorrectionImpactPreview {
-    return runMemoryCorrectionImpactPreview(this.db, {
-      agentId: input.agentId,
-      newContent: input.newContent,
-      scope: input.scope,
-      channelId: input.channelId ?? null,
-      threadId: input.threadId ?? null,
-    });
+    return runMemoryCorrectionImpactPreview(this.db, input);
   }
 
   applyMemoryCorrectionWithScope(
     input: MemoryCorrectionApplyInput,
     actor = "Owner",
   ): MemoryCorrectionApplyResult {
-    const result = runMemoryCorrectionWithScope(this.db, {
-      agentId: input.agentId,
-      newContent: input.newContent,
-      mode: input.mode,
-      tags: input.tags,
-      scope: input.scope,
-      channelId: input.channelId ?? null,
-      threadId: input.threadId ?? null,
-    });
+    const result = runMemoryCorrectionWithScope(this.db, input);
     if (result.applied && result.createdMemory) {
       this.db.appendAuditLog({
         actor,
