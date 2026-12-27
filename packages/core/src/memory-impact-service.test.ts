@@ -105,6 +105,9 @@ describe("Memory Correction Impact Preview", () => {
       });
       assert.equal(applied.applied, true);
       assert.equal(applied.supersededMemoryIds.length, 1);
+      assert.deepEqual(preview.retainedAgentIds, [reader.id]);
+      assert.deepEqual(applied.createdMemory?.sharedWithAgents, [reader.id]);
+      assert.ok(db.listVisibleMemories(reader.id).some((m) => m.id === applied.createdMemory?.id));
 
       const clientOneActive = db.listVisibleMemories(primary.id, { threadId: clientOneThread.id });
       const clientTwoActive = db.listVisibleMemories(primary.id, { threadId: clientTwoThread.id });
@@ -160,6 +163,7 @@ describe("Memory Correction Impact Preview", () => {
       const firstConflict = db.createMemory({
         agentId: primary.id,
         content: "Server tujuan adalah staging-1",
+        sharedWithAgents: [reader.id],
         tags: ["ops"],
         scope: "private",
         threadId: multiThread.id,
@@ -179,6 +183,8 @@ describe("Memory Correction Impact Preview", () => {
         threadId: multiThread.id,
       });
       assert.equal(multiPreview.affectedMemories.length, 2);
+      assert.deepEqual(multiPreview.removedAgentIds, [reader.id]);
+      assert.deepEqual(multiPreview.retainedAgentIds, []);
 
       const multiApply = applyMemoryCorrectionWithScope(db, {
         agentId: primary.id,
@@ -202,6 +208,47 @@ describe("Memory Correction Impact Preview", () => {
       const activeMulti = db.listVisibleMemories(primary.id, { threadId: multiThread.id });
       assert.equal(activeMulti.length, 1);
       assert.equal(activeMulti[0]?.content, "Server tujuan adalah production-eu");
+      const globalInput = {
+        agentId: primary.id,
+        newContent: "Release day is Thursday",
+        mode: "global-preference",
+        scope: "private",
+        threadId: clientOneThread.id,
+      } as const;
+      const before = previewMemoryCorrectionImpact(db, globalInput);
+      const globalFact = db.createMemory({
+        agentId: primary.id,
+        scope: "shared-global",
+        content: "Release day is Friday",
+        tags: [],
+      });
+      assert.throws(
+        () => applyMemoryCorrectionWithScope(db, { ...globalInput, expectedRevision: before.revision }),
+        /impact changed/i,
+      );
+      const refreshed = previewMemoryCorrectionImpact(db, globalInput);
+      assert.equal(refreshed.targetScope, "shared-global");
+      assert.equal(refreshed.targetThreadId, null);
+      assert.deepEqual(
+        refreshed.affectedMemories.map((m) => m.id),
+        [globalFact.id],
+      );
+      assert.throws(
+        () =>
+          applyMemoryCorrectionWithScope(db, {
+            ...globalInput,
+            mode: "project-only",
+            expectedRevision: refreshed.revision,
+          }),
+        /impact changed/i,
+      );
+      const globalResult = applyMemoryCorrectionWithScope(db, {
+        ...globalInput,
+        tags: [`thread:${clientOneThread.id}`, "channel-private"],
+        expectedRevision: refreshed.revision,
+      });
+      assert.equal(globalResult.createdMemory?.threadId, null);
+      assert.deepEqual(globalResult.supersededMemoryIds, [globalFact.id]);
     } finally {
       db.close();
       rmSync(dir, { recursive: true, force: true });
@@ -237,6 +284,7 @@ describe("Memory Correction Impact Preview", () => {
         threadId: defaultThread.id,
       });
 
+      server.setAdminPin("246810");
       const info = await server.start();
       const baseUrl = `http://127.0.0.1:${info.port}`;
       const headers = {
@@ -256,17 +304,32 @@ describe("Memory Correction Impact Preview", () => {
       });
       assert.equal(prevRes.status, 200);
       const prevBody = (await prevRes.json()) as {
-        preview: { hasImpact: boolean; affectedMemories: Array<{ id: string }> };
+        preview: { revision: string; hasImpact: boolean; affectedMemories: Array<{ id: string }> };
       };
       assert.equal(prevBody.preview.hasImpact, true);
       assert.equal(prevBody.preview.affectedMemories.length, 1);
 
+      assert.equal(prevBody.preview.revision.length, 64);
+      for (const route of ["/api/memories", `/api/agents/${agent.id}/memories`]) {
+        const denied = await fetch(`${baseUrl}${route}/correction-apply`, {
+          method: "POST",
+          headers,
+          body: JSON.stringify({
+            agentId: agent.id,
+            newContent: "Release day is Monday",
+            mode: "project-only",
+            scope: "shared-global",
+          }),
+        });
+        assert.equal(denied.status, 403);
+      }
       const applyRes = await fetch(`${baseUrl}/api/agents/${agent.id}/memories/correction-apply`, {
         method: "POST",
         headers,
         body: JSON.stringify({
           newContent: "Bahasa laporan adalah Indonesia",
           mode: "project-only",
+          expectedRevision: prevBody.preview.revision,
           scope: "private",
           threadId: defaultThread.id,
         }),

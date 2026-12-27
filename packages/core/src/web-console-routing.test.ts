@@ -13,10 +13,16 @@ import { WorkspaceManager } from "./workspace/workspace-manager.js";
 function consoleClient(request: (url: string, options: RequestInit) => Promise<Response>) {
   const nodes = new Map<string, ElementStub>();
   let form: ElementStub;
+  const controls: ElementStub[] = [];
   class ElementStub {
+    classList = { add() {}, remove() {}, toggle() {} };
+    textContent = "";
+    className = "";
+    remove() {}
     value = "";
     handlers = new Map<string, (event: { preventDefault(): void; target: ElementStub }) => Promise<void>>();
-    constructor(tag: string) {
+    constructor(readonly tag: string) {
+      controls.push(this);
       if (tag === "form") form = this;
     }
     setAttribute(key: string, value: string) {
@@ -39,7 +45,9 @@ function consoleClient(request: (url: string, options: RequestInit) => Promise<R
     createElement: (tag: string) => new ElementStub(tag),
     createTextNode: String,
   };
-  const storage = { getItem: () => null };
+  nodes.set("console-view", new ElementStub("div"));
+  nodes.set("auth-view", new ElementStub("div"));
+  const storage = { getItem: () => null, removeItem() {} };
   const script = WEB_DASHBOARD_JS.slice(
     WEB_DASHBOARD_JS.indexOf("const STORAGE_TOKEN_KEY"),
     WEB_DASHBOARD_JS.lastIndexOf("void boot();"),
@@ -55,11 +63,18 @@ function consoleClient(request: (url: string, options: RequestInit) => Promise<R
  showToast=(text)=>errors.push(text);
  const svgIcon=()=>{};
  renderChannelMessagesOnly=renderChatMessagesOnly=renderChat=()=>{};
- return {state,errors,handleWsEvent,sendChatText,selectChannel,renderChannels,revoke:revokeDevice};
+ return {state,errors,selectAgent,disconnectSession,renderMemoryCorrectionDrawer,handleWsEvent,sendChatText,selectChannel,renderChannels,revoke:revokeDevice};
  `,
   );
   return {
     app: init(request, dom, storage, storage),
+    control: (name: string) => {
+      const node = controls.findLast(
+        (el) => el.textContent === name || el.tag === name || el.className === name,
+      );
+      assert.ok(node);
+      return node;
+    },
     input: () => {
       const input = nodes.get("channel-composer-input");
       assert.ok(input);
@@ -267,4 +282,41 @@ it("acknowledges only visible channel history and keeps edits out of unread coun
   });
   assert.equal(app.state.channelMessages.length, 1);
   assert.equal(reads.length, 1);
+});
+
+it("discards correction drafts and late previews on agent changes and disconnect", async () => {
+  const calls: string[] = [];
+  const { app, control, submit } = consoleClient(async (url, opts) => {
+    if (opts.method === "POST") {
+      calls.push(url);
+      assert.equal(JSON.parse(String(opts.body)).mode, "global-preference");
+      return Response.json({ preview: { revision: "v1" } });
+    }
+    return Response.json({ threads: [] });
+  });
+  const state = app.state;
+  state.selectedAgentId = "A";
+  state.memoryCorrectionOpen = true;
+  app.renderMemoryCorrectionDrawer();
+  const field = control("textarea");
+  field.value = "Draft for A";
+  await field.fire("input");
+  await control("Global Preference").fire("click");
+  const late = control("Preview Impact").fire("click");
+  await control("drawer-backdrop").fire("click");
+  await app.selectAgent("B");
+  await late;
+  assert.equal(state.memoryCorrectionPreview, null);
+  assert.equal(state.memoryCorrectionMode, "project-only");
+  state.memoryCorrectionOpen = true;
+  app.renderMemoryCorrectionDrawer();
+  assert.equal(control("textarea").value, "");
+  await submit();
+  assert.deepEqual(calls, ["/api/memories/correction-preview"]);
+  const next = control("textarea");
+  next.value = "Draft for B";
+  await next.fire("input");
+  app.disconnectSession("");
+  assert.equal(state.memoryCorrectionDraft, "");
+  assert.equal(state.memoryCorrectionOpen, false);
 });

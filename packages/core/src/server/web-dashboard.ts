@@ -71,6 +71,7 @@ const state = {
   selectedBriefId: null,
   briefConfigOpen: false,
   confirmDeleteBriefId: null,
+  memoryCorrectionGeneration: 0,
   memoryCorrectionOpen: false,
   memoryCorrectionDraft: "",
   memoryCorrectionMode: "project-only",
@@ -787,6 +788,7 @@ async function downloadMediaFile(filePath, fileName) {
 }
 
 function disconnectSession(reason) {
+  resetMemoryCorrection();
   state.token = "";
   state.threadLoad++;
   state.agentLoad++;
@@ -1868,6 +1870,7 @@ async function sendChatText(content, attachmentPaths = [], onAccepted) {
     const resolvedThreadId = res.thread?.id || res.userMessage?.threadId || state.selectedThreadId;
     const isNewThread = resolvedThreadId && resolvedThreadId !== state.selectedThreadId;
     if (resolvedThreadId) {
+      if (isNewThread) resetMemoryCorrection();
       state.selectedThreadId = resolvedThreadId;
     }
     if (isNewThread) {
@@ -2068,10 +2071,18 @@ function renderStagedAttachmentsStrip() {
   }
 }
 
+function resetMemoryCorrection() {
+  state.memoryCorrectionGeneration++;
+  state.memoryCorrectionOpen = false;
+  state.memoryCorrectionDraft = "";
+  state.memoryCorrectionMode = "project-only";
+  state.memoryCorrectionPreview = null;
+  $("memory-correction-drawer-root")?.remove();
+}
+
 function renderMemoryCorrectionDrawer() {
   const closeDrawer = () => {
-    state.memoryCorrectionOpen = false;
-    state.memoryCorrectionPreview = null;
+    resetMemoryCorrection();
     renderChat();
   };
   const activeAgent = state.agents.find((a) => a.id === state.selectedAgentId) || null;
@@ -2081,6 +2092,9 @@ function renderMemoryCorrectionDrawer() {
     value: state.memoryCorrectionDraft || "",
     placeholder: "Enter corrected durable fact (e.g. Release day is Thursday)...",
     onInput: (ev) => {
+      state.memoryCorrectionGeneration++;
+      if (previewNode) previewNode.hidden = true;
+      applyButton.disabled = true;
       state.memoryCorrectionDraft = ev.target.value;
       state.memoryCorrectionPreview = null;
     },
@@ -2088,7 +2102,6 @@ function renderMemoryCorrectionDrawer() {
   const modes = [
     { id: "project-only", label: "This Scope" },
     { id: "global-preference", label: "Global Preference" },
-    { id: "one-time", label: "One-Time Only" },
   ];
   const modeButtons = modes.map((m) =>
     el("button", {
@@ -2096,6 +2109,8 @@ function renderMemoryCorrectionDrawer() {
       className: "tab-btn" + (state.memoryCorrectionMode === m.id ? " active" : ""),
       text: m.label,
       onClick: () => {
+        state.memoryCorrectionGeneration++;
+        state.memoryCorrectionPreview = null;
         state.memoryCorrectionMode = m.id;
         renderChat();
       },
@@ -2117,6 +2132,9 @@ function renderMemoryCorrectionDrawer() {
                 " routine(s)"
               : "No conflicting memories or routines detected in this scope.",
           }),
+          el("div", { className: "tiny muted", text: state.memoryCorrectionPreview.targetScope === "shared-global"
+            ? "Visible to all agents."
+            : "Direct shares retained: " + state.memoryCorrectionPreview.retainedAgentIds.length + " agents, " + state.memoryCorrectionPreview.retainedChannelIds.length + " channels. Removed: " + state.memoryCorrectionPreview.removedAgentIds.length + " agents, " + state.memoryCorrectionPreview.removedChannelIds.length + " channels." }),
           state.memoryCorrectionPreview.potentiallyAffectedRoutines.length > 0
             ? el("div", {
                 className: "tiny muted",
@@ -2132,6 +2150,17 @@ function renderMemoryCorrectionDrawer() {
       ])
     : null;
 
+  const applyButton = el("button", {
+    type: "submit", className: "btn btn-primary btn-sm", text: "Apply Correction",
+    disabled: !state.memoryCorrectionPreview?.revision,
+  });
+  const correctionInput = () => ({
+    agentId: state.selectedAgentId,
+    newContent: state.memoryCorrectionDraft.trim(),
+    mode: state.memoryCorrectionMode,
+    scope: "private",
+    threadId: state.selectedThreadId || null,
+  });
   const form = el(
     "form",
     {
@@ -2139,29 +2168,20 @@ function renderMemoryCorrectionDrawer() {
       role: "dialog",
       onSubmit: async (ev) => {
         ev.preventDefault();
-        const text = (state.memoryCorrectionDraft || "").trim();
-        if (!text || !state.selectedAgentId) return;
+        const expectedRevision = state.memoryCorrectionPreview?.revision;
+        if (!expectedRevision || applyButton.disabled || !state.selectedAgentId) return;
+        const generation = ++state.memoryCorrectionGeneration;
+        state.memoryCorrectionPreview = null;
+        applyButton.disabled = true;
         try {
-          const res = await api("POST", "/api/memories/correction-apply", {
-            agentId: state.selectedAgentId,
-            newContent: text,
-            mode: state.memoryCorrectionMode,
-            scope: "private",
-            threadId: state.selectedThreadId || null,
-          });
-          const superseded = Array.isArray(res.result?.supersededMemoryIds)
-            ? res.result.supersededMemoryIds.length
-            : 0;
-          state.memoryCorrectionOpen = false;
-          state.memoryCorrectionDraft = "";
-          state.memoryCorrectionPreview = null;
-          showToast(
-            state.memoryCorrectionMode === "one-time"
-              ? "One-time correction noted without mutating persistent memory."
-              : "Memory correction applied (" + superseded + " superseded).",
-          );
-          renderChat();
+          const res = await api("POST", "/api/memories/correction-apply", { ...correctionInput(), expectedRevision });
+          if (generation !== state.memoryCorrectionGeneration) return;
+          if (!res.result?.applied) throw new Error("Correction was not applied. Preview again.");
+          closeDrawer();
+          showToast("Memory correction applied (" + res.result.supersededMemoryIds.length + " superseded).");
         } catch (err) {
+          if (generation !== state.memoryCorrectionGeneration) return;
+          renderChat();
           showToast(err.message);
         }
       },
@@ -2207,21 +2227,24 @@ function renderMemoryCorrectionDrawer() {
               showToast("Enter corrected memory text first.");
               return;
             }
+            const generation = ++state.memoryCorrectionGeneration;
+            state.memoryCorrectionPreview = null;
+            applyButton.disabled = true;
             try {
-              const res = await api("POST", "/api/memories/correction-preview", {
-                agentId: state.selectedAgentId,
-                newContent: text,
-                scope: "private",
-                threadId: state.selectedThreadId || null,
-              });
-              state.memoryCorrectionPreview = res.preview || null;
+              const res = await api("POST", "/api/memories/correction-preview", correctionInput());
+              if (generation !== state.memoryCorrectionGeneration) return;
+              if (!res.preview?.revision) throw new Error("Update the host to preview this correction.");
+              state.memoryCorrectionPreview = res.preview;
               renderChat();
             } catch (err) {
-              showToast(err.message);
+              if (generation === state.memoryCorrectionGeneration) {
+                renderChat();
+                showToast(err.message);
+              }
             }
           },
         }),
-        el("button", { type: "submit", className: "btn btn-primary btn-sm", text: "Apply Correction" }),
+        applyButton,
       ]),
     ],
   );
@@ -2279,6 +2302,7 @@ function renderChat() {
       className: "input input-sm",
       disabled: !state.selectedAgentId || state.threads.length === 0,
       onChange: (ev) => {
+        resetMemoryCorrection();
         state.selectedThreadId = ev.target.value || null;
         state.messages = [];
         renderChat();
@@ -2313,6 +2337,7 @@ function renderChat() {
             });
             if (res.thread && state.selectedAgentId === agentId) {
               state.threads = [res.thread, ...state.threads];
+              resetMemoryCorrection();
               state.selectedThreadId = res.thread.id;
               state.messages = [];
               state.confirmDeleteThreadId = null;
@@ -2359,8 +2384,8 @@ function renderChat() {
         text: "Memory Impact",
         disabled: !state.selectedAgentId,
         onClick: () => {
-          state.memoryCorrectionOpen = !state.memoryCorrectionOpen;
-          state.memoryCorrectionPreview = null;
+          if (state.memoryCorrectionOpen) resetMemoryCorrection();
+          else state.memoryCorrectionOpen = true;
           renderChat();
         },
       }),
@@ -3805,6 +3830,7 @@ function renderInbox() {
 
 async function selectAgent(agentId) {
   const generation = ++state.agentLoad;
+  resetMemoryCorrection();
   state.selectedAgentId = agentId;
   state.selectedThreadId = null;
   state.messages = [];
@@ -3815,6 +3841,7 @@ async function selectAgent(agentId) {
     const res = await api("GET", "/api/agents/" + encodeURIComponent(agentId) + "/threads");
     if (generation !== state.agentLoad || state.selectedAgentId !== agentId) return;
     state.threads = res.threads || [];
+    resetMemoryCorrection();
     state.selectedThreadId = state.threads[0]?.id || null;
     if (state.selectedThreadId) {
       renderChat();

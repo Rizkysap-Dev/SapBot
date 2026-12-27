@@ -6,7 +6,7 @@ import type {
   SkillStudioDetail,
   SkillSummary,
 } from "@sapbot/contracts";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import type { SapBotMobileClient } from "../../client";
 import { useI18n } from "../../i18n";
@@ -39,9 +39,22 @@ export function AgentInspectorModal({ visible, agent, client, onClose }: AgentIn
   const [newMemory, setNewMemory] = useState("");
   const [savingMem, setSavingMem] = useState(false);
   const [impactPreview, setImpactPreview] = useState<MemoryCorrectionImpactPreview | null>(null);
+  const previewRequest = useRef(0);
+  const [correctionMode, setCorrectionMode] = useState<MemoryCorrectionApplyMode>("project-only");
   const [loadingImpact, setLoadingImpact] = useState(false);
   const [applyingImpact, setApplyingImpact] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const resetPreview = useCallback(() => {
+    previewRequest.current++;
+    setLoadingImpact(false);
+    setImpactPreview(null);
+  }, []);
+  useEffect(() => {
+    resetPreview();
+    setNewMemory("");
+    setCorrectionMode("project-only");
+  }, [visible, agent?.id, client, resetPreview]);
 
   const loadData = useCallback(async () => {
     if (!client || !agent) return;
@@ -89,34 +102,51 @@ export function AgentInspectorModal({ visible, agent, client, onClose }: AgentIn
 
   const handlePreviewCorrectionImpact = async () => {
     if (!client || !agent || !newMemory.trim() || loadingImpact) return;
+    const request = ++previewRequest.current;
+    setImpactPreview(null);
     setLoadingImpact(true);
     setError(null);
     try {
       const preview = await client.previewMemoryCorrectionImpact({
         agentId: agent.id,
         newContent: newMemory.trim(),
+        mode: correctionMode,
         scope: "private",
       });
+      if (request !== previewRequest.current) return;
+      if (!preview.revision)
+        throw new Error(
+          tr("Update the host to preview corrections.", "Perbarui host untuk meninjau koreksi."),
+        );
       setImpactPreview(preview);
     } catch (err) {
+      if (request !== previewRequest.current) return;
       setError(err instanceof Error ? err.message : String(err));
     } finally {
-      setLoadingImpact(false);
+      if (request === previewRequest.current) setLoadingImpact(false);
     }
   };
 
   const handleApplyScopedCorrection = async (mode: MemoryCorrectionApplyMode) => {
     if (!client || !agent || !newMemory.trim() || applyingImpact) return;
+    if (!impactPreview?.revision) return;
+    const expectedRevision = impactPreview.revision;
+    resetPreview();
+    const request = previewRequest.current;
     setApplyingImpact(true);
     setError(null);
     try {
-      await client.applyMemoryCorrectionWithScope({
+      const result = await client.applyMemoryCorrectionWithScope({
+        expectedRevision,
         agentId: agent.id,
         newContent: newMemory.trim(),
         mode,
         tags: ["mobile", "corrected"],
         scope: "private",
       });
+      if (request !== previewRequest.current) return;
+      if (!result.applied) throw new Error(tr("Correction was not applied.", "Koreksi tidak diterapkan."));
+      setCorrectionMode("project-only");
       setNewMemory("");
       setImpactPreview(null);
       await loadData();
@@ -263,12 +293,48 @@ export function AgentInspectorModal({ visible, agent, client, onClose }: AgentIn
         </View>
       ) : tab === "memories" ? (
         <View style={{ gap: 8 }}>
+          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6, marginTop: 4 }}>
+            {(
+              [
+                { mode: "project-only", label: tr("Private", "Pribadi") },
+                { mode: "global-preference", label: tr("Global", "Global") },
+              ] as const
+            ).map((opt) => (
+              <Pressable
+                key={opt.mode}
+                disabled={applyingImpact || savingMem}
+                accessibilityState={{ selected: correctionMode === opt.mode }}
+                onPress={() => {
+                  resetPreview();
+                  setCorrectionMode(opt.mode);
+                }}
+                style={[
+                  styles.tabPill,
+                  {
+                    backgroundColor: opt.mode === correctionMode ? palette.accent : palette.card,
+                    borderColor: opt.mode === correctionMode ? palette.accent : palette.border,
+                  },
+                ]}
+              >
+                <Text
+                  style={{
+                    color: opt.mode === correctionMode ? palette.dockActiveFg : palette.text,
+                    fontSize: 11,
+                    fontWeight: "600",
+                  }}
+                >
+                  {opt.label}
+                </Text>
+              </Pressable>
+            ))}
+          </View>
           <View style={styles.addRow}>
             <TextInput
+              editable={!applyingImpact && !savingMem}
               value={newMemory}
               onChangeText={(val) => {
                 setNewMemory(val);
-                setImpactPreview(null);
+                resetPreview();
               }}
               placeholder={tr("Add or correct a durable memory...", "Tambah atau koreksi memori permanen...")}
               placeholderTextColor={palette.textMuted}
@@ -282,7 +348,7 @@ export function AgentInspectorModal({ visible, agent, client, onClose }: AgentIn
               ]}
             />
             <Pressable
-              disabled={loadingImpact || !newMemory.trim()}
+              disabled={applyingImpact || savingMem || loadingImpact || !newMemory.trim()}
               onPress={() => void handlePreviewCorrectionImpact()}
               style={[
                 styles.addBtn,
@@ -294,7 +360,14 @@ export function AgentInspectorModal({ visible, agent, client, onClose }: AgentIn
               </Text>
             </Pressable>
             <Pressable
-              disabled={savingMem || !newMemory.trim()}
+              disabled={
+                savingMem ||
+                loadingImpact ||
+                applyingImpact ||
+                !!impactPreview ||
+                correctionMode !== "project-only" ||
+                !newMemory.trim()
+              }
               onPress={() => void handleAddMemory()}
               style={[styles.addBtn, { backgroundColor: palette.accent }]}
             >
@@ -320,38 +393,26 @@ export function AgentInspectorModal({ visible, agent, client, onClose }: AgentIn
                   {impactPreview.potentiallyAffectedRoutines.map((r) => r.name).join(", ")}
                 </Text>
               ) : null}
-              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6, marginTop: 4 }}>
-                {(
-                  [
-                    { mode: "project-only", label: tr("This Scope", "Cakupan Ini") },
-                    { mode: "global-preference", label: tr("Global", "Global") },
-                    { mode: "one-time", label: tr("One-Time", "Sekali") },
-                  ] as const
-                ).map((opt) => (
-                  <Pressable
-                    key={opt.mode}
-                    disabled={applyingImpact}
-                    onPress={() => void handleApplyScopedCorrection(opt.mode)}
-                    style={[
-                      styles.tabPill,
-                      {
-                        backgroundColor: opt.mode === "project-only" ? palette.accent : palette.card,
-                        borderColor: opt.mode === "project-only" ? palette.accent : palette.border,
-                      },
-                    ]}
-                  >
-                    <Text
-                      style={{
-                        color: opt.mode === "project-only" ? palette.dockActiveFg : palette.text,
-                        fontSize: 11,
-                        fontWeight: "600",
-                      }}
-                    >
-                      {opt.label}
-                    </Text>
-                  </Pressable>
-                ))}
-              </View>
+              <Text style={[styles.metaText, { color: palette.text }]}>
+                {impactPreview.targetScope === "shared-global"
+                  ? tr("Visible to all agents.", "Terlihat oleh semua agen.")
+                  : tr(
+                      `Direct shares retained for ${impactPreview.retainedAgentIds.length} agents and ${impactPreview.retainedChannelIds.length} channels. Removed for ${impactPreview.removedAgentIds.length} agents and ${impactPreview.removedChannelIds.length} channels.`,
+                      `Akses dipertahankan untuk ${impactPreview.retainedAgentIds.length} agen dan ${impactPreview.retainedChannelIds.length} kanal. Dicabut untuk ${impactPreview.removedAgentIds.length} agen dan ${impactPreview.removedChannelIds.length} kanal.`,
+                    )}
+              </Text>
+              <Pressable
+                disabled={applyingImpact}
+                onPress={() => void handleApplyScopedCorrection(correctionMode)}
+                style={[styles.addBtn, { backgroundColor: palette.accent }]}
+              >
+                <Text style={{ color: palette.dockActiveFg }}>
+                  {tr("Apply reviewed correction", "Terapkan koreksi yang ditinjau")}
+                </Text>
+              </Pressable>
+              <Pressable onPress={resetPreview} style={styles.tabPill}>
+                <Text style={{ color: palette.text }}>{tr("Close preview", "Tutup pratinjau")}</Text>
+              </Pressable>
             </View>
           ) : null}
 

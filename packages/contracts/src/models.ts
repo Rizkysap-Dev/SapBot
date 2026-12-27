@@ -647,6 +647,7 @@ export const MemoryCorrectionApplyModeSchema = z.enum(["project-only", "global-p
 export type MemoryCorrectionApplyMode = z.infer<typeof MemoryCorrectionApplyModeSchema>;
 
 export const MemoryCorrectionPreviewInputSchema = z.object({
+  mode: MemoryCorrectionApplyModeSchema.optional(),
   agentId: z.string().min(1),
   newContent: z.string().trim().min(1).max(4_000),
   scope: MemoryScopeSchema.optional(),
@@ -656,6 +657,7 @@ export const MemoryCorrectionPreviewInputSchema = z.object({
 export type MemoryCorrectionPreviewInput = z.infer<typeof MemoryCorrectionPreviewInputSchema>;
 
 export const MemoryCorrectionApplyInputSchema = MemoryCorrectionPreviewInputSchema.extend({
+  expectedRevision: z.string().length(64).optional(),
   mode: MemoryCorrectionApplyModeSchema,
   tags: z.array(z.string().trim().min(1).max(40)).max(10).optional(),
 });
@@ -671,6 +673,11 @@ export const MemoryCorrectionRoutineImpactSchema = z.object({
 export type MemoryCorrectionRoutineImpact = z.infer<typeof MemoryCorrectionRoutineImpactSchema>;
 
 export const MemoryCorrectionImpactPreviewSchema = z.object({
+  revision: z.string(),
+  retainedAgentIds: z.array(z.string()),
+  retainedChannelIds: z.array(z.string()),
+  removedAgentIds: z.array(z.string()),
+  removedChannelIds: z.array(z.string()),
   hasImpact: z.boolean(),
   subject: z.string().nullable(),
   proposedValue: z.string().nullable(),
