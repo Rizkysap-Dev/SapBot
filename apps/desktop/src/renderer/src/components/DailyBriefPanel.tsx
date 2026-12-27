@@ -95,6 +95,8 @@ export function DailyBriefPanel({ onFlash }: DailyBriefPanelProps): React.JSX.El
         kind: "manual",
         deliver: true,
         language: language === "en" ? "en" : "id",
+        mode: config?.briefMode ?? "full",
+        requireDailyProof: config?.requireDailyProof ?? false,
       });
       setBriefs((prev) => [created, ...prev.filter((b) => b.id !== created.id)]);
       setSelectedBriefId(created.id);
@@ -119,6 +121,8 @@ export function DailyBriefPanel({ onFlash }: DailyBriefPanelProps): React.JSX.El
         eveningMinute: config.eveningMinute,
         timezone: config.timezone,
         language: config.language,
+        briefMode: config.briefMode,
+        requireDailyProof: config.requireDailyProof,
         includePendingApprovals: config.includePendingApprovals,
         includeKanbanSummary: config.includeKanbanSummary,
         includeUsageSpend: config.includeUsageSpend,
@@ -200,6 +204,11 @@ export function DailyBriefPanel({ onFlash }: DailyBriefPanelProps): React.JSX.El
                 {t("Manual only", "Manual")}
               </span>
             )}
+            {config?.briefMode === "delta" ? (
+              <span className="rounded-full border border-sky-500/35 bg-sky-500/10 px-2 py-0.5 text-[10px] font-semibold text-[color:var(--k3-text-primary)]">
+                {t("Delta mode", "Mode Perubahan")}
+              </span>
+            ) : null}
           </div>
           <p className="text-xs text-[color:var(--k3-text-secondary)]">
             {t(
@@ -320,6 +329,57 @@ export function DailyBriefPanel({ onFlash }: DailyBriefPanelProps): React.JSX.El
                 </select>
               </div>
             </div>
+          </div>
+
+          <div className="rounded-xl border border-[color:var(--k3-border-subtle)] bg-[var(--k3-bg-elevated)] p-3">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="space-y-0.5">
+                <div className="font-semibold text-[color:var(--k3-text-primary)]">
+                  {t("Brief Mode", "Mode Ringkasan")}
+                </div>
+                <div className="text-[11px] text-[color:var(--k3-text-secondary)]">
+                  {t(
+                    "Full mode sends every section; Delta mode highlights urgent decisions and real changes since the last brief.",
+                    "Mode Penuh mengirim seluruh bagian; Mode Perubahan menonjolkan keputusan mendesak dan perubahan nyata sejak brief terakhir.",
+                  )}
+                </div>
+              </div>
+              <fieldset
+                className="flex items-center gap-1.5 border-0 p-0"
+                aria-label={t("Brief mode", "Mode ringkasan")}
+              >
+                <button
+                  type="button"
+                  onClick={() => setConfig({ ...config, briefMode: "full" })}
+                  className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium transition ${
+                    config.briefMode !== "delta" ? "sapbot-active-chip" : "k3-cta-secondary"
+                  }`}
+                >
+                  {t("Full", "Penuh")}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConfig({ ...config, briefMode: "delta" })}
+                  className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium transition ${
+                    config.briefMode === "delta" ? "sapbot-active-chip" : "k3-cta-secondary"
+                  }`}
+                >
+                  {t("Delta (Changes Only)", "Mode Perubahan")}
+                </button>
+              </fieldset>
+            </div>
+            {config.briefMode === "delta" ? (
+              <div className="mt-2.5 border-t border-[color:var(--k3-border-subtle)] pt-2.5">
+                <K3Checkbox
+                  checked={config.requireDailyProof}
+                  onChange={(v) => setConfig({ ...config, requireDailyProof: v })}
+                  label={t(
+                    "Send quiet-day confirmation even when nothing changed",
+                    "Tetap kirim konfirmasi di hari sepi meski tidak ada perubahan",
+                  )}
+                />
+              </div>
+            ) : null}
           </div>
 
           <div className="grid gap-3 md:grid-cols-2">

@@ -168,6 +168,10 @@ const localApi: SapBotDesktopApi = {
   previewMemoryAccess: (memoryId) => ipcRenderer.invoke(IPC_CHANNELS.memoriesPreviewAccess, memoryId),
   shareMemory: (input) => ipcRenderer.invoke(IPC_CHANNELS.memoriesShare, input),
   revokeMemoryShare: (input) => ipcRenderer.invoke(IPC_CHANNELS.memoriesRevokeShare, input),
+  previewMemoryCorrectionImpact: (input) =>
+    ipcRenderer.invoke(IPC_CHANNELS.memoriesPreviewCorrectionImpact, input),
+  applyMemoryCorrectionWithScope: (input) =>
+    ipcRenderer.invoke(IPC_CHANNELS.memoriesApplyCorrectionWithScope, input),
   getKnowledgeArchitectureSummary: () => ipcRenderer.invoke(IPC_CHANNELS.knowledgeGetSummary),
   updateKnowledgeSyncConfig: (input) => ipcRenderer.invoke(IPC_CHANNELS.knowledgeUpdateConfig, input),
   scanAndSyncKnowledgeVault: () => ipcRenderer.invoke(IPC_CHANNELS.knowledgeRunSync),

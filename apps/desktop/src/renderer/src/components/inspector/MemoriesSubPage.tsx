@@ -1,5 +1,12 @@
-import type { Agent, Channel, MemoryAccessPreview, MemoryItem } from "@sapbot/contracts";
-import { Pencil, Plus, Share2, ShieldAlert, Trash2 } from "lucide-react";
+import type {
+  Agent,
+  Channel,
+  MemoryAccessPreview,
+  MemoryCorrectionApplyMode,
+  MemoryCorrectionImpactPreview,
+  MemoryItem,
+} from "@sapbot/contracts";
+import { Eye, Pencil, Plus, Share2, ShieldAlert, Trash2 } from "lucide-react";
 import { type FormEvent, useState } from "react";
 import { useI18n } from "../../i18n";
 import { ExpandablePromptEditor } from "../ExpandablePromptEditor.js";
@@ -39,6 +46,9 @@ export function MemoriesSubPage({
   const [editingMemoryId, setEditingMemoryId] = useState<string | null>(null);
   const [editingMemoryDraft, setEditingMemoryDraft] = useState("");
   const [savingEditMemory, setSavingEditMemory] = useState(false);
+  const [impactPreview, setImpactPreview] = useState<MemoryCorrectionImpactPreview | null>(null);
+  const [loadingImpact, setLoadingImpact] = useState(false);
+  const [applyingCorrection, setApplyingCorrection] = useState(false);
   const [sharingMemoryId, setSharingMemoryId] = useState<string | null>(null);
   const [accessPreview, setAccessPreview] = useState<MemoryAccessPreview | null>(null);
   const [loadingAccess, setLoadingAccess] = useState(false);
@@ -142,6 +152,7 @@ export function MemoriesSubPage({
       await window.sapbot.deleteMemory(mem.id);
       setEditingMemoryId(null);
       setEditingMemoryDraft("");
+      setImpactPreview(null);
       await onReloadMemories();
       onFlashSave(t("Memory updated", "Memori diperbarui"));
     } catch (err) {
@@ -150,6 +161,79 @@ export function MemoriesSubPage({
       );
     } finally {
       setSavingEditMemory(false);
+    }
+  };
+
+  const previewCorrectionImpact = async (mem: MemoryItem, nextContentRaw: string) => {
+    const nextContent = nextContentRaw.trim();
+    if (!nextContent) {
+      onSetError(t("Memory content cannot be empty.", "Isi memori tidak boleh kosong."));
+      return;
+    }
+    setLoadingImpact(true);
+    onSetError(null);
+    try {
+      const preview = await window.sapbot.previewMemoryCorrectionImpact({
+        agentId: mem.agentId,
+        newContent: nextContent,
+        scope: mem.scope,
+        channelId: mem.channelId ?? null,
+        threadId: mem.threadId ?? null,
+      });
+      setImpactPreview(preview);
+    } catch (err) {
+      onSetError(
+        err instanceof Error
+          ? err.message
+          : t("Failed to preview correction impact", "Gagal mempratinjau dampak koreksi"),
+      );
+    } finally {
+      setLoadingImpact(false);
+    }
+  };
+
+  const applyScopedCorrection = async (
+    mem: MemoryItem,
+    nextContentRaw: string,
+    mode: MemoryCorrectionApplyMode,
+  ) => {
+    const nextContent = nextContentRaw.trim();
+    if (!nextContent) return;
+    setApplyingCorrection(true);
+    onSetError(null);
+    try {
+      const res = await window.sapbot.applyMemoryCorrectionWithScope({
+        agentId: mem.agentId,
+        newContent: nextContent,
+        mode,
+        tags: mem.tags,
+        scope: mem.scope,
+        channelId: mem.channelId ?? null,
+        threadId: mem.threadId ?? null,
+      });
+      setEditingMemoryId(null);
+      setEditingMemoryDraft("");
+      setImpactPreview(null);
+      await onReloadMemories();
+      onFlashSave(
+        mode === "one-time"
+          ? t(
+              "One-time correction noted without modifying persistent memory.",
+              "Koreksi sekali pakai dicatat tanpa mengubah memori permanen.",
+            )
+          : t(
+              `Correction applied (${mode}); superseded ${res.supersededMemoryIds.length} conflicting memory item(s).`,
+              `Koreksi diterapkan (${mode}); menggantikan ${res.supersededMemoryIds.length} memori yang bentrok.`,
+            ),
+      );
+    } catch (err) {
+      onSetError(
+        err instanceof Error
+          ? err.message
+          : t("Failed to apply scoped correction", "Gagal menerapkan koreksi"),
+      );
+    } finally {
+      setApplyingCorrection(false);
     }
   };
 
@@ -244,6 +328,7 @@ export function MemoriesSubPage({
                     } else {
                       setEditingMemoryId(mem.id);
                       setEditingMemoryDraft(mem.content);
+                      setImpactPreview(null);
                       setConfirmDeleteMemoryId(null);
                     }
                   }}
@@ -307,18 +392,100 @@ export function MemoriesSubPage({
               </div>
             </div>
             {editingMemoryId === mem.id ? (
-              <ExpandablePromptEditor
-                rows={4}
-                maxLength={4_000}
-                value={editingMemoryDraft}
-                onChange={setEditingMemoryDraft}
-                modalTitle={t("Edit Agent Memory", "Edit Memori Agen")}
-                dirty={editingMemoryDraft.trim() !== mem.content}
-                saving={savingEditMemory}
-                onSave={(val) => saveEditedMemory(mem, val)}
-                onRevert={() => setEditingMemoryId(null)}
-                saveLabel={t("Save Memory", "Simpan Memori")}
-              />
+              <div className="space-y-2">
+                <ExpandablePromptEditor
+                  rows={4}
+                  maxLength={4_000}
+                  value={editingMemoryDraft}
+                  onChange={(val) => {
+                    setEditingMemoryDraft(val);
+                    setImpactPreview(null);
+                  }}
+                  modalTitle={t("Edit Agent Memory", "Edit Memori Agen")}
+                  dirty={editingMemoryDraft.trim() !== mem.content}
+                  saving={savingEditMemory}
+                  onSave={(val) => saveEditedMemory(mem, val)}
+                  onRevert={() => {
+                    setEditingMemoryId(null);
+                    setImpactPreview(null);
+                  }}
+                  saveLabel={t("Save Memory", "Simpan Memori")}
+                />
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={loadingImpact || !editingMemoryDraft.trim()}
+                    onClick={() => void previewCorrectionImpact(mem, editingMemoryDraft)}
+                    className="k3-cta-secondary inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-medium disabled:opacity-50"
+                  >
+                    <Eye className="h-3 w-3" />
+                    <span>
+                      {loadingImpact
+                        ? t("Checking impact...", "Memeriksa dampak...")
+                        : t("Preview Correction Impact", "Pratinjau Dampak Koreksi")}
+                    </span>
+                  </button>
+                </div>
+                {impactPreview && (
+                  <div className="k3-elevated space-y-2 rounded-xl border border-[var(--k3-border-subtle)] p-2.5 text-[11px] text-[var(--k3-text-primary)]">
+                    <div className="font-semibold">
+                      {impactPreview.hasImpact
+                        ? t(
+                            `Impact Preview · ${impactPreview.affectedMemories.length} conflicting memory item(s), ${impactPreview.readerAgentIds.length} reader agent(s), ${impactPreview.potentiallyAffectedRoutines.length} routine(s)`,
+                            `Pratinjau Dampak · ${impactPreview.affectedMemories.length} memori bentrok, ${impactPreview.readerAgentIds.length} agen pembaca, ${impactPreview.potentiallyAffectedRoutines.length} rutinitas`,
+                          )
+                        : t(
+                            "No conflicting memories or routines detected in this scope.",
+                            "Tidak ada memori bentrok atau rutinitas terdampak di cakupan ini.",
+                          )}
+                    </div>
+                    {impactPreview.affectedMemories.length > 0 && (
+                      <ul className="list-disc space-y-0.5 pl-4 text-[10.5px] text-[var(--k3-text-secondary)]">
+                        {impactPreview.affectedMemories.slice(0, 4).map((am) => (
+                          <li key={am.id}>{am.content}</li>
+                        ))}
+                      </ul>
+                    )}
+                    {impactPreview.potentiallyAffectedRoutines.length > 0 && (
+                      <div className="text-[10.5px] text-[var(--k3-text-secondary)]">
+                        {t(
+                          "Affected routines (not auto-rescheduled):",
+                          "Rutinitas terdampak (tidak dijadwal ulang otomatis):",
+                        )}{" "}
+                        {impactPreview.potentiallyAffectedRoutines.map((r) => r.name).join(", ")}
+                      </div>
+                    )}
+                    <div className="flex flex-wrap gap-1.5 pt-1">
+                      <button
+                        type="button"
+                        disabled={applyingCorrection}
+                        onClick={() => void applyScopedCorrection(mem, editingMemoryDraft, "project-only")}
+                        className="sapbot-linear-cta rounded-lg px-2.5 py-1 text-[10.5px] font-semibold disabled:opacity-50"
+                      >
+                        {t("Apply to This Scope", "Terapkan di Cakupan Ini")}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={applyingCorrection}
+                        onClick={() =>
+                          void applyScopedCorrection(mem, editingMemoryDraft, "global-preference")
+                        }
+                        className="k3-cta-secondary rounded-lg px-2.5 py-1 text-[10.5px] font-medium disabled:opacity-50"
+                      >
+                        {t("Apply as Global Preference", "Jadikan Preferensi Global")}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={applyingCorrection}
+                        onClick={() => void applyScopedCorrection(mem, editingMemoryDraft, "one-time")}
+                        className="k3-cta-secondary rounded-lg px-2.5 py-1 text-[10.5px] font-medium disabled:opacity-50"
+                      >
+                        {t("One-Time Only", "Sekali Pakai")}
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
             ) : (
               <p className="break-words whitespace-pre-wrap leading-relaxed">{mem.content}</p>
             )}
