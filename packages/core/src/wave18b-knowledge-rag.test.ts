@@ -160,6 +160,7 @@ describe("Wave 18B — Document & Knowledge Base RAG Indexing (Obsidian + Shared
 
     const orchestrator = new SapBotOrchestrator({ db, workspaceManager, routinePollMs: 0 });
     const server = new HostBridgeServer({ orchestrator, host: "127.0.0.1", port: 0 });
+    orchestrator.updateServerSettings({ securityComfortLevel: "strict" });
     server.setAdminPin("654321");
     const started = await server.start();
     const baseUrl = `http://127.0.0.1:${started.port}`;

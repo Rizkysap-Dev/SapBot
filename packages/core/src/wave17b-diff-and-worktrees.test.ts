@@ -163,6 +163,7 @@ describe("Wave 17B — Visual Diff Viewer APIs (Checkpoints & Subagent Git Workt
     const server = new HostBridgeServer({ orchestrator, host: "127.0.0.1", port: 0 });
 
     try {
+      orchestrator.updateServerSettings({ securityComfortLevel: "strict" });
       server.setAdminPin("246810");
       const { agent } = db.createAgent({
         name: "Git Agent",

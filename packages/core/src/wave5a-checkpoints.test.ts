@@ -257,6 +257,7 @@ describe("Wave 5A — Auto Shadow Checkpoints & Undo Turn", () => {
 
     const bridge = new HostBridgeServer({ orchestrator, host: "127.0.0.1", port: 0, mode: "vps" });
     const info = await bridge.start();
+    orchestrator.updateServerSettings({ securityComfortLevel: "strict" });
     bridge.setAdminPin("123456");
 
     try {

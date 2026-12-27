@@ -191,6 +191,7 @@ describe("SETUP-06 & SETUP-07: Knowledge Layer Separation, Obsidian Conflict Gov
     const { dir, db, orchestrator } = createEnv();
     const bridge = new HostBridgeServer({ orchestrator, host: "127.0.0.1", port: 0 });
     const info = await bridge.start();
+    orchestrator.updateServerSettings({ securityComfortLevel: "strict" });
     const adminPin = "332211";
     bridge.setAdminPin(adminPin);
     const baseUrl = `http://127.0.0.1:${info.port}`;

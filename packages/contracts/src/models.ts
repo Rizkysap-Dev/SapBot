@@ -2435,11 +2435,31 @@ export type MediaImageProvider = z.infer<typeof MediaImageProviderSchema>;
 export const MediaVoiceProviderSchema = z.enum(["auto", "elevenlabs", "openai"]);
 export type MediaVoiceProvider = z.infer<typeof MediaVoiceProviderSchema>;
 
+export const SecurityComfortLevelSchema = z.enum(["comfortable", "balanced", "strict"]);
+export type SecurityComfortLevel = z.infer<typeof SecurityComfortLevelSchema>;
+
+export const AdminActionTierSchema = z.enum(["daily", "standard", "sensitive", "critical"]);
+export type AdminActionTier = z.infer<typeof AdminActionTierSchema>;
+
+export const AdminUnlockStatusSchema = z.object({
+  unlocked: z.boolean(),
+  expiresAt: z.string().nullable(),
+  remainingSeconds: z.number().int().min(0),
+  comfortLevel: SecurityComfortLevelSchema,
+  ttlMinutes: z.number().int().min(0).max(1440),
+  adminPinConfigured: z.boolean(),
+});
+export type AdminUnlockStatus = z.infer<typeof AdminUnlockStatusSchema>;
+
 export const ServerSettingsSchema = z.object({
   // 1. General (This Computer)
   computerName: z.string().default("This Computer"),
   computerSubtitle: z.string().default("MacBook · Local Host"),
   plushVariant: z.enum(["emerald", "violet", "sky", "amber", "rose"]).default("emerald"),
+
+  // 1b. Admin Security & Unlock Session Comfort
+  securityComfortLevel: SecurityComfortLevelSchema.default("comfortable"),
+  adminUnlockTtlMinutes: z.number().int().min(0).max(1440).default(30),
 
   // 2. Personality
   hostPersonality: z.string().max(MAX_HOST_PERSONALITY_LENGTH).default(DEFAULT_HOST_PERSONALITY),

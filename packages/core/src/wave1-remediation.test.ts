@@ -58,6 +58,7 @@ async function createBridgeFixture(opts?: {
     mode: opts?.mode ?? "vps",
     version: "0.2.0-g1-test",
   });
+  orchestrator.updateServerSettings({ securityComfortLevel: "strict" });
   const bridge = new HostBridgeServer({
     orchestrator,
     host: "127.0.0.1",

@@ -429,6 +429,7 @@ rl.on("line", (line) => {
       assert.equal(seenAuthHeader, "Bearer secret-byoa-token");
 
       // Verify HTTP Bridge Admin PIN enforcement on POST /api/external-agents and POST /api/swarms
+      orchestrator.updateServerSettings({ securityComfortLevel: "strict" });
       bridge.setAdminPin("123456");
       const bridgeInfo = await bridge.start();
       const baseUrl = `http://127.0.0.1:${bridgeInfo.port}`;

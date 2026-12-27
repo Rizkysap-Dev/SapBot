@@ -118,6 +118,7 @@ export async function handleAgentsThreadsRoutes(ctx: RouteContext): Promise<bool
         req,
         res,
         `Create privileged agent "${parsed.name}" (${parsed.permissionMode})`,
+        { tier: "critical" },
       )
     ) {
       return true;
@@ -212,7 +213,9 @@ export async function handleAgentsThreadsRoutes(ctx: RouteContext): Promise<bool
           relaxesRateLimit ||
           relaxesBudgetCap ||
           switchesToPrivilegedProvider) &&
-        !auth.requireAdminPinHttp(req, res, `Update privileged settings on agent "${existing.name}"`)
+        !auth.requireAdminPinHttp(req, res, `Update privileged settings on agent "${existing.name}"`, {
+          tier: "critical",
+        })
       ) {
         return true;
       }
@@ -230,7 +233,7 @@ export async function handleAgentsThreadsRoutes(ctx: RouteContext): Promise<bool
       return true;
     }
     if (method === "DELETE") {
-      if (!auth.requireAdminPinHttp(req, res, `Delete agent "${agentId}"`)) {
+      if (!auth.requireAdminPinHttp(req, res, `Delete agent "${agentId}"`, { tier: "critical" })) {
         return true;
       }
       const deleted = orchestrator.deleteAgent(agentId);
@@ -243,7 +246,11 @@ export async function handleAgentsThreadsRoutes(ctx: RouteContext): Promise<bool
   if (agentPermissionsMatch && method === "POST") {
     const agentId = decodeRouteParam(agentPermissionsMatch[1], "agentId");
     const body = z.object({ toolName: z.string().trim().min(1).max(200) }).parse(await readJsonBody(req));
-    if (!auth.requireAdminPinHttp(req, res, `Grant Always Allow "${body.toolName}" to agent`)) {
+    if (
+      !auth.requireAdminPinHttp(req, res, `Grant Always Allow "${body.toolName}" to agent`, {
+        tier: "sensitive",
+      })
+    ) {
       return true;
     }
     const granted = orchestrator.grantAgentToolPermission(agentId, body.toolName);
@@ -283,7 +290,7 @@ export async function handleAgentsThreadsRoutes(ctx: RouteContext): Promise<bool
       return true;
     }
     if (method === "DELETE") {
-      if (!auth.requireAdminPinHttp(req, res, `Delete thread "${threadId}"`)) {
+      if (!auth.requireAdminPinHttp(req, res, `Delete thread "${threadId}"`, { tier: "daily" })) {
         return true;
       }
       const deleted = orchestrator.deleteThread(threadId);
@@ -332,7 +339,7 @@ export async function handleAgentsThreadsRoutes(ctx: RouteContext): Promise<bool
   const msgItemMatch = pathname.match(/^\/api\/messages\/([^/]+)$/);
   if (msgItemMatch && method === "DELETE") {
     const messageId = decodeRouteParam(msgItemMatch[1], "messageId");
-    if (!auth.requireAdminPinHttp(req, res, `Delete message "${messageId}"`)) {
+    if (!auth.requireAdminPinHttp(req, res, `Delete message "${messageId}"`, { tier: "daily" })) {
       return true;
     }
     const deleted = orchestrator.deleteMessage(messageId);
@@ -513,7 +520,7 @@ export async function handleAgentsThreadsRoutes(ctx: RouteContext): Promise<bool
   const clearErrorMatch = pathname.match(/^\/api\/agents\/([^/]+)\/clear-error$/);
   if (clearErrorMatch && method === "POST") {
     const agentId = decodeRouteParam(clearErrorMatch[1], "agentId");
-    if (!auth.requireAdminPinHttp(req, res, `Clear error state on agent "${agentId}"`)) {
+    if (!auth.requireAdminPinHttp(req, res, `Clear error state on agent "${agentId}"`, { tier: "daily" })) {
       return true;
     }
     const agent = orchestrator.clearAgentError(agentId);
@@ -592,7 +599,7 @@ export async function handleAgentsThreadsRoutes(ctx: RouteContext): Promise<bool
     const body = MemoryCorrectionApplyInputSchema.parse(await readJsonBody(req));
     if (
       body.mode === "global-preference" &&
-      !auth.requireAdminPinHttp(req, res, "Apply global-preference memory correction")
+      !auth.requireAdminPinHttp(req, res, "Apply global-preference memory correction", { tier: "sensitive" })
     ) {
       return true;
     }
@@ -621,7 +628,7 @@ export async function handleAgentsThreadsRoutes(ctx: RouteContext): Promise<bool
     const parsed = MemoryCorrectionApplyInputSchema.parse({ ...body, agentId });
     if (
       parsed.mode === "global-preference" &&
-      !auth.requireAdminPinHttp(req, res, "Apply global-preference memory correction")
+      !auth.requireAdminPinHttp(req, res, "Apply global-preference memory correction", { tier: "sensitive" })
     ) {
       return true;
     }
@@ -650,7 +657,7 @@ export async function handleAgentsThreadsRoutes(ctx: RouteContext): Promise<bool
   const deleteMemMatch = pathname.match(/^\/api\/memories\/([^/]+)$/);
   if (deleteMemMatch && method === "DELETE") {
     const memoryId = decodeRouteParam(deleteMemMatch[1], "memoryId");
-    if (!auth.requireAdminPinHttp(req, res, `Delete memory "${memoryId}"`)) {
+    if (!auth.requireAdminPinHttp(req, res, `Delete memory "${memoryId}"`, { tier: "daily" })) {
       return true;
     }
     const deleted = orchestrator.deleteMemory(memoryId);
@@ -675,7 +682,7 @@ export async function handleAgentsThreadsRoutes(ctx: RouteContext): Promise<bool
     const memoryId = decodeRouteParam(memShareMatch[1], "memoryId");
     const body = JsonRecordSchema.parse(await readJsonBody(req));
     const parsed = ShareMemoryInputSchema.parse({ ...body, memoryId });
-    if (!auth.requireAdminPinHttp(req, res, `Share memory "${memoryId}" across scopes`)) {
+    if (!auth.requireAdminPinHttp(req, res, `Share memory "${memoryId}" across scopes`, { tier: "daily" })) {
       return true;
     }
     const existing = orchestrator.db.getMemory(memoryId);
@@ -695,7 +702,9 @@ export async function handleAgentsThreadsRoutes(ctx: RouteContext): Promise<bool
     const memoryId = decodeRouteParam(memRevokeMatch[1], "memoryId");
     const body = JsonRecordSchema.parse(await readJsonBody(req));
     const parsed = RevokeMemoryShareInputSchema.parse({ ...body, memoryId });
-    if (!auth.requireAdminPinHttp(req, res, `Revoke shared access for memory "${memoryId}"`)) {
+    if (
+      !auth.requireAdminPinHttp(req, res, `Revoke shared access for memory "${memoryId}"`, { tier: "daily" })
+    ) {
       return true;
     }
     const existing = orchestrator.db.getMemory(memoryId);
@@ -717,7 +726,7 @@ export async function handleAgentsThreadsRoutes(ctx: RouteContext): Promise<bool
 
   if (pathname === "/api/knowledge/config" && method === "PUT") {
     const parsed = UpdateKnowledgeSyncConfigInputSchema.parse(await readJsonBody(req));
-    if (!auth.requireAdminPinHttp(req, res, "Update Knowledge & Obsidian sync config")) {
+    if (!auth.requireAdminPinHttp(req, res, "Update Knowledge & Obsidian sync config", { tier: "daily" })) {
       return true;
     }
     const config = orchestrator.updateKnowledgeSyncConfig(parsed);
@@ -726,7 +735,7 @@ export async function handleAgentsThreadsRoutes(ctx: RouteContext): Promise<bool
   }
 
   if (pathname === "/api/knowledge/sync" && method === "POST") {
-    if (!auth.requireAdminPinHttp(req, res, "Run Obsidian knowledge sync")) {
+    if (!auth.requireAdminPinHttp(req, res, "Run Obsidian knowledge sync", { tier: "daily" })) {
       return true;
     }
     const result = orchestrator.scanAndSyncKnowledgeVault();
@@ -736,7 +745,11 @@ export async function handleAgentsThreadsRoutes(ctx: RouteContext): Promise<bool
 
   if (pathname === "/api/knowledge/conflicts/resolve" && method === "POST") {
     const parsed = ResolveKnowledgeConflictInputSchema.parse(await readJsonBody(req));
-    if (!auth.requireAdminPinHttp(req, res, `Resolve knowledge conflict "${parsed.conflictId}"`)) {
+    if (
+      !auth.requireAdminPinHttp(req, res, `Resolve knowledge conflict "${parsed.conflictId}"`, {
+        tier: "daily",
+      })
+    ) {
       return true;
     }
     const conflict = orchestrator.resolveKnowledgeConflict(parsed);
@@ -750,7 +763,7 @@ export async function handleAgentsThreadsRoutes(ctx: RouteContext): Promise<bool
   }
 
   if (pathname === "/api/knowledge/index/reindex" && method === "POST") {
-    if (!auth.requireAdminPinHttp(req, res, "Re-index Knowledge Base RAG")) {
+    if (!auth.requireAdminPinHttp(req, res, "Re-index Knowledge Base RAG", { tier: "daily" })) {
       return true;
     }
     const rawBody = await readJsonBody(req).catch(() => ({}));
@@ -840,7 +853,7 @@ export async function handleAgentsThreadsRoutes(ctx: RouteContext): Promise<bool
   }
 
   if (pathname === "/api/swarms" && method === "POST") {
-    if (!auth.requireAdminPinHttp(req, res, "Launch Swarm session")) {
+    if (!auth.requireAdminPinHttp(req, res, "Launch Swarm session", { tier: "daily" })) {
       return true;
     }
     const rawBody = (await readJsonBody(req)) as Record<string, unknown>;
@@ -930,7 +943,7 @@ export async function handleAgentsThreadsRoutes(ctx: RouteContext): Promise<bool
   }
 
   if (pathname === "/api/external-agents" && method === "POST") {
-    if (!auth.requireAdminPinHttp(req, res, "Register external BYOA/AG-UI agent")) {
+    if (!auth.requireAdminPinHttp(req, res, "Register external BYOA/AG-UI agent", { tier: "standard" })) {
       return true;
     }
     const parsed = CreateExternalAgentInputSchema.parse(await readJsonBody(req));
@@ -941,7 +954,7 @@ export async function handleAgentsThreadsRoutes(ctx: RouteContext): Promise<bool
 
   const extAgentDeleteMatch = pathname.match(/^\/api\/external-agents\/([^/]+)$/);
   if (extAgentDeleteMatch && method === "DELETE") {
-    if (!auth.requireAdminPinHttp(req, res, "Delete external BYOA/AG-UI agent")) {
+    if (!auth.requireAdminPinHttp(req, res, "Delete external BYOA/AG-UI agent", { tier: "standard" })) {
       return true;
     }
     const id = decodeRouteParam(extAgentDeleteMatch[1], "externalAgentId");
@@ -1074,7 +1087,9 @@ export async function handleAgentsThreadsRoutes(ctx: RouteContext): Promise<bool
   const worktreeMergeMatch = pathname.match(/^\/api\/agents\/([^/]+)\/worktrees\/merge$/);
   if (worktreeMergeMatch && method === "POST") {
     const agentId = decodeRouteParam(worktreeMergeMatch[1], "agentId");
-    if (!auth.requireAdminPinHttp(req, res, `Merge subagent worktree for agent "${agentId}"`)) {
+    if (
+      !auth.requireAdminPinHttp(req, res, `Merge subagent worktree for agent "${agentId}"`, { tier: "daily" })
+    ) {
       return true;
     }
     const body = JsonRecordSchema.parse(await readJsonBody(req));
@@ -1092,7 +1107,11 @@ export async function handleAgentsThreadsRoutes(ctx: RouteContext): Promise<bool
   const worktreeDiscardMatch = pathname.match(/^\/api\/agents\/([^/]+)\/worktrees\/discard$/);
   if (worktreeDiscardMatch && method === "POST") {
     const agentId = decodeRouteParam(worktreeDiscardMatch[1], "agentId");
-    if (!auth.requireAdminPinHttp(req, res, `Discard subagent worktree for agent "${agentId}"`)) {
+    if (
+      !auth.requireAdminPinHttp(req, res, `Discard subagent worktree for agent "${agentId}"`, {
+        tier: "daily",
+      })
+    ) {
       return true;
     }
     const body = JsonRecordSchema.parse(await readJsonBody(req));
@@ -1109,7 +1128,9 @@ export async function handleAgentsThreadsRoutes(ctx: RouteContext): Promise<bool
   const checkpointRestoreMatch = pathname.match(/^\/api\/checkpoints\/([^/]+)\/restore$/);
   if (checkpointRestoreMatch && method === "POST") {
     const checkpointId = decodeRouteParam(checkpointRestoreMatch[1], "checkpointId");
-    if (!auth.requireAdminPinHttp(req, res, `Restore workspace checkpoint "${checkpointId}"`)) {
+    if (
+      !auth.requireAdminPinHttp(req, res, `Restore workspace checkpoint "${checkpointId}"`, { tier: "daily" })
+    ) {
       return true;
     }
     try {
@@ -1201,6 +1222,7 @@ export async function handleAgentsThreadsRoutes(ctx: RouteContext): Promise<bool
             : parsed.alwaysAllow === true
               ? `Permanently allow permission rule for "${pending.toolName ?? pending.id}"`
               : `Resolve privileged permission for "${pending.toolName ?? pending.id}"`,
+        { tier: "sensitive" },
       )
     ) {
       return true;
@@ -1217,7 +1239,7 @@ export async function handleAgentsThreadsRoutes(ctx: RouteContext): Promise<bool
 
   if (pathname === "/api/agent-data/query" && method === "POST") {
     const body = AgentDataQueryBodySchema.parse(await readJsonBody(req));
-    if (!auth.requireAdminPinHttp(req, res, "Execute Agent Data SQL query")) {
+    if (!auth.requireAdminPinHttp(req, res, "Execute Agent Data SQL query", { tier: "standard" })) {
       return true;
     }
     const result = await orchestrator.queryAgentDataAsync(body.sql, body.params ?? []);
@@ -1228,7 +1250,7 @@ export async function handleAgentsThreadsRoutes(ctx: RouteContext): Promise<bool
   const agentDataTableDelMatch = pathname.match(/^\/api\/agent-data\/tables\/([^/]+)$/);
   if (agentDataTableDelMatch && method === "DELETE") {
     const tableName = decodeRouteParam(agentDataTableDelMatch[1], "tableName");
-    if (!auth.requireAdminPinHttp(req, res, `Delete agent data table "${tableName}"`)) {
+    if (!auth.requireAdminPinHttp(req, res, `Delete agent data table "${tableName}"`, { tier: "standard" })) {
       return true;
     }
     const deleted = orchestrator.deleteAgentDataTable(tableName);
@@ -1260,7 +1282,7 @@ export async function handleAgentsThreadsRoutes(ctx: RouteContext): Promise<bool
   }
 
   if (pathname === "/api/prompts" && method === "POST") {
-    if (!auth.requireAdminPinHttp(req, res, "Create prompt template")) {
+    if (!auth.requireAdminPinHttp(req, res, "Create prompt template", { tier: "daily" })) {
       return true;
     }
     const parsed = CreatePromptTemplateInputSchema.parse(await readJsonBody(req));
@@ -1272,7 +1294,7 @@ export async function handleAgentsThreadsRoutes(ctx: RouteContext): Promise<bool
   const promptPatchMatch = pathname.match(/^\/api\/prompts\/([^/]+)$/);
   if (promptPatchMatch && method === "PATCH") {
     const id = decodeRouteParam(promptPatchMatch[1], "promptId");
-    if (!auth.requireAdminPinHttp(req, res, `Update prompt template "${id}"`)) {
+    if (!auth.requireAdminPinHttp(req, res, `Update prompt template "${id}"`, { tier: "daily" })) {
       return true;
     }
     const body = JsonRecordSchema.parse(await readJsonBody(req));
@@ -1284,7 +1306,7 @@ export async function handleAgentsThreadsRoutes(ctx: RouteContext): Promise<bool
 
   if (promptPatchMatch && method === "DELETE") {
     const id = decodeRouteParam(promptPatchMatch[1], "promptId");
-    if (!auth.requireAdminPinHttp(req, res, `Delete prompt template "${id}"`)) {
+    if (!auth.requireAdminPinHttp(req, res, `Delete prompt template "${id}"`, { tier: "daily" })) {
       return true;
     }
     const deleted = orchestrator.deletePromptTemplate(id);
@@ -1369,7 +1391,9 @@ export async function handleAgentsThreadsRoutes(ctx: RouteContext): Promise<bool
   const importCliHistoryMatch = pathname.match(/^\/api\/agents\/([^/]+)\/import-cli-history$/);
   if (importCliHistoryMatch && method === "POST") {
     const agentId = decodeRouteParam(importCliHistoryMatch[1], "agentId");
-    if (!auth.requireAdminPinHttp(req, res, `Import CLI history into agent "${agentId}"`)) {
+    if (
+      !auth.requireAdminPinHttp(req, res, `Import CLI history into agent "${agentId}"`, { tier: "daily" })
+    ) {
       return true;
     }
     const result = await orchestrator.importCliHistory(agentId);
@@ -1402,7 +1426,9 @@ export async function handleAgentsThreadsRoutes(ctx: RouteContext): Promise<bool
         !isWithinDir(existing.workspacePath, orchestrator.workspaceManager.baseRoot);
       if (
         isPrivileged &&
-        !auth.requireAdminPinHttp(req, res, `Duplicate privileged agent "${existing.name}"`)
+        !auth.requireAdminPinHttp(req, res, `Duplicate privileged agent "${existing.name}"`, {
+          tier: "critical",
+        })
       ) {
         return true;
       }
@@ -1443,7 +1469,7 @@ export async function handleAgentsThreadsRoutes(ctx: RouteContext): Promise<bool
         relativePath: z.string().min(1),
       })
       .parse(await readJsonBody(req));
-    if (!auth.requireAdminPinHttp(req, res, "Transfer workspace file between agents")) {
+    if (!auth.requireAdminPinHttp(req, res, "Transfer workspace file between agents", { tier: "daily" })) {
       return true;
     }
     const copiedPath = orchestrator.transferFileBetweenAgents(
@@ -1466,7 +1492,7 @@ export async function handleAgentsThreadsRoutes(ctx: RouteContext): Promise<bool
     (pathname === "/api/skills" && method === "DELETE") ||
     (pathname === "/api/skills/delete" && method === "POST")
   ) {
-    if (!auth.requireAdminPinHttp(req, res, "Delete skill")) {
+    if (!auth.requireAdminPinHttp(req, res, "Delete skill", { tier: "standard" })) {
       return true;
     }
     const body = z.object({ skillPath: z.string().min(1) }).parse(await readJsonBody(req));
@@ -1483,7 +1509,7 @@ export async function handleAgentsThreadsRoutes(ctx: RouteContext): Promise<bool
   }
 
   if (pathname === "/api/skills/import-zip" && method === "POST") {
-    if (!auth.requireAdminPinHttp(req, res, "Import skill ZIP archive")) {
+    if (!auth.requireAdminPinHttp(req, res, "Import skill ZIP archive", { tier: "standard" })) {
       return true;
     }
     const body = z
@@ -1499,7 +1525,7 @@ export async function handleAgentsThreadsRoutes(ctx: RouteContext): Promise<bool
   }
 
   if (pathname === "/api/skills/marketplace" && method === "POST") {
-    if (!auth.requireAdminPinHttp(req, res, "Install marketplace skill")) {
+    if (!auth.requireAdminPinHttp(req, res, "Install marketplace skill", { tier: "standard" })) {
       return true;
     }
     const parsed = InstallMarketplaceSkillInputSchema.parse(await readJsonBody(req));
@@ -1509,7 +1535,7 @@ export async function handleAgentsThreadsRoutes(ctx: RouteContext): Promise<bool
   }
 
   if (pathname === "/api/skills/from-url" && method === "POST") {
-    if (!auth.requireAdminPinHttp(req, res, "Install skill from URL")) {
+    if (!auth.requireAdminPinHttp(req, res, "Install skill from URL", { tier: "standard" })) {
       return true;
     }
     const body = z
@@ -1532,7 +1558,7 @@ export async function handleAgentsThreadsRoutes(ctx: RouteContext): Promise<bool
   }
 
   if (pathname === "/api/skills/studio/save" && method === "POST") {
-    if (!auth.requireAdminPinHttp(req, res, "Save skill in Skill Studio")) {
+    if (!auth.requireAdminPinHttp(req, res, "Save skill in Skill Studio", { tier: "daily" })) {
       return true;
     }
     const parsed = SaveSkillStudioInputSchema.parse(await readJsonBody(req));
@@ -1542,7 +1568,7 @@ export async function handleAgentsThreadsRoutes(ctx: RouteContext): Promise<bool
   }
 
   if (pathname === "/api/skills/studio/rollback" && method === "POST") {
-    if (!auth.requireAdminPinHttp(req, res, "Rollback skill revision")) {
+    if (!auth.requireAdminPinHttp(req, res, "Rollback skill revision", { tier: "daily" })) {
       return true;
     }
     const parsed = RollbackSkillRevisionInputSchema.parse(await readJsonBody(req));
@@ -1552,7 +1578,7 @@ export async function handleAgentsThreadsRoutes(ctx: RouteContext): Promise<bool
   }
 
   if (pathname === "/api/skills/studio/pin" && method === "POST") {
-    if (!auth.requireAdminPinHttp(req, res, "Update skill pin state")) {
+    if (!auth.requireAdminPinHttp(req, res, "Update skill pin state", { tier: "daily" })) {
       return true;
     }
     const body = z
@@ -1564,7 +1590,7 @@ export async function handleAgentsThreadsRoutes(ctx: RouteContext): Promise<bool
   }
 
   if (pathname === "/api/skills/studio/restore" && method === "POST") {
-    if (!auth.requireAdminPinHttp(req, res, "Restore archived skill")) {
+    if (!auth.requireAdminPinHttp(req, res, "Restore archived skill", { tier: "daily" })) {
       return true;
     }
     const body = z.object({ skillPath: z.string().min(1) }).parse(await readJsonBody(req));
@@ -1574,7 +1600,7 @@ export async function handleAgentsThreadsRoutes(ctx: RouteContext): Promise<bool
   }
 
   if (pathname === "/api/skills/studio/test" && method === "POST") {
-    if (!auth.requireAdminPinHttp(req, res, "Test skill in Skill Studio")) {
+    if (!auth.requireAdminPinHttp(req, res, "Test skill in Skill Studio", { tier: "daily" })) {
       return true;
     }
     const parsed = TestSkillStudioInputSchema.parse(await readJsonBody(req));
@@ -1584,7 +1610,7 @@ export async function handleAgentsThreadsRoutes(ctx: RouteContext): Promise<bool
   }
 
   if (pathname === "/api/skills/studio/record-to-skill" && method === "POST") {
-    if (!auth.requireAdminPinHttp(req, res, "Save recorded browser skill")) {
+    if (!auth.requireAdminPinHttp(req, res, "Save recorded browser skill", { tier: "daily" })) {
       return true;
     }
     const parsed = SaveRecordedBrowserSkillInputSchema.parse(await readJsonBody(req));
@@ -1594,7 +1620,7 @@ export async function handleAgentsThreadsRoutes(ctx: RouteContext): Promise<bool
   }
 
   if (pathname === "/api/skills/studio/run-recorded" && method === "POST") {
-    if (!auth.requireAdminPinHttp(req, res, "Run recorded browser skill")) {
+    if (!auth.requireAdminPinHttp(req, res, "Run recorded browser skill", { tier: "daily" })) {
       return true;
     }
     const parsed = RunRecordedBrowserSkillInputSchema.parse(await readJsonBody(req));
@@ -1604,7 +1630,7 @@ export async function handleAgentsThreadsRoutes(ctx: RouteContext): Promise<bool
   }
 
   if (pathname === "/api/skills/studio/apply-repair" && method === "POST") {
-    if (!auth.requireAdminPinHttp(req, res, "Apply recorded skill auto-repair patch")) {
+    if (!auth.requireAdminPinHttp(req, res, "Apply recorded skill auto-repair patch", { tier: "daily" })) {
       return true;
     }
     const parsed = ApplyRecordedSkillRepairInputSchema.parse(await readJsonBody(req));
@@ -1625,7 +1651,7 @@ export async function handleAgentsThreadsRoutes(ctx: RouteContext): Promise<bool
 
   const releaseLeaseMatch = pathname.match(/^\/api\/task-leases\/([^/]+)\/release$/);
   if (releaseLeaseMatch && method === "POST") {
-    if (!auth.requireAdminPinHttp(req, res, "Release task lease")) {
+    if (!auth.requireAdminPinHttp(req, res, "Release task lease", { tier: "daily" })) {
       return true;
     }
     const leaseId = decodeRouteParam(releaseLeaseMatch[1], "leaseId");
@@ -1671,6 +1697,7 @@ export async function handleAgentsThreadsRoutes(ctx: RouteContext): Promise<bool
             req,
             res,
             `Trigger full-access agent "${targetAgent.name}" from "${fromAgent.name}" via mailbox`,
+            { tier: "sensitive" },
           )
         ) {
           return true;
@@ -1689,7 +1716,7 @@ export async function handleAgentsThreadsRoutes(ctx: RouteContext): Promise<bool
       return true;
     }
     if (method === "PUT") {
-      if (!auth.requireAdminPinHttp(req, res, "Update shared KV entry")) {
+      if (!auth.requireAdminPinHttp(req, res, "Update shared KV entry", { tier: "daily" })) {
         return true;
       }
       const parsed = SetSharedKvInputSchema.parse(await readJsonBody(req));
@@ -1698,7 +1725,7 @@ export async function handleAgentsThreadsRoutes(ctx: RouteContext): Promise<bool
       return true;
     }
     if (method === "DELETE") {
-      if (!auth.requireAdminPinHttp(req, res, "Delete shared KV entry")) {
+      if (!auth.requireAdminPinHttp(req, res, "Delete shared KV entry", { tier: "daily" })) {
         return true;
       }
       const namespace = url.searchParams.get("namespace") ?? "";

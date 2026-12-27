@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
+import type { AdminActionTier, AdminUnlockStatus, SecurityComfortLevel } from "@sapbot/contracts";
 import type { SapBotOrchestrator } from "../runtime/orchestrator.js";
 import {
   ADMIN_PIN_MAX_LENGTH,
@@ -33,6 +34,21 @@ export type AdminPinCheckResult =
   | { ok: true }
   | { ok: false; status: 403 | 429; error: string; retryAfterSeconds?: number };
 
+export interface RequireAdminPinOptions {
+  tier?: AdminActionTier;
+}
+
+export type AdminUnlockResult =
+  | { ok: true; statusData: AdminUnlockStatus }
+  | { ok: false; status: 403 | 429; error: string; retryAfterSeconds?: number };
+
+interface AdminUnlockSessionEntry {
+  unlockedAt: number;
+  expiresAt: number;
+  actorLabel: string;
+  deviceId: string | null;
+}
+
 export interface AuthMiddlewareOptions {
   orchestrator: SapBotOrchestrator;
   mode: "local" | "vps";
@@ -56,6 +72,7 @@ export class BridgeAuthMiddleware {
     string,
     { auth: BridgeAuthContext; ownerKey: string; expiresAt: number }
   >();
+  private readonly adminUnlockSessions = new Map<string, AdminUnlockSessionEntry>();
   private readonly bearerFailuresByIp = new Map<string, LockoutEntry>();
   private readonly loginFailuresByIp = new Map<string, LockoutEntry>();
   private loginGlobalFailures: LockoutEntry = { count: 0, lockedUntil: 0 };
@@ -88,12 +105,24 @@ export class BridgeAuthMiddleware {
   rotateTokenSecret(): string {
     const fresh = randomBytes(32).toString("hex");
     this.orchestrator.db.setSetting(BRIDGE_TOKEN_KEY, fresh);
+    this.clearAllAdminSessions();
     return fresh;
   }
 
   hasAdminPin(): boolean {
     const raw = this.orchestrator.db.getSetting(BRIDGE_ADMIN_PIN_HASH_KEY);
     return Boolean(raw && raw.trim().length > 0);
+  }
+
+  getSecurityComfortLevel(): SecurityComfortLevel {
+    return this.orchestrator.getServerSettings().securityComfortLevel ?? "comfortable";
+  }
+
+  getAdminUnlockTtlMinutes(): number {
+    const ttl = this.orchestrator.getServerSettings().adminUnlockTtlMinutes;
+    return typeof ttl === "number" && Number.isFinite(ttl)
+      ? Math.max(0, Math.min(1440, Math.floor(ttl)))
+      : 30;
   }
 
   setAdminPin(pin: string): void {
@@ -106,6 +135,7 @@ export class BridgeAuthMiddleware {
     this.orchestrator.db.setSetting(BRIDGE_ADMIN_PIN_HASH_KEY, hashAdminPin(trimmed));
     this.adminPinFailuresByIp.clear();
     this.adminPinGlobalFailures = { count: 0, lockedUntil: 0 };
+    this.clearAllAdminSessions();
     const hostLabel = this.mode === "vps" ? "VPS" : "host Mac";
     this.orchestrator.db.appendAuditLog({
       actor: "Owner",
@@ -119,6 +149,7 @@ export class BridgeAuthMiddleware {
     this.orchestrator.db.setSetting(BRIDGE_ADMIN_PIN_HASH_KEY, "");
     this.adminPinFailuresByIp.clear();
     this.adminPinGlobalFailures = { count: 0, lockedUntil: 0 };
+    this.clearAllAdminSessions();
     const hostLabel = this.mode === "vps" ? "VPS" : "host Mac";
     this.orchestrator.db.appendAuditLog({
       actor: "Owner",
@@ -446,14 +477,201 @@ export class BridgeAuthMiddleware {
     return this.verifyAdminPinValue(req, presentedPin, actionLabel);
   }
 
-  requireAdminPinHttp(req: IncomingMessage, res: ServerResponse, actionLabel: string): boolean {
+  #pruneExpiredAdminSessions(now = Date.now()): void {
+    for (const [key, entry] of this.adminUnlockSessions) {
+      if (entry.expiresAt <= now) {
+        this.adminUnlockSessions.delete(key);
+      }
+    }
+  }
+
+  #resolveAdminUnlockSessionKey(
+    req: IncomingMessage,
+    authCtx?: BridgeAuthContext | null,
+  ): {
+    key: string;
+    deviceId: string | null;
+  } {
+    const resolved =
+      authCtx ?? this.resolveAuthContext(this.extractBearerToken(req, false), this.getClientIp(req));
+    if (resolved?.kind === "device" && resolved.deviceId) {
+      return { key: `device:${resolved.deviceId}`, deviceId: resolved.deviceId };
+    }
+    if (resolved?.kind === "master") {
+      return { key: `master:${this.getClientIp(req)}`, deviceId: null };
+    }
+    return { key: `ip:${this.getClientIp(req)}`, deviceId: null };
+  }
+
+  hasActiveAdminUnlockSession(req: IncomingMessage, authCtx?: BridgeAuthContext | null): boolean {
+    if (!this.hasAdminPin()) return false;
+    const now = Date.now();
+    this.#pruneExpiredAdminSessions(now);
+    const { key } = this.#resolveAdminUnlockSessionKey(req, authCtx);
+    const entry = this.adminUnlockSessions.get(key);
+    return Boolean(entry && entry.expiresAt > now);
+  }
+
+  getAdminUnlockStatus(req: IncomingMessage, authCtx?: BridgeAuthContext | null): AdminUnlockStatus {
+    const now = Date.now();
+    this.#pruneExpiredAdminSessions(now);
+    const adminPinConfigured = this.hasAdminPin();
+    const comfortLevel = this.getSecurityComfortLevel();
+    const ttlMinutes = this.getAdminUnlockTtlMinutes();
+    if (!adminPinConfigured) {
+      return {
+        unlocked: false,
+        expiresAt: null,
+        remainingSeconds: 0,
+        comfortLevel,
+        ttlMinutes,
+        adminPinConfigured: false,
+      };
+    }
+    const { key } = this.#resolveAdminUnlockSessionKey(req, authCtx);
+    const entry = this.adminUnlockSessions.get(key);
+    if (!entry || entry.expiresAt <= now) {
+      return {
+        unlocked: false,
+        expiresAt: null,
+        remainingSeconds: 0,
+        comfortLevel,
+        ttlMinutes,
+        adminPinConfigured: true,
+      };
+    }
+    return {
+      unlocked: true,
+      expiresAt: new Date(entry.expiresAt).toISOString(),
+      remainingSeconds: Math.max(0, Math.ceil((entry.expiresAt - now) / 1000)),
+      comfortLevel,
+      ttlMinutes,
+      adminPinConfigured: true,
+    };
+  }
+
+  unlockAdminSession(
+    req: IncomingMessage,
+    presentedPin: string,
+    authCtx?: BridgeAuthContext | null,
+    ttlMinutesOverride?: number,
+  ): AdminUnlockResult {
+    const check = this.verifyAdminPinValue(req, presentedPin, "Unlock timed admin session");
+    if (!check.ok) {
+      return check;
+    }
+    const configuredTtl = this.getAdminUnlockTtlMinutes();
+    const effectiveTtl =
+      ttlMinutesOverride !== undefined && Number.isFinite(ttlMinutesOverride)
+        ? Math.max(0, Math.min(1440, Math.floor(ttlMinutesOverride)))
+        : configuredTtl;
+    const { key, deviceId } = this.#resolveAdminUnlockSessionKey(req, authCtx);
+    const actorLabel = this.#resolveActorLabel(req);
+    const now = Date.now();
+    if (effectiveTtl > 0) {
+      this.#pruneExpiredAdminSessions(now);
+      this.adminUnlockSessions.set(key, {
+        unlockedAt: now,
+        expiresAt: now + effectiveTtl * 60_000,
+        actorLabel,
+        deviceId,
+      });
+      this.orchestrator.db.appendAuditLog({
+        actor: actorLabel,
+        category: "security",
+        action: "Admin Session Unlocked",
+        detail: `Unlocked timed admin session for ${effectiveTtl}m (${key}).`,
+      });
+    } else {
+      this.adminUnlockSessions.delete(key);
+    }
+    return {
+      ok: true,
+      statusData: this.getAdminUnlockStatus(req, authCtx),
+    };
+  }
+
+  lockAdminSession(
+    req: IncomingMessage,
+    authCtx?: BridgeAuthContext | null,
+    options?: { all?: boolean },
+  ): AdminUnlockStatus {
+    const actorLabel = this.#resolveActorLabel(req);
+    if (options?.all) {
+      this.adminUnlockSessions.clear();
+      this.orchestrator.db.appendAuditLog({
+        actor: actorLabel,
+        category: "security",
+        action: "Admin Session Locked",
+        detail: "Locked all active timed admin sessions on host.",
+      });
+    } else {
+      const { key } = this.#resolveAdminUnlockSessionKey(req, authCtx);
+      const existed = this.adminUnlockSessions.delete(key);
+      if (existed) {
+        this.orchestrator.db.appendAuditLog({
+          actor: actorLabel,
+          category: "security",
+          action: "Admin Session Locked",
+          detail: `Locked timed admin session (${key}).`,
+        });
+      }
+    }
+    return this.getAdminUnlockStatus(req, authCtx);
+  }
+
+  clearDeviceAdminSessions(deviceId: string): void {
+    this.adminUnlockSessions.delete(`device:${deviceId}`);
+    for (const [key, entry] of this.adminUnlockSessions) {
+      if (entry.deviceId === deviceId) {
+        this.adminUnlockSessions.delete(key);
+      }
+    }
+  }
+
+  clearAllAdminSessions(): void {
+    this.adminUnlockSessions.clear();
+  }
+
+  requireAdminPinHttp(
+    req: IncomingMessage,
+    res: ServerResponse,
+    actionLabel: string,
+    options?: RequireAdminPinOptions,
+  ): boolean {
+    const tier: AdminActionTier = options?.tier ?? "sensitive";
+    const comfortLevel = this.getSecurityComfortLevel();
+
+    if (tier === "daily" && (comfortLevel === "comfortable" || comfortLevel === "balanced")) {
+      return true;
+    }
+    if (tier === "standard" && comfortLevel === "comfortable") {
+      return true;
+    }
+
+    const rawHeader = req.headers["x-sapbot-admin-pin"];
+    const presentedPin = (typeof rawHeader === "string" ? rawHeader : "").trim();
+    if (tier !== "critical" && !presentedPin && this.hasActiveAdminUnlockSession(req)) {
+      return true;
+    }
+
     const check = this.verifyAdminPinForRequest(req, actionLabel);
     if (!check.ok) {
       if (check.retryAfterSeconds) {
         res.setHeader("Retry-After", String(check.retryAfterSeconds));
       }
+      const adminPinConfigured = this.hasAdminPin();
+      const code = !adminPinConfigured
+        ? "ADMIN_PIN_NOT_CONFIGURED"
+        : check.status === 429
+          ? "ADMIN_PIN_LOCKED"
+          : "ADMIN_PIN_REQUIRED";
       writeJson(res, check.status, {
         error: check.error,
+        code,
+        tier,
+        comfortLevel,
+        adminPinConfigured,
         retryAfterSeconds: check.retryAfterSeconds,
       });
       return false;
@@ -550,9 +768,11 @@ export class BridgeAuthMiddleware {
     for (const [ticket, entry] of this.wsTickets) {
       if (entry.auth.deviceId === deviceId) this.wsTickets.delete(ticket);
     }
+    this.clearDeviceAdminSessions(deviceId);
   }
 
   clearTickets(): void {
     this.wsTickets.clear();
+    this.clearAllAdminSessions();
   }
 }

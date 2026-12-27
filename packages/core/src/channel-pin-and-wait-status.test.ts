@@ -53,8 +53,9 @@ describe("Channel Admin PIN hardening & DELETE /api/waits/:id status forwarding"
   }
 
   it("enforces Admin PIN on channel mutating routes (403 without PIN, 200/201 with PIN) while allowing reads", async () => {
-    const { bridge, agent, baseUrl, token } = await setupBridge();
+    const { orchestrator, bridge, agent, baseUrl, token } = await setupBridge();
     const adminPin = "654321";
+    orchestrator.updateServerSettings({ securityComfortLevel: "strict" });
     bridge.setAdminPin(adminPin);
 
     const authHeaders = {

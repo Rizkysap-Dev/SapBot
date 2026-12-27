@@ -301,6 +301,7 @@ describe("Wave 25A-1 — Core Security, Memory Graph, A2A, Realtime Voice & Plug
     const db = new SapBotDatabase(path.join(dir, "sapbot.db"));
     const orchestrator = new SapBotOrchestrator({ db, workspaceManager, routinePollMs: 0 });
     const server = new HostBridgeServer({ orchestrator, port: 0, host: "127.0.0.1" });
+    orchestrator.updateServerSettings({ securityComfortLevel: "strict" });
     server.setAdminPin("123456");
     const info = await server.start();
     cleanups.push(async () => {
