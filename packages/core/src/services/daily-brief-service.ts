@@ -168,7 +168,86 @@ export class DailyBriefService {
       errorAgents: errorAgents.length,
       enabledRoutines: enabledRoutines.length,
       recentMeetings: recentMeetings.length,
+      openIssueFingerprints: openIssues.map((i) => ({
+        id: i.id,
+        status: i.status,
+        updatedAt: i.updatedAt,
+        projectId: i.projectId ?? null,
+      })),
     };
+
+    const effectiveMode = input?.mode ?? config.briefMode ?? "full";
+    if (effectiveMode === "delta") {
+      const delta = await this.generateDeltaBrief({
+        now,
+        language: lang,
+        requireDailyProof: input?.requireDailyProof ?? config.requireDailyProof,
+      });
+      const deltaSections: DailyBriefSection[] = [];
+      if (delta.decisionsRequired.length > 0) {
+        deltaSections.push({
+          id: "decisions",
+          title: isId ? "Keputusan Diperlukan" : "Decisions Required",
+          status: delta.decisionsRequired.some((d) => d.severity === "urgent") ? "alert" : "attention",
+          highlights: delta.decisionsRequired.map((d) => `[${d.severity}] ${d.label}`),
+        });
+      }
+      if (delta.changesSinceLastSeen.length > 0) {
+        deltaSections.push({
+          id: "changes",
+          title: isId ? "Perubahan Sejak Terakhir Dilihat" : "Changes Since Last Seen",
+          status: "ok",
+          highlights: delta.changesSinceLastSeen.map((c) => c.summary),
+        });
+      }
+      if (delta.uncheckedSources.length > 0) {
+        deltaSections.push({
+          id: "unchecked",
+          title: isId ? "Sumber Belum Diperiksa" : "Unchecked Sources",
+          status: "attention",
+          highlights: delta.uncheckedSources.map((u) => `${u.name}: ${u.reason}`),
+        });
+      }
+      const deltaTitle = isId
+        ? `Ringkasan Perubahan SapBot — ${localParts.dateKey}`
+        : `SapBot Delta Brief — ${localParts.dateKey}`;
+      const deltaSummary =
+        delta.decisionsRequired.length > 0
+          ? isId
+            ? `${delta.decisionsRequired.length} keputusan perlu ditinjau`
+            : `${delta.decisionsRequired.length} decision(s) require review`
+          : delta.changesSinceLastSeen.length > 0
+            ? (delta.changesSinceLastSeen[0]?.summary ??
+              (isId ? "Ada perubahan baru sejak brief terakhir." : "Changes detected since last brief."))
+            : delta.uncheckedSources.length > 0
+              ? isId
+                ? `${delta.uncheckedSources.length} sumber belum diperiksa`
+                : `${delta.uncheckedSources.length} source(s) unchecked`
+              : isId
+                ? "Tidak ada perubahan baru sejak brief terakhir."
+                : "No new changes since the last brief.";
+
+      let deltaBrief = this.#deps.db.dailyBriefs.createBrief({
+        kind,
+        dateKey: localParts.dateKey,
+        title: deltaTitle,
+        summary: deltaSummary,
+        markdown: delta.markdown,
+        sections: deltaSections,
+        stats,
+        deliveredInbox: false,
+        deliveredBridges: [],
+        createdAt: now.toISOString(),
+      });
+
+      const shouldDeliver = input?.deliver !== false && delta.shouldNotify;
+      if (shouldDeliver) {
+        const delivered = await this.#deliverBrief(deltaBrief, config, stats, estopEngaged, now);
+        deltaBrief = delivered.brief;
+      }
+      this.#deps.emit({ type: "brief.created", brief: deltaBrief });
+      return deltaBrief;
+    }
 
     const sections: DailyBriefSection[] = [];
 
@@ -549,7 +628,25 @@ export class DailyBriefService {
           return brief;
         }
 
-        const brief = await this.generateBrief({ kind: slot, deliver: false, now });
+        if (config.briefMode === "delta" && !config.requireDailyProof) {
+          const deltaPreview = await this.generateDeltaBrief({
+            now,
+            language: config.language,
+            requireDailyProof: false,
+          });
+          if (!deltaPreview.shouldNotify) {
+            this.#deps.db.dailyBriefs.markSlotDelivered(slot, local.dateKey);
+            return null;
+          }
+        }
+
+        const brief = await this.generateBrief({
+          kind: slot,
+          deliver: false,
+          now,
+          mode: config.briefMode,
+          requireDailyProof: config.requireDailyProof,
+        });
         const estopEngaged = this.#deps.isEstopEngaged();
         const { brief: deliveredBrief, allDestinationsDelivered } = await this.#deliverBrief(
           brief,
@@ -586,5 +683,314 @@ export class DailyBriefService {
     } finally {
       this.#checkingSchedule = false;
     }
+  }
+
+  /**
+   * Generates a delta-only decision brief comparing live telemetry against the previous
+   * brief snapshot. Suppresses notifications on quiet days (unless `requireDailyProof` is set),
+   * never hides urgent decisions, marks unreachable sources as unchecked, and skips LLM synthesis
+   * when changes are short.
+   */
+  async generateDeltaBrief(options?: {
+    now?: Date;
+    previousBrief?: DailyBriefRecord | null;
+    requireDailyProof?: boolean;
+    language?: "en" | "id";
+  }): Promise<{
+    generatedAt: string;
+    lastEvidenceAt: string | null;
+    shouldNotify: boolean;
+    usedLlmSynthesis: boolean;
+    decisionsRequired: Array<{ id: string; severity: "urgent" | "attention"; label: string }>;
+    changesSinceLastSeen: Array<{ key: string; summary: string; groupedCount: number }>;
+    uncheckedSources: Array<{ id: string; name: string; status: "unchecked"; reason: string }>;
+    markdown: string;
+  }> {
+    const now = options?.now ?? new Date();
+    const config = this.#deps.db.dailyBriefs.getConfig();
+    const isId = (options?.language ?? config.language) === "id";
+    const previous =
+      options?.previousBrief !== undefined
+        ? options.previousBrief
+        : (this.#deps.db.dailyBriefs.listBriefs(1)[0] ?? null);
+
+    const estopEngaged = this.#deps.isEstopEngaged();
+    const pendingInteractions = this.#deps.listPendingInteractions();
+    const issues = this.#deps.db.listIssues();
+    const openIssues = issues.filter((i) => i.status !== "done");
+    const blockedIssues = openIssues.filter((i) => i.status === "blocked");
+    const agents = this.#deps.db.listAgents();
+    const errorAgents = agents.filter((a) => a.status === "error");
+    const bridges = this.#deps.db.listMessagingBridges();
+
+    const decisionsRequired: Array<{ id: string; severity: "urgent" | "attention"; label: string }> = [];
+    if (estopEngaged) {
+      decisionsRequired.push({
+        id: "estop",
+        severity: "urgent",
+        label: isId
+          ? "ESTOP aktif — perlu keputusan untuk melepas"
+          : "ESTOP active — release decision required",
+      });
+    }
+    for (const req of pendingInteractions) {
+      decisionsRequired.push({
+        id: `interaction:${req.id}`,
+        severity: "urgent",
+        label: summarizeInteraction(req),
+      });
+    }
+    for (const issue of blockedIssues) {
+      decisionsRequired.push({
+        id: `issue:${issue.id}`,
+        severity: "attention",
+        label: isId ? `Tiket terhambat: ${issue.title}` : `Blocked issue: ${issue.title}`,
+      });
+    }
+
+    const uncheckedSources: Array<{ id: string; name: string; status: "unchecked"; reason: string }> = [];
+    for (const bridge of bridges) {
+      if (!bridge.enabled) continue;
+      if (bridge.status !== "active") {
+        uncheckedSources.push({
+          id: bridge.id,
+          name: `${bridge.platform}:${bridge.name}`,
+          status: "unchecked",
+          reason: isId
+            ? `belum diperiksa (${bridge.lastError || bridge.status})`
+            : `unchecked (${bridge.lastError || bridge.status})`,
+        });
+      }
+    }
+
+    // Compare actual open issue IDs & timestamps against the previous snapshot (never count-only)
+    // and label groups with real project names instead of raw project IDs.
+    const projects = this.#deps.db.listProjects();
+    const projectNameById = new Map<string, string>(projects.map((p) => [p.id, p.name]));
+    const resolveProjectLabel = (projectId: string | null | undefined): string => {
+      if (!projectId) return isId ? "Ruang Kerja" : "Workspace";
+      return projectNameById.get(projectId) ?? (isId ? "Ruang Kerja" : "Workspace");
+    };
+
+    const changesSinceLastSeen: Array<{ key: string; summary: string; groupedCount: number }> = [];
+    const prevStats = previous?.stats;
+    const prevFingerprints = prevStats?.openIssueFingerprints;
+    const prevTimestamp = previous?.createdAt ?? null;
+
+    if (!previous) {
+      if (openIssues.length > 0) {
+        const groupedByProject = new Map<string, { label: string; count: number }>();
+        for (const issue of openIssues) {
+          const key = issue.projectId ?? "workspace";
+          const entry = groupedByProject.get(key) ?? {
+            label: resolveProjectLabel(issue.projectId),
+            count: 0,
+          };
+          entry.count += 1;
+          groupedByProject.set(key, entry);
+        }
+        for (const [projKey, info] of groupedByProject.entries()) {
+          changesSinceLastSeen.push({
+            key: `project:${projKey}`,
+            groupedCount: info.count,
+            summary: isId
+              ? `${info.count} tugas terbuka di proyek ${info.label}`
+              : `${info.count} open issue(s) in project ${info.label}`,
+          });
+        }
+      }
+    } else if (Array.isArray(prevFingerprints)) {
+      const prevMap = new Map(prevFingerprints.map((fp) => [fp.id, fp]));
+      const currentOpenIds = new Set(openIssues.map((i) => i.id));
+      const changedByProject = new Map<
+        string,
+        { label: string; added: number; updated: number; sampleTitle: string }
+      >();
+
+      for (const issue of openIssues) {
+        const prior = prevMap.get(issue.id);
+        const isAdded = !prior;
+        const isUpdated = Boolean(
+          prior && (prior.status !== issue.status || prior.updatedAt !== issue.updatedAt),
+        );
+        if (!isAdded && !isUpdated) continue;
+        const key = issue.projectId ?? "workspace";
+        const entry = changedByProject.get(key) ?? {
+          label: resolveProjectLabel(issue.projectId),
+          added: 0,
+          updated: 0,
+          sampleTitle: issue.title,
+        };
+        if (isAdded) entry.added += 1;
+        else entry.updated += 1;
+        changedByProject.set(key, entry);
+      }
+
+      for (const [projKey, info] of changedByProject.entries()) {
+        const parts: string[] = [];
+        if (info.added > 0) {
+          parts.push(isId ? `${info.added} baru` : `${info.added} new`);
+        }
+        if (info.updated > 0) {
+          parts.push(isId ? `${info.updated} diperbarui` : `${info.updated} updated`);
+        }
+        const total = info.added + info.updated;
+        changesSinceLastSeen.push({
+          key: `project:${projKey}`,
+          groupedCount: total,
+          summary: isId
+            ? `Proyek ${info.label}: ${parts.join(", ")} (mis. ${info.sampleTitle})`
+            : `Project ${info.label}: ${parts.join(", ")} (e.g., ${info.sampleTitle})`,
+        });
+      }
+
+      const closedFromPrevious = prevFingerprints.filter((fp) => !currentOpenIds.has(fp.id));
+      if (closedFromPrevious.length > 0) {
+        changesSinceLastSeen.push({
+          key: "issues:closed",
+          groupedCount: closedFromPrevious.length,
+          summary: isId
+            ? `${closedFromPrevious.length} tugas diselesaikan sejak brief terakhir`
+            : `${closedFromPrevious.length} issue(s) completed since last brief`,
+        });
+      }
+    } else {
+      // Legacy snapshot fallback (no stored issue fingerprints): use timestamps and count delta
+      const recentlyTouched = openIssues.filter(
+        (issue) =>
+          (prevTimestamp && (issue.updatedAt > prevTimestamp || issue.createdAt > prevTimestamp)) ||
+          (prevStats && openIssues.length !== prevStats.openIssues),
+      );
+      if (recentlyTouched.length > 0) {
+        const groupedByProject = new Map<string, { label: string; count: number }>();
+        for (const issue of recentlyTouched) {
+          const key = issue.projectId ?? "workspace";
+          const entry = groupedByProject.get(key) ?? {
+            label: resolveProjectLabel(issue.projectId),
+            count: 0,
+          };
+          entry.count += 1;
+          groupedByProject.set(key, entry);
+        }
+        for (const [projKey, info] of groupedByProject.entries()) {
+          changesSinceLastSeen.push({
+            key: `project:${projKey}`,
+            groupedCount: info.count,
+            summary: isId
+              ? `${info.count} tugas terbuka di proyek ${info.label}`
+              : `${info.count} open issue(s) in project ${info.label}`,
+          });
+        }
+      } else if (prevStats && openIssues.length !== prevStats.openIssues) {
+        changesSinceLastSeen.push({
+          key: "issues:count-delta",
+          groupedCount: Math.abs(openIssues.length - prevStats.openIssues),
+          summary: isId
+            ? `Jumlah tugas terbuka berubah dari ${prevStats.openIssues} menjadi ${openIssues.length}`
+            : `Open issues changed from ${prevStats.openIssues} to ${openIssues.length}`,
+        });
+      }
+    }
+    if (!prevStats || errorAgents.length !== prevStats.errorAgents) {
+      if (errorAgents.length > 0) {
+        changesSinceLastSeen.push({
+          key: "agents:error",
+          groupedCount: errorAgents.length,
+          summary: isId
+            ? `${errorAgents.length} agen berstatus error: ${errorAgents.map((a) => a.name).join(", ")}`
+            : `${errorAgents.length} agent(s) in error: ${errorAgents.map((a) => a.name).join(", ")}`,
+        });
+      }
+    }
+    if (
+      prevStats &&
+      pendingInteractions.length !== prevStats.pendingApprovals &&
+      pendingInteractions.length > 0
+    ) {
+      changesSinceLastSeen.push({
+        key: "approvals:delta",
+        groupedCount: pendingInteractions.length,
+        summary: isId
+          ? `${pendingInteractions.length} persetujuan menunggu keputusan`
+          : `${pendingInteractions.length} approval(s) awaiting decision`,
+      });
+    }
+
+    const shouldNotify =
+      decisionsRequired.length > 0 ||
+      changesSinceLastSeen.length > 0 ||
+      uncheckedSources.length > 0 ||
+      Boolean(options?.requireDailyProof);
+
+    let synthesisLine = "";
+    let usedLlmSynthesis = false;
+    if (
+      changesSinceLastSeen.length >= 4 &&
+      config.chiefAgentId &&
+      this.#deps.runQuickPrompt &&
+      !estopEngaged
+    ) {
+      const chief = agents.find((a) => a.id === config.chiefAgentId);
+      if (chief) {
+        try {
+          const prompt = isId
+            ? `Ringkas perubahan berikut dalam maks 2 poin tanpa memakai alat:\n${changesSinceLastSeen.map((c) => `- ${c.summary}`).join("\n")}`
+            : `Summarize these changes in at most 2 bullets without tools:\n${changesSinceLastSeen.map((c) => `- ${c.summary}`).join("\n")}`;
+          synthesisLine = (
+            await this.#deps.runQuickPrompt(chief.id, prompt, {
+              disableTools: true,
+              minimalContext: true,
+              nonInteractive: true,
+              internalSystemCall: true,
+            })
+          ).trim();
+          usedLlmSynthesis = Boolean(synthesisLine);
+        } catch {
+          // Deterministic fallback
+        }
+      }
+    }
+
+    const lines: string[] = [isId ? "# Ringkasan Perubahan & Keputusan" : "# Change & Decision Brief", ""];
+    if (decisionsRequired.length > 0) {
+      lines.push(isId ? "## Keputusan Diperlukan" : "## Decisions Required");
+      for (const d of decisionsRequired) lines.push(`- [${d.severity}] ${d.label}`);
+      lines.push("");
+    }
+    if (changesSinceLastSeen.length > 0) {
+      lines.push(isId ? "## Perubahan Sejak Terakhir Dilihat" : "## Changes Since Last Seen");
+      for (const c of changesSinceLastSeen) lines.push(`- ${c.summary}`);
+      lines.push("");
+    }
+    if (uncheckedSources.length > 0) {
+      lines.push(isId ? "## Sumber Belum Diperiksa" : "## Unchecked Sources");
+      for (const u of uncheckedSources) lines.push(`- ${u.name}: ${u.reason}`);
+      lines.push("");
+    }
+    if (synthesisLine) {
+      lines.push(synthesisLine, "");
+    }
+    if (
+      decisionsRequired.length === 0 &&
+      changesSinceLastSeen.length === 0 &&
+      uncheckedSources.length === 0
+    ) {
+      lines.push(
+        isId
+          ? "Tidak ada perubahan atau keputusan baru sejak pemeriksaan terakhir."
+          : "No new changes or decisions since the last check.",
+      );
+    }
+
+    return {
+      generatedAt: now.toISOString(),
+      lastEvidenceAt: previous?.createdAt ?? null,
+      shouldNotify,
+      usedLlmSynthesis,
+      decisionsRequired,
+      changesSinceLastSeen,
+      uncheckedSources,
+      markdown: lines.join("\n").trim(),
+    };
   }
 }

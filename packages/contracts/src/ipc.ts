@@ -350,6 +350,8 @@ export const IPC_CHANNELS = {
   bundleImportWithOptions: "sapbot:bundle:import-with-options",
   bundleListBatches: "sapbot:bundle:list-batches",
   bundleRollback: "sapbot:bundle:rollback",
+  backupDrillFile: "sapbot:backup:drill-file",
+  backupDrillLive: "sapbot:backup:drill-live",
   skillsInstallMarketplace: "sapbot:skills:install-marketplace",
   skillsInstallFromUrl: "sapbot:skills:install-from-url",
   skillsInspectSource: "sapbot:skills:inspect-source",

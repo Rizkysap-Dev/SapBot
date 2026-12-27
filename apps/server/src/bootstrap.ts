@@ -52,7 +52,7 @@ export interface ServerRuntimeConfig {
 }
 
 export interface ServerCliAction {
-  kind: "serve" | "print-pairing" | "export-backup" | "import-backup" | "help" | "version";
+  kind: "serve" | "print-pairing" | "export-backup" | "import-backup" | "drill-backup" | "help" | "version";
   backupDest?: string;
   backupSource?: string;
   passphrase?: string;
@@ -71,7 +71,8 @@ export function getServerCliHelpText(): string {
     "  --json                       With --print-pairing, emit JSON only (suppress terminal QR banner)",
     "  --export-backup <dest.db>    Export a portable backup. The database is not encrypted.",
     "  --import-backup <src.db>     Import portable database, vault key & workspace archive",
-    "  --passphrase <secret>        Protect the vault key only. Keep the database and workspace private.",
+    "  --drill-backup <src.db|.zip> Run an isolated read-only restore drill against a .db or .zip backup",
+    "  --passphrase <secret>        Protect/decrypt the vault key or encrypted portable backup archive",
     "  --version, -v                Print server version",
     "  --help, -h                   Show this help message",
   ].join("\n");
@@ -115,6 +116,15 @@ export function parseServerCliAction(argv: readonly string[]): ServerCliAction {
       i += 1;
       continue;
     }
+    if (arg === "--drill-backup") {
+      const src = argv[i + 1];
+      if (!src || src.startsWith("-")) {
+        throw new Error("Missing backup path after --drill-backup <src.db|src.zip>");
+      }
+      action = { kind: "drill-backup", backupSource: path.resolve(src) };
+      i += 1;
+      continue;
+    }
     if (arg === "--passphrase") {
       const val = argv[i + 1];
       if (!val || val.startsWith("-")) {
@@ -136,7 +146,10 @@ export function parseServerCliAction(argv: readonly string[]): ServerCliAction {
       throw new Error(`Unknown CLI flag: ${arg}. Run with --help to see supported options.`);
     }
   }
-  if (passphrase && (action.kind === "export-backup" || action.kind === "import-backup")) {
+  if (
+    passphrase &&
+    (action.kind === "export-backup" || action.kind === "import-backup" || action.kind === "drill-backup")
+  ) {
     return { ...action, passphrase };
   }
   if (jsonOnly && action.kind === "print-pairing") {

@@ -2067,6 +2067,29 @@ export function registerIpcHandlers(options: RegisterIpcOptions): RegisteredIpcC
 
   handleTrusted(IPC_CHANNELS.bundleListBatches, () => orchestrator.listBundleImportBatches());
 
+  handleTrusted(IPC_CHANNELS.backupDrillFile, async (_ev, rawOptions?: unknown) => {
+    const parsed = rawOptions ? z.object({ passphrase: z.string().optional() }).parse(rawOptions) : undefined;
+    const win = getActiveMainWindow();
+    const dialogOpts: Electron.OpenDialogOptions = {
+      title: "Select SapBot Backup for Isolated Restore Drill",
+      properties: ["openFile"],
+      filters: [{ name: "SapBot Backup (.zip, .db)", extensions: ["zip", "db"] }],
+    };
+    const result = win
+      ? await dialog.showOpenDialog(win, dialogOpts)
+      : await dialog.showOpenDialog(dialogOpts);
+    const selected = result.filePaths[0];
+    if (result.canceled || !selected) {
+      return { canceled: true, filePath: null, report: null };
+    }
+    const report = orchestrator.runBackupPathDrill(selected, {
+      ...(parsed?.passphrase?.trim() ? { passphrase: parsed.passphrase.trim() } : {}),
+    });
+    return { canceled: false, filePath: selected, report };
+  });
+
+  handleTrusted(IPC_CHANNELS.backupDrillLive, () => orchestrator.runLiveBackupDrill());
+
   handleTrusted(IPC_CHANNELS.bundleRollback, (_ev, rawBatchId: unknown) => {
     const batchId = z.string().min(1).parse(rawBatchId);
     return orchestrator.rollbackBundleImportBatch(batchId);

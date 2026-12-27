@@ -812,6 +812,64 @@ export async function handleAuthRoutes(ctx: RouteContext): Promise<boolean> {
     return true;
   }
 
+  if (pathname === "/api/backup/drill" && method === "POST") {
+    if (!auth.requireAdminPinHttp(req, res, "Run isolated backup restore drill")) {
+      return true;
+    }
+    const headerPassphraseRaw = req.headers["x-sapbot-backup-passphrase"];
+    const headerPassphrase =
+      typeof headerPassphraseRaw === "string"
+        ? headerPassphraseRaw.trim()
+        : Array.isArray(headerPassphraseRaw)
+          ? (headerPassphraseRaw[0]?.trim() ?? "")
+          : "";
+    const contentType = String(req.headers["content-type"] ?? "").toLowerCase();
+    const rawBuf = await readBinaryBody(req, 128 * 1024 * 1024);
+    const isBinaryZipOrEnvelope =
+      contentType.includes("application/zip") ||
+      contentType.includes("application/octet-stream") ||
+      (rawBuf.length >= 2 && rawBuf[0] === 0x50 && rawBuf[1] === 0x4b) ||
+      (rawBuf.length >= 4 && rawBuf.subarray(0, 4).toString("utf8") === "SBK1");
+
+    if (isBinaryZipOrEnvelope && rawBuf.length > 0) {
+      const report = orchestrator.runPortableBackupZipDrill(rawBuf, {
+        ...(headerPassphrase ? { passphrase: headerPassphrase } : {}),
+      });
+      writeJson(res, 200, { report });
+      return true;
+    }
+
+    const parsedBody =
+      rawBuf.length === 0
+        ? { target: "live" as const }
+        : z
+            .object({
+              target: z.enum(["live", "zip"]).optional(),
+              zipBase64: z.string().min(1).optional(),
+              passphrase: z.string().optional(),
+            })
+            .parse(JSON.parse(rawBuf.toString("utf8")));
+
+    if (parsedBody.zipBase64) {
+      const zipBuffer = Buffer.from(parsedBody.zipBase64, "base64");
+      const passphrase = parsedBody.passphrase?.trim() || headerPassphrase || undefined;
+      const report = orchestrator.runPortableBackupZipDrill(zipBuffer, {
+        ...(passphrase ? { passphrase } : {}),
+      });
+      writeJson(res, 200, { report });
+      return true;
+    }
+
+    if (parsedBody.target === "zip") {
+      writeJson(res, 400, { error: "Missing zipBase64 payload for portable zip restore drill." });
+      return true;
+    }
+
+    const report = orchestrator.runLiveBackupDrill();
+    writeJson(res, 200, { report });
+    return true;
+  }
+
   if (pathname === "/api/bundle/export" && method === "GET") {
     if (!auth.requireAdminPinHttp(req, res, "Export instance bundle")) {
       return true;

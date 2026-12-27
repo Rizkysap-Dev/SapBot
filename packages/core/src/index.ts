@@ -260,6 +260,14 @@ export {
 } from "./services/meeting-notes.js";
 export { buildCommandCenterOverview, buildMemoryGraph } from "./services/memory-graph.js";
 export {
+  applyMemoryCorrectionWithScope,
+  type MemoryCorrectionApplyMode,
+  type MemoryCorrectionApplyResult,
+  type MemoryCorrectionImpactPreview,
+  type MemoryCorrectionRoutineImpact,
+  previewMemoryCorrectionImpact,
+} from "./services/memory-impact-service.js";
+export {
   type ExpoPushPayload,
   isWithinDndWindow,
   NotificationService,
@@ -311,6 +319,12 @@ export {
   saveRecordedBrowserSkill,
 } from "./services/recorded-skill-service.js";
 export { RemoteDesktopService, readJpegDimensions } from "./services/remote-desktop.js";
+export {
+  cleanupStaleRestoreDrillDirs,
+  type RestoreDrillOptions,
+  type RestoreDrillReport,
+  runIsolatedRestoreDrill,
+} from "./services/restore-drill-service.js";
 export {
   captureMacInteractiveAreaToFile,
   captureMacWindowToFile,

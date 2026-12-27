@@ -2550,6 +2550,14 @@ export class SapBotDatabase {
     const sourceRef = input.sourceRef?.trim() || null;
 
     this.#withTransaction(() => {
+      const requestedSupersedeIds = Array.from(
+        new Set(
+          [
+            ...(input.supersedesId?.trim() ? [input.supersedesId.trim()] : []),
+            ...(input.supersedesIds ?? []).map((id) => id.trim()).filter(Boolean),
+          ].filter(Boolean),
+        ),
+      );
       const existing = this.#db
         .prepare(
           `SELECT * FROM memories
@@ -2611,10 +2619,17 @@ export class SapBotDatabase {
             now,
             existing.id,
           );
+        const supersedeStmt = this.#db.prepare(
+          "UPDATE memories SET superseded_by_id = ?, valid_until = COALESCE(valid_until, ?), updated_at = ? WHERE id = ? AND agent_id = ? AND superseded_by_id IS NULL",
+        );
+        for (const oldId of requestedSupersedeIds) {
+          if (oldId === existing.id) continue;
+          supersedeStmt.run(existing.id, now, now, oldId, input.agentId);
+        }
       } else {
-        // Contradiction resolution: link explicit supersedesId or detect a contradicting active fact in the same scope
-        let resolvedSupersedesId = input.supersedesId?.trim() || null;
-        if (!resolvedSupersedesId) {
+        // Contradiction resolution: link explicit supersedesId/supersedesIds or detect a contradicting active fact in the same scope
+        const supersedeIdsToApply = [...requestedSupersedeIds];
+        if (supersedeIdsToApply.length === 0) {
           const sameAgentRows = this.#db
             .prepare(
               `SELECT * FROM memories
@@ -2630,9 +2645,10 @@ export class SapBotDatabase {
             threadId: resolved.threadId,
           });
           if (contradicted) {
-            resolvedSupersedesId = contradicted.id;
+            supersedeIdsToApply.push(contradicted.id);
           }
         }
+        const resolvedSupersedesId = supersedeIdsToApply[0] ?? null;
 
         this.#db
           .prepare(
@@ -2663,12 +2679,14 @@ export class SapBotDatabase {
             now,
           );
 
-        if (resolvedSupersedesId) {
-          this.#db
-            .prepare(
-              "UPDATE memories SET superseded_by_id = ?, valid_until = COALESCE(valid_until, ?), updated_at = ? WHERE id = ? AND agent_id = ?",
-            )
-            .run(targetId, now, now, resolvedSupersedesId, input.agentId);
+        if (supersedeIdsToApply.length > 0) {
+          const supersedeStmt = this.#db.prepare(
+            "UPDATE memories SET superseded_by_id = ?, valid_until = COALESCE(valid_until, ?), updated_at = ? WHERE id = ? AND agent_id = ? AND superseded_by_id IS NULL",
+          );
+          for (const oldId of supersedeIdsToApply) {
+            if (oldId === targetId) continue;
+            supersedeStmt.run(targetId, now, now, oldId, input.agentId);
+          }
         }
       }
 
