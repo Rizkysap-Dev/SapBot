@@ -297,6 +297,9 @@ export const BudgetUtilizationSchema = z.object({
 });
 export type BudgetUtilization = z.infer<typeof BudgetUtilizationSchema>;
 
+export const CrossAgentActivityAccessSchema = z.enum(["full", "progress-only", "off"]);
+export type CrossAgentActivityAccess = z.infer<typeof CrossAgentActivityAccessSchema>;
+
 export const AgentSchema = z.object({
   id: z.string().min(1),
   name: z.string().trim().min(1).max(80),
@@ -317,6 +320,7 @@ export const AgentSchema = z.object({
   systemPromptLocked: z.boolean().optional(),
   workspacePath: z.string().min(1),
   permissionMode: PermissionModeSchema,
+  crossAgentActivityAccess: CrossAgentActivityAccessSchema.optional(),
   executionSandbox: ExecutionSandboxSchema.default("host"),
   computerUse: z.boolean().default(false),
   allowAutomation: z.boolean().default(true),
@@ -365,6 +369,7 @@ export const CreateAgentInputSchema = z.object({
   systemPromptLocked: z.boolean().optional(),
   workspacePath: z.string().trim().min(1).max(500).optional(),
   permissionMode: PermissionModeSchema.default("full-access"),
+  crossAgentActivityAccess: CrossAgentActivityAccessSchema.optional(),
   executionSandbox: ExecutionSandboxSchema.optional(),
   dailyBudgetUsd: z.number().min(0).max(1_000_000).optional(),
   monthlyBudgetUsd: z.number().min(0).max(1_000_000).optional(),
@@ -396,6 +401,7 @@ export const UpdateAgentInputSchema = z.object({
   mandatePolicy: z.string().max(8_000).optional(),
   systemPromptLocked: z.boolean().optional(),
   permissionMode: PermissionModeSchema.optional(),
+  crossAgentActivityAccess: CrossAgentActivityAccessSchema.optional(),
   executionSandbox: ExecutionSandboxSchema.optional(),
   computerUse: z.boolean().optional(),
   allowAutomation: z.boolean().optional(),
@@ -3236,6 +3242,40 @@ export const ConnectorOAuthFlowStatusSchema = z.object({
   updatedAt: z.string(),
 });
 export type ConnectorOAuthFlowStatus = z.infer<typeof ConnectorOAuthFlowStatusSchema>;
+
+export const GOOGLE_WORKSPACE_READ_ONLY_SCOPES = [
+  "openid",
+  "email",
+  "profile",
+  "https://www.googleapis.com/auth/gmail.readonly",
+  "https://www.googleapis.com/auth/calendar.readonly",
+  "https://www.googleapis.com/auth/drive.readonly",
+] as const;
+
+export const GOOGLE_WORKSPACE_CALENDAR_DRIVE_SCOPES = [
+  "openid",
+  "email",
+  "profile",
+  "https://www.googleapis.com/auth/calendar.readonly",
+  "https://www.googleapis.com/auth/calendar.events",
+  "https://www.googleapis.com/auth/drive.readonly",
+  "https://www.googleapis.com/auth/documents",
+  "https://www.googleapis.com/auth/spreadsheets",
+] as const;
+
+export const GOOGLE_WORKSPACE_FULL_SCOPES = [
+  "openid",
+  "email",
+  "profile",
+  "https://www.googleapis.com/auth/gmail.readonly",
+  "https://www.googleapis.com/auth/gmail.compose",
+  "https://www.googleapis.com/auth/gmail.send",
+  "https://www.googleapis.com/auth/calendar.readonly",
+  "https://www.googleapis.com/auth/calendar.events",
+  "https://www.googleapis.com/auth/drive.readonly",
+  "https://www.googleapis.com/auth/documents",
+  "https://www.googleapis.com/auth/spreadsheets",
+] as const;
 
 export const GoogleWorkspaceConfigInputSchema = z.object({
   clientId: z.string().trim().min(1).max(400),

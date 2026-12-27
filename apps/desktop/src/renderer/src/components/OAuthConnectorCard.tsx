@@ -1,9 +1,36 @@
 import type { ConnectorOAuthFlowStatus } from "@sapbot/contracts";
-import { CheckCircle2, Copy, ExternalLink, Loader2, ShieldAlert, Unlink } from "lucide-react";
+import {
+  CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  Copy,
+  ExternalLink,
+  Loader2,
+  ShieldAlert,
+  Unlink,
+} from "lucide-react";
 import { useEffect, useState } from "react";
 import { useI18n } from "../i18n.js";
 import { BrandIcon } from "./BrandIcon.js";
 import { PasswordInput } from "./PasswordInput.js";
+
+export interface OAuthScopePreset {
+  id: string;
+  label: string;
+  description: string;
+  scopes: readonly string[];
+}
+
+function formatScopeLabel(scope: string): string {
+  const prefix = "https://www.googleapis.com/auth/";
+  return scope.startsWith(prefix) ? scope.slice(prefix.length) : scope;
+}
+
+function sameScopeSet(a: readonly string[], b: readonly string[]): boolean {
+  if (a.length !== b.length) return false;
+  const setA = new Set(a);
+  return b.every((item) => setA.has(item));
+}
 
 export interface OAuthConnectorCardProps {
   brandName: string;
@@ -16,13 +43,19 @@ export interface OAuthConnectorCardProps {
   clientIdPreview: string | null;
   accountSummary: string | null;
   scopes: string[];
+  scopePresets?: OAuthScopePreset[];
   expiresAt: string | null;
   defaultRedirectUri: string;
   error: string | null;
   isRemote?: boolean;
   safetyHint: string;
-  onSaveConfig: (input: { clientId: string; clientSecret?: string; redirectUri?: string }) => Promise<void>;
-  onStartOAuth: (redirectUri?: string) => Promise<ConnectorOAuthFlowStatus>;
+  onSaveConfig: (input: {
+    clientId: string;
+    clientSecret?: string;
+    redirectUri?: string;
+    scopes?: string[];
+  }) => Promise<void>;
+  onStartOAuth: (redirectUri?: string, scopes?: string[]) => Promise<ConnectorOAuthFlowStatus>;
   onDisconnect: () => Promise<void>;
   onRefreshStatus: () => Promise<void>;
   onNotify?: (message: string) => void;
@@ -43,6 +76,7 @@ export function OAuthConnectorCard({
   clientIdPreview,
   accountSummary,
   scopes,
+  scopePresets,
   expiresAt,
   defaultRedirectUri,
   error,
@@ -59,12 +93,29 @@ export function OAuthConnectorCard({
   const [clientId, setClientId] = useState("");
   const [clientSecret, setClientSecret] = useState("");
   const [customRedirectUri, setCustomRedirectUri] = useState("");
+  const [selectedPresetId, setSelectedPresetId] = useState<string>(() => {
+    if (!scopePresets || scopePresets.length === 0) return "";
+    const matched = scopePresets.find((preset) => sameScopeSet(preset.scopes, scopes));
+    return matched?.id ?? scopePresets[scopePresets.length - 1]?.id ?? "";
+  });
+  const [scopesExpanded, setScopesExpanded] = useState(false);
   const [busy, setBusy] = useState(false);
   const [awaitingBrowserOAuth, setAwaitingBrowserOAuth] = useState(false);
   const [submittingManual, setSubmittingManual] = useState(false);
   const [activeFlow, setActiveFlow] = useState<ConnectorOAuthFlowStatus | null>(null);
   const [manualCallback, setManualCallback] = useState("");
   const [localError, setLocalError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!scopePresets || scopePresets.length === 0 || scopes.length === 0) return;
+    const matched = scopePresets.find((preset) => sameScopeSet(preset.scopes, scopes));
+    if (matched) {
+      setSelectedPresetId(matched.id);
+    }
+  }, [scopePresets, scopes]);
+
+  const activePreset = scopePresets?.find((preset) => preset.id === selectedPresetId) ?? null;
+  const effectiveScopes = activePreset ? [...activePreset.scopes] : scopes;
 
   useEffect(() => {
     if (activeFlow?.status !== "pending") return;
@@ -103,6 +154,7 @@ export function OAuthConnectorCard({
         clientId: clientId.trim(),
         clientSecret: clientSecret.trim() || undefined,
         redirectUri: customRedirectUri.trim() || undefined,
+        scopes: activePreset ? [...activePreset.scopes] : undefined,
       });
       setClientSecret("");
       setShowConfig(false);
@@ -118,7 +170,10 @@ export function OAuthConnectorCard({
     setAwaitingBrowserOAuth(true);
     setLocalError(null);
     try {
-      const flow = await onStartOAuth(customRedirectUri.trim() || undefined);
+      const flow = await onStartOAuth(
+        customRedirectUri.trim() || undefined,
+        activePreset ? [...activePreset.scopes] : undefined,
+      );
       setActiveFlow(flow);
       const relayPromise =
         flow.loopbackPort && !isRemote && window.sapbot.awaitOAuthLoopbackRelay
@@ -332,6 +387,44 @@ export function OAuthConnectorCard({
         </form>
       )}
 
+      {scopePresets && scopePresets.length > 0 && (
+        <div className="space-y-2 rounded-xl border border-[var(--k3-border-subtle)] bg-[var(--k3-bg-sidebar)] p-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-[11px] font-semibold text-[var(--k3-text-primary)]">
+              {t("Permission Scope Preset", "Preset Cakupan Izin OAuth")}
+            </span>
+            <span className="text-[10.5px] text-[var(--k3-text-tertiary)]">
+              {t(
+                "Applied on next OAuth login / re-authorization",
+                "Berlaku saat login / otorisasi ulang OAuth berikutnya",
+              )}
+            </span>
+          </div>
+          <div className="grid gap-1.5 sm:grid-cols-3">
+            {scopePresets.map((preset) => {
+              const selected = preset.id === selectedPresetId;
+              return (
+                <button
+                  key={preset.id}
+                  type="button"
+                  onClick={() => setSelectedPresetId(preset.id)}
+                  className={`rounded-lg border px-2.5 py-2 text-left transition ${
+                    selected
+                      ? "border-[var(--k3-accent)] bg-[var(--k3-accent)]/12 text-[var(--k3-text-primary)]"
+                      : "border-[var(--k3-border-subtle)] bg-transparent text-[var(--k3-text-secondary)] hover:border-[var(--k3-border-strong)]"
+                  }`}
+                >
+                  <div className="text-[11px] font-semibold">{preset.label}</div>
+                  <div className="mt-0.5 text-[10px] leading-snug text-[var(--k3-text-tertiary)]">
+                    {preset.description}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
       {configured && (
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-1.5 text-[11px] text-[var(--k3-text-tertiary)]">
@@ -405,17 +498,58 @@ export function OAuthConnectorCard({
         </div>
       )}
 
-      {connected && (
-        <div className="flex flex-wrap items-center gap-2 text-[10.5px] text-[color:var(--k3-text-secondary)]">
-          {expiresAt && (
-            <span>
-              {t("Token expires:", "Token kedaluwarsa:")} {new Date(expiresAt).toLocaleString()}
-            </span>
+      {(connected || effectiveScopes.length > 0) && (
+        <div className="space-y-1.5 text-[10.5px] text-[color:var(--k3-text-secondary)]">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              {connected && expiresAt && (
+                <span>
+                  {t("Token expires:", "Token kedaluwarsa:")} {new Date(expiresAt).toLocaleString()}
+                </span>
+              )}
+              <span>
+                {connected
+                  ? t("Granted scopes:", "Cakupan aktif:")
+                  : t("Selected scopes:", "Cakupan dipilih:")}{" "}
+                <strong>{(connected ? scopes : effectiveScopes).length}</strong>
+              </span>
+            </div>
+            {(connected ? scopes : effectiveScopes).length > 0 && (
+              <button
+                type="button"
+                onClick={() => setScopesExpanded((v) => !v)}
+                className="inline-flex items-center gap-1 text-[10.5px] font-medium text-[var(--k3-accent)] hover:underline"
+              >
+                {scopesExpanded ? (
+                  <>
+                    <ChevronUp className="h-3 w-3" />
+                    {t("Hide scopes", "Sembunyikan cakupan")}
+                  </>
+                ) : (
+                  <>
+                    <ChevronDown className="h-3 w-3" />
+                    {t(
+                      `Show all ${(connected ? scopes : effectiveScopes).length} scopes`,
+                      `Lihat semua ${(connected ? scopes : effectiveScopes).length} cakupan`,
+                    )}
+                  </>
+                )}
+              </button>
+            )}
+          </div>
+          {scopesExpanded && (
+            <div className="flex flex-wrap gap-1 rounded-lg border border-[var(--k3-border-subtle)] bg-[var(--k3-bg-sidebar)] p-2">
+              {(connected ? scopes : effectiveScopes).map((scope) => (
+                <code
+                  key={scope}
+                  title={scope}
+                  className="rounded border border-[var(--k3-border-subtle)] bg-[var(--k3-bg-panel)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--k3-text-primary)]"
+                >
+                  {formatScopeLabel(scope)}
+                </code>
+              ))}
+            </div>
           )}
-          <span className="min-w-0 max-w-full truncate">
-            {t("Scopes:", "Cakupan:")} {scopes.slice(0, 4).join(", ")}
-            {scopes.length > 4 ? ` (+${scopes.length - 4})` : ""}
-          </span>
         </div>
       )}
     </div>

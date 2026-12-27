@@ -1,4 +1,4 @@
-import type { GoogleWorkspaceConnectorStatus } from "@sapbot/contracts";
+import { GOOGLE_WORKSPACE_FULL_SCOPES, type GoogleWorkspaceConnectorStatus } from "@sapbot/contracts";
 import type { SapBotDatabase } from "../storage/database.js";
 import { stripUnsafeInvisibleUnicode } from "../tools/external-content-guard.js";
 import {
@@ -8,19 +8,7 @@ import {
   type StoredExternalOAuthRecord,
 } from "./external-oauth-connector.js";
 
-export const GOOGLE_WORKSPACE_DEFAULT_SCOPES = [
-  "openid",
-  "email",
-  "profile",
-  "https://www.googleapis.com/auth/gmail.readonly",
-  "https://www.googleapis.com/auth/gmail.compose",
-  "https://www.googleapis.com/auth/gmail.send",
-  "https://www.googleapis.com/auth/calendar.readonly",
-  "https://www.googleapis.com/auth/calendar.events",
-  "https://www.googleapis.com/auth/drive.readonly",
-  "https://www.googleapis.com/auth/documents",
-  "https://www.googleapis.com/auth/spreadsheets",
-] as const;
+export const GOOGLE_WORKSPACE_DEFAULT_SCOPES = GOOGLE_WORKSPACE_FULL_SCOPES;
 
 export const GOOGLE_WORKSPACE_OAUTH_SPEC: OAuthConnectorProviderSpec = {
   connectorId: "google_workspace",

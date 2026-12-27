@@ -2,6 +2,7 @@ import {
   type Agent,
   type AvatarAccent,
   type BotShape,
+  type CrossAgentActivityAccess,
   type GoalItem,
   listProviders,
   type PermissionMode,
@@ -68,6 +69,7 @@ export function AgentModal({
   const [workspacePath, setWorkspacePath] = useState("");
   const [systemPrompt, setSystemPrompt] = useState("");
   const [permissionMode, setPermissionMode] = useState<PermissionMode>("workspace-only");
+  const [crossAgentActivityAccess, setCrossAgentActivityAccess] = useState<CrossAgentActivityAccess>("full");
   const [accent, setAccent] = useState<AvatarAccent>("sky");
   const [avatarShape, setAvatarShape] = useState<BotShape>(defaultBotShape ?? "bulat");
   const [chatColor, setChatColor] = useState<string>(defaultChatColor ?? ACCENT_HEX.sky);
@@ -94,6 +96,7 @@ export function AgentModal({
       setWorkspacePath(editingAgent.workspacePath);
       setSystemPrompt(editingAgent.systemPrompt);
       setPermissionMode(editingAgent.permissionMode);
+      setCrossAgentActivityAccess(editingAgent.crossAgentActivityAccess ?? "full");
       setAccent(editingAgent.accent);
       setAvatarShape(editingAgent.avatarShape ?? "bulat");
       setChatColor(editingAgent.chatColor ?? ACCENT_HEX[editingAgent.accent] ?? "#71717A");
@@ -119,6 +122,7 @@ export function AgentModal({
       setWorkspacePath("");
       setSystemPrompt("");
       setPermissionMode("workspace-only");
+      setCrossAgentActivityAccess("full");
       setAccent("sky");
       setAvatarShape(defaultBotShape ?? "bulat");
       setChatColor(defaultChatColor ?? "#1E1F25");
@@ -152,6 +156,7 @@ export function AgentModal({
           preferredAccountId,
           systemPrompt: systemPrompt.trim().slice(0, 16000),
           permissionMode,
+          crossAgentActivityAccess,
           accent,
           avatarShape,
           chatColor,
@@ -174,6 +179,7 @@ export function AgentModal({
           workspacePath: workspacePath.trim() || undefined,
           systemPrompt: systemPrompt.trim().slice(0, 16000),
           permissionMode,
+          crossAgentActivityAccess,
           parentAgentId,
           goals,
         });
@@ -391,6 +397,38 @@ export function AgentModal({
                   {t(
                     "Turbo Mode (Unprompted · Dangerous & External)",
                     "Mode Turbo (Tanpa Tanya · Shell & Aksi Eksternal)",
+                  )}
+                </option>
+              </select>
+
+              <label
+                htmlFor="agent-cross-agent-access"
+                className="mb-1 mt-3 block text-xs font-medium text-[var(--k3-text-secondary)]"
+              >
+                {t("Cross-Agent Activity Visibility", "Akses Aktivitas Antar-Agen")}
+              </label>
+              <select
+                id="agent-cross-agent-access"
+                value={crossAgentActivityAccess}
+                onChange={(e) => setCrossAgentActivityAccess(e.target.value as CrossAgentActivityAccess)}
+                className="k3-input w-full px-3 py-2"
+              >
+                <option value="full">
+                  {t(
+                    "Full Activity (Transcripts, Routines & Shared Memories)",
+                    "Aktivitas Penuh (Transkrip, Rutinitas & Memori Bersama)",
+                  )}
+                </option>
+                <option value="progress-only">
+                  {t(
+                    "Progress Only (Status, Routines & Shared Memories — Hide Private Chats)",
+                    "Progres Saja (Status, Rutinitas & Memori Bersama — Sembunyikan Chat Pribadi)",
+                  )}
+                </option>
+                <option value="off">
+                  {t(
+                    "Private (Block Other Agents from Reading Activity)",
+                    "Privat (Blokir Agen Lain Membaca Aktivitas)",
                   )}
                 </option>
               </select>

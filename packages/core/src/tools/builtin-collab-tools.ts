@@ -1824,7 +1824,7 @@ export function createCollabTools(deps: BuiltinToolDeps): BuiltinTool[] {
     {
       name: "read_agent_recent_activity",
       description:
-        "Read-only cross-agent recall: inspect what another agent (e.g. 'Researcher') recently found, discussed, stored in memories, or ran in scheduled routines without re-running their searches.",
+        "Read-only cross-agent recall: inspect what another agent recently found, discussed, stored in shared memories, or ran in scheduled routines without re-running their searches. Supports mode='progress-only' (status, routines, shared memories, and notepad without private DM transcripts) or mode='full', subject to the target agent's crossAgentActivityAccess policy.",
       risk: "read",
       parameters: {
         type: "object",
@@ -1840,6 +1840,12 @@ export function createCollabTools(deps: BuiltinToolDeps): BuiltinTool[] {
           limit: {
             type: "number",
             description: "Maximum number of recent messages/items to return (default 10, max 30)",
+          },
+          mode: {
+            type: "string",
+            enum: ["progress-only", "full"],
+            description:
+              "Optional detail level: 'progress-only' returns status, thread titles, routines, shared memories, and notepad while omitting private DM transcripts; 'full' includes recent messages when permitted by the target agent's policy.",
           },
         },
         required: ["targetAgent"],
@@ -1879,6 +1885,17 @@ export function createCollabTools(deps: BuiltinToolDeps): BuiltinTool[] {
           );
         }
 
+        const targetPolicy = target.crossAgentActivityAccess ?? "full";
+        if (target.id !== ctx.agent.id && targetPolicy === "off") {
+          throw new Error(
+            `Privacy guardrail: "${target.name}" has cross-agent activity access disabled (crossAgentActivityAccess="off").`,
+          );
+        }
+        const requestedMode = args.mode === "progress-only" ? "progress-only" : "full";
+        const effectiveMode: "progress-only" | "full" =
+          target.id !== ctx.agent.id && targetPolicy === "progress-only" ? "progress-only" : requestedMode;
+        const hidePrivateTranscripts = effectiveMode === "progress-only";
+
         const query = String(args.query ?? "").trim();
         const limit = Math.min(30, Math.max(1, Number(args.limit ?? 10)));
         const inChannelScope = Boolean(ctx.channelId?.trim());
@@ -1892,25 +1909,27 @@ export function createCollabTools(deps: BuiltinToolDeps): BuiltinTool[] {
           content: string;
         }> = [];
 
-        for (const thread of threads.slice(0, 3)) {
-          const msgs = deps.db
-            .listMessages(thread.id, limit)
-            .filter((m) => (m.role === "assistant" || m.role === "user") && m.content.trim().length > 0);
-          for (const msg of msgs.slice(-Math.min(limit, 8))) {
-            recentMessages.push({
-              threadId: thread.id,
-              threadTitle: thread.title,
-              messageId: msg.id,
-              role: msg.role,
-              createdAt: msg.createdAt,
-              content: msg.content.slice(0, 1600),
-            });
+        if (!hidePrivateTranscripts) {
+          for (const thread of threads.slice(0, 3)) {
+            const msgs = deps.db
+              .listMessages(thread.id, limit)
+              .filter((m) => (m.role === "assistant" || m.role === "user") && m.content.trim().length > 0);
+            for (const msg of msgs.slice(-Math.min(limit, 8))) {
+              recentMessages.push({
+                threadId: thread.id,
+                threadTitle: thread.title,
+                messageId: msg.id,
+                role: msg.role,
+                createdAt: msg.createdAt,
+                content: msg.content.slice(0, 1600),
+              });
+            }
           }
+          recentMessages.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
         }
-        recentMessages.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 
         const searchHits =
-          query && !inChannelScope
+          query && !inChannelScope && !hidePrivateTranscripts
             ? deps.db.searchMessagesFts(target.id, query, { limit }).map((hit) => ({
                 messageId: hit.messageId,
                 threadId: hit.threadId,
@@ -1957,6 +1976,15 @@ export function createCollabTools(deps: BuiltinToolDeps): BuiltinTool[] {
 
         return JSON.stringify(
           {
+            accessMode: effectiveMode,
+            ...(hidePrivateTranscripts
+              ? {
+                  privacyNotice:
+                    targetPolicy === "progress-only"
+                      ? `Private chat transcripts are hidden by "${target.name}" policy (crossAgentActivityAccess="progress-only"). Showing progress metadata, routines, shared memories, and notepad only.`
+                      : "Progress-only mode requested: private chat transcripts are omitted.",
+                }
+              : {}),
             agent: {
               id: target.id,
               name: target.name,
@@ -1969,7 +1997,8 @@ export function createCollabTools(deps: BuiltinToolDeps): BuiltinTool[] {
               id: t.id,
               title: t.title,
               updatedAt: t.updatedAt,
-              compactedSummary: t.compactedSummary ? t.compactedSummary.slice(0, 600) : "",
+              compactedSummary:
+                !hidePrivateTranscripts && t.compactedSummary ? t.compactedSummary.slice(0, 600) : "",
             })),
             ...(query ? { matchingMessageHits: searchHits } : {}),
             recentMessages: recentMessages.slice(0, limit),

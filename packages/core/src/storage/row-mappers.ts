@@ -17,6 +17,7 @@ import {
   type Channel,
   type ChannelMessage,
   type ChannelStatus,
+  type CrossAgentActivityAccess,
   type ExecutionSandbox,
   type GoalItem,
   GoalItemSchema,
@@ -173,6 +174,7 @@ export interface AgentMetadata {
   parentAgentId?: string | null;
   goals?: GoalItem[];
   executionSandbox?: ExecutionSandbox;
+  crossAgentActivityAccess?: CrossAgentActivityAccess;
   mandatePolicy?: string;
   systemPromptLocked?: boolean;
   runtimePolicy?: AgentRuntimePolicy;
@@ -576,6 +578,10 @@ export function mapAgentRow(row: AgentRow): Agent {
     systemPromptLocked: Boolean(meta.systemPromptLocked),
     workspacePath: row.workspace_path,
     permissionMode: row.permission_mode,
+    crossAgentActivityAccess:
+      meta.crossAgentActivityAccess === "progress-only" || meta.crossAgentActivityAccess === "off"
+        ? meta.crossAgentActivityAccess
+        : "full",
     executionSandbox: meta.executionSandbox === "docker" ? "docker" : "host",
     computerUse: meta.computerUse ?? false,
     allowAutomation: meta.allowAutomation ?? true,
