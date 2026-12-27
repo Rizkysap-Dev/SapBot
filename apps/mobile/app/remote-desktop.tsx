@@ -31,10 +31,16 @@ import { useHost } from "../src/context/HostContext";
 import { useRemoteDesktopGestures } from "../src/hooks/useRemoteDesktopGestures";
 import { useRemoteDesktopSession } from "../src/hooks/useRemoteDesktopSession";
 import { useI18n } from "../src/i18n";
+import { getPairedHostKey } from "../src/pairing";
 import { createRemoteDesktopStyles } from "../src/styles/remoteDesktopStyles";
 import { useHorizonPalette } from "../src/theme";
 
 export default function RemoteDesktopScreen() {
+  const { host } = useHost();
+  return <RemoteDesktopWorkspace key={JSON.stringify([host ? getPairedHostKey(host) : null])} />;
+}
+
+function RemoteDesktopWorkspace() {
   const palette = useHorizonPalette();
   const { strings, t } = useI18n();
   const styles = useMemo(() => createRemoteDesktopStyles(palette), [palette]);
