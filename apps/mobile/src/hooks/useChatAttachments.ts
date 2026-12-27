@@ -3,7 +3,7 @@ import * as DocumentPicker from "expo-document-picker";
 import { File as ExpoFile, Paths } from "expo-file-system";
 import * as ImagePicker from "expo-image-picker";
 import * as Sharing from "expo-sharing";
-import { type MutableRefObject, useState } from "react";
+import { type MutableRefObject, useLayoutEffect, useRef, useState } from "react";
 import { Platform, Share } from "react-native";
 import type { SapBotMobileClient } from "../client";
 import type { MobileTranslator, SapBotMobileStrings } from "../i18n";
@@ -30,153 +30,154 @@ export function useChatAttachments({
   showActionNotice: (msg: string) => void;
 }) {
   const [attachments, setAttachments] = useThreadDraft<AttachmentRef[]>(threadId, []);
+  const [note, setNote] = useThreadDraft(threadId, { name: "note.txt", body: "" });
+  const [staging, setStaging] = useThreadDraft<true | null>(threadId, null);
   const [previewFile, setPreviewFile] = useState<FilePreviewState | null>(null);
-  const [attachModalOpen, setAttachModalOpen] = useState(false);
-  const [attachFileName, setAttachFileName] = useState("note.txt");
-  const [attachTextBody, setAttachTextBody] = useState("");
+  const [attachModalOpen, setOpen] = useState(false);
   const [attachError, setAttachError] = useState<string | null>(null);
-  const [stagingAttachment, setStagingAttachment] = useState(false);
+  const inFlight = useRef(new Set<string | null>());
+  const editor = useRef(0);
+  const revision = useRef(0);
+  const previewRequest = useRef(0);
+  const download = useRef<AbortController | null>(null);
 
-  const handleStageTextAttachment = async () => {
-    if (!client) return;
-    const name = attachFileName.trim() || "note.txt";
-    const body = attachTextBody.trim();
-    if (!body || stagingAttachment) return;
-    setAttachError(null);
-    setStagingAttachment(true);
-    try {
-      const staged = await client.stageTempAttachment(name, body, true);
-      setAttachments((prev) => [...prev, staged]);
-      setAttachTextBody("");
-      setAttachModalOpen(false);
-    } catch (err) {
-      setAttachError(err instanceof Error ? err.message : strings.chatStageAttachFailed);
-    } finally {
-      if (mountedRef.current) {
-        setStagingAttachment(false);
-      }
-    }
+  const setAttachModalOpen = (open: boolean) => {
+    editor.current++;
+    setOpen(open);
+  };
+  const setAttachFileName = (name: string) => {
+    revision.current++;
+    setNote((prev) => ({ ...prev, name }));
+  };
+  const setAttachTextBody = (body: string) => {
+    revision.current++;
+    setNote((prev) => ({ ...prev, body }));
+  };
+  const closeFilePreview = () => {
+    previewRequest.current++;
+    download.current?.abort();
+    setPreviewFile(null);
   };
 
-  const handlePickPhoto = async () => {
-    if (!client || stagingAttachment) return;
+  useLayoutEffect(() => {
+    setOpen(false);
     setAttachError(null);
-    setStagingAttachment(true);
+    setPreviewFile(null);
+    return () => {
+      editor.current++;
+      previewRequest.current++;
+      download.current?.abort();
+    };
+  }, [threadId, agentId, client]);
+
+  async function stage(
+    prepare: (current: () => boolean) => Promise<{ name: string; content: string; text?: boolean } | null>,
+    fallbackError: string,
+  ) {
+    if (!client || inFlight.current.has(threadId)) return;
+    const session = editor.current;
+    const submittedRevision = revision.current;
+    const current = () => mountedRef.current && session === editor.current;
+    inFlight.current.add(threadId);
+    setStaging(true);
+    setAttachError(null);
     try {
-      const result = await runWithPickerGuard(async () => {
+      const file = await prepare(current);
+      if (!file || !current()) return;
+      const staged = await client.stageTempAttachment(file.name, file.content, !!file.text);
+      if (!mountedRef.current) return;
+      // The draft setters stay bound to the originating thread even if its sheet is no longer visible.
+      setAttachments((prev) => [...prev, staged]);
+      if (file.text) setNote((prev) => (prev === note ? { ...prev, body: "" } : prev));
+      if (current() && revision.current === submittedRevision) setAttachModalOpen(false);
+    } catch (err) {
+      if (current()) setAttachError(err instanceof Error ? err.message : fallbackError);
+    } finally {
+      inFlight.current.delete(threadId);
+      if (mountedRef.current) setStaging(null);
+    }
+  }
+
+  const handleStageTextAttachment = async () => {
+    const name = note.name.trim() || "note.txt";
+    const content = note.body.trim();
+    if (content) await stage(async () => ({ name, content, text: true }), strings.chatStageAttachFailed);
+  };
+
+  const handlePickPhoto = () =>
+    stage(async (current) => {
+      const picked = await runWithPickerGuard(async () => {
         if (Platform.OS !== "web") {
           const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
-          if (!perm.granted) {
-            return { permissionDenied: true as const };
-          }
+          if (!current()) return null;
+          if (!perm.granted) throw new Error(strings.chatPhotoPermRequired);
         }
-        const picked = await ImagePicker.launchImageLibraryAsync({
+        return ImagePicker.launchImageLibraryAsync({
           mediaTypes: ["images"],
           base64: true,
           quality: 0.85,
         });
-        return { permissionDenied: false as const, picked };
       });
-      if (result.permissionDenied) {
-        setAttachError(strings.chatPhotoPermRequired);
-        return;
-      }
-      if (result.picked.canceled || !result.picked.assets?.[0]) return;
-      const asset = result.picked.assets[0];
-      const fileName = asset.fileName || `photo-${Date.now()}.jpg`;
-      let base64 = asset.base64 ?? "";
-      if (!base64 && asset.uri) {
+      if (!current() || !picked || picked.canceled || !picked.assets?.[0]) return null;
+      const asset = picked.assets[0];
+      const name = asset.fileName || `photo-${Date.now()}.jpg`;
+      let content = asset.base64 ?? "";
+      if (!content && asset.uri) {
         const buf = await new ExpoFile(asset.uri).arrayBuffer();
-        base64 = bytesToBase64(new Uint8Array(buf));
+        if (!current()) return null;
+        content = bytesToBase64(new Uint8Array(buf));
       }
-      if (!base64) {
-        setAttachError(strings.chatCannotReadImage);
-        return;
-      }
-      if (base64.length > 11_500_000) {
-        setAttachError(strings.chatImageTooLarge);
-        return;
-      }
-      const staged = await client.stageTempAttachment(fileName, base64, false);
-      setAttachments((prev) => [...prev, staged]);
-      setAttachModalOpen(false);
-    } catch (err) {
-      setAttachError(err instanceof Error ? err.message : strings.chatAttachPhotoFailed);
-    } finally {
-      if (mountedRef.current) {
-        setStagingAttachment(false);
-      }
-    }
-  };
+      if (!content) throw new Error(strings.chatCannotReadImage);
+      if (content.length > 11_500_000) throw new Error(strings.chatImageTooLarge);
+      return { name, content };
+    }, strings.chatAttachPhotoFailed);
 
   const handlePickDocument = async () => {
-    if (!client || stagingAttachment) return;
-    setAttachError(null);
+    if (!client || inFlight.current.has(threadId)) return;
     const webGlobals = globalThis as unknown as WebHostGlobals;
     if (Platform.OS === "web" && webGlobals.document) {
+      const session = editor.current;
       const input = webGlobals.document.createElement("input");
       input.type = "file";
       input.accept = "image/*,text/*,application/pdf,.md,.json,.ts,.js";
       input.onchange = async () => {
         const file = input.files?.[0];
-        if (!file) return;
-        setStagingAttachment(true);
-        try {
+        if (!file || !mountedRef.current || session !== editor.current) return;
+        await stage(async (current) => {
+          if (typeof file.size === "number" && file.size > 8_500_000)
+            throw new Error(strings.chatFileTooLarge);
           const buffer = await file.arrayBuffer();
-          if (buffer.byteLength > 8_500_000) {
-            setAttachError(strings.chatFileTooLarge);
-            return;
-          }
-          const b64 = bytesToBase64(new Uint8Array(buffer));
-          const staged = await client.stageTempAttachment(file.name, b64, false);
-          setAttachments((prev) => [...prev, staged]);
-          setAttachModalOpen(false);
-        } catch (err) {
-          setAttachError(err instanceof Error ? err.message : strings.chatUploadFileFailed);
-        } finally {
-          if (mountedRef.current) {
-            setStagingAttachment(false);
-          }
-        }
+          if (!current()) return null;
+          if (buffer.byteLength > 8_500_000) throw new Error(strings.chatFileTooLarge);
+          return { name: file.name, content: bytesToBase64(new Uint8Array(buffer)) };
+        }, strings.chatUploadFileFailed);
       };
       input.click();
       return;
     }
 
-    setStagingAttachment(true);
-    try {
+    await stage(async (current) => {
       const result = await runWithPickerGuard(() =>
         DocumentPicker.getDocumentAsync({
           copyToCacheDirectory: true,
           multiple: false,
         }),
       );
-      if (result.canceled || !result.assets?.[0]) return;
+      if (!current() || result.canceled || !result.assets?.[0]) return null;
       const asset = result.assets[0];
-      if (typeof asset.size === "number" && asset.size > 8_500_000) {
-        setAttachError(strings.chatFileTooLarge);
-        return;
-      }
+      if (typeof asset.size === "number" && asset.size > 8_500_000) throw new Error(strings.chatFileTooLarge);
       const buf = await new ExpoFile(asset.uri).arrayBuffer();
-      if (buf.byteLength > 8_500_000) {
-        setAttachError(strings.chatFileTooLarge);
-        return;
-      }
-      const b64 = bytesToBase64(new Uint8Array(buf));
-      const staged = await client.stageTempAttachment(asset.name || `file-${Date.now()}`, b64, false);
-      setAttachments((prev) => [...prev, staged]);
-      setAttachModalOpen(false);
-    } catch (err) {
-      setAttachError(err instanceof Error ? err.message : strings.chatAttachDocFailed);
-    } finally {
-      if (mountedRef.current) {
-        setStagingAttachment(false);
-      }
-    }
+      if (!current()) return null;
+      if (buf.byteLength > 8_500_000) throw new Error(strings.chatFileTooLarge);
+      return { name: asset.name || `file-${Date.now()}`, content: bytesToBase64(new Uint8Array(buf)) };
+    }, strings.chatAttachDocFailed);
   };
 
   const handleOpenFilePreview = async (name: string, filePath: string, fallbackPaths?: string[]) => {
     if (!client) return;
+    const request = ++previewRequest.current;
+    const current = () => mountedRef.current && request === previewRequest.current;
+    download.current?.abort();
     setPreviewFile({
       name,
       path: filePath,
@@ -193,7 +194,7 @@ export function useChatAttachments({
       for (const candidatePath of candidates) {
         try {
           const res = await client.readMediaTextPreview(candidatePath);
-          if (!mountedRef.current) return;
+          if (!current()) return;
           if (res.content || res.contentType.startsWith("text/")) {
             setPreviewFile({
               name,
@@ -220,12 +221,13 @@ export function useChatAttachments({
             return;
           }
         } catch (err) {
+          if (!current()) return;
           lastError = err;
         }
 
         try {
           const preview = await client.readFilePreview(agentId, candidatePath);
-          if (!mountedRef.current) return;
+          if (!current()) return;
           setPreviewFile({
             name,
             path: candidatePath,
@@ -236,6 +238,7 @@ export function useChatAttachments({
           });
           return;
         } catch (previewErr) {
+          if (!current()) return;
           if (!candidatePath.startsWith("/")) {
             lastError = previewErr;
           }
@@ -244,7 +247,7 @@ export function useChatAttachments({
 
       throw lastError instanceof Error ? lastError : new Error(strings.chatPreviewLoadFailed);
     } catch (err) {
-      if (!mountedRef.current) return;
+      if (!current()) return;
       setPreviewFile({
         name,
         path: filePath,
@@ -258,18 +261,25 @@ export function useChatAttachments({
 
   const handleDownloadOrShareFile = async (file: { name: string; path: string }) => {
     if (!client) return;
+    download.current?.abort();
+    const controller = new AbortController();
+    download.current = controller;
+    const current = () => mountedRef.current && !controller.signal.aborted;
     setPreviewFile((prev) => (prev ? { ...prev, downloading: true, error: null } : prev));
     try {
       const response = await fetch(client.getMediaUrl(file.path, { download: !/\.svg$/i.test(file.path) }), {
         method: "GET",
+        signal: controller.signal,
         headers: client.getAuthHeaders(),
       });
+      if (!current()) return;
       if (!response.ok) {
         throw new Error(t("chatDownloadHttpError", { status: response.status }));
       }
       const safeName = file.name.replace(/[^a-zA-Z0-9._-]+/g, "_") || `file-${Date.now()}`;
       if (Platform.OS === "web") {
         const blob = await response.blob();
+        if (!current()) return;
         const webGlobals = globalThis as unknown as WebHostGlobals;
         const objectUrl = webGlobals.URL?.createObjectURL?.(blob);
         if (!objectUrl || !webGlobals.document) {
@@ -289,12 +299,14 @@ export function useChatAttachments({
       }
 
       const buf = await response.arrayBuffer();
+      if (!current()) return;
       const cacheFile = new ExpoFile(Paths.cache, `${Date.now()}-${safeName}`);
-      cacheFile.write(new Uint8Array(buf));
-      const contentType = response.headers.get("content-type")?.split(";")[0]?.trim() || undefined;
       try {
+        cacheFile.write(new Uint8Array(buf));
+        const contentType = response.headers.get("content-type")?.split(";")[0]?.trim() || undefined;
         await runWithPickerGuard(async () => {
           const canNativeShare = await Sharing.isAvailableAsync().catch(() => false);
+          if (!current()) return;
           if (canNativeShare) {
             await Sharing.shareAsync(cacheFile.uri, {
               mimeType: contentType,
@@ -316,12 +328,13 @@ export function useChatAttachments({
       }
     } catch (err) {
       const errMsg = err instanceof Error ? err.message : strings.chatDownloadFailed;
-      if (mountedRef.current) {
+      if (current()) {
         setPreviewFile((prev) => (prev ? { ...prev, error: errMsg } : prev));
         showActionNotice(errMsg);
       }
     } finally {
-      if (mountedRef.current) {
+      if (download.current === controller) download.current = null;
+      if (current()) {
         setPreviewFile((prev) => (prev ? { ...prev, downloading: false } : prev));
       }
     }
@@ -331,16 +344,16 @@ export function useChatAttachments({
     attachments,
     setAttachments,
     previewFile,
-    setPreviewFile,
+    closeFilePreview,
     attachModalOpen,
     setAttachModalOpen,
-    attachFileName,
+    attachFileName: note.name,
     setAttachFileName,
-    attachTextBody,
+    attachTextBody: note.body,
     setAttachTextBody,
     attachError,
     setAttachError,
-    stagingAttachment,
+    stagingAttachment: Boolean(staging),
     handleStageTextAttachment,
     handlePickPhoto,
     handlePickDocument,

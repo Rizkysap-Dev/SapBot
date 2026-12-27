@@ -295,7 +295,7 @@ function AgentChatWorkspace({ requestedThread }: { requestedThread: string | nul
     attachments,
     setAttachments,
     previewFile,
-    setPreviewFile,
+    closeFilePreview,
     attachModalOpen,
     setAttachModalOpen,
     attachFileName,
@@ -2152,7 +2152,7 @@ function AgentChatWorkspace({ requestedThread }: { requestedThread: string | nul
         onOpenWorkspaceFile={(relativePath, label, fallbackPaths) =>
           void handleOpenFilePreview(label, relativePath, fallbackPaths)
         }
-        onClose={() => setPreviewFile(null)}
+        onClose={closeFilePreview}
         onDownloadOrShare={(file) => void handleDownloadOrShareFile(file)}
       />
 
