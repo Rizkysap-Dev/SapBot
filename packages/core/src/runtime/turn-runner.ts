@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { readdir, stat, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import {
@@ -838,14 +838,43 @@ export class TurnRunner {
       throw new Error(`Agent "${input.agentId}" does not exist`);
     }
 
+    const { operationId } = input;
+    const digest = operationId
+      ? createHash("sha256")
+          .update(
+            JSON.stringify([
+              input.agentId,
+              input.threadId,
+              input.prompt,
+              input.attachmentPaths ?? [],
+              input.overrideProviderId,
+              input.overrideModel,
+              input.overrideReasoningEffort,
+              Boolean(input.voiceTurn),
+            ]),
+          )
+          .digest("hex")
+      : "";
+    const replay = (userMessage: Message) => {
+      const originalThread = this.deps.db.getThread(userMessage.threadId);
+      if (!originalThread || originalThread.agentId !== agent.id)
+        throw new Error("Original thread unavailable.");
+      return { agent, thread: originalThread, userMessage, queued: false };
+    };
+    if (operationId) {
+      const existing = this.deps.db.getAcceptedMessage(operationId, digest);
+      if (existing) return replay(existing);
+    }
     const requestedThread = input.threadId ? this.deps.db.getThread(input.threadId) : null;
+    if (operationId && input.threadId && requestedThread?.agentId !== agent.id)
+      throw new Error("Original thread unavailable.");
     let thread =
       (requestedThread && requestedThread.agentId === agent.id ? requestedThread : null) ??
       (agent.activeThreadId ? this.deps.db.getThread(agent.activeThreadId) : null);
 
     if (!thread) {
       thread = this.deps.createThread(agent.id, "Main Thread");
-    } else if (agent.activeThreadId !== thread.id) {
+    } else if (!operationId && agent.activeThreadId !== thread.id) {
       this.deps.db.setActiveThread(agent.id, thread.id);
     }
 
@@ -856,14 +885,40 @@ export class TurnRunner {
     const attachments = await resolveAttachments(validatedAttachmentPaths);
     if (this.deps.isDisposed() || this.deps.isEstopEngaged?.())
       throw new Error("Execution stopped before enqueue.");
-    const userMessage = this.deps.db.createMessage({
-      threadId: thread.id,
-      agentId: agent.id,
-      role: "user",
-      content: input.prompt,
-      attachments,
-      status: "completed",
-    });
+    const createUserMessage = () =>
+      this.deps.db.createMessage({
+        threadId: thread.id,
+        agentId: agent.id,
+        role: "user",
+        content: input.prompt,
+        attachments,
+        status: "completed",
+      });
+    const enqueue = (userMessage: Message) =>
+      this.deps.db.enqueueMessage({
+        agentId: agent.id,
+        threadId: thread.id,
+        prompt: input.prompt,
+        attachments,
+        context: {
+          trace: options?.trace,
+          userMessageId: userMessage.id,
+          voiceTurn: input.voiceTurn,
+          overrideProviderId: input.overrideProviderId,
+          overrideModel: input.overrideModel,
+          overrideReasoningEffort: input.overrideReasoningEffort,
+          nonInteractive: options?.nonInteractive,
+          triggerOrigin: options?.triggerOrigin,
+        },
+      });
+    const accepted = operationId
+      ? this.deps.db.acceptClientMessage(operationId, digest, () => {
+          const userMessage = createUserMessage();
+          return { userMessage, enqueued: enqueue(userMessage) };
+        })
+      : null;
+    if (accepted && !accepted.enqueued) return replay(accepted.userMessage);
+    const userMessage = accepted?.userMessage ?? createUserMessage();
     this.deps.emit({ type: "message.created", message: userMessage });
 
     const canLiveSteer =
@@ -885,7 +940,7 @@ export class TurnRunner {
         ? agent.busyMessageMode
         : this.deps.db.getPersonalSettings().busyMessageMode;
 
-    if (!input.separateTurn && canLiveSteer && effectiveBusyMode === "steer") {
+    if (!accepted && !input.separateTurn && canLiveSteer && effectiveBusyMode === "steer") {
       const steers = this.pendingSteers.get(agent.id) ?? [];
       const attachmentSuffix =
         attachments.length > 0 ? `\n[Attached: ${attachments.map((a) => a.name).join(", ")}]` : "";
@@ -911,22 +966,7 @@ export class TurnRunner {
       };
     }
 
-    const enqueued = this.deps.db.enqueueMessage({
-      agentId: agent.id,
-      threadId: thread.id,
-      prompt: input.prompt,
-      attachments,
-      context: {
-        trace: options?.trace,
-        userMessageId: userMessage.id,
-        voiceTurn: input.voiceTurn,
-        overrideProviderId: input.overrideProviderId,
-        overrideModel: input.overrideModel,
-        overrideReasoningEffort: input.overrideReasoningEffort,
-        nonInteractive: options?.nonInteractive,
-        triggerOrigin: options?.triggerOrigin,
-      },
-    });
+    const enqueued = accepted?.enqueued ?? enqueue(userMessage);
     if (options?.nonInteractive) {
       this.nonInteractiveQueueItemIds.add(enqueued.id);
     }
