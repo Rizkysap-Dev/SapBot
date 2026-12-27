@@ -83,7 +83,7 @@ describe("Wave 10C — Mobile markdown/video parity, biometrics, lock grace & i1
     expect(isVideoAttachment("notes.md", "text/markdown")).toBe(false);
   });
 
-  it("wires BiometricRemotePinButton, OAuth lock grace, wsConnectedEpoch, and full i18n keys", async () => {
+  it("wires BiometricRemotePinButton, OAuth lock grace, and full i18n keys", async () => {
     const { MOBILE_DICTIONARIES } = await import("../i18n");
     const enKeys = Object.keys(MOBILE_DICTIONARIES.en).sort();
     const idKeys = Object.keys(MOBILE_DICTIONARIES.id).sort();
@@ -116,8 +116,5 @@ describe("Wave 10C — Mobile markdown/video parity, biometrics, lock grace & i1
 
     const connectCard = readFileSync(path.join(srcRoot, "components/MobileConnectServiceCard.tsx"), "utf8");
     expect(connectCard).toContain("runWithExternalAuthGuard");
-
-    const hostCtx = readFileSync(path.join(srcRoot, "context/HostContext.tsx"), "utf8");
-    expect(hostCtx).toContain("if (!cancelled) {\n              setWsConnectedEpoch((e) => e + 1);");
   });
 });

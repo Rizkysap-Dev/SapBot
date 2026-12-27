@@ -373,7 +373,9 @@ export function HorizonShell({
                       accessibilityRole="button"
                       accessibilityLabel={strings.shellSignOutHostAction}
                       onPress={() => {
-                        void unpair().then(() => router.replace("/"));
+                        void unpair().then((removed) => {
+                          if (removed) router.replace("/");
+                        });
                       }}
                       style={[
                         styles.authAlertBtn,

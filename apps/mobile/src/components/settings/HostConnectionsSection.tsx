@@ -85,7 +85,7 @@ export function HostConnectionsSection({
   onSetLanguage: (lang: AppLanguage) => Promise<void>;
   onUpdatePersonalSettings: (patch: Partial<PersonalSettings>) => Promise<PersonalSettings | null>;
   onSwitchHost: (key: string) => Promise<void>;
-  onRemoveHost: (key: string) => Promise<void>;
+  onRemoveHost: (key: string) => Promise<boolean>;
   onUpdateHostRoutes: (patch: {
     url?: string;
     fallbackUrls?: string[];
@@ -124,7 +124,7 @@ export function HostConnectionsSection({
 
   const handleSetRouteMode = async (mode: "auto" | "pinned") => {
     setRouteNotice(null);
-    await onUpdateHostRoutes({ routeMode: mode });
+    if (!(await onUpdateHostRoutes({ routeMode: mode }))) return;
     setRouteNotice(mode === "auto" ? strings.settingsRouteAutoNotice : strings.settingsRoutePinnedNotice);
     triggerHaptic("selection");
   };
@@ -171,7 +171,8 @@ export function HostConnectionsSection({
           return;
         }
         const updated = await onUpdateHostRoutes({ url: normalizedPrimary, fallbackUrls: [] });
-        if (updated) setPrimaryUrlDraft(updated.url);
+        if (!updated) return;
+        setPrimaryUrlDraft(updated.url);
         setRouteNotice(t("settingsRoutePrimaryOk", { latencyMs: probe.latencyMs ?? 0 }));
       } else {
         const res = await selectBestServerRoute({
@@ -191,7 +192,8 @@ export function HostConnectionsSection({
             ? parsedFallbacks
             : [normalizedPrimary, ...parsedFallbacks].filter((item) => item !== res.selectedUrl);
         const updated = await onUpdateHostRoutes({ url: res.selectedUrl, fallbackUrls: nextFallbacks });
-        if (updated) setPrimaryUrlDraft(updated.url);
+        if (!updated) return;
+        setPrimaryUrlDraft(updated.url);
         setRouteNotice(
           res.switched
             ? t("settingsRouteSwitched", { url: res.selectedUrl })
