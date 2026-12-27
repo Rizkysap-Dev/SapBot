@@ -156,7 +156,7 @@ import { A2ATaskStore } from "./a2a-task-store.js";
 import { AccountPoolStore } from "./account-pool-store.js";
 import { ArtifactStore, type ListArtifactsFilter } from "./artifact-store.js";
 import { AuditStore } from "./audit-store.js";
-import { AuthStore } from "./auth-store.js";
+import { type AuthPasskeyRecord, type AuthPasskeySummary, AuthStore } from "./auth-store.js";
 import {
   AutomationStore,
   type OutboundDeliveryRecord,
@@ -4139,6 +4139,42 @@ export class SapBotDatabase {
 
   revokeAuthDeviceByToken(rawToken: string): AuthDeviceSession | null {
     return this.#authStore.revokeAuthDeviceByToken(rawToken);
+  }
+
+  getPrimaryAuthUser(): { id: string; username: string } | null {
+    return this.#authStore.getPrimaryAuthUser();
+  }
+
+  hasAuthPasskeys(): boolean {
+    return this.#authStore.hasAuthPasskeys();
+  }
+
+  listAuthPasskeys(userId?: string): AuthPasskeySummary[] {
+    return this.#authStore.listAuthPasskeys(userId);
+  }
+
+  getAuthPasskeyByCredentialId(credentialId: string): AuthPasskeyRecord | null {
+    return this.#authStore.getAuthPasskeyByCredentialId(credentialId);
+  }
+
+  createAuthPasskey(input: {
+    userId: string;
+    credentialId: string;
+    label: string;
+    publicKeyJwk: string;
+    algorithm: number;
+    signCount: number;
+    transports?: string[];
+  }): AuthPasskeySummary {
+    return this.#authStore.createAuthPasskey(input);
+  }
+
+  touchAuthPasskeyUsage(id: string, nextSignCount: number): void {
+    this.#authStore.touchAuthPasskeyUsage(id, nextSignCount);
+  }
+
+  deleteAuthPasskey(id: string): boolean {
+    return this.#authStore.deleteAuthPasskey(id);
   }
 
   cleanupExpiredAuthDevices(nowIsoStr = nowIso()): number {

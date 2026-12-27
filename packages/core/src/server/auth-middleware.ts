@@ -19,6 +19,7 @@ import {
   verifyStoredAdminPin,
   writeJson,
 } from "./http-helpers.js";
+import { PasskeyChallengeStore } from "./webauthn-passkey.js";
 
 export const WS_TICKET_TTL_MS = 30_000;
 export const MAX_WS_TICKETS = 256;
@@ -73,6 +74,11 @@ export class BridgeAuthMiddleware {
     { auth: BridgeAuthContext; ownerKey: string; expiresAt: number }
   >();
   private readonly adminUnlockSessions = new Map<string, AdminUnlockSessionEntry>();
+  private readonly criticalPasskeyProofs = new Map<
+    string,
+    { sessionKey: string; deviceId: string | null; passkeyLabel: string; expiresAt: number }
+  >();
+  readonly passkeyChallenges = new PasskeyChallengeStore();
   private readonly bearerFailuresByIp = new Map<string, LockoutEntry>();
   private readonly loginFailuresByIp = new Map<string, LockoutEntry>();
   private loginGlobalFailures: LockoutEntry = { count: 0, lockedUntil: 0 };
@@ -620,6 +626,73 @@ export class BridgeAuthMiddleware {
     return this.getAdminUnlockStatus(req, authCtx);
   }
 
+  unlockAdminSessionViaPasskey(
+    req: IncomingMessage,
+    authCtx: BridgeAuthContext | null | undefined,
+    passkeyLabel: string,
+    ttlMinutesOverride?: number,
+  ): { statusData: AdminUnlockStatus; criticalProofToken: string } {
+    const configuredTtl = this.getAdminUnlockTtlMinutes();
+    const effectiveTtl =
+      ttlMinutesOverride !== undefined && Number.isFinite(ttlMinutesOverride)
+        ? Math.max(0, Math.min(1440, Math.floor(ttlMinutesOverride)))
+        : configuredTtl;
+    const { key, deviceId } = this.#resolveAdminUnlockSessionKey(req, authCtx);
+    const actorLabel = this.#resolveActorLabel(req);
+    const now = Date.now();
+    this.#pruneExpiredAdminSessions(now);
+    if (effectiveTtl > 0) {
+      this.adminUnlockSessions.set(key, {
+        unlockedAt: now,
+        expiresAt: now + effectiveTtl * 60_000,
+        actorLabel,
+        deviceId,
+      });
+    }
+    for (const [token, proof] of this.criticalPasskeyProofs) {
+      if (proof.expiresAt <= now) {
+        this.criticalPasskeyProofs.delete(token);
+      }
+    }
+    const criticalProofToken = `sbpk_${randomBytes(24).toString("hex")}`;
+    this.criticalPasskeyProofs.set(criticalProofToken, {
+      sessionKey: key,
+      deviceId,
+      passkeyLabel,
+      expiresAt: now + 60_000,
+    });
+    this.orchestrator.db.appendAuditLog({
+      actor: actorLabel,
+      category: "security",
+      action: "Admin Session Unlocked (Passkey)",
+      detail: `Verified Passkey "${passkeyLabel}" for ${effectiveTtl}m timed session (${key}).`,
+    });
+    return {
+      statusData: this.getAdminUnlockStatus(req, authCtx),
+      criticalProofToken,
+    };
+  }
+
+  #consumeCriticalPasskeyProof(req: IncomingMessage, actionLabel: string): boolean {
+    const rawProof = req.headers["x-sapbot-passkey-proof"];
+    const token = (typeof rawProof === "string" ? rawProof : "").trim();
+    if (!token) return false;
+    const now = Date.now();
+    const proof = this.criticalPasskeyProofs.get(token);
+    if (!proof) return false;
+    this.criticalPasskeyProofs.delete(token);
+    if (proof.expiresAt <= now) return false;
+    const { key } = this.#resolveAdminUnlockSessionKey(req);
+    if (proof.sessionKey !== key) return false;
+    this.orchestrator.db.appendAuditLog({
+      actor: this.#resolveActorLabel(req),
+      category: "security",
+      action: "Admin Passkey Proof Verified",
+      detail: `Authorized "${actionLabel}" using Passkey "${proof.passkeyLabel}".`,
+    });
+    return true;
+  }
+
   clearDeviceAdminSessions(deviceId: string): void {
     this.adminUnlockSessions.delete(`device:${deviceId}`);
     for (const [key, entry] of this.adminUnlockSessions) {
@@ -627,10 +700,16 @@ export class BridgeAuthMiddleware {
         this.adminUnlockSessions.delete(key);
       }
     }
+    for (const [token, proof] of this.criticalPasskeyProofs) {
+      if (proof.deviceId === deviceId) {
+        this.criticalPasskeyProofs.delete(token);
+      }
+    }
   }
 
   clearAllAdminSessions(): void {
     this.adminUnlockSessions.clear();
+    this.criticalPasskeyProofs.clear();
   }
 
   requireAdminPinHttp(
@@ -646,6 +725,10 @@ export class BridgeAuthMiddleware {
       return true;
     }
     if (tier === "standard" && comfortLevel === "comfortable") {
+      return true;
+    }
+
+    if (this.#consumeCriticalPasskeyProof(req, actionLabel)) {
       return true;
     }
 

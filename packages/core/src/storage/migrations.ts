@@ -1536,4 +1536,23 @@ export const MIGRATIONS: readonly Migration[] = [
       CREATE INDEX IF NOT EXISTS idx_dispatch_message ON channel_dispatches(message_id);
     `,
   },
+  {
+    version: 45,
+    name: "webauthn_passkeys",
+    sql: `
+      CREATE TABLE IF NOT EXISTS auth_passkeys (
+        id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL REFERENCES auth_users(id) ON DELETE CASCADE,
+        credential_id TEXT NOT NULL UNIQUE,
+        label TEXT NOT NULL,
+        public_key_jwk TEXT NOT NULL,
+        algorithm INTEGER NOT NULL,
+        sign_count INTEGER NOT NULL DEFAULT 0,
+        transports_json TEXT NOT NULL DEFAULT '[]',
+        created_at TEXT NOT NULL,
+        last_used_at TEXT
+      );
+      CREATE INDEX IF NOT EXISTS idx_auth_passkeys_user ON auth_passkeys(user_id);
+    `,
+  },
 ];

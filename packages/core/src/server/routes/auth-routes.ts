@@ -26,6 +26,12 @@ import {
   readJsonBody,
   writeJson,
 } from "../http-helpers.js";
+import {
+  base64UrlEncode,
+  resolveWebAuthnRpId,
+  verifyPasskeyAssertion,
+  verifyPasskeyRegistration,
+} from "../webauthn-passkey.js";
 import type { PreAuthRouteContext, RouteContext } from "./route-context.js";
 
 const DeviceApprovalPolicyBodySchema = z.object({ requireApproval: z.boolean() });
@@ -55,6 +61,7 @@ function buildInfoPayload(
     adminUnlockTtlMinutes: unlockStatus.ttlMinutes,
     adminSessionUnlocked: unlockStatus.unlocked,
     adminSessionExpiresAt: unlockStatus.expiresAt,
+    hasPasskeys: ctx.orchestrator.db.hasAuthPasskeys(),
     environmentId: info.environmentId,
     authConfigured: ctx.orchestrator.db.hasAuthUsers(),
     currentDeviceId: ctx.authContext.deviceId,
@@ -341,6 +348,169 @@ export async function handlePublicAuthRoutes(ctx: PreAuthRouteContext): Promise<
         return true;
       }
       writeJson(res, 400, { error: err instanceof Error ? err.message : "Login failed." });
+    }
+    return true;
+  }
+
+  if (method === "GET" && pathname === "/api/auth/passkeys/status") {
+    if (!auth.isNetworkRouteAllowed(req)) {
+      writeJson(res, 403, { error: "Access restricted to private LAN/VPN when Private LAN mode is active." });
+      return true;
+    }
+    const hostHeader = typeof req.headers.host === "string" ? req.headers.host : null;
+    const rpId = resolveWebAuthnRpId({ publicUrl: ctx.publicUrl, hostHeader });
+    writeJson(res, 200, {
+      hasPasskeys: orchestrator.db.hasAuthPasskeys(),
+      rpId,
+    });
+    return true;
+  }
+
+  if (method === "POST" && pathname === "/api/auth/passkeys/login/options") {
+    if (!auth.isNetworkRouteAllowed(req)) {
+      writeJson(res, 403, { error: "Access restricted to private LAN/VPN when Private LAN mode is active." });
+      return true;
+    }
+    if (ctx.isPaused()) {
+      const hostLabel = ctx.mode === "vps" ? "VPS host" : "host Mac";
+      writeJson(res, 503, { error: `Mobile bridge is paused on the ${hostLabel}.` });
+      return true;
+    }
+    const rate = auth.checkLoginRateLimit(req);
+    if (!rate.ok) {
+      res.setHeader("Retry-After", String(rate.retryAfterSeconds));
+      writeJson(res, 429, {
+        error: `Too many failed login attempts. Try again in ${rate.retryAfterSeconds}s.`,
+        retryAfterSeconds: rate.retryAfterSeconds,
+      });
+      return true;
+    }
+    const passkeys = orchestrator.db.listAuthPasskeys();
+    if (passkeys.length === 0) {
+      writeJson(res, 404, { error: "No Passkeys registered on this host yet." });
+      return true;
+    }
+    const hostHeader = typeof req.headers.host === "string" ? req.headers.host : null;
+    const rpId = resolveWebAuthnRpId({ publicUrl: ctx.publicUrl, hostHeader });
+    const challengeRec = auth.passkeyChallenges.create({ kind: "login", rpId });
+    writeJson(res, 200, {
+      challenge: challengeRec.challenge,
+      rpId,
+      timeout: 60_000,
+      userVerification: "preferred",
+      allowCredentials: passkeys.map((pk) => ({
+        id: pk.credentialId,
+        type: "public-key",
+        ...(pk.transports.length > 0 ? { transports: pk.transports } : {}),
+      })),
+    });
+    return true;
+  }
+
+  if (method === "POST" && pathname === "/api/auth/passkeys/login/verify") {
+    if (!auth.isNetworkRouteAllowed(req)) {
+      writeJson(res, 403, { error: "Access restricted to private LAN/VPN when Private LAN mode is active." });
+      return true;
+    }
+    if (ctx.isPaused()) {
+      const hostLabel = ctx.mode === "vps" ? "VPS host" : "host Mac";
+      writeJson(res, 503, { error: `Mobile bridge is paused on the ${hostLabel}.` });
+      return true;
+    }
+    const rate = auth.checkLoginRateLimit(req);
+    if (!rate.ok) {
+      res.setHeader("Retry-After", String(rate.retryAfterSeconds));
+      writeJson(res, 429, {
+        error: `Too many failed login attempts. Try again in ${rate.retryAfterSeconds}s.`,
+        retryAfterSeconds: rate.retryAfterSeconds,
+      });
+      return true;
+    }
+    try {
+      const body = z
+        .object({
+          challenge: z.string().min(1),
+          credentialId: z.string().min(1),
+          clientDataJSON: z.string().min(1),
+          authenticatorData: z.string().min(1),
+          signature: z.string().min(1),
+          deviceName: z.string().trim().min(1).max(120).optional(),
+          platform: z.string().trim().min(1).max(60).optional(),
+        })
+        .parse(await readJsonBody(req));
+
+      const challengeRec = auth.passkeyChallenges.consume(body.challenge, "login");
+      if (!challengeRec) {
+        auth.recordLoginResult(req, false);
+        writeJson(res, 401, { error: "Passkey login challenge expired or invalid. Please try again." });
+        return true;
+      }
+
+      const passkey = orchestrator.db.getAuthPasskeyByCredentialId(body.credentialId);
+      if (!passkey) {
+        auth.recordLoginResult(req, false);
+        writeJson(res, 401, { error: "Unrecognized Passkey credential." });
+        return true;
+      }
+
+      const verified = verifyPasskeyAssertion({
+        clientDataJSON: body.clientDataJSON,
+        authenticatorData: body.authenticatorData,
+        signature: body.signature,
+        publicKeyJwk: passkey.publicKeyJwk,
+        algorithm: passkey.algorithm,
+        storedSignCount: passkey.signCount,
+        expectedChallenge: challengeRec.challenge,
+        rpId: challengeRec.rpId,
+        expectedOrigin: ctx.publicUrl,
+      });
+
+      orchestrator.db.touchAuthPasskeyUsage(passkey.id, verified.signCount);
+      auth.recordLoginResult(req, true);
+
+      const clientIp = auth.getClientIp(req);
+      const requireApproval = orchestrator.db.getSetting(BRIDGE_REQUIRE_DEVICE_APPROVAL_KEY) === "true";
+      const hasActiveDevice = orchestrator.db
+        .listAuthDevices()
+        .some((device) => device.status === "active" && device.expiresAt > new Date().toISOString());
+      const shouldQueueApproval = requireApproval && hasActiveDevice;
+
+      const session = orchestrator.db.createAuthDeviceSession({
+        userId: passkey.userId,
+        deviceName: body.deviceName ?? `Web Console (${passkey.label})`,
+        platform: body.platform ?? "web",
+        status: shouldQueueApproval ? "pending" : "active",
+        lastIp: clientIp,
+      });
+
+      orchestrator.db.appendAuditLog({
+        actor: `Passkey "${passkey.label}"`,
+        category: "security",
+        action: shouldQueueApproval ? "Passkey Login Pending Approval" : "Passkey Login Succeeded",
+        detail: `${session.device.deviceName} from ${clientIp}.`,
+      });
+
+      if (shouldQueueApproval) {
+        writeJson(res, 202, {
+          token: null,
+          device: { ...session.device, current: false },
+          pendingApproval: true,
+          descriptor: ctx.getDescriptor(),
+        });
+        return true;
+      }
+
+      writeJson(res, 200, {
+        token: session.token,
+        device: { ...session.device, current: true },
+        pendingApproval: false,
+        descriptor: ctx.getDescriptor(),
+      });
+    } catch (err) {
+      auth.recordLoginResult(req, false);
+      writeJson(res, 401, {
+        error: err instanceof Error ? err.message : "Passkey login verification failed.",
+      });
     }
     return true;
   }
@@ -634,6 +804,214 @@ export async function handleAuthRoutes(ctx: RouteContext): Promise<boolean> {
     const body = z.object({ all: z.boolean().optional() }).parse(await readJsonBody(req).catch(() => ({})));
     const statusData = auth.lockAdminSession(req, authContext, { all: body.all === true });
     writeJson(res, 200, statusData);
+    return true;
+  }
+
+  if (method === "GET" && pathname === "/api/auth/passkeys") {
+    const hostHeader = typeof req.headers.host === "string" ? req.headers.host : null;
+    const rpId = resolveWebAuthnRpId({ publicUrl: ctx.publicUrl, hostHeader });
+    writeJson(res, 200, {
+      passkeys: orchestrator.db.listAuthPasskeys(),
+      rpId,
+    });
+    return true;
+  }
+
+  if (method === "POST" && pathname === "/api/auth/passkeys/register/options") {
+    if (auth.hasAdminPin()) {
+      if (!auth.requireAdminPinHttp(req, res, "Register Passkey credential", { tier: "critical" })) {
+        return true;
+      }
+    }
+    const owner = orchestrator.db.getPrimaryAuthUser();
+    if (!owner) {
+      writeJson(res, 400, {
+        error: "Create an Owner login account before registering a Passkey.",
+      });
+      return true;
+    }
+    const hostHeader = typeof req.headers.host === "string" ? req.headers.host : null;
+    const rpId = resolveWebAuthnRpId({ publicUrl: ctx.publicUrl, hostHeader });
+    const existing = orchestrator.db.listAuthPasskeys(owner.id);
+    const challengeRec = auth.passkeyChallenges.create({
+      kind: "register",
+      rpId,
+      userId: owner.id,
+      deviceId: authContext.deviceId,
+    });
+    writeJson(res, 200, {
+      challenge: challengeRec.challenge,
+      rp: { id: rpId, name: "SapBot" },
+      user: {
+        id: base64UrlEncode(Buffer.from(owner.id, "utf8")),
+        name: owner.username,
+        displayName: owner.username,
+      },
+      pubKeyCredParams: [
+        { type: "public-key", alg: -7 },
+        { type: "public-key", alg: -257 },
+      ],
+      excludeCredentials: existing.map((pk) => ({
+        id: pk.credentialId,
+        type: "public-key",
+        ...(pk.transports.length > 0 ? { transports: pk.transports } : {}),
+      })),
+      authenticatorSelection: {
+        residentKey: "preferred",
+        userVerification: "preferred",
+      },
+      timeout: 60_000,
+      attestation: "none",
+    });
+    return true;
+  }
+
+  if (method === "POST" && pathname === "/api/auth/passkeys/register/verify") {
+    try {
+      const body = z
+        .object({
+          challenge: z.string().min(1),
+          label: z.string().trim().min(1).max(80).optional(),
+          clientDataJSON: z.string().min(1),
+          attestationObject: z.string().min(1),
+          transports: z.array(z.string()).optional(),
+        })
+        .parse(await readJsonBody(req));
+
+      const challengeRec = auth.passkeyChallenges.consume(body.challenge, "register");
+      if (!challengeRec?.userId) {
+        writeJson(res, 400, { error: "Passkey registration challenge expired or invalid." });
+        return true;
+      }
+
+      const verified = verifyPasskeyRegistration({
+        clientDataJSON: body.clientDataJSON,
+        attestationObject: body.attestationObject,
+        expectedChallenge: challengeRec.challenge,
+        rpId: challengeRec.rpId,
+        expectedOrigin: ctx.publicUrl,
+      });
+
+      const passkey = orchestrator.db.createAuthPasskey({
+        userId: challengeRec.userId,
+        credentialId: verified.credentialId,
+        label: body.label ?? "Passkey",
+        publicKeyJwk: verified.publicKeyJwk,
+        algorithm: verified.algorithm,
+        signCount: verified.signCount,
+        transports: body.transports,
+      });
+
+      orchestrator.db.appendAuditLog({
+        actor: authContext.deviceId ? `Device ${authContext.deviceId}` : "Owner",
+        category: "security",
+        action: "Passkey Registered",
+        detail: `Registered WebAuthn Passkey "${passkey.label}" (${passkey.id}) for RP ${challengeRec.rpId}.`,
+      });
+
+      writeJson(res, 201, { passkey });
+    } catch (err) {
+      writeJson(res, 400, {
+        error: err instanceof Error ? err.message : "Passkey registration failed.",
+      });
+    }
+    return true;
+  }
+
+  const passkeyDeleteMatch = pathname.match(/^\/api\/auth\/passkeys\/([^/]+)$/);
+  if (passkeyDeleteMatch && method === "DELETE") {
+    const passkeyId = decodeRouteParam(passkeyDeleteMatch[1], "passkeyId");
+    if (!auth.requireAdminPinHttp(req, res, `Delete Passkey "${passkeyId}"`, { tier: "critical" })) {
+      return true;
+    }
+    const deleted = orchestrator.db.deleteAuthPasskey(passkeyId);
+    if (deleted) {
+      orchestrator.db.appendAuditLog({
+        actor: authContext.deviceId ? `Device ${authContext.deviceId}` : "Owner",
+        category: "security",
+        action: "Passkey Removed",
+        detail: `Deleted WebAuthn Passkey "${passkeyId}".`,
+      });
+    }
+    writeJson(res, deleted ? 200 : 404, { deleted });
+    return true;
+  }
+
+  if (method === "POST" && pathname === "/api/admin/unlock/passkey/options") {
+    const passkeys = orchestrator.db.listAuthPasskeys();
+    if (passkeys.length === 0) {
+      writeJson(res, 404, { error: "No Passkeys registered on this host yet." });
+      return true;
+    }
+    const hostHeader = typeof req.headers.host === "string" ? req.headers.host : null;
+    const rpId = resolveWebAuthnRpId({ publicUrl: ctx.publicUrl, hostHeader });
+    const challengeRec = auth.passkeyChallenges.create({
+      kind: "unlock",
+      rpId,
+      deviceId: authContext.deviceId,
+    });
+    writeJson(res, 200, {
+      challenge: challengeRec.challenge,
+      rpId,
+      timeout: 60_000,
+      userVerification: "preferred",
+      allowCredentials: passkeys.map((pk) => ({
+        id: pk.credentialId,
+        type: "public-key",
+        ...(pk.transports.length > 0 ? { transports: pk.transports } : {}),
+      })),
+    });
+    return true;
+  }
+
+  if (method === "POST" && pathname === "/api/admin/unlock/passkey/verify") {
+    try {
+      const body = z
+        .object({
+          challenge: z.string().min(1),
+          credentialId: z.string().min(1),
+          clientDataJSON: z.string().min(1),
+          authenticatorData: z.string().min(1),
+          signature: z.string().min(1),
+          ttlMinutes: z.number().int().min(0).max(1440).optional(),
+        })
+        .parse(await readJsonBody(req));
+
+      const challengeRec = auth.passkeyChallenges.consume(body.challenge, "unlock");
+      if (!challengeRec) {
+        writeJson(res, 403, { error: "Passkey unlock challenge expired or invalid." });
+        return true;
+      }
+
+      const passkey = orchestrator.db.getAuthPasskeyByCredentialId(body.credentialId);
+      if (!passkey) {
+        writeJson(res, 403, { error: "Unrecognized Passkey credential." });
+        return true;
+      }
+
+      const verified = verifyPasskeyAssertion({
+        clientDataJSON: body.clientDataJSON,
+        authenticatorData: body.authenticatorData,
+        signature: body.signature,
+        publicKeyJwk: passkey.publicKeyJwk,
+        algorithm: passkey.algorithm,
+        storedSignCount: passkey.signCount,
+        expectedChallenge: challengeRec.challenge,
+        rpId: challengeRec.rpId,
+        expectedOrigin: ctx.publicUrl,
+      });
+
+      orchestrator.db.touchAuthPasskeyUsage(passkey.id, verified.signCount);
+      const unlocked = auth.unlockAdminSessionViaPasskey(req, authContext, passkey.label, body.ttlMinutes);
+      writeJson(res, 200, {
+        ...unlocked.statusData,
+        criticalProofToken: unlocked.criticalProofToken,
+      });
+    } catch (err) {
+      writeJson(res, 403, {
+        error: err instanceof Error ? err.message : "Passkey unlock verification failed.",
+      });
+    }
     return true;
   }
 
