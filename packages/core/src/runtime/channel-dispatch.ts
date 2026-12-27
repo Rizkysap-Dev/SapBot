@@ -158,6 +158,7 @@ export class ChannelDispatchService {
       replyToId: string;
       requestContent: string;
       hop: number;
+      processId: string;
       collectors: ChannelMessage[][];
       waiters: Array<() => void>;
       options?: {
@@ -187,6 +188,7 @@ export class ChannelDispatchService {
     for (const [key, entry] of this.pendingChannelAgentReruns.entries()) {
       if (entry.channelId === channelId) {
         this.pendingChannelAgentReruns.delete(key);
+        this.deps.db.finishChannelDispatch(entry.processId);
         for (const resolve of entry.waiters) resolve();
       }
     }
@@ -202,6 +204,7 @@ export class ChannelDispatchService {
           const entry = this.pendingChannelAgentReruns.get(key);
           this.pendingChannelAgentReruns.delete(key);
           if (entry) {
+            this.deps.db.finishChannelDispatch(entry.processId);
             for (const resolve of entry.waiters) resolve();
           }
         }
@@ -261,6 +264,11 @@ export class ChannelDispatchService {
     return channel;
   }
 
+  #publishMessage(message: ChannelMessage, change: "created" | "updated") {
+    const unreadCount = this.deps.db.getChannel(message.channelId)?.unreadCount;
+    this.deps.emit({ type: "channel.message", message, change, unreadCount });
+  }
+
   listChannelMessages(channelId: string, limit = 200): ChannelMessage[] {
     return this.deps.db.listChannelMessages(channelId, limit);
   }
@@ -268,7 +276,7 @@ export class ChannelDispatchService {
   toggleChannelMessageReaction(messageId: string, emoji: string, actor = "user"): ChannelMessage | null {
     const updated = this.deps.db.toggleChannelMessageReaction(messageId, emoji, actor);
     if (updated) {
-      this.deps.emit({ type: "channel.message", message: updated });
+      this.#publishMessage(updated, "updated");
     }
     return updated;
   }
@@ -276,7 +284,7 @@ export class ChannelDispatchService {
   editChannelMessage(messageId: string, content: string): ChannelMessage | null {
     const updated = this.deps.db.updateChannelMessage(messageId, content);
     if (updated) {
-      this.deps.emit({ type: "channel.message", message: updated });
+      this.#publishMessage(updated, "updated");
     }
     return updated;
   }
@@ -288,6 +296,7 @@ export class ChannelDispatchService {
       type: "channel.message.deleted",
       channelId: deleted.channelId,
       messageId: deleted.id,
+      unreadCount: this.deps.db.getChannel(deleted.channelId)?.unreadCount,
     });
     return true;
   }
@@ -295,7 +304,7 @@ export class ChannelDispatchService {
   toggleChannelMessagePin(messageId: string): ChannelMessage | null {
     const updated = this.deps.db.toggleChannelMessagePin(messageId);
     if (updated) {
-      this.deps.emit({ type: "channel.message", message: updated });
+      this.#publishMessage(updated, "updated");
     }
     return updated;
   }
@@ -317,8 +326,8 @@ export class ChannelDispatchService {
     return this.deps.db.readChannelMessageWindow(channelId, aroundMessageId, before, after);
   }
 
-  markChannelRead(channelId: string, timestamp?: string): Channel | null {
-    const updated = this.deps.db.markChannelRead(channelId, timestamp);
+  markChannelRead(channelId: string, timestamp?: string, through?: string): Channel | null {
+    const updated = this.deps.db.markChannelRead(channelId, timestamp, through);
     if (updated) {
       this.deps.emit({ type: "channel.upserted", channel: updated });
     }
@@ -334,7 +343,7 @@ export class ChannelDispatchService {
       new Set([...(channel.ownerAgentId ? [channel.ownerAgentId] : []), ...channel.memberAgentIds]),
     ).map((id) => agentById.get(id)?.name ?? id);
     const pinned = this.deps.db.listPinnedChannelMessages(channel.id, 100);
-    const messages = this.deps.db.listChannelMessages(channel.id, 2000, { includeArchive: true });
+    const messages = this.deps.db.iterateChannelHistory(channel.id);
 
     const lines: string[] = [
       `# #${channel.name}`,
@@ -549,7 +558,7 @@ export class ChannelDispatchService {
       mentions,
       attachments,
     });
-    this.deps.emit({ type: "channel.message", message: created });
+    this.#publishMessage(created, "created");
     if (channel.mirrorToBridge && !options?.skipBridgeMirror) {
       this.deps.mirrorChannelMessageToBridges?.(channel, created);
     }
@@ -749,6 +758,7 @@ export class ChannelDispatchService {
       callerAgentId?: string;
       skipBridgeMirror?: boolean;
     },
+    pendingProcessId?: string,
   ): Promise<void> {
     if (
       hop > MAX_CHANNEL_HOPS ||
@@ -785,7 +795,10 @@ export class ChannelDispatchService {
             waiters.push(resolve);
           }),
         );
+        const processId = existingPending?.processId ?? randomUUID();
+        this.deps.db.queueChannelDispatches(replyToId, [{ processId, agentId: target.agentId }]);
         this.pendingChannelAgentReruns.set(runKey, {
+          processId,
           channelId: channel.id,
           agentId: target.agentId,
           guest: target.guest,
@@ -808,8 +821,7 @@ export class ChannelDispatchService {
     }
 
     const queuedTargets = immediateTargets.map((target) => {
-      const processId = randomUUID();
-      this.activeChannelAgentRuns.set(`${channel.id}:${target.agentId}`, processId);
+      const processId = pendingProcessId ?? randomUUID();
       return {
         ...target,
         processId,
@@ -817,6 +829,7 @@ export class ChannelDispatchService {
         controller: new AbortController(),
       };
     });
+    this.deps.db.queueChannelDispatches(replyToId, queuedTargets);
     const finalizedProcesses = new Set<string>();
     let channelControllers = this.activeControllers.get(channel.id);
     if (!channelControllers) {
@@ -824,6 +837,7 @@ export class ChannelDispatchService {
       this.activeControllers.set(channel.id, channelControllers);
     }
     for (const entry of queuedTargets) {
+      this.activeChannelAgentRuns.set(`${channel.id}:${entry.agentId}`, entry.processId);
       channelControllers.set(entry.processId, entry.controller);
     }
 
@@ -840,6 +854,9 @@ export class ChannelDispatchService {
       if (params.stage === "completed" || params.stage === "failed" || params.stage === "aborted") {
         if (finalizedProcesses.has(params.processId)) return;
         finalizedProcesses.add(params.processId);
+        if (params.stage === "aborted") this.deps.db.finishChannelDispatch(params.processId);
+      } else if (params.stage === "thinking" || params.stage === "tool") {
+        this.deps.db.advanceChannelDispatch(params.processId, params.stage);
       }
       this.deps.emit({
         type: "channel.agent.status",
@@ -1102,15 +1119,19 @@ export class ChannelDispatchService {
               guest,
             });
             markAgentStatus("error");
-            const errMsg = this.deps.db.createChannelMessage({
-              channelId: channel.id,
-              senderType: "system",
-              senderId: "system",
-              senderName: "System",
-              content: emptyFailureMsg,
-              replyToId,
-            });
-            this.deps.emit({ type: "channel.message", message: errMsg });
+            const errMsg = this.deps.db.createChannelMessage(
+              {
+                channelId: channel.id,
+                senderType: "system",
+                senderId: "system",
+                senderName: "System",
+                content: emptyFailureMsg,
+                replyToId,
+              },
+              undefined,
+              processId,
+            );
+            this.#publishMessage(errMsg, "created");
           } else {
             if (agent.status === "error") {
               markAgentStatus("idle");
@@ -1134,16 +1155,18 @@ export class ChannelDispatchService {
                 attachments: authorizedAgentAttachments,
               },
               replacement,
+              processId,
             );
             if (replacement) {
               this.deps.emit({
                 type: "channel.message.deleted",
                 channelId: channel.id,
                 messageId: replacement.id,
+                unreadCount: this.deps.db.getChannel(replacement.channelId)?.unreadCount,
               });
             }
             postedAgentMsg = agentMsg;
-            this.deps.emit({ type: "channel.message", message: agentMsg });
+            this.#publishMessage(agentMsg, "created");
             if (currentChannel.mirrorToBridge && !options?.skipBridgeMirror) {
               this.deps.mirrorChannelMessageToBridges?.(currentChannel, agentMsg);
             }
@@ -1186,15 +1209,19 @@ export class ChannelDispatchService {
         });
         if (!this.deps.isDisposed() && !isIntentionalAbort) {
           markAgentStatus("error");
-          const errMsg = this.deps.db.createChannelMessage({
-            channelId: channel.id,
-            senderType: "system",
-            senderId: "system",
-            senderName: "System",
-            content: `${agent.name} error: ${formattedFailure}`,
-            replyToId,
-          });
-          this.deps.emit({ type: "channel.message", message: errMsg });
+          const errMsg = this.deps.db.createChannelMessage(
+            {
+              channelId: channel.id,
+              senderType: "system",
+              senderId: "system",
+              senderName: "System",
+              content: `${agent.name} error: ${formattedFailure}`,
+              replyToId,
+            },
+            undefined,
+            processId,
+          );
+          this.#publishMessage(errMsg, "created");
         }
       } finally {
         channelControllers?.delete(processId);
@@ -1276,6 +1303,7 @@ export class ChannelDispatchService {
                 trailing.hop,
                 trailingCollected,
                 trailing.options,
+                trailing.processId,
               );
               for (const msg of trailingCollected) {
                 if (collected && !collected.some((c) => c.id === msg.id)) {
@@ -1290,6 +1318,7 @@ export class ChannelDispatchService {
             }
           }
         } finally {
+          this.deps.db.finishChannelDispatch(trailing.processId);
           for (const resolve of trailing.waiters) resolve();
         }
       }
@@ -1310,6 +1339,9 @@ export class ChannelDispatchService {
     } finally {
       for (const entry of queuedTargets) {
         channelControllers.delete(entry.processId);
+        const runKey = `${channel.id}:${entry.agentId}`;
+        if (this.activeChannelAgentRuns.get(runKey) === entry.processId)
+          this.activeChannelAgentRuns.delete(runKey);
         if (!finalizedProcesses.has(entry.processId)) {
           emitStatus({
             agentId: entry.agentId,

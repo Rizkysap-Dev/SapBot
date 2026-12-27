@@ -3,7 +3,13 @@ import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, it } from "node:test";
-import type { WsServerEvent } from "@sapbot/contracts";
+import {
+  connectChannelHistory,
+  mergeHistoryPage,
+  readEarlierChannelHistory,
+  reconcileChannelPin,
+  type WsServerEvent,
+} from "@sapbot/contracts";
 import { SapBotOrchestrator } from "./runtime/orchestrator.js";
 import { HostBridgeServer } from "./server/host-bridge-server.js";
 import { SapBotDatabase } from "./storage/database.js";
@@ -61,6 +67,169 @@ describe("Stage 2: Channel routing modes, @all, pins, edit/delete/regenerate, FT
 
     return { db, orchestrator, alpha, beta, gamma };
   }
+
+  it("exports every message in insertion order across timestamp ties and archives", async () => {
+    const { orchestrator, alpha, db } = await setupEnv();
+    const channel = orchestrator.createChannel({
+      name: "history",
+      topic: "",
+      ownerAgentId: alpha.id,
+      memberAgentIds: [alpha.id],
+    });
+    const expected = Array.from({ length: 2001 }, (_, i) => `entry-${i}`);
+    const times = new Set<string>();
+    for (const content of expected) {
+      times.add(
+        db.createChannelMessage({
+          channelId: channel.id,
+          senderType: "user",
+          senderId: "user",
+          senderName: "Owner",
+          content,
+        }).createdAt,
+      );
+    }
+    assert.ok(times.size < expected.length);
+    db.compactChannel(channel.id, 8);
+    const transcript =
+      orchestrator.exportChannelMarkdown(channel.id).markdown.split("## Transcript")[1] ?? "";
+    assert.deepEqual(transcript.match(/entry-\d+/g), expected);
+  });
+
+  it("connects old hits to recent history in both directions without dropping archived rows", async () => {
+    const { orchestrator, alpha, db } = await setupEnv();
+    const ch = orchestrator.createChannel({
+      name: "search",
+      topic: "",
+      ownerAgentId: alpha.id,
+      memberAgentIds: [alpha.id],
+    });
+    const all = Array.from({ length: 1000 }, (_, i) =>
+      db.createChannelMessage({
+        channelId: ch.id,
+        senderType: "user",
+        senderId: "user",
+        senderName: "Owner",
+        content: String(i),
+      }),
+    );
+    db.compactChannel(ch.id, 200);
+    const current = all.slice(-200);
+    const read = async (anchor: string, before: number, after: number) =>
+      db.readChannelMessageWindow(ch.id, anchor, before, after);
+    assert.ok(all[155] && all[2]);
+    const result = await connectChannelHistory(all[155].id, current, read, () => true);
+    assert.ok(result?.hasEarlier);
+    const joined = mergeHistoryPage(result.rows, current, current);
+    assert.ok(joined[0]);
+    const prefix = await readEarlierChannelHistory(joined[0].id, read);
+    assert.deepEqual(
+      [...prefix, ...joined].map((row) => row.id),
+      all.map((row) => row.id),
+    );
+    await assert.rejects(
+      connectChannelHistory("missing", current, read, () => true),
+      /no longer/,
+    );
+    let valid = true;
+    assert.equal(
+      await connectChannelHistory(
+        all[2].id,
+        current,
+        async (...args) => {
+          valid = false;
+          return read(...args);
+        },
+        () => valid,
+      ),
+      null,
+    );
+  });
+
+  it("reconciles pin changes outside loaded history, including the ninth pin", () => {
+    let pins = Array.from({ length: 8 }, (_, i) => ({ id: String(i), content: "old", pinned: true }));
+    for (const content of ["old", "edited"])
+      pins = reconcileChannelPin(pins, { id: "ninth", pinned: true, content });
+    assert.equal(pins.length, 9);
+    assert.equal(pins[0]?.content, "edited");
+    pins = reconcileChannelPin(pins, { id: "ninth", content: "edited", pinned: false });
+    pins = reconcileChannelPin(pins, { id: "3", deleted: true });
+    assert.equal(pins.length, 7);
+    assert.ok(pins.every((row) => !["ninth", "3"].includes(row.id)));
+  });
+
+  it("counts unseen IDs once and acknowledges only the visible prefix", async () => {
+    const { orchestrator, alpha, db } = await setupEnv();
+    const channel = orchestrator.createChannel({
+      name: "read",
+      topic: "",
+      ownerAgentId: alpha.id,
+      memberAgentIds: [alpha.id],
+    });
+    const post = (content: string) =>
+      db.createChannelMessage({
+        channelId: channel.id,
+        senderType: "agent",
+        senderId: alpha.id,
+        senderName: alpha.name,
+        content,
+      });
+    const first = post("first");
+    const second = post("second");
+    db.toggleChannelMessagePin(second.id);
+    db.toggleChannelMessageReaction(second.id, "👍");
+    assert.equal(db.getChannel(channel.id)?.unreadCount, 2);
+    assert.equal(db.markChannelRead(channel.id, undefined, first.id)?.unreadCount, 1);
+    assert.equal(db.markChannelRead(channel.id, undefined, "stale")?.unreadCount, 1);
+    db.deleteChannelMessage(second.id);
+    assert.equal(db.getChannel(channel.id)?.unreadCount, 0);
+    post("third");
+    assert.equal(db.getChannel(channel.id)?.unreadCount, 1);
+  });
+
+  it("recovers only unfinished channel work once and never replays tool effects", async () => {
+    const { orchestrator, alpha, beta, gamma, db } = await setupEnv();
+    const channel = orchestrator.createChannel({
+      name: "recovery",
+      topic: "",
+      ownerAgentId: alpha.id,
+      memberAgentIds: [alpha.id, beta.id, gamma.id],
+    });
+    const request = db.createChannelMessage({
+      channelId: channel.id,
+      senderType: "user",
+      senderId: "user",
+      senderName: "Owner",
+      content: "Work",
+    });
+    db.queueChannelDispatches(
+      request.id,
+      [alpha, beta, gamma].map((agent) => ({ processId: agent.name, agentId: agent.id })),
+    );
+    db.advanceChannelDispatch(beta.name, "tool");
+    db.advanceChannelDispatch(beta.name, "thinking");
+    db.createChannelMessage(
+      {
+        channelId: channel.id,
+        senderType: "agent",
+        senderId: gamma.id,
+        senderName: gamma.name,
+        content: "Done",
+        replyToId: request.id,
+      },
+      undefined,
+      gamma.name,
+    );
+    db.reload();
+    db.recoverInterruptedState();
+    db.recoverInterruptedState();
+    const rows = db.listChannelMessages(channel.id);
+    assert.equal(rows.length, 4);
+    assert.equal(rows[1]?.content, "Done");
+    assert.match(rows[2]?.content ?? "", /Alpha was interrupted .queued/);
+    assert.match(rows[3]?.content ?? "", /Beta was interrupted .tool/);
+    assert.ok(rows.slice(1).every((row) => row.replyToId === request.id));
+  });
 
   it("rebuilds archived context on edits and deletion", async () => {
     const { orchestrator, alpha, db } = await setupEnv();

@@ -41,6 +41,7 @@ export interface SyncedProviderModelsResult {
   compatibilityNote?: string | null;
   /** Populated for local runtimes (ollama / lmstudio) routed through syncProviderModels */
   reachable?: boolean;
+  detectedModels?: string[];
   detail?: string;
 }
 
@@ -776,6 +777,7 @@ async function executeSyncProviderModels(
       source: probe.reachable && probe.models.length > 0 ? "live" : "catalog",
       updatedAt: probe.reachable ? new Date().toISOString() : null,
       reachable: probe.reachable,
+      detectedModels: probe.models,
       detail: probe.detail,
     };
   }
@@ -792,6 +794,7 @@ async function executeSyncProviderModels(
       source: probe.reachable && probe.models.length > 0 ? "live" : "catalog",
       updatedAt: probe.reachable ? new Date().toISOString() : null,
       reachable: probe.reachable,
+      detectedModels: probe.models,
       detail: probe.detail,
     };
   }

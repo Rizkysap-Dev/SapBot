@@ -489,7 +489,11 @@ export function useWorkspaceStream({
       }
 
       if (event.type === "channel.message") {
-        if (event.message.channelId !== selectedChannelIdRef.current) {
+        if (
+          event.change !== "updated" &&
+          event.message.senderType !== "user" &&
+          event.message.channelId !== selectedChannelIdRef.current
+        ) {
           setUnreadChannelIds((prev) => {
             if (prev.has(event.message.channelId)) return prev;
             const next = new Set(prev);
@@ -731,7 +735,13 @@ export function useWorkspaceStream({
 
       if (event.type === "turn.error" && event.agentId === currentAgentId) {
         flushPendingDeltas();
-        setBannerError(event.error);
+        // The completed message owns the recovery action and announcement.
+        if (event.threadId !== currentThreadId)
+          setBannerError(
+            currentPersonal.language === "id"
+              ? "Respons gagal di percakapan lain."
+              : "A response failed in another thread.",
+          );
         if (personalSettingsRef.current.liveVoiceMode && liveVoiceUserMessageIdsRef.current.size > 0) {
           liveVoiceUserMessageIdsRef.current.clear();
           window.dispatchEvent(new CustomEvent("sapbot:live-voice-rearm"));

@@ -386,7 +386,11 @@ export async function handleChannelsWorkflowsRoutes(ctx: RouteContext): Promise<
   const channelReadMatch = pathname.match(/^\/api\/channels\/([^/]+)\/read$/);
   if (channelReadMatch && method === "POST") {
     const channelId = decodeRouteParam(channelReadMatch[1], "channelId");
-    const channel = orchestrator.markChannelRead(channelId);
+    const channel = orchestrator.markChannelRead(
+      channelId,
+      undefined,
+      url.searchParams.get("through") ?? undefined,
+    );
     writeJson(res, channel ? 200 : 404, { channel });
     return true;
   }

@@ -632,6 +632,24 @@ export class SapBotDatabase {
       // These executions are owned by the local orchestrator. Leave submitted requests
       // and separately managed external agents alone. Never replay an uncertain effect.
       const reason = "Host stopped during execution. Verify results before retrying.";
+      const interrupted = this.#db
+        .prepare(`
+        SELECT m.channel_id, d.message_id, d.stage, COALESCE(a.name, d.agent_id) AS name
+        FROM channel_dispatches d JOIN channel_messages m ON m.id=d.message_id
+        LEFT JOIN agents a ON a.id=d.agent_id ORDER BY d.rowid
+      `)
+        .all() as Array<{ channel_id: string; message_id: string; name: string; stage: string }>;
+      for (const row of interrupted) {
+        this.createChannelMessage({
+          channelId: row.channel_id,
+          replyToId: row.message_id,
+          senderType: "system",
+          senderId: "system",
+          senderName: "System",
+          content: `${row.name} was interrupted (${row.stage}). ${reason}`,
+        });
+      }
+      this.#db.exec("DELETE FROM channel_dispatches");
       this.#db
         .prepare(
           "UPDATE swarm_workers SET status='failed', error=?, completed_at=? WHERE status IN ('queued','running')",
@@ -1608,12 +1626,37 @@ export class SapBotDatabase {
     return this.#messagingStore.updateChannelCompactedSummary(channelId, nextSummary);
   }
 
+  iterateChannelHistory(channelId: string) {
+    return this.#messagingStore.iterateChannelHistory(channelId);
+  }
+
   listChannelMessages(
     channelId: string,
     limit = 200,
     options?: { before?: string; includeArchive?: boolean },
   ): ChannelMessage[] {
     return this.#messagingStore.listChannelMessages(channelId, limit, options);
+  }
+
+  queueChannelDispatches(messageId: string, entries: { processId: string; agentId: string }[]): void {
+    this.#withTransaction(() => {
+      const save = this.#db.prepare(`INSERT INTO channel_dispatches(process_id,message_id,agent_id,stage)
+        VALUES(?,?,?,'queued') ON CONFLICT(process_id) DO UPDATE SET message_id=excluded.message_id`);
+      for (const entry of entries) save.run(entry.processId, messageId, entry.agentId);
+    });
+  }
+
+  advanceChannelDispatch(processId: string, stage: "thinking" | "tool"): void {
+    if (this.#isClosing) return;
+    // Retain evidence that tools may already have run, even after another thinking step.
+    this.#db
+      .prepare("UPDATE channel_dispatches SET stage=? WHERE process_id=? AND stage!='tool'")
+      .run(stage, processId);
+  }
+
+  finishChannelDispatch(processId: string): void {
+    if (!this.#isClosing)
+      this.#db.prepare("DELETE FROM channel_dispatches WHERE process_id=?").run(processId);
   }
 
   createChannelMessage(
@@ -1628,7 +1671,15 @@ export class SapBotDatabase {
       attachments?: AttachmentRef[];
     },
     replaceReply?: ChannelMessage,
+    processId?: string,
   ): ChannelMessage {
+    if (processId) {
+      return this.#withTransaction(() => {
+        const message = this.createChannelMessage(params, replaceReply);
+        this.finishChannelDispatch(processId);
+        return message;
+      });
+    }
     if (!replaceReply) return this.#messagingStore.createChannelMessage(params);
     return this.#withTransaction(() => {
       const current = this.getChannelMessage(replaceReply.id);
@@ -1685,8 +1736,8 @@ export class SapBotDatabase {
     return this.#messagingStore.searchChannelMessagesFts(channelId, query, limit);
   }
 
-  markChannelRead(channelId: string, timestamp?: string): Channel | null {
-    return this.#messagingStore.markChannelRead(channelId, timestamp);
+  markChannelRead(channelId: string, timestamp?: string, through?: string): Channel | null {
+    return this.#messagingStore.markChannelRead(channelId, timestamp, through);
   }
 
   countActiveChannelMessages(channelId: string): number {

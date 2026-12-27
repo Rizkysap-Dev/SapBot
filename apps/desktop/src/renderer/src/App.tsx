@@ -70,6 +70,7 @@ import {
 } from "lucide-react";
 import { motion } from "motion/react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { originalPrompt } from "../../shared/chat-recovery.js";
 import type { AppInfo } from "../../shared/desktop-api.js";
 import { AdminPinUnlockModal } from "./components/AdminPinUnlockModal.js";
 import { AgentModal } from "./components/AgentModal.js";
@@ -1664,20 +1665,30 @@ export function App() {
     return () => unsub();
   }, [selectedAgentId, selectedThreadId, selectedChannelId]);
 
-  const onMessageRetry = useCallback((msg: Message) => {
-    const list = messagesRef.current;
-    let promptToSend = "";
-    if (msg.role === "user") {
-      promptToSend = msg.content.trim();
-    } else {
-      const idx = list.findIndex((item) => item.id === msg.id);
-      const searchSlice = idx >= 0 ? list.slice(0, idx) : list;
-      const prevUser = [...searchSlice].reverse().find((item) => item.role === "user" && item.content.trim());
-      promptToSend = prevUser?.content.trim() ?? "";
-    }
-    if (!promptToSend) return;
-    void handleSendRef.current(promptToSend);
-  }, []);
+  const retryInFlight = useRef(new Set<string>());
+  const onMessageRetry = useCallback(
+    async (msg: Message) => {
+      if (msg.threadId !== selectedThreadIdRef.current || msg.agentId !== selectedAgentIdRef.current) return;
+      const original = originalPrompt(messagesRef.current, msg);
+      if (!original) {
+        setBannerError(
+          t("Load the original prompt before retrying.", "Muat pesan asli sebelum mencoba lagi."),
+        );
+        return;
+      }
+      if (retryInFlight.current.has(original.id)) return;
+      retryInFlight.current.add(original.id);
+      try {
+        await handleSendRef.current(original.content, {
+          retry: { text: original.content, files: original.attachments, reply: null },
+        });
+      } finally {
+        // Keep fast acknowledgements from turning a double click into a second submission.
+        setTimeout(() => retryInFlight.current.delete(original.id), 700);
+      }
+    },
+    [t],
+  );
 
   const onMessageEdit = useCallback((msg: Message) => {
     if (msg.role !== "user" || !msg.content) return;

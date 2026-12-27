@@ -230,7 +230,9 @@ html[data-theme="light"] .role-sky { color: #0369a1; }
   color: var(--k3-text-tertiary);
   pointer-events: none;
 }
-.input-group input {
+.field .input-group input {
+  min-width: 0;
+  box-sizing: border-box;
   padding-left: 34px;
 }
 .input-group.has-trail input {

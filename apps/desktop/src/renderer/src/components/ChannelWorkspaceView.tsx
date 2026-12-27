@@ -11,7 +11,12 @@ import type {
   SharedKvItem,
   WorkspaceFileEntry,
 } from "@sapbot/contracts";
-import { mergeHistoryPage } from "@sapbot/contracts";
+import {
+  connectChannelHistory,
+  mergeHistoryPage,
+  readEarlierChannelHistory,
+  reconcileChannelPin,
+} from "@sapbot/contracts";
 import {
   Archive,
   ArrowDown,
@@ -1225,6 +1230,7 @@ export function ChannelWorkspaceView({
     () => (targetAgentId ? (agents.find((a) => a.id === targetAgentId) ?? null) : null),
     [agents, targetAgentId],
   );
+  const jumpVersion = useRef(0);
   const handleJumpToChannelMessage = useCallback(
     async (messageId: string) => {
       const scrollAndFlash = () => {
@@ -1236,26 +1242,42 @@ export function ChannelWorkspaceView({
         highlightTimerRef.current = setTimeout(() => setHighlightedMessageId(null), 1800);
         return true;
       };
-      if (scrollAndFlash()) return;
+      const jump = ++jumpVersion.current;
+      const version = channelRequest.current;
+      const valid = () =>
+        jumpVersion.current === jump &&
+        channelRequest.current === version &&
+        channelIdRef.current === channel.id;
+      setChannelSearchQuery("");
+      const snapshot = messagesCacheRef.current.get(channel.id) ?? [];
       try {
-        const windowMsgs = await window.sapbot.readChannelMessageWindow?.(channel.id, messageId, 15, 15);
-        if (windowMsgs && windowMsgs.length > 0) {
-          setChannelSearchQuery("");
+        const result = await connectChannelHistory(
+          messageId,
+          snapshot,
+          (anchor, before, after) =>
+            window.sapbot.readChannelMessageWindow(channel.id, anchor, before, after),
+          valid,
+        );
+        if (!result || !valid()) return;
+        if (result.hasEarlier !== undefined) setHasMore(result.hasEarlier);
+        if (result.rows.length) {
+          suppressNextChannelAutoScrollRef.current = true;
+          scrollStateRef.current.pinnedToBottom = false;
+          isNearBottomRef.current = false;
+          channelScrollSchedulerRef.current?.cancel();
           setMessages((prev) => {
-            const merged = new Map(prev.map((m) => [m.id, m]));
-            for (const item of windowMsgs) merged.set(item.id, item);
-            const next = [...merged.values()].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+            const next = mergeHistoryPage(result.rows, prev, snapshot);
             messagesCacheRef.current.set(channel.id, next);
             return next;
           });
-          requestAnimationFrame(() => {
-            requestAnimationFrame(() => {
-              scrollAndFlash();
-            });
-          });
         }
+        requestAnimationFrame(() =>
+          requestAnimationFrame(() => {
+            if (valid()) scrollAndFlash();
+          }),
+        );
       } catch (err) {
-        setSendError(err instanceof Error ? err.message : String(err));
+        if (valid()) setSendError(err instanceof Error ? err.message : String(err));
       }
     },
     [channel.id],
@@ -1434,9 +1456,11 @@ export function ChannelWorkspaceView({
     const version = channelRequest.current;
     setPaging(true);
     try {
-      const page = await window.sapbot.listChannelMessages(channel.id, 200, first.id);
+      const page = await readEarlierChannelHistory(first.id, (anchor, before, after) =>
+        window.sapbot.readChannelMessageWindow(channel.id, anchor, before, after),
+      );
       if (version !== channelRequest.current) return;
-      setHasMore(page.length === 200);
+      setHasMore(page.length === 100);
       if (page.length) {
         suppressNextChannelAutoScrollRef.current = true;
         scrollStateRef.current.pinnedToBottom = false;
@@ -1479,6 +1503,7 @@ export function ChannelWorkspaceView({
           return next;
         });
         setSharedKv(kvList);
+        if (!document.hidden) void window.sapbot.markChannelRead?.(targetChannelId).catch(() => {});
         if (loadFailedRef.current) {
           setLoadFailed(false);
           setSendError(null);
@@ -1515,7 +1540,6 @@ export function ChannelWorkspaceView({
     setEditingMessageId(null);
     setEditingMessageDraft("");
     setConfirmDeleteMsgId(null);
-    void window.sapbot.markChannelRead?.(channel.id).catch(() => {});
     void window.sapbot
       .listPinnedChannelMessages?.(channel.id)
       .then((list) => {
@@ -1607,27 +1631,27 @@ export function ChannelWorkspaceView({
         }
       }
       if (event.type === "channel.message" && event.message.channelId === channel.id) {
+        if (event.change === "updated") jumpVersion.current++;
         flushPendingChannelDeltas();
         setMessages((prev) => {
           const idx = prev.findIndex((m) => m.id === event.message.id);
+          if (idx < 0 && event.change === "updated") return prev;
           const next =
             idx >= 0 ? prev.map((item, i) => (i === idx ? event.message : item)) : [...prev, event.message];
           messagesCacheRef.current.set(channel.id, next);
           return next;
         });
-        setPinnedMessages((prev) => {
-          const exists = prev.some((p) => p.id === event.message.id);
-          if (event.message.pinned) {
-            return exists
-              ? prev.map((p) => (p.id === event.message.id ? event.message : p))
-              : [event.message, ...prev];
-          }
-          return exists ? prev.filter((p) => p.id !== event.message.id) : prev;
-        });
-        if (event.message.senderType !== "user") {
+        setPinnedMessages((prev) => reconcileChannelPin(prev, event.message));
+        if (
+          event.change !== "updated" &&
+          !document.hidden &&
+          !loadFailedRef.current &&
+          event.message.senderType !== "user"
+        ) {
           void window.sapbot.markChannelRead?.(channel.id).catch(() => {});
         }
       } else if (event.type === "channel.message.deleted" && event.channelId === channel.id) {
+        jumpVersion.current++;
         setMessages((prev) => {
           const next = prev.filter((m) => m.id !== event.messageId);
           messagesCacheRef.current.set(channel.id, next);
@@ -2312,7 +2336,7 @@ export function ChannelWorkspaceView({
     async (messageId: string, emoji: string) => {
       try {
         const updated = await window.sapbot.reactChannelMessage(messageId, emoji);
-        if (updated) {
+        if (updated && updated.channelId === channelIdRef.current) {
           setMessages((prev) => {
             const next = prev.map((m) => (m.id === updated.id ? updated : m));
             messagesCacheRef.current.set(channelIdRef.current, next);
@@ -2335,17 +2359,13 @@ export function ChannelWorkspaceView({
       try {
         setSendError(null);
         const updated = await window.sapbot.toggleChannelMessagePin(msg.id);
-        if (updated) {
+        if (updated && updated.channelId === channelIdRef.current) {
           setMessages((prev) => {
             const next = prev.map((m) => (m.id === updated.id ? updated : m));
             messagesCacheRef.current.set(channelIdRef.current, next);
             return next;
           });
-          setPinnedMessages((prev) =>
-            updated.pinned
-              ? [updated, ...prev.filter((p) => p.id !== updated.id)]
-              : prev.filter((p) => p.id !== updated.id),
-          );
+          setPinnedMessages((prev) => reconcileChannelPin(prev, updated));
         }
       } catch (err) {
         setSendError(

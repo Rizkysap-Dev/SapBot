@@ -1511,4 +1511,29 @@ export const MIGRATIONS: readonly Migration[] = [
         END;
     `,
   },
+  {
+    version: 44,
+    name: "channel_dispatch_recovery",
+    sql: `
+      CREATE TABLE IF NOT EXISTS channel_unread (
+        message_id TEXT PRIMARY KEY REFERENCES channel_messages(id) ON DELETE CASCADE,
+        channel_id TEXT NOT NULL REFERENCES channels(id) ON DELETE CASCADE
+      );
+      CREATE INDEX IF NOT EXISTS idx_channel_unread ON channel_unread(channel_id);
+      INSERT OR IGNORE INTO channel_unread(message_id, channel_id)
+        SELECT m.id, m.channel_id FROM channel_messages m JOIN channels c ON c.id=m.channel_id
+        WHERE m.sender_type!='user' AND m.created_at>c.last_read_at;
+      CREATE TRIGGER IF NOT EXISTS track_channel_unread AFTER INSERT ON channel_messages
+        WHEN NEW.sender_type!='user' BEGIN
+          INSERT INTO channel_unread(message_id,channel_id) VALUES(NEW.id,NEW.channel_id);
+        END;
+      CREATE TABLE IF NOT EXISTS channel_dispatches (
+        process_id TEXT PRIMARY KEY,
+        message_id TEXT NOT NULL REFERENCES channel_messages(id) ON DELETE CASCADE,
+        agent_id TEXT NOT NULL,
+        stage TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_dispatch_message ON channel_dispatches(message_id);
+    `,
+  },
 ];

@@ -86,6 +86,9 @@ const state = {
   channelSearchQuery: "",
   channelSearchHits: [],
   channelLoad: 0,
+  loadedChannelId: null,
+  channelJump: 0,
+  channelHasEarlier: false,
   channelStreamingByChannel: {},
   channelStatusByChannel: {},
   channelEditorMode: null,
@@ -577,6 +580,7 @@ function disconnectSession(reason) {
   state.threadLoad++;
   state.agentLoad++;
   state.channelLoad++;
+  state.loadedChannelId = null;
   state.chatDrafts.clear();
   state.channelDrafts.clear();
   state.streamingByThread = {};
@@ -701,30 +705,35 @@ function handleWsEvent(event) {
   } else if (event.type === "interaction.requested" || event.type === "interaction.resolved") {
     void loadInteractions();
   } else if (event.type === "channel.message" && event.message) {
-    const chId = event.message.channelId;
-    if (chId === state.selectedChannelId) {
-      const existingIdx = state.channelMessages.findIndex((m) => m.id === event.message.id);
-      if (existingIdx >= 0) {
-        state.channelMessages[existingIdx] = event.message;
-      } else {
-        state.channelMessages.push(event.message);
-      }
-      if (state.activeNav === "channels") {
-        renderChannelMessagesOnly();
-        if (event.message.senderType !== "user") {
-          void api("POST", "/api/channels/" + encodeURIComponent(chId) + "/read").catch(() => {});
-        }
-      }
-    } else if (event.message.senderType !== "user") {
-      state.channels = state.channels.map((c) =>
-        c.id === chId ? { ...c, unreadCount: (c.unreadCount || 0) + 1 } : c,
-      );
-      if (state.activeNav === "channels") renderChannels();
+    const msg = event.message;
+    const chId = msg.channelId;
+    const selected = chId === state.selectedChannelId;
+    if (typeof event.unreadCount === "number") {
+      state.channels = state.channels.map(c => c.id === chId ? {...c, unreadCount:event.unreadCount} : c);
     }
-  } else if (event.type === "channel.message.deleted" && event.channelId === state.selectedChannelId) {
-    state.channelMessages = state.channelMessages.filter((m) => m.id !== event.messageId);
-    state.channelPinnedMessages = state.channelPinnedMessages.filter((m) => m.id !== event.messageId);
-    if (state.activeNav === "channels") renderChannelMessagesOnly();
+    if (selected) {
+      if (event.change === "updated") state.channelJump++;
+      const idx = state.channelMessages.findIndex(m => m.id === msg.id);
+      if (idx >= 0) state.channelMessages[idx] = msg;
+      else if (event.change !== "updated") state.channelMessages.push(msg);
+      state.channelPinnedMessages = state.channelPinnedMessages.filter(m => m.id !== msg.id);
+      if (msg.pinned) state.channelPinnedMessages.unshift(msg);
+      if (state.activeNav === "channels") {
+        if (state.channelPinnedOpen) renderChannels();
+        else renderChannelMessagesOnly();
+        if (event.change !== "updated" && idx < 0 && msg.senderType !== "user") markVisibleChannelRead();
+      }
+    } else if (state.activeNav === "channels" && event.change !== "updated") renderChannels();
+  } else if (event.type === "channel.message.deleted") {
+    if (typeof event.unreadCount === "number") {
+      state.channels = state.channels.map(c => c.id === event.channelId ? {...c, unreadCount:event.unreadCount} : c);
+    }
+    if (event.channelId === state.selectedChannelId) {
+      state.channelJump++;
+      state.channelMessages = state.channelMessages.filter(m => m.id !== event.messageId);
+      state.channelPinnedMessages = state.channelPinnedMessages.filter(m => m.id !== event.messageId);
+    }
+    if (state.activeNav === "channels") renderChannels();
   } else if (event.type === "channel.agent.delta" && event.channelId && event.processId) {
     const chId = event.channelId;
     if (!state.channelStreamingByChannel[chId]) state.channelStreamingByChannel[chId] = {};
@@ -2066,6 +2075,35 @@ function renderChat() {
   if (hadFocus) input.focus();
 }
 
+async function extendChannelHistory(targetId) {
+  const id = state.selectedChannelId;
+  const token = ++state.channelJump;
+  let anchor = state.channelMessages[0]?.id;
+  const pages = [];
+  const seen = new Set();
+  let more = false;
+  while (anchor && !seen.has(anchor)) {
+    seen.add(anchor);
+    const win = await api("GET", "/api/channels/" + encodeURIComponent(id) +
+      "/messages/window?around=" + encodeURIComponent(anchor) + "&before=100&after=0");
+    if (id !== state.selectedChannelId || token !== state.channelJump) return;
+    const page = win.messages || [];
+    if (page.at(-1)?.id !== anchor) throw new Error("Channel history changed. Refresh the channel.");
+    page.pop();
+    more = page.length === 100;
+    pages.push(page);
+    if (!targetId || page.some(row => row.id === targetId)) break;
+    if (!more) throw new Error("The message is no longer available.");
+    anchor = page[0].id;
+  }
+  const combined = [...pages.reverse().flat(), ...state.channelMessages];
+  state.channelMessages = Array.from(new Map(combined.map(row => [row.id,row])).values());
+  state.channelHasEarlier = more;
+  renderChannelMessagesOnly();
+  const target = $("web-ch-msg-" + (targetId || anchor));
+  if (target) target.scrollIntoView({block:targetId ? "center" : "start"});
+}
+
 function renderChannelMessagesOnly() {
   const msgBox = $("channel-messages-box");
   if (!msgBox) {
@@ -2097,6 +2135,10 @@ function renderChannelMessagesOnly() {
     );
   }
 
+  if (state.channelHasEarlier && state.channelMessages.length) {
+    msgBox.appendChild(el("button", {type:"button", className:"btn btn-sm", text:"Load earlier messages",
+      onClick:()=>void extendChannelHistory().catch(err=>showToast(err.message))}));
+  }
   const msgById = new Map(state.channelMessages.map((m) => [m.id, m]));
   const streamingEntries = Object.entries(state.channelStreamingByChannel[state.selectedChannelId] || {});
 
@@ -2528,7 +2570,7 @@ function renderChannels() {
     left.appendChild(el("div", { className: "empty-state-inline", text: "No collaboration channels yet." }));
   }
   for (const ch of state.channels) {
-    const unread = ch.id === state.selectedChannelId ? 0 : ch.unreadCount || 0;
+    const unread = ch.unreadCount || 0;
     left.appendChild(
       el(
         "button",
@@ -2742,24 +2784,7 @@ function renderChannels() {
                   return;
                 }
                 try {
-                  const win = await api(
-                    "GET",
-                    "/api/channels/" +
-                      encodeURIComponent(activeCh.id) +
-                      "/messages/window?around=" +
-                      encodeURIComponent(hit.messageId),
-                  );
-                  if (activeCh.id !== state.selectedChannelId) return;
-                  if (Array.isArray(win.messages) && win.messages.length > 0) {
-                    const map = new Map(state.channelMessages.map((m) => [m.id, m]));
-                    for (const wm of win.messages) map.set(wm.id, wm);
-                    state.channelMessages = Array.from(map.values()).sort((a, b) =>
-                      a.createdAt.localeCompare(b.createdAt),
-                    );
-                    renderChannelMessagesOnly();
-                    const elAfter = $("web-ch-msg-" + hit.messageId);
-                    if (elAfter) elAfter.scrollIntoView({ behavior: "smooth", block: "center" });
-                  }
+                  await extendChannelHistory(hit.messageId);
                 } catch (err) {
                   showToast(err.message);
                 }
@@ -3397,7 +3422,17 @@ async function loadThreadMessages(threadId, incremental = false) {
   } catch {}
 }
 
+function markVisibleChannelRead() {
+  const id = state.selectedChannelId;
+  if (!id || state.loadedChannelId !== id || state.activeNav !== "channels" || document.hidden) return;
+  const last = state.channelMessages.at(-1);
+  if (!last?.id) return;
+  void api("POST", "/api/channels/" + encodeURIComponent(id) + "/read?through=" + encodeURIComponent(last.id)).catch(() => {});
+}
+
 async function selectChannel(channelId) {
+  state.loadedChannelId = null;
+  state.channelJump++;
   state.selectedChannelId = channelId;
   state.channelMessages = [];
   state.channelPinnedMessages = [];
@@ -3408,8 +3443,6 @@ async function selectChannel(channelId) {
   state.channelPinnedOpen = false;
   renderChannels();
   if (!channelId) return;
-  state.channels = state.channels.map((c) => (c.id === channelId ? { ...c, unreadCount: 0 } : c));
-  void api("POST", "/api/channels/" + encodeURIComponent(channelId) + "/read").catch(() => {});
   await loadChannelMessages(channelId, false);
 }
 
@@ -3420,11 +3453,15 @@ async function loadChannelMessages(channelId, incremental = false) {
     const res = await api("GET", "/api/channels/" + encodeURIComponent(channelId) + "/messages");
     if (generation !== state.channelLoad || channelId !== state.selectedChannelId) return;
     state.channelMessages = res.messages || [];
+    state.channelHasEarlier = state.channelMessages.length >= 200;
+    state.loadedChannelId = channelId;
+    state.channelJump++;
     if (incremental && $("channel-messages-box")) {
       renderChannelMessagesOnly();
     } else {
       renderChannels();
     }
+    markVisibleChannelRead();
   } catch {}
 }
 
@@ -4006,6 +4043,7 @@ function switchNav(navId) {
     if (panelEl) panelEl.classList.toggle("hidden", id !== navId);
   }
   renderApprovalsStrip();
+  if (navId === "channels") markVisibleChannelRead();
 }
 
 async function toggleEstopAction(forceRelease = false) {
@@ -4030,6 +4068,7 @@ async function toggleEstopAction(forceRelease = false) {
 }
 
 function wireEvents() {
+  document.addEventListener("visibilitychange", markVisibleChannelRead);
   setTheme(localStorage.getItem(STORAGE_THEME_KEY) === "light" ? "light" : "dark");
 
   const menuBtn = $("menu-toggle-btn");

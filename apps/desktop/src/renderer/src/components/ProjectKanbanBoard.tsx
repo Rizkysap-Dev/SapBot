@@ -244,14 +244,18 @@ export function ProjectKanbanBoard({
       priority?: IssuePriority;
       assigneeAgentId?: string | null;
     },
-  ): Promise<void> => {
+  ): Promise<boolean> => {
     try {
       const updated = await window.sapbot.updateIssue({ id: issueId, ...patch });
-      if (updated) {
-        setIssues((prev) => prev.map((i) => (i.id === updated.id ? updated : i)));
+      if (!updated) {
+        onFlash(t("This issue is no longer available.", "Tiket ini sudah tidak tersedia."));
+        return false;
       }
+      setIssues((prev) => prev.map((i) => (i.id === updated.id ? updated : i)));
+      return true;
     } catch (err) {
       onFlash(err instanceof Error ? err.message : String(err));
+      return false;
     }
   };
 
@@ -266,11 +270,12 @@ export function ProjectKanbanBoard({
     if (!activeIssue || !editTitle.trim()) return;
     setSavingIssueEdit(true);
     try {
-      await handleUpdateIssue(activeIssue.id, {
+      const saved = await handleUpdateIssue(activeIssue.id, {
         title: editTitle.trim(),
         description: editDesc.trim(),
         acceptanceCriteria: editCriteria.trim(),
       });
+      if (!saved) return;
       setEditingIssue(false);
       onFlash(t("Issue updated.", "Tiket diperbarui."));
     } finally {

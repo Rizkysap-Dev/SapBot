@@ -166,6 +166,9 @@ export class MessagingStore {
     if (!source) throw new Error(`Thread not found: ${sourceThreadId}`);
     const messages = this.listAllMessages(sourceThreadId);
     const cutoffIdx = upToMessageId ? messages.findIndex((m) => m.id === upToMessageId) : -1;
+    if (upToMessageId !== undefined && cutoffIdx < 0) {
+      throw new Error("The branch point is no longer in this thread. Refresh and select a message.");
+    }
     const slice = cutoffIdx >= 0 ? messages.slice(0, cutoffIdx + 1) : messages;
 
     return this.#withTransaction(() => {
@@ -1000,15 +1003,7 @@ export class MessagingStore {
     const rows = this.#db
       .prepare(
         `SELECT c.*,
-                CASE
-                  WHEN c.last_read_at IS NULL THEN 0
-                  ELSE (
-                    SELECT COUNT(*) FROM channel_messages m
-                    WHERE m.channel_id = c.id
-                      AND m.sender_type != 'user'
-                      AND m.created_at > c.last_read_at
-                  )
-                END AS unread_count
+                (SELECT COUNT(*) FROM channel_unread WHERE channel_id=c.id) AS unread_count
          FROM channels c
          ORDER BY c.updated_at DESC`,
       )
@@ -1020,15 +1015,7 @@ export class MessagingStore {
     const row = this.#db
       .prepare(
         `SELECT c.*,
-                CASE
-                  WHEN c.last_read_at IS NULL THEN 0
-                  ELSE (
-                    SELECT COUNT(*) FROM channel_messages m
-                    WHERE m.channel_id = c.id
-                      AND m.sender_type != 'user'
-                      AND m.created_at > c.last_read_at
-                  )
-                END AS unread_count
+                (SELECT COUNT(*) FROM channel_unread WHERE channel_id=c.id) AS unread_count
          FROM channels c
          WHERE c.id = ?`,
       )
@@ -1126,12 +1113,31 @@ export class MessagingStore {
     });
   }
 
-  markChannelRead(channelId: string, timestamp?: string): Channel | null {
+  markChannelRead(channelId: string, timestamp?: string, through?: string): Channel | null {
     const existing = this.getChannel(channelId);
     if (!existing) return null;
-    const readAt = timestamp?.trim() || nowIso();
-    this.#db.prepare("UPDATE channels SET last_read_at = ? WHERE id = ?").run(readAt, channelId);
-    return this.getChannel(channelId);
+    return this.#withTransaction(() => {
+      const cursor = through
+        ? (this.#db
+            .prepare("SELECT created_at,rowid AS seq FROM channel_messages WHERE id=? AND channel_id=?")
+            .get(through, channelId) as { created_at: string; seq: number } | undefined)
+        : undefined;
+      if (through && !cursor) return existing;
+      const readAt = cursor?.created_at ?? (timestamp?.trim() || nowIso());
+      if (cursor || timestamp) {
+        this.#db
+          .prepare(`DELETE FROM channel_unread WHERE channel_id=? AND message_id IN (
+          SELECT id FROM channel_messages WHERE channel_id=? AND (created_at,rowid)<=(?,?)
+        )`)
+          .run(channelId, channelId, readAt, cursor?.seq ?? Number.MAX_SAFE_INTEGER);
+      } else {
+        this.#db.prepare("DELETE FROM channel_unread WHERE channel_id=?").run(channelId);
+      }
+      this.#db
+        .prepare("UPDATE channels SET last_read_at = MAX(COALESCE(last_read_at,''),?) WHERE id = ?")
+        .run(readAt, channelId);
+      return this.getChannel(channelId);
+    });
   }
 
   countActiveChannelMessages(channelId: string): number {
@@ -1250,6 +1256,13 @@ export class MessagingStore {
       .prepare("UPDATE channels SET compacted_summary = ?, updated_at = ? WHERE id = ?")
       .run(sliceBoundedUtf16Tail(nextSummary, 8_000), nowIso(), channelId);
     return this.getChannel(channelId);
+  }
+
+  *iterateChannelHistory(channelId: string): IterableIterator<ChannelMessage> {
+    const rows = this.#db
+      .prepare("SELECT * FROM channel_messages WHERE channel_id=? ORDER BY created_at, rowid")
+      .iterate(channelId);
+    for (const row of rows) yield mapChannelMessageRow(row as unknown as ChannelMessageRow);
   }
 
   listChannelMessages(

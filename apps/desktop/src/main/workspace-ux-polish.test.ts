@@ -61,7 +61,9 @@ describe("Stage 3 — Daily Workspace Polish, Lazy Vault, Error Tone & Humanized
   it("polishes Chat model cue & unconfigured-provider banner, Spotlight 0-agent guard, Sidebar Sort/Section visibility, and localized labels", () => {
     const chat = readRepoFile("apps/desktop/src/renderer/src/components/chat/ChatWorkspaceView.tsx");
     assert.ok(chat.includes("ChevronDown"));
-    assert.ok(chat.includes("Connect Provider →"));
+    assert.ok(chat.includes("providerGuidance"));
+    assert.ok(chat.includes("Check again"));
+    assert.ok(chat.includes("Connect provider"));
     assert.ok(chat.includes("Quick side question"));
 
     const spotlight = readRepoFile("apps/desktop/src/renderer/src/components/SpotlightAndPillViews.tsx");

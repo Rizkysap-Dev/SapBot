@@ -3159,8 +3159,8 @@ export class SapBotOrchestrator {
     return this.channelDispatch.readChannelMessageWindow(channelId, aroundMessageId, before, after);
   }
 
-  markChannelRead(channelId: string, timestamp?: string): Channel | null {
-    return this.channelDispatch.markChannelRead(channelId, timestamp);
+  markChannelRead(channelId: string, timestamp?: string, through?: string): Channel | null {
+    return this.channelDispatch.markChannelRead(channelId, timestamp, through);
   }
 
   exportChannelMarkdown(channelId: string): { fileName: string; markdown: string } {
