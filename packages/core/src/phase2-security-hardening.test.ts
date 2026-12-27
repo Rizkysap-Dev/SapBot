@@ -35,6 +35,36 @@ describe("Phase 2 Security Hardening (A, B, F, H)", () => {
     }
   });
 
+  it("preserves the existing key file when a mandatory keyring is unavailable", async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "vault-backend-"));
+    cleanups.push(() => rm(dir, { recursive: true, force: true }));
+    const file = path.join(dir, "vault.db");
+    const original = new SapBotDatabase(file);
+    original.saveProviderCredential({ providerId: "openai", apiKey: "local" });
+    original.close();
+    const locked = new SapBotDatabase(file, {
+      vaultKeyProtector: {
+        ...createMockProtector(),
+        isAvailable: () => false,
+        requireProtectedStorage: true,
+      },
+    });
+    try {
+      assert.throws(
+        () => locked.saveProviderCredential({ providerId: "openai", apiKey: "other" }),
+        /keyring/,
+      );
+    } finally {
+      locked.close();
+    }
+    const reopened = new SapBotDatabase(file);
+    try {
+      assert.equal(reopened.getProviderCredential("openai")?.apiKey, "local");
+    } finally {
+      reopened.close();
+    }
+  });
+
   it("seals vault master key via VaultKeyProtector, uses 0o600 keyfile fallback, and encrypts secret columns", async () => {
     const dir = await mkdtemp(path.join(os.tmpdir(), "sapbot-sec-a-"));
     cleanups.push(() => rm(dir, { recursive: true, force: true }));

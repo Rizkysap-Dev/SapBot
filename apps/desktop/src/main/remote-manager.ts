@@ -44,6 +44,7 @@ import {
   assessRemoteHostCompatibility,
   DESKTOP_CLIENT_VERSION,
 } from "../shared/pairing-diagnostics.js";
+import { hasProtectedStorage } from "./secure-storage.js";
 
 interface StoredServerProfile extends DesktopServerProfile {
   tokenEnc?: string;
@@ -116,7 +117,7 @@ function encryptSecret(plaintext: string): { enc?: string; plain?: string } {
   const clean = plaintext.trim();
   if (!clean) return {};
   try {
-    if (safeStorage.isEncryptionAvailable()) {
+    if (hasProtectedStorage(safeStorage)) {
       return { enc: safeStorage.encryptString(clean).toString("base64") };
     }
   } catch {
@@ -124,7 +125,7 @@ function encryptSecret(plaintext: string): { enc?: string; plain?: string } {
   }
   if (!canFallbackToPlaintextSecrets()) {
     throw new Error(
-      "OS secure storage (Keychain) is unavailable; refusing to persist server credentials in plaintext.",
+      "OS secure storage (Keychain) is unavailable. Unlock your system keyring before saving credentials.",
     );
   }
   return { plain: clean };
@@ -133,7 +134,7 @@ function encryptSecret(plaintext: string): { enc?: string; plain?: string } {
 function decryptSecret(enc?: string, plain?: string): string | null {
   if (enc) {
     try {
-      if (safeStorage.isEncryptionAvailable()) {
+      if (hasProtectedStorage(safeStorage)) {
         const value = safeStorage.decryptString(Buffer.from(enc, "base64"));
         return value.trim() || null;
       }

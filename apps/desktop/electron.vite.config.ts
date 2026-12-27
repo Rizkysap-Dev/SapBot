@@ -34,6 +34,8 @@ export default defineConfig({
     },
   },
   renderer: {
+    // Use the same math renderer for markdown, diagrams and styles.
+    resolve: { dedupe: ["katex"] },
     root: path.resolve(__dirname, "src/renderer"),
     plugins: [
       react(),

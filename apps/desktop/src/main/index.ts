@@ -27,6 +27,7 @@ import { EmbeddedBrowserManager } from "./embedded-browser.js";
 import { type RegisteredIpcController, registerIpcHandlers } from "./ipc.js";
 import { serveLocalMediaRequest } from "./media-protocol.js";
 import { DesktopRemoteManager } from "./remote-manager.js";
+import { hasProtectedStorage } from "./secure-storage.js";
 import { hardenAppWebContents, isAllowedMediaFile, isTrustedAppUrl } from "./security-helpers.js";
 
 const desktopPaths = resolveDesktopPaths({
@@ -488,13 +489,8 @@ async function bootstrap(): Promise<void> {
 
   database = new SapBotDatabase(dbPath, {
     vaultKeyProtector: {
-      isAvailable: () => {
-        try {
-          return safeStorage.isEncryptionAvailable();
-        } catch {
-          return false;
-        }
-      },
+      isAvailable: () => hasProtectedStorage(safeStorage),
+      requireProtectedStorage: process.platform === "linux",
       protect: (plaintext) => safeStorage.encryptString(plaintext.toString("hex")).toString("base64"),
       unprotect: (sealed) => {
         const hex = safeStorage.decryptString(Buffer.from(sealed, "base64"));
@@ -632,14 +628,15 @@ async function bootstrap(): Promise<void> {
       titleText: "",
     };
     for (let attempt = 0; attempt < 30; attempt++) {
-      probe = await smokeWin.webContents.executeJavaScript(`(() => {
+      probe = await smokeWin.webContents.executeJavaScript(`(async () => {
+        const ipcReady = await window.sapbot?.getAppInfo().then(Boolean, () => false);
         const root = document.getElementById("root");
         const text = root ? (root.textContent || "") : "";
         const expectedAgent = ${JSON.stringify(firstAgentName)};
         return {
           hasPreloadBridge: typeof window.sapbot === "object" && window.sapbot !== null,
           rootChildren: root ? root.children.length : 0,
-          hydrated: !expectedAgent || text.includes(expectedAgent),
+          hydrated: Boolean(ipcReady && (expectedAgent ? text.includes(expectedAgent) : root?.querySelector("button"))),
           titleText: text.slice(0, 180),
         };
       })()`);

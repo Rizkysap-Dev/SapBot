@@ -27,6 +27,7 @@ import {
 } from "./row-mappers.js";
 
 export interface VaultKeyProtector {
+  requireProtectedStorage?: boolean;
   isAvailable(): boolean;
   protect(plaintext: Buffer): string;
   unprotect(sealed: string): Buffer;
@@ -292,6 +293,9 @@ export class VaultStore {
     }
 
     const protectorAvailable = Boolean(this.#vaultKeyProtector?.isAvailable());
+    if (!protectorAvailable && this.#vaultKeyProtector?.requireProtectedStorage) {
+      throw new Error("Secure storage unavailable. Unlock your system keyring to access the vault.");
+    }
     const keyFilePath = this.getResolvedKeyFilePath();
     const legacyHex = this.#getSetting(VAULT_MASTER_KEY_HEX_SETTING);
 
