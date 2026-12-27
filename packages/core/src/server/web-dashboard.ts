@@ -49,6 +49,10 @@ const state = {
   adminPin: "",
   hostInfo: null,
   adminPinConfigured: true,
+  adminUnlockStatus: null,
+  hasPasskeys: false,
+  passkeys: [],
+  passkeyRpId: "",
   bridgePaused: false,
   devices: [],
   providers: [],
@@ -523,35 +527,238 @@ function renderRichContent(markdown, onUiAction) {
   return root;
 }
 
-async function api(method, path, body) {
-  const headers = { Accept: "application/json" };
-  if (state.token) headers.Authorization = "Bearer " + state.token;
-  if (state.adminPin) headers["X-SapBot-Admin-Pin"] = state.adminPin;
-  if (body !== undefined) headers["Content-Type"] = "application/json";
-  const res = await fetch(path, {
-    method,
-    headers,
-    body: body !== undefined ? JSON.stringify(body) : undefined,
-  });
-  const text = await res.text();
-  let data = {};
-  try {
-    data = text ? JSON.parse(text) : {};
-  } catch {
-    data = { raw: text };
+function webauthnSupported() {
+  return (
+    typeof window !== "undefined" &&
+    typeof window.PublicKeyCredential === "function" &&
+    typeof navigator !== "undefined" &&
+    Boolean(navigator.credentials)
+  );
+}
+
+function b64uToBytes(str) {
+  const clean = String(str || "").replace(/-/g, "+").replace(/_/g, "/");
+  const pad = "=".repeat((4 - (clean.length % 4)) % 4);
+  const bin = atob(clean + pad);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i += 1) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+function bytesToB64u(buf) {
+  const bytes = buf instanceof Uint8Array ? buf : new Uint8Array(buf);
+  let bin = "";
+  for (let i = 0; i < bytes.length; i += 1) bin += String.fromCharCode(bytes[i]);
+  return btoa(bin).replace(/\\+/g, "-").replace(/\\//g, "_").replace(/=+$/g, "");
+}
+
+function defaultPasskeyDeviceLabel() {
+  const ua = String(navigator.userAgent || "");
+  if (/iPhone/i.test(ua)) return "iPhone Safari";
+  if (/iPad/i.test(ua)) return "iPad Safari";
+  if (/Macintosh|Mac OS/i.test(ua)) return /Chrome/i.test(ua) ? "Mac Chrome" : "Mac Safari";
+  if (/Android/i.test(ua)) return "Android Browser";
+  if (/Windows/i.test(ua)) return "Windows Browser";
+  return "Web Browser Passkey";
+}
+
+async function signInWithPasskeyFlow() {
+  if (!webauthnSupported()) {
+    throw new Error("Passkeys are not supported in this browser.");
   }
+  const optsRes = await fetch("/api/auth/passkeys/login/options", {
+    method: "POST",
+    headers: { Accept: "application/json", "Content-Type": "application/json" },
+    body: "{}",
+  });
+  const opts = await optsRes.json().catch(() => ({}));
+  if (!optsRes.ok) {
+    throw new Error(opts.error || "Passkey login is unavailable.");
+  }
+  const publicKey = {
+    challenge: b64uToBytes(opts.challenge),
+    rpId: opts.rpId,
+    timeout: opts.timeout || 60000,
+    userVerification: opts.userVerification || "preferred",
+    allowCredentials: Array.isArray(opts.allowCredentials)
+      ? opts.allowCredentials.map((c) => ({
+          id: b64uToBytes(c.id),
+          type: "public-key",
+          ...(Array.isArray(c.transports) ? { transports: c.transports } : {}),
+        }))
+      : [],
+  };
+  const cred = await navigator.credentials.get({ publicKey });
+  if (!cred || !cred.response) {
+    throw new Error("Passkey sign-in was canceled.");
+  }
+  const verifyRes = await fetch("/api/auth/passkeys/login/verify", {
+    method: "POST",
+    headers: { Accept: "application/json", "Content-Type": "application/json" },
+    body: JSON.stringify({
+      challenge: opts.challenge,
+      credentialId: cred.id,
+      clientDataJSON: bytesToB64u(cred.response.clientDataJSON),
+      authenticatorData: bytesToB64u(cred.response.authenticatorData),
+      signature: bytesToB64u(cred.response.signature),
+      deviceName: "Web Console (" + defaultPasskeyDeviceLabel() + ")",
+      platform: navigator.platform || "web",
+    }),
+  });
+  const data = await verifyRes.json().catch(() => ({}));
+  if (!verifyRes.ok && verifyRes.status !== 202) {
+    throw new Error(data.error || "Passkey verification failed.");
+  }
+  return data;
+}
+
+async function registerPasskeyFlow(label) {
+  if (!webauthnSupported()) {
+    throw new Error("Passkeys require HTTPS (or localhost) in a WebAuthn-capable browser.");
+  }
+  const opts = await api("POST", "/api/auth/passkeys/register/options", {});
+  const publicKey = {
+    challenge: b64uToBytes(opts.challenge),
+    rp: opts.rp,
+    user: {
+      id: b64uToBytes(opts.user.id),
+      name: opts.user.name,
+      displayName: opts.user.displayName,
+    },
+    pubKeyCredParams: opts.pubKeyCredParams,
+    excludeCredentials: Array.isArray(opts.excludeCredentials)
+      ? opts.excludeCredentials.map((c) => ({
+          id: b64uToBytes(c.id),
+          type: "public-key",
+          ...(Array.isArray(c.transports) ? { transports: c.transports } : {}),
+        }))
+      : [],
+    authenticatorSelection: opts.authenticatorSelection,
+    timeout: opts.timeout || 60000,
+    attestation: opts.attestation || "none",
+  };
+  const cred = await navigator.credentials.create({ publicKey });
+  if (!cred || !cred.response) {
+    throw new Error("Passkey registration was canceled.");
+  }
+  const transports =
+    typeof cred.response.getTransports === "function" ? cred.response.getTransports() : [];
+  return api(
+    "POST",
+    "/api/auth/passkeys/register/verify",
+    {
+      challenge: opts.challenge,
+      label: (label || defaultPasskeyDeviceLabel()).trim(),
+      clientDataJSON: bytesToB64u(cred.response.clientDataJSON),
+      attestationObject: bytesToB64u(cred.response.attestationObject),
+      transports,
+    },
+    { skipPinPrompt: true },
+  );
+}
+
+async function unlockAdminWithPasskeyFlow() {
+  if (!webauthnSupported()) {
+    throw new Error("Passkeys are not supported in this browser.");
+  }
+  const opts = await api("POST", "/api/admin/unlock/passkey/options", {}, { skipPinPrompt: true });
+  const publicKey = {
+    challenge: b64uToBytes(opts.challenge),
+    rpId: opts.rpId,
+    timeout: opts.timeout || 60000,
+    userVerification: opts.userVerification || "preferred",
+    allowCredentials: Array.isArray(opts.allowCredentials)
+      ? opts.allowCredentials.map((c) => ({
+          id: b64uToBytes(c.id),
+          type: "public-key",
+          ...(Array.isArray(c.transports) ? { transports: c.transports } : {}),
+        }))
+      : [],
+  };
+  const cred = await navigator.credentials.get({ publicKey });
+  if (!cred || !cred.response) {
+    throw new Error("Passkey verification was canceled.");
+  }
+  const verified = await api(
+    "POST",
+    "/api/admin/unlock/passkey/verify",
+    {
+      challenge: opts.challenge,
+      credentialId: cred.id,
+      clientDataJSON: bytesToB64u(cred.response.clientDataJSON),
+      authenticatorData: bytesToB64u(cred.response.authenticatorData),
+      signature: bytesToB64u(cred.response.signature),
+    },
+    { skipPinPrompt: true },
+  );
+  state.adminUnlockStatus = verified;
+  return verified;
+}
+
+async function api(method, path, body, opts) {
+  const options = opts || {};
+  const executeOnce = async (extraHeaders) => {
+    const headers = { Accept: "application/json", ...(extraHeaders || {}) };
+    if (state.token) headers.Authorization = "Bearer " + state.token;
+    if (state.adminPin && !headers["X-SapBot-Admin-Pin"] && !headers["X-SapBot-Passkey-Proof"]) {
+      headers["X-SapBot-Admin-Pin"] = state.adminPin;
+    }
+    if (body !== undefined) headers["Content-Type"] = "application/json";
+    const res = await fetch(path, {
+      method,
+      headers,
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+    });
+    const text = await res.text();
+    let data = {};
+    try {
+      data = text ? JSON.parse(text) : {};
+    } catch {
+      data = { raw: text };
+    }
+    return { res, data };
+  };
+
+  let { res, data } = await executeOnce();
   if (!res.ok) {
     if (res.status === 401 && state.token) {
       disconnectSession("Session expired or unauthorized. Please sign in again.");
     }
     const errMsg = data.error || "Request failed (" + res.status + ")";
-    if (res.status === 403 && /admin pin/i.test(errMsg)) {
-      if (/not configured/i.test(errMsg)) {
-        state.adminPinConfigured = false;
-        updatePinSetupBanner();
-        switchNav("security");
-      } else {
-        openPinPromptModal(errMsg);
+    const isBypassPath =
+      path === "/api/admin/unlock" ||
+      path === "/api/admin/lock" ||
+      path === "/api/admin/pin" ||
+      path.startsWith("/api/admin/unlock/passkey/");
+    const isNotConfigured =
+      data.code === "ADMIN_PIN_NOT_CONFIGURED" || /not configured/i.test(errMsg);
+    const isPinChallenge =
+      res.status === 403 &&
+      !isNotConfigured &&
+      (data.code === "ADMIN_PIN_REQUIRED" || /admin pin/i.test(errMsg));
+
+    if (res.status === 403 && isNotConfigured) {
+      state.adminPinConfigured = false;
+      updatePinSetupBanner();
+      switchNav("security");
+      throw new Error(errMsg);
+    }
+
+    if (!options.skipPinPrompt && !isBypassPath && isPinChallenge) {
+      const unlocked = await requestAdminUnlockModal(errMsg, data.tier);
+      if (unlocked) {
+        const retryHeaders = unlocked.passkeyProofToken
+          ? { "X-SapBot-Passkey-Proof": unlocked.passkeyProofToken }
+          : unlocked.pin
+            ? { "X-SapBot-Admin-Pin": unlocked.pin }
+            : {};
+        const retried = await executeOnce(retryHeaders);
+        res = retried.res;
+        data = retried.data;
+        if (res.ok) {
+          return data;
+        }
+        throw new Error(data.error || "Request failed (" + res.status + ")");
       }
     }
     throw new Error(errMsg);
@@ -3759,31 +3966,65 @@ function updatePinSetupBanner() {
   }
 }
 
-function openPinPromptModal(descText) {
+let pinModalResolver = null;
+
+function openPinPromptModal(descText, tier) {
   const backdrop = $("pin-modal-backdrop");
+  const title = $("pin-modal-title");
   const desc = $("pin-modal-desc");
   const input = $("pin-modal-input");
+  const passkeyBtn = $("pin-modal-passkey-btn");
   if (!backdrop || !input) return;
+  if (title) {
+    title.textContent = tier === "critical" ? "Critical Confirmation Required" : "Unlock Admin Session";
+  }
   if (desc && descText) desc.textContent = descText;
+  if (passkeyBtn) {
+    const showPasskey = webauthnSupported() && Boolean(state.hasPasskeys || state.passkeys.length > 0);
+    passkeyBtn.classList.toggle("hidden", !showPasskey);
+  }
   input.value = state.adminPin || "";
   backdrop.classList.remove("hidden");
   setTimeout(() => input.focus(), 20);
 }
 
-function closePinPromptModal() {
+function requestAdminUnlockModal(descText, tier) {
+  return new Promise((resolve) => {
+    if (pinModalResolver) {
+      const prev = pinModalResolver;
+      pinModalResolver = null;
+      prev(null);
+    }
+    pinModalResolver = resolve;
+    openPinPromptModal(descText, tier);
+  });
+}
+
+function closePinPromptModal(resolution) {
   const backdrop = $("pin-modal-backdrop");
   if (backdrop) backdrop.classList.add("hidden");
+  if (pinModalResolver) {
+    const resolve = pinModalResolver;
+    pinModalResolver = null;
+    resolve(resolution || null);
+  }
 }
 
 async function loadSecurityPanel() {
   try {
-    const [infoRes, devRes, provRes] = await Promise.all([
+    const [infoRes, devRes, provRes, unlockRes, passkeyRes] = await Promise.all([
       api("GET", "/api/info"),
       api("GET", "/api/auth/devices").catch(() => ({ devices: [] })),
       api("GET", "/api/providers").catch(() => ({ providers: [] })),
+      api("GET", "/api/admin/unlock-status", undefined, { skipPinPrompt: true }).catch(() => null),
+      api("GET", "/api/auth/passkeys", undefined, { skipPinPrompt: true }).catch(() => ({ passkeys: [], rpId: "" })),
     ]);
     state.hostInfo = infoRes;
     state.adminPinConfigured = infoRes.adminPinConfigured !== false;
+    state.adminUnlockStatus = unlockRes;
+    state.hasPasskeys = Boolean(infoRes.hasPasskeys || (passkeyRes?.passkeys?.length || 0) > 0);
+    state.passkeys = Array.isArray(passkeyRes?.passkeys) ? passkeyRes.passkeys : [];
+    state.passkeyRpId = passkeyRes?.rpId || "";
     state.bridgePaused = Boolean(infoRes.paused);
     state.devices = Array.isArray(devRes.devices) ? devRes.devices : [];
     state.providers = Array.isArray(provRes.providers) ? provRes.providers : [];
@@ -3822,6 +4063,238 @@ function renderSecurityPanel() {
       ]),
     ]),
   );
+
+  // 0. Security Comfort Level & Timed Unlock Session card
+  const currentComfort =
+    state.adminUnlockStatus?.comfortLevel || state.hostInfo?.securityComfortLevel || "comfortable";
+  const currentTtl =
+    typeof state.adminUnlockStatus?.ttlMinutes === "number"
+      ? state.adminUnlockStatus.ttlMinutes
+      : typeof state.hostInfo?.adminUnlockTtlMinutes === "number"
+        ? state.hostInfo.adminUnlockTtlMinutes
+        : 30;
+  const sessionUnlocked = Boolean(state.adminUnlockStatus?.unlocked);
+  const remainingMins = sessionUnlocked
+    ? Math.max(1, Math.ceil((state.adminUnlockStatus?.remainingSeconds || 0) / 60))
+    : 0;
+
+  const comfortCard = el("div", { className: "card stack-sm" }, [
+    el("div", { className: "security-card-head" }, [
+      el("div", { className: "row-gap" }, [
+        el("span", { className: "agent-avatar role-emerald" }, [svgIcon("shieldCheck", 15)]),
+        el("div", {}, [
+          el("strong", { text: "Security Comfort & Timed Unlock" }),
+          el("div", {
+            className: "muted tiny",
+            text:
+              currentComfort === "comfortable"
+                ? "Comfortable: daily chat, channels, workflows, MCP & skills run without PIN; Vault & host settings unlock once per session."
+                : currentComfort === "balanced"
+                  ? "Balanced: daily workspace runs without PIN; integrations, Vault & settings unlock once per session."
+                  : "Strict: all protected host mutations require an unlocked session or direct PIN confirmation.",
+          }),
+        ]),
+      ]),
+      el("span", {
+        className: "pill tiny " + (sessionUnlocked ? "pill-ok" : "pill-muted"),
+        text: sessionUnlocked ? "Unlocked · ~" + remainingMins + "m" : "Session Locked",
+      }),
+    ]),
+    el("div", { className: "stack-xs" }, [
+      el("span", { className: "eyebrow", text: "Comfort Level" }),
+      el(
+        "div",
+        { className: "row-gap" },
+        [
+          { id: "comfortable", label: "Comfortable" },
+          { id: "balanced", label: "Balanced" },
+          { id: "strict", label: "Strict" },
+        ].map((opt) =>
+          el("button", {
+            type: "button",
+            className: "btn btn-sm " + (currentComfort === opt.id ? "btn-primary" : "btn-secondary"),
+            text: opt.label,
+            onClick: async () => {
+              if (currentComfort === opt.id) return;
+              try {
+                await api("PATCH", "/api/settings/server", { securityComfortLevel: opt.id });
+                showToast("Security comfort level set to " + opt.label + ".");
+                await loadSecurityPanel();
+              } catch (err) {
+                showToast(err.message);
+              }
+            },
+          }),
+        ),
+      ),
+    ]),
+    el("div", { className: "stack-xs" }, [
+      el("span", { className: "eyebrow", text: "Unlock Session Duration" }),
+      el(
+        "div",
+        { className: "row-gap" },
+        [
+          { ttl: 0, label: "Always ask" },
+          { ttl: 15, label: "15m" },
+          { ttl: 30, label: "30m" },
+          { ttl: 60, label: "1h" },
+          { ttl: 480, label: "8h" },
+        ].map((opt) =>
+          el("button", {
+            type: "button",
+            className: "btn btn-sm " + (currentTtl === opt.ttl ? "btn-primary" : "btn-secondary"),
+            text: opt.label,
+            onClick: async () => {
+              if (currentTtl === opt.ttl) return;
+              try {
+                await api("PATCH", "/api/settings/server", { adminUnlockTtlMinutes: opt.ttl });
+                showToast("Admin unlock session duration updated.");
+                await loadSecurityPanel();
+              } catch (err) {
+                showToast(err.message);
+              }
+            },
+          }),
+        ),
+      ),
+    ]),
+    el("div", { className: "row-gap" }, [
+      sessionUnlocked
+        ? el("button", {
+            type: "button",
+            className: "btn btn-secondary btn-sm",
+            text: "Lock Session Now",
+            onClick: async () => {
+              try {
+                state.adminPin = "";
+                const sideInput = $("admin-pin-input");
+                if (sideInput) sideInput.value = "";
+                await api("POST", "/api/admin/lock", {}, { skipPinPrompt: true });
+                showToast("Admin session locked on this browser.");
+                await loadSecurityPanel();
+              } catch (err) {
+                showToast(err.message);
+              }
+            },
+          })
+        : el("button", {
+            type: "button",
+            className: "btn btn-primary btn-sm",
+            text:
+              webauthnSupported() && state.hasPasskeys
+                ? "Unlock with Passkey / PIN"
+                : "Unlock Session",
+            onClick: async () => {
+              const unlocked = await requestAdminUnlockModal(
+                "Verify once with Passkey (Face ID / Touch ID) or Admin PIN to unlock sensitive actions.",
+                "sensitive",
+              );
+              if (unlocked) {
+                showToast("Admin session unlocked.");
+                await loadSecurityPanel();
+              }
+            },
+          }),
+    ]),
+  ]);
+
+  // 0b. Passkeys (Face ID / Touch ID via WebAuthn) card
+  let passkeyLabelVal = defaultPasskeyDeviceLabel();
+  const passkeyListWrap = el("div", { className: "device-list" });
+  if (state.passkeys.length === 0) {
+    passkeyListWrap.appendChild(
+      el("div", {
+        className: "muted tiny",
+        text: "No passkeys registered yet. Add one on this iPhone or Mac to sign in and unlock Admin sessions with Face ID / Touch ID.",
+      }),
+    );
+  } else {
+    for (const pk of state.passkeys) {
+      passkeyListWrap.appendChild(
+        el("div", { className: "device-row" }, [
+          el("div", { className: "min-w-0" }, [
+            el("strong", { text: pk.label || "Passkey" }),
+            el("div", {
+              className: "muted tiny mono",
+              text:
+                "Added " +
+                String(pk.createdAt || "").slice(0, 10) +
+                (pk.lastUsedAt ? " · Last used " + String(pk.lastUsedAt).slice(0, 10) : ""),
+            }),
+          ]),
+          el("button", {
+            type: "button",
+            className: "btn btn-danger btn-sm",
+            text: "Remove",
+            onClick: async () => {
+              try {
+                await api("DELETE", "/api/auth/passkeys/" + encodeURIComponent(pk.id));
+                showToast("Passkey removed.");
+                await loadSecurityPanel();
+              } catch (err) {
+                showToast(err.message);
+              }
+            },
+          }),
+        ]),
+      );
+    }
+  }
+
+  const passkeyCard = el("div", { className: "card stack-sm" }, [
+    el("div", { className: "security-card-head" }, [
+      el("div", { className: "row-gap" }, [
+        el("span", { className: "agent-avatar role-indigo" }, [svgIcon("key", 15)]),
+        el("div", {}, [
+          el("strong", { text: "Passkeys (Face ID / Touch ID)" }),
+          el("div", {
+            className: "muted tiny",
+            text: webauthnSupported()
+              ? "Use Safari / Chrome Passkeys on " + (state.passkeyRpId || window.location.hostname) + " for 1-tap sign-in and Admin unlock."
+              : "Passkeys require HTTPS (or localhost) in a WebAuthn-compatible browser.",
+          }),
+        ]),
+      ]),
+      el("span", {
+        className: "pill tiny " + (state.passkeys.length > 0 ? "pill-ok" : "pill-muted"),
+        text: state.passkeys.length + " Active",
+      }),
+    ]),
+    passkeyListWrap,
+    el(
+      "form",
+      {
+        className: "row-gap",
+        onSubmit: async (ev) => {
+          ev.preventDefault();
+          try {
+            await registerPasskeyFlow(passkeyLabelVal);
+            showToast("Passkey registered! You can now use Face ID / Touch ID on this device.");
+            await loadSecurityPanel();
+          } catch (err) {
+            showToast(err.message || "Passkey registration failed.");
+          }
+        },
+      },
+      [
+        el("input", {
+          type: "text",
+          className: "input flex-1",
+          value: passkeyLabelVal,
+          placeholder: "Device label (e.g. iPhone Safari)",
+          onInput: (ev) => {
+            passkeyLabelVal = ev.target.value;
+          },
+        }),
+        el("button", {
+          type: "submit",
+          className: "btn btn-primary btn-sm",
+          disabled: !webauthnSupported(),
+          text: "Add Passkey",
+        }),
+      ],
+    ),
+  ]);
 
   // 1. Admin PIN setup & update card
   const pinCard = el("div", { className: "card stack-sm" });
@@ -4183,7 +4656,7 @@ function renderSecurityPanel() {
     devCard.appendChild(devList);
   }
 
-  const leftCol = el("div", { className: "security-col" }, [pinCard, bridgeCard]);
+  const leftCol = el("div", { className: "security-col" }, [comfortCard, passkeyCard, pinCard, bridgeCard]);
   const rightCol = el("div", { className: "security-col" }, [provCard, devCard]);
   shell.appendChild(el("div", { className: "security-grid" }, [leftCol, rightCol]));
   panel.appendChild(shell);
@@ -4213,6 +4686,7 @@ async function enterConsole(token, remember = true) {
   const info = await api("GET", "/api/info");
   state.hostInfo = info;
   state.adminPinConfigured = info.adminPinConfigured !== false;
+  state.hasPasskeys = Boolean(info.hasPasskeys);
   state.bridgePaused = Boolean(info.paused);
   updatePinSetupBanner();
   const hostLabel = (info.hostName || info.name || "SapBot") + " · " + (window.location.host || info.mode || "local") + (info.version ? " · v" + info.version : "");
@@ -4366,6 +4840,26 @@ function wireEvents() {
     }
   });
 
+  const passkeyLoginBtn = $("passkey-login-btn");
+  if (passkeyLoginBtn) {
+    passkeyLoginBtn.addEventListener("click", async () => {
+      showAuthError("");
+      passkeyLoginBtn.disabled = true;
+      try {
+        const res = await signInWithPasskeyFlow();
+        if (res.pendingApproval) {
+          showAuthError("Device pending owner approval. Approve this device from an existing SapBot session and retry.");
+          return;
+        }
+        await enterConsole(res.token, Boolean($("login-remember")?.checked));
+      } catch (err) {
+        showAuthError(err.message || "Passkey sign-in failed.");
+      } finally {
+        passkeyLoginBtn.disabled = false;
+      }
+    });
+  }
+
   $("setup-form").addEventListener("submit", async (ev) => {
     ev.preventDefault();
     showAuthError("");
@@ -4405,19 +4899,39 @@ function wireEvents() {
   if (estopBannerClear) estopBannerClear.addEventListener("click", () => void toggleEstopAction(true));
 
   const pinModalCancel = $("pin-modal-cancel");
-  if (pinModalCancel) pinModalCancel.addEventListener("click", () => closePinPromptModal());
+  if (pinModalCancel) pinModalCancel.addEventListener("click", () => closePinPromptModal(null));
+
+  const pinModalPasskeyBtn = $("pin-modal-passkey-btn");
+  if (pinModalPasskeyBtn) {
+    pinModalPasskeyBtn.addEventListener("click", async () => {
+      pinModalPasskeyBtn.disabled = true;
+      try {
+        const verified = await unlockAdminWithPasskeyFlow();
+        closePinPromptModal({ passkeyProofToken: verified.criticalProofToken, sessionUnlocked: Boolean(verified.unlocked) });
+      } catch (err) {
+        showToast(err.message || "Passkey unlock failed.");
+      } finally {
+        pinModalPasskeyBtn.disabled = false;
+      }
+    });
+  }
 
   const pinModalForm = $("pin-modal-form");
   if (pinModalForm) {
-    pinModalForm.addEventListener("submit", (ev) => {
+    pinModalForm.addEventListener("submit", async (ev) => {
       ev.preventDefault();
       const pinVal = $("pin-modal-input").value.trim();
       if (!pinVal) return;
-      state.adminPin = pinVal;
-      const sideInput = $("admin-pin-input");
-      if (sideInput) sideInput.value = pinVal;
-      closePinPromptModal();
-      showToast("Admin PIN unlocked for this session — please click the action again to continue.");
+      try {
+        const statusData = await api("POST", "/api/admin/unlock", { pin: pinVal }, { skipPinPrompt: true });
+        state.adminUnlockStatus = statusData;
+        state.adminPin = pinVal;
+        const sideInput = $("admin-pin-input");
+        if (sideInput) sideInput.value = pinVal;
+        closePinPromptModal({ pin: pinVal, sessionUnlocked: Boolean(statusData?.unlocked) });
+      } catch (err) {
+        showToast(err.message || "Invalid Admin PIN.");
+      }
     });
   }
 
@@ -4510,6 +5024,17 @@ async function boot() {
     if (desc.authConfigured === false) {
       const setupBtn = document.querySelector('[data-auth-tab="setup"]');
       if (setupBtn) setupBtn.click();
+    } else if (webauthnSupported()) {
+      fetch("/api/auth/passkeys/status")
+        .then((r) => (r.ok ? r.json() : null))
+        .then((pkStatus) => {
+          if (pkStatus && pkStatus.hasPasskeys) {
+            state.hasPasskeys = true;
+            const pkBtn = $("passkey-login-btn");
+            if (pkBtn) pkBtn.classList.remove("hidden");
+          }
+        })
+        .catch(() => {});
     }
   } catch {
     $("host-meta").textContent = "SapBot Host";

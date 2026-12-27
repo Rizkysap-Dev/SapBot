@@ -66,6 +66,10 @@ export const WEB_DASHBOARD_HTML = `<!doctype html>
           <button type="submit" class="btn btn-primary btn-full">
             <span>Sign In</span>
           </button>
+          <button type="button" id="passkey-login-btn" class="btn btn-secondary btn-full hidden">
+            ${staticIcon("shieldCheck", 15)}
+            <span>Sign In with Passkey (Face ID / Touch ID)</span>
+          </button>
         </form>
 
         <form id="setup-form" class="auth-form hidden">
@@ -364,6 +368,10 @@ export const WEB_DASHBOARD_HTML = `<!doctype html>
             <p id="pin-modal-desc" class="muted tiny modal-desc">Enter your Remote Admin PIN to authorize this protected action.</p>
           </div>
         </div>
+        <button type="button" id="pin-modal-passkey-btn" class="btn btn-primary btn-full hidden">
+          ${staticIcon("shieldCheck", 15)}
+          <span>Unlock with Passkey (Face ID / Touch ID)</span>
+        </button>
         <label class="field">
           <span class="eyebrow">Admin PIN</span>
           <div class="input-group has-trail">

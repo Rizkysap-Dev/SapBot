@@ -52,6 +52,67 @@ function hashAuthDeviceToken(token: string): string {
   return createHash("sha256").update(token, "utf8").digest("hex");
 }
 
+export interface AuthPasskeyRecord {
+  id: string;
+  userId: string;
+  credentialId: string;
+  label: string;
+  publicKeyJwk: string;
+  algorithm: number;
+  signCount: number;
+  transports: string[];
+  createdAt: string;
+  lastUsedAt: string | null;
+}
+
+export interface AuthPasskeySummary {
+  id: string;
+  userId: string;
+  credentialId: string;
+  label: string;
+  algorithm: number;
+  transports: string[];
+  createdAt: string;
+  lastUsedAt: string | null;
+}
+
+interface AuthPasskeyRow {
+  id: string;
+  user_id: string;
+  credential_id: string;
+  label: string;
+  public_key_jwk: string;
+  algorithm: number;
+  sign_count: number;
+  transports_json: string;
+  created_at: string;
+  last_used_at: string | null;
+}
+
+function mapAuthPasskeyRow(row: AuthPasskeyRow): AuthPasskeyRecord {
+  let transports: string[] = [];
+  try {
+    const parsed = JSON.parse(row.transports_json) as unknown;
+    if (Array.isArray(parsed)) {
+      transports = parsed.filter((item): item is string => typeof item === "string");
+    }
+  } catch {
+    transports = [];
+  }
+  return {
+    id: row.id,
+    userId: row.user_id,
+    credentialId: row.credential_id,
+    label: row.label,
+    publicKeyJwk: row.public_key_jwk,
+    algorithm: row.algorithm,
+    signCount: row.sign_count,
+    transports,
+    createdAt: row.created_at,
+    lastUsedAt: row.last_used_at,
+  };
+}
+
 /**
  * Modular SQLite store for built-in single-owner authentication and device sessions.
  */
@@ -279,5 +340,98 @@ export class AuthStore {
   cleanupExpiredAuthDevices(nowIsoStr = nowIso()): number {
     const res = this.#db.prepare("DELETE FROM auth_devices WHERE expires_at <= ?").run(nowIsoStr);
     return Number(res.changes ?? 0);
+  }
+
+  getPrimaryAuthUser(): { id: string; username: string } | null {
+    const row = this.#db
+      .prepare("SELECT id, username FROM auth_users ORDER BY created_at ASC LIMIT 1")
+      .get() as { id: string; username: string } | undefined;
+    return row ?? null;
+  }
+
+  hasAuthPasskeys(): boolean {
+    const row = this.#db.prepare("SELECT COUNT(*) AS cnt FROM auth_passkeys").get() as { cnt: number };
+    return row.cnt > 0;
+  }
+
+  listAuthPasskeys(userId?: string): AuthPasskeySummary[] {
+    const rows = (userId
+      ? this.#db.prepare("SELECT * FROM auth_passkeys WHERE user_id = ? ORDER BY created_at DESC").all(userId)
+      : this.#db
+          .prepare("SELECT * FROM auth_passkeys ORDER BY created_at DESC")
+          .all()) as unknown as AuthPasskeyRow[];
+    return rows.map((row) => {
+      const full = mapAuthPasskeyRow(row);
+      return {
+        id: full.id,
+        userId: full.userId,
+        credentialId: full.credentialId,
+        label: full.label,
+        algorithm: full.algorithm,
+        transports: full.transports,
+        createdAt: full.createdAt,
+        lastUsedAt: full.lastUsedAt,
+      };
+    });
+  }
+
+  getAuthPasskeyByCredentialId(credentialId: string): AuthPasskeyRecord | null {
+    const row = this.#db
+      .prepare("SELECT * FROM auth_passkeys WHERE credential_id = ?")
+      .get(credentialId.trim()) as AuthPasskeyRow | undefined;
+    return row ? mapAuthPasskeyRow(row) : null;
+  }
+
+  createAuthPasskey(input: {
+    userId: string;
+    credentialId: string;
+    label: string;
+    publicKeyJwk: string;
+    algorithm: number;
+    signCount: number;
+    transports?: string[];
+  }): AuthPasskeySummary {
+    const id = randomUUID();
+    const now = nowIso();
+    const cleanLabel = input.label.trim().slice(0, 80) || "Passkey";
+    const transports = (input.transports ?? []).filter((t) => typeof t === "string").slice(0, 8);
+    this.#db
+      .prepare(
+        `INSERT INTO auth_passkeys (id, user_id, credential_id, label, public_key_jwk, algorithm, sign_count, transports_json, created_at, last_used_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
+      )
+      .run(
+        id,
+        input.userId,
+        input.credentialId.trim(),
+        cleanLabel,
+        input.publicKeyJwk,
+        input.algorithm,
+        Math.max(0, Math.floor(input.signCount)),
+        JSON.stringify(transports),
+        now,
+      );
+    return {
+      id,
+      userId: input.userId,
+      credentialId: input.credentialId.trim(),
+      label: cleanLabel,
+      algorithm: input.algorithm,
+      transports,
+      createdAt: now,
+      lastUsedAt: null,
+    };
+  }
+
+  touchAuthPasskeyUsage(id: string, nextSignCount: number): void {
+    const now = nowIso();
+    this.#db
+      .prepare("UPDATE auth_passkeys SET sign_count = ?, last_used_at = ? WHERE id = ?")
+      .run(Math.max(0, Math.floor(nextSignCount)), now, id);
+  }
+
+  deleteAuthPasskey(id: string): boolean {
+    const res = this.#db.prepare("DELETE FROM auth_passkeys WHERE id = ?").run(id);
+    return Number(res.changes ?? 0) > 0;
   }
 }
