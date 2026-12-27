@@ -180,7 +180,7 @@ export async function handleChannelsWorkflowsRoutes(ctx: RouteContext): Promise<
   }
 
   if (pathname === "/api/channels" && method === "POST") {
-    if (!auth.requireAdminPinHttp(req, res, "Create channel")) {
+    if (!auth.requireAdminPinHttp(req, res, "Create channel", { tier: "daily" })) {
       return true;
     }
     const parsed = CreateChannelInputSchema.parse(await readJsonBody(req));
@@ -229,7 +229,7 @@ export async function handleChannelsWorkflowsRoutes(ctx: RouteContext): Promise<
   if (channelItemMatch) {
     const channelId = decodeRouteParam(channelItemMatch[1], "channelId");
     if (method === "PATCH") {
-      if (!auth.requireAdminPinHttp(req, res, `Update channel "${channelId}"`)) {
+      if (!auth.requireAdminPinHttp(req, res, `Update channel "${channelId}"`, { tier: "daily" })) {
         return true;
       }
       const body = JsonRecordSchema.parse(await readJsonBody(req));
@@ -239,7 +239,7 @@ export async function handleChannelsWorkflowsRoutes(ctx: RouteContext): Promise<
       return true;
     }
     if (method === "DELETE") {
-      if (!auth.requireAdminPinHttp(req, res, `Delete channel "${channelId}"`)) {
+      if (!auth.requireAdminPinHttp(req, res, `Delete channel "${channelId}"`, { tier: "daily" })) {
         return true;
       }
       const deleted = orchestrator.deleteChannel(channelId);
@@ -251,7 +251,7 @@ export async function handleChannelsWorkflowsRoutes(ctx: RouteContext): Promise<
   const channelClearMatch = pathname.match(/^\/api\/channels\/([^/]+)\/clear$/);
   if (channelClearMatch && method === "POST") {
     const channelId = decodeRouteParam(channelClearMatch[1], "channelId");
-    if (!auth.requireAdminPinHttp(req, res, `Clear channel "${channelId}"`)) {
+    if (!auth.requireAdminPinHttp(req, res, `Clear channel "${channelId}"`, { tier: "daily" })) {
       return true;
     }
     const cleared = orchestrator.clearChannelMessages(channelId);
@@ -262,7 +262,7 @@ export async function handleChannelsWorkflowsRoutes(ctx: RouteContext): Promise<
   const channelCompactMatch = pathname.match(/^\/api\/channels\/([^/]+)\/compact$/);
   if (channelCompactMatch && method === "POST") {
     const channelId = decodeRouteParam(channelCompactMatch[1], "channelId");
-    if (!auth.requireAdminPinHttp(req, res, `Compact channel "${channelId}"`)) {
+    if (!auth.requireAdminPinHttp(req, res, `Compact channel "${channelId}"`, { tier: "daily" })) {
       return true;
     }
     const channel = orchestrator.compactChannel(channelId);
@@ -417,7 +417,7 @@ export async function handleChannelsWorkflowsRoutes(ctx: RouteContext): Promise<
 
   if (pathname === "/api/workflows" && method === "POST") {
     const parsed = CreateWorkflowInputSchema.parse(await readJsonBody(req));
-    if (!auth.requireAdminPinHttp(req, res, `Create workflow "${parsed.name}"`)) {
+    if (!auth.requireAdminPinHttp(req, res, `Create workflow "${parsed.name}"`, { tier: "daily" })) {
       return true;
     }
     const workflow = orchestrator.createWorkflow(parsed);
@@ -429,7 +429,7 @@ export async function handleChannelsWorkflowsRoutes(ctx: RouteContext): Promise<
   if (wfRunMatch && method === "POST") {
     const workflowId = decodeRouteParam(wfRunMatch[1], "workflowId");
     const body = RunWorkflowBodySchema.parse(await readJsonBody(req));
-    if (!auth.requireAdminPinHttp(req, res, `Run workflow "${workflowId}"`)) {
+    if (!auth.requireAdminPinHttp(req, res, `Run workflow "${workflowId}"`, { tier: "daily" })) {
       return true;
     }
     const run = await orchestrator.runWorkflow(workflowId, body.input ?? "");
@@ -442,7 +442,7 @@ export async function handleChannelsWorkflowsRoutes(ctx: RouteContext): Promise<
     const runId = decodeRouteParam(wfResumeMatch[1], "runId");
     const rawBody = await readJsonBody(req);
     const parsed = ResumeWorkflowRunInputSchema.parse(rawBody && typeof rawBody === "object" ? rawBody : {});
-    if (!auth.requireAdminPinHttp(req, res, `Resume workflow run "${runId}"`)) {
+    if (!auth.requireAdminPinHttp(req, res, `Resume workflow run "${runId}"`, { tier: "daily" })) {
       return true;
     }
     if (!orchestrator.db.getWorkflowRun(runId)) {
@@ -464,7 +464,7 @@ export async function handleChannelsWorkflowsRoutes(ctx: RouteContext): Promise<
   if (wfApproveMatch && method === "POST") {
     const runId = decodeRouteParam(wfApproveMatch[1], "runId");
     const parsed = ResolveWorkflowApprovalInputSchema.parse(await readJsonBody(req));
-    if (!auth.requireAdminPinHttp(req, res, `Resolve workflow approval "${runId}"`)) {
+    if (!auth.requireAdminPinHttp(req, res, `Resolve workflow approval "${runId}"`, { tier: "daily" })) {
       return true;
     }
     if (!orchestrator.db.getWorkflowRun(runId)) {
@@ -493,7 +493,7 @@ export async function handleChannelsWorkflowsRoutes(ctx: RouteContext): Promise<
 
   if (pathname === "/api/heartbeats/triggers" && method === "POST") {
     const parsed = CreateEventTriggerInputSchema.parse(await readJsonBody(req));
-    if (!auth.requireAdminPinHttp(req, res, `Create event trigger "${parsed.name}"`)) {
+    if (!auth.requireAdminPinHttp(req, res, `Create event trigger "${parsed.name}"`, { tier: "daily" })) {
       return true;
     }
     writeJson(res, 201, { trigger: orchestrator.createEventTrigger(parsed) });
@@ -505,7 +505,7 @@ export async function handleChannelsWorkflowsRoutes(ctx: RouteContext): Promise<
     const id = decodeRouteParam(triggerMatch[1], "triggerId");
     const body = JsonRecordSchema.parse(await readJsonBody(req));
     const parsed = UpdateEventTriggerInputSchema.parse({ ...body, id });
-    if (!auth.requireAdminPinHttp(req, res, `Update event trigger "${id}"`)) {
+    if (!auth.requireAdminPinHttp(req, res, `Update event trigger "${id}"`, { tier: "daily" })) {
       return true;
     }
     const trigger = orchestrator.updateEventTrigger(parsed);
@@ -515,7 +515,7 @@ export async function handleChannelsWorkflowsRoutes(ctx: RouteContext): Promise<
 
   if (triggerMatch && method === "DELETE") {
     const id = decodeRouteParam(triggerMatch[1], "triggerId");
-    if (!auth.requireAdminPinHttp(req, res, `Delete event trigger "${id}"`)) {
+    if (!auth.requireAdminPinHttp(req, res, `Delete event trigger "${id}"`, { tier: "daily" })) {
       return true;
     }
     const deleted = orchestrator.deleteEventTrigger(id);
@@ -541,7 +541,7 @@ export async function handleChannelsWorkflowsRoutes(ctx: RouteContext): Promise<
   }
 
   if (pathname === "/api/watchdog/sweep" && method === "POST") {
-    if (!auth.requireAdminPinHttp(req, res, "Run anti-stall watchdog sweep")) {
+    if (!auth.requireAdminPinHttp(req, res, "Run anti-stall watchdog sweep", { tier: "daily" })) {
       return true;
     }
     const result = await orchestrator.runWatchdogSweep();
@@ -554,7 +554,7 @@ export async function handleChannelsWorkflowsRoutes(ctx: RouteContext): Promise<
     const id = decodeRouteParam(wfPatchMatch[1], "workflowId");
     const body = JsonRecordSchema.parse(await readJsonBody(req));
     const parsed = UpdateWorkflowInputSchema.parse({ ...body, id });
-    if (!auth.requireAdminPinHttp(req, res, `Update workflow "${id}"`)) {
+    if (!auth.requireAdminPinHttp(req, res, `Update workflow "${id}"`, { tier: "daily" })) {
       return true;
     }
     const workflow = orchestrator.updateWorkflow(parsed);
@@ -564,7 +564,7 @@ export async function handleChannelsWorkflowsRoutes(ctx: RouteContext): Promise<
 
   if (wfPatchMatch && method === "DELETE") {
     const id = decodeRouteParam(wfPatchMatch[1], "workflowId");
-    if (!auth.requireAdminPinHttp(req, res, `Delete workflow "${id}"`)) {
+    if (!auth.requireAdminPinHttp(req, res, `Delete workflow "${id}"`, { tier: "daily" })) {
       return true;
     }
     const deleted = orchestrator.deleteWorkflow(id);
@@ -591,7 +591,7 @@ export async function handleChannelsWorkflowsRoutes(ctx: RouteContext): Promise<
 
   if (pathname === "/api/routines" && method === "POST") {
     const parsed = CreateRoutineInputSchema.parse(await readJsonBody(req));
-    if (!auth.requireAdminPinHttp(req, res, `Create routine "${parsed.name}"`)) {
+    if (!auth.requireAdminPinHttp(req, res, `Create routine "${parsed.name}"`, { tier: "daily" })) {
       return true;
     }
     const routine = orchestrator.createRoutine(parsed);
@@ -619,6 +619,7 @@ export async function handleChannelsWorkflowsRoutes(ctx: RouteContext): Promise<
           req,
           res,
           isToggleOnly ? `Toggle routine "${routineId}"` : `Update routine "${routineId}"`,
+          { tier: "daily" },
         )
       ) {
         return true;
@@ -637,7 +638,7 @@ export async function handleChannelsWorkflowsRoutes(ctx: RouteContext): Promise<
       return true;
     }
     if (method === "DELETE") {
-      if (!auth.requireAdminPinHttp(req, res, `Delete routine "${routineId}"`)) {
+      if (!auth.requireAdminPinHttp(req, res, `Delete routine "${routineId}"`, { tier: "daily" })) {
         return true;
       }
       const deleted = orchestrator.deleteRoutine(routineId);
@@ -649,7 +650,7 @@ export async function handleChannelsWorkflowsRoutes(ctx: RouteContext): Promise<
   const routineRunMatch = pathname.match(/^\/api\/routines\/([^/]+)\/run$/);
   if (routineRunMatch && method === "POST") {
     const routineId = decodeRouteParam(routineRunMatch[1], "routineId");
-    if (!auth.requireAdminPinHttp(req, res, `Run routine "${routineId}"`)) {
+    if (!auth.requireAdminPinHttp(req, res, `Run routine "${routineId}"`, { tier: "daily" })) {
       return true;
     }
     const routine = await orchestrator.runRoutineNow(routineId);
@@ -685,7 +686,7 @@ export async function handleChannelsWorkflowsRoutes(ctx: RouteContext): Promise<
 
   if (pathname === "/api/routine-flows" && method === "POST") {
     const parsed = CreateRoutineFlowLinkInputSchema.parse(await readJsonBody(req));
-    if (!auth.requireAdminPinHttp(req, res, "Create routine flow link")) {
+    if (!auth.requireAdminPinHttp(req, res, "Create routine flow link", { tier: "daily" })) {
       return true;
     }
     const link = orchestrator.createRoutineFlowLink(parsed);
@@ -696,7 +697,7 @@ export async function handleChannelsWorkflowsRoutes(ctx: RouteContext): Promise<
   const rfDelMatch = pathname.match(/^\/api\/routine-flows\/([^/]+)$/);
   if (rfDelMatch && method === "DELETE") {
     const id = decodeRouteParam(rfDelMatch[1], "routineFlowId");
-    if (!auth.requireAdminPinHttp(req, res, `Delete routine flow link "${id}"`)) {
+    if (!auth.requireAdminPinHttp(req, res, `Delete routine flow link "${id}"`, { tier: "daily" })) {
       return true;
     }
     writeJson(res, 200, { deleted: orchestrator.deleteRoutineFlowLink(id) });
@@ -710,7 +711,7 @@ export async function handleChannelsWorkflowsRoutes(ctx: RouteContext): Promise<
 
   if (pathname === "/api/webhooks" && method === "POST") {
     const parsed = CreateWebhookInputSchema.parse(await readJsonBody(req));
-    if (!auth.requireAdminPinHttp(req, res, `Create webhook "${parsed.name}"`)) {
+    if (!auth.requireAdminPinHttp(req, res, `Create webhook "${parsed.name}"`, { tier: "standard" })) {
       return true;
     }
     const webhook = orchestrator.createWebhook(parsed);
@@ -721,7 +722,7 @@ export async function handleChannelsWorkflowsRoutes(ctx: RouteContext): Promise<
   const webhookDelMatch = pathname.match(/^\/api\/webhooks\/([^/]+)$/);
   if (webhookDelMatch && method === "DELETE") {
     const id = decodeRouteParam(webhookDelMatch[1], "webhookId");
-    if (!auth.requireAdminPinHttp(req, res, `Delete webhook "${id}"`)) {
+    if (!auth.requireAdminPinHttp(req, res, `Delete webhook "${id}"`, { tier: "standard" })) {
       return true;
     }
     const deleted = orchestrator.deleteWebhook(id);

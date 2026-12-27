@@ -342,6 +342,7 @@ describe("SETUP-01 & SETUP-03: Configurable Bundle Preview, Mandate Preservation
     });
     const bridge = new HostBridgeServer({ orchestrator, host: "127.0.0.1", port: 0 });
     const info = await bridge.start();
+    orchestrator.updateServerSettings({ securityComfortLevel: "strict" });
     const adminPin = "991122";
     bridge.setAdminPin(adminPin);
     const baseUrl = `http://127.0.0.1:${info.port}`;

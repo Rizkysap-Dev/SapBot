@@ -786,14 +786,16 @@ export class BridgeWsHub {
 
     const headerPin =
       typeof req.headers["x-sapbot-admin-pin"] === "string" ? req.headers["x-sapbot-admin-pin"].trim() : "";
-    if (preAuth && headerPin) {
-      const pinCheck = this.auth.verifyAdminPinValue(req, headerPin, "Remote Desktop WebSocket stream");
-      if (!pinCheck.ok) {
-        if (ws.readyState === WebSocket.OPEN) {
-          ws.send(JSON.stringify({ type: "error", error: pinCheck.error }));
+    if (preAuth && (headerPin || this.auth.hasActiveAdminUnlockSession(req, preAuth))) {
+      if (headerPin) {
+        const pinCheck = this.auth.verifyAdminPinValue(req, headerPin, "Remote Desktop WebSocket stream");
+        if (!pinCheck.ok) {
+          if (ws.readyState === WebSocket.OPEN) {
+            ws.send(JSON.stringify({ type: "error", error: pinCheck.error }));
+          }
+          ws.close(4003, "Admin PIN required");
+          return;
         }
-        ws.close(4003, "Admin PIN required");
-        return;
       }
       if (authMeta?.viaTicket && ws.readyState === WebSocket.OPEN) {
         ws.send(JSON.stringify({ type: "auth.ok" }));
@@ -840,20 +842,23 @@ export class BridgeWsHub {
             if (authCtx.deviceId) {
               this.wsDeviceIds.set(ws, authCtx.deviceId);
             }
-            const suppliedPin = typeof parsed.adminPin === "string" ? parsed.adminPin : headerPin;
-            const pinCheck = this.auth.verifyAdminPinValue(
-              req,
-              suppliedPin,
-              "Remote Desktop WebSocket stream",
-            );
-            if (!pinCheck.ok) {
-              clearTimeout(authTimer);
-              ws.removeListener("message", onAuthMessage);
-              if (ws.readyState === WebSocket.OPEN) {
-                ws.send(JSON.stringify({ type: "error", error: pinCheck.error }));
+            const suppliedPin = typeof parsed.adminPin === "string" ? parsed.adminPin.trim() : headerPin;
+            const sessionAuthorized = !suppliedPin && this.auth.hasActiveAdminUnlockSession(req, authCtx);
+            if (!sessionAuthorized) {
+              const pinCheck = this.auth.verifyAdminPinValue(
+                req,
+                suppliedPin,
+                "Remote Desktop WebSocket stream",
+              );
+              if (!pinCheck.ok) {
+                clearTimeout(authTimer);
+                ws.removeListener("message", onAuthMessage);
+                if (ws.readyState === WebSocket.OPEN) {
+                  ws.send(JSON.stringify({ type: "error", error: pinCheck.error }));
+                }
+                ws.close(4003, "Admin PIN required");
+                return;
               }
-              ws.close(4003, "Admin PIN required");
-              return;
             }
             attached = true;
             clearTimeout(authTimer);

@@ -463,6 +463,7 @@ describe("Phase 2A: Core Hardening & Audit Logs", () => {
     });
 
     const adminPin = "445566";
+    orchestrator.updateServerSettings({ securityComfortLevel: "strict" });
     bridge.setAdminPin(adminPin);
     const baseUrl = `http://127.0.0.1:${info.port}`;
 

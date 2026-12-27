@@ -209,6 +209,7 @@ describe("Phase 4 Routine Update CRUD & PATCH /api/routines/:id", () => {
     });
 
     const info = await bridge.start();
+    orchestrator.updateServerSettings({ securityComfortLevel: "strict" });
     bridge.setAdminPin("778899");
     const baseUrl = `http://127.0.0.1:${info.port}`;
     const authHeaders = {

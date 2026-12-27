@@ -182,6 +182,7 @@ describe("Wave 4B: Audit Log Filters & Admin-PIN Endpoint Parity", () => {
     const db = new SapBotDatabase(path.join(dir, "sapbot.db"));
     const wm = new WorkspaceManager(dir);
     const orch = new SapBotOrchestrator({ db, workspaceManager: wm });
+    orch.updateServerSettings({ securityComfortLevel: "strict" });
     const server = new HostBridgeServer({ orchestrator: orch, host: "127.0.0.1", port: 0 });
     try {
       const started = await server.start();

@@ -79,7 +79,7 @@ export async function handleA2AAndPluginRoutes(ctx: RouteContext): Promise<boole
   }
 
   if (pathname === "/api/plugins/reload" && method === "POST") {
-    if (!auth.requireAdminPinHttp(req, res, "Reload user plugins")) {
+    if (!auth.requireAdminPinHttp(req, res, "Reload user plugins", { tier: "sensitive" })) {
       return true;
     }
     const snapshot = orchestrator.reloadUserPlugins();

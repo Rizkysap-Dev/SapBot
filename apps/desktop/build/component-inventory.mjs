@@ -18,7 +18,9 @@ export default async function afterPack(context) {
   const components = [];
   for (const file of entries.sort()) {
     if (!/(?:^|\/)node_modules\/(?:@[^/]+\/)?[^/]+\/package\.json$/.test(file)) continue;
-    const { name, version, license, repository } = JSON.parse(extractFile(archive, file).toString());
+    // @electron/asar splits paths by platform path.sep, so convert normalized POSIX keys on Windows.
+    const archivePath = path.sep === "/" ? file : file.replaceAll("/", path.sep);
+    const { name, version, license, repository } = JSON.parse(extractFile(archive, archivePath).toString());
     if (!name || !version) throw new Error(`Missing package identity in ${file}`);
     const prefix = file.slice(0, -"package.json".length);
     const notices = entries.filter(

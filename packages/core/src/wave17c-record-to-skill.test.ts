@@ -309,6 +309,7 @@ describe("Wave 17C — Record-to-Skill (Deterministic Browser Skills + Checkpoin
     });
 
     const server = new HostBridgeServer({ orchestrator, host: "127.0.0.1", port: 0 });
+    orchestrator.updateServerSettings({ securityComfortLevel: "strict" });
     server.setAdminPin("123456");
     const started = await server.start();
     const baseUrl = `http://127.0.0.1:${started.port}`;

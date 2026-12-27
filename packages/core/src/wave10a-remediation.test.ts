@@ -793,6 +793,7 @@ console.log(JSON.stringify({ type: "step_finish", part: { reason: "stop" } }));
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${info.token}` },
         body: JSON.stringify({ username: "owner", password: "StrongPassword123!" }),
       });
+      orchestrator.updateServerSettings({ securityComfortLevel: "strict" });
       bridge.setAdminPin("2468");
 
       // Per-IP lockout is NOT reset by a valid login from another IP

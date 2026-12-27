@@ -78,6 +78,7 @@ describe("Wave 1 MCP Foundation: Update, Secret Masking, HTTP Streamable/SSE & S
 
     // Updating non-secret fields while sending back MCP_SECRET_MASK preserves raw secret
     const info = await bridge.start();
+    orchestrator.updateServerSettings({ securityComfortLevel: "strict" });
     bridge.setAdminPin("554433");
     const baseUrl = `http://127.0.0.1:${info.port}`;
     const authHeaders = {

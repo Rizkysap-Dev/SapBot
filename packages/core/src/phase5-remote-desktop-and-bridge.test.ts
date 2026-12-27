@@ -321,6 +321,7 @@ describe("Phase 5 Remote Desktop, Multi-Display Control & Mobile Bridge", () => 
     });
 
     const info = await bridge.start();
+    orchestrator.updateServerSettings({ securityComfortLevel: "strict" });
     bridge.setAdminPin("554433");
     const baseUrl = `http://127.0.0.1:${info.port}`;
     const authHeaders = {

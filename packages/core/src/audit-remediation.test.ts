@@ -1714,6 +1714,7 @@ describe("Audit Remediation — Klaster 3 (Runtime, Bridges, Database & Stabilit
     const orchestrator = new SapBotOrchestrator({ db, workspaceManager, routinePollMs: 0 });
     const bridge = new HostBridgeServer({ orchestrator, port: 0, host: "127.0.0.1" });
     await bridge.start();
+    orchestrator.updateServerSettings({ securityComfortLevel: "strict" });
     bridge.setAdminPin("994411");
     cleanups.push(async () => {
       await bridge.stop();
@@ -2232,6 +2233,7 @@ describe("Audit Remediation — Klaster 3 (Runtime, Bridges, Database & Stabilit
     });
     const info = await bridge.start();
     cleanups.push(() => bridge.stop());
+    orchestrator.updateServerSettings({ securityComfortLevel: "strict" });
     bridge.setAdminPin("2468");
 
     const baseUrl = `http://127.0.0.1:${info.port}`;

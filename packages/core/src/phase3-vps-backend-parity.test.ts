@@ -54,6 +54,7 @@ async function createTestServer(mode: "local" | "vps" = "vps") {
     mode,
     version: "0.3.0-test",
   });
+  orchestrator.updateServerSettings({ securityComfortLevel: "strict" });
   const bridge = new HostBridgeServer({
     orchestrator,
     host: "127.0.0.1",

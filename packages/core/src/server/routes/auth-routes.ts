@@ -35,6 +35,7 @@ function buildInfoPayload(
   info: HostBridgeInfo,
   extras?: Record<string, unknown>,
 ): Record<string, unknown> {
+  const unlockStatus = ctx.auth.getAdminUnlockStatus(ctx.req, ctx.authContext);
   return {
     hostName: info.hostName,
     messageOperationReceipts: true,
@@ -50,6 +51,10 @@ function buildInfoPayload(
     dbPath: ctx.orchestrator.db.path,
     paused: info.paused,
     adminPinConfigured: info.adminPinConfigured,
+    securityComfortLevel: unlockStatus.comfortLevel,
+    adminUnlockTtlMinutes: unlockStatus.ttlMinutes,
+    adminSessionUnlocked: unlockStatus.unlocked,
+    adminSessionExpiresAt: unlockStatus.expiresAt,
     environmentId: info.environmentId,
     authConfigured: ctx.orchestrator.db.hasAuthUsers(),
     currentDeviceId: ctx.authContext.deviceId,
@@ -359,7 +364,7 @@ export async function handleAuthRoutes(ctx: RouteContext): Promise<boolean> {
       return true;
     }
     if (auth.hasAdminPin()) {
-      if (!auth.requireAdminPinHttp(req, res, "Initialize Owner login account")) {
+      if (!auth.requireAdminPinHttp(req, res, "Initialize Owner login account", { tier: "critical" })) {
         return true;
       }
     } else if (authContext.kind !== "master") {
@@ -398,7 +403,7 @@ export async function handleAuthRoutes(ctx: RouteContext): Promise<boolean> {
   }
 
   if (method === "POST" && pathname === "/api/bridge/rotate-token") {
-    if (!auth.requireAdminPinHttp(req, res, "Rotate host bridge pairing token")) {
+    if (!auth.requireAdminPinHttp(req, res, "Rotate host bridge pairing token", { tier: "critical" })) {
       return true;
     }
     const freshToken = ctx.rotateToken();
@@ -429,7 +434,7 @@ export async function handleAuthRoutes(ctx: RouteContext): Promise<boolean> {
   }
 
   if (method === "POST" && pathname === "/api/bridge/pause") {
-    if (!auth.requireAdminPinHttp(req, res, "Update host mobile bridge pause state")) {
+    if (!auth.requireAdminPinHttp(req, res, "Update host mobile bridge pause state", { tier: "sensitive" })) {
       return true;
     }
     const body = z.object({ paused: z.boolean() }).parse(await readJsonBody(req));
@@ -440,7 +445,7 @@ export async function handleAuthRoutes(ctx: RouteContext): Promise<boolean> {
   }
 
   if (method === "GET" && pathname === "/api/fs/dirs") {
-    if (!auth.requireAdminPinHttp(req, res, "Browse host filesystem directories")) {
+    if (!auth.requireAdminPinHttp(req, res, "Browse host filesystem directories", { tier: "daily" })) {
       return true;
     }
     const requested = url.searchParams.get("path")?.trim() || orchestrator.workspaceManager.baseRoot;
@@ -530,7 +535,7 @@ export async function handleAuthRoutes(ctx: RouteContext): Promise<boolean> {
   }
 
   if (method === "PATCH" && pathname === "/api/auth/devices/policy") {
-    if (!auth.requireAdminPinHttp(req, res, "Update device approval policy")) {
+    if (!auth.requireAdminPinHttp(req, res, "Update device approval policy", { tier: "critical" })) {
       return true;
     }
     const body = DeviceApprovalPolicyBodySchema.parse(await readJsonBody(req));
@@ -542,7 +547,7 @@ export async function handleAuthRoutes(ctx: RouteContext): Promise<boolean> {
   const deviceApproveMatch = pathname.match(/^\/api\/auth\/devices\/([^/]+)\/approve$/);
   if (deviceApproveMatch && method === "POST") {
     const deviceId = decodeRouteParam(deviceApproveMatch[1], "deviceId");
-    if (!auth.requireAdminPinHttp(req, res, `Approve device "${deviceId}"`)) {
+    if (!auth.requireAdminPinHttp(req, res, `Approve device "${deviceId}"`, { tier: "critical" })) {
       return true;
     }
     const device = orchestrator.db.approveAuthDevice(deviceId);
@@ -563,7 +568,7 @@ export async function handleAuthRoutes(ctx: RouteContext): Promise<boolean> {
   const deviceDeleteMatch = pathname.match(/^\/api\/auth\/devices\/([^/]+)$/);
   if (deviceDeleteMatch && method === "DELETE") {
     const deviceId = decodeRouteParam(deviceDeleteMatch[1], "deviceId");
-    if (!auth.requireAdminPinHttp(req, res, `Revoke device "${deviceId}"`)) {
+    if (!auth.requireAdminPinHttp(req, res, `Revoke device "${deviceId}"`, { tier: "critical" })) {
       return true;
     }
     const device = orchestrator.db.revokeAuthDevice(deviceId);
@@ -585,6 +590,50 @@ export async function handleAuthRoutes(ctx: RouteContext): Promise<boolean> {
 
   if (method === "GET" && pathname === "/api/admin/pin-status") {
     writeJson(res, 200, { configured: auth.hasAdminPin() });
+    return true;
+  }
+
+  if (method === "GET" && pathname === "/api/admin/unlock-status") {
+    writeJson(res, 200, auth.getAdminUnlockStatus(req, authContext));
+    return true;
+  }
+
+  if (method === "POST" && pathname === "/api/admin/unlock") {
+    const body = z
+      .object({
+        pin: z.string().optional(),
+        ttlMinutes: z.number().int().min(0).max(1440).optional(),
+      })
+      .parse(await readJsonBody(req).catch(() => ({})));
+    const headerPin =
+      typeof req.headers["x-sapbot-admin-pin"] === "string" ? req.headers["x-sapbot-admin-pin"].trim() : "";
+    const presentedPin = (body.pin ?? headerPin).trim();
+    const result = auth.unlockAdminSession(req, presentedPin, authContext, body.ttlMinutes);
+    if (!result.ok) {
+      if (result.retryAfterSeconds) {
+        res.setHeader("Retry-After", String(result.retryAfterSeconds));
+      }
+      const adminPinConfigured = auth.hasAdminPin();
+      writeJson(res, result.status, {
+        error: result.error,
+        code: !adminPinConfigured
+          ? "ADMIN_PIN_NOT_CONFIGURED"
+          : result.status === 429
+            ? "ADMIN_PIN_LOCKED"
+            : "ADMIN_PIN_REQUIRED",
+        adminPinConfigured,
+        retryAfterSeconds: result.retryAfterSeconds,
+      });
+      return true;
+    }
+    writeJson(res, 200, result.statusData);
+    return true;
+  }
+
+  if (method === "POST" && pathname === "/api/admin/lock") {
+    const body = z.object({ all: z.boolean().optional() }).parse(await readJsonBody(req).catch(() => ({})));
+    const statusData = auth.lockAdminSession(req, authContext, { all: body.all === true });
+    writeJson(res, 200, statusData);
     return true;
   }
 
@@ -659,7 +708,7 @@ export async function handleAuthRoutes(ctx: RouteContext): Promise<boolean> {
       writeJson(res, 200, { configured: true });
       return true;
     }
-    if (!auth.requireAdminPinHttp(req, res, `Clear Remote Admin PIN on ${hostLabel}`)) {
+    if (!auth.requireAdminPinHttp(req, res, `Clear Remote Admin PIN on ${hostLabel}`, { tier: "critical" })) {
       return true;
     }
     auth.clearAdminPin();
@@ -673,7 +722,7 @@ export async function handleAuthRoutes(ctx: RouteContext): Promise<boolean> {
   }
 
   if (method === "GET" && pathname === "/api/diagnostics") {
-    if (!auth.requireAdminPinHttp(req, res, "Export host diagnostics")) {
+    if (!auth.requireAdminPinHttp(req, res, "Export host diagnostics", { tier: "daily" })) {
       return true;
     }
     writeJson(res, 200, orchestrator.exportDiagnostics());
@@ -686,7 +735,7 @@ export async function handleAuthRoutes(ctx: RouteContext): Promise<boolean> {
   }
 
   if (method === "POST" && pathname === "/api/estop") {
-    if (!auth.requireAdminPinHttp(req, res, "Engage Emergency Stop (ESTOP)")) {
+    if (!auth.requireAdminPinHttp(req, res, "Engage Emergency Stop (ESTOP)", { tier: "daily" })) {
       return true;
     }
     const body = (await readJsonBody(req).catch(() => ({}))) as {
@@ -704,7 +753,7 @@ export async function handleAuthRoutes(ctx: RouteContext): Promise<boolean> {
   }
 
   if (method === "DELETE" && pathname === "/api/estop") {
-    if (!auth.requireAdminPinHttp(req, res, "Release Emergency Stop (ESTOP)")) {
+    if (!auth.requireAdminPinHttp(req, res, "Release Emergency Stop (ESTOP)", { tier: "critical" })) {
       return true;
     }
     const actor = ctx.authContext.deviceId ?? ctx.authContext.userId ?? ctx.authContext.kind;
@@ -714,7 +763,7 @@ export async function handleAuthRoutes(ctx: RouteContext): Promise<boolean> {
   }
 
   if (pathname === "/api/backup/full" && method === "GET") {
-    if (!auth.requireAdminPinHttp(req, res, "Download full portable backup")) {
+    if (!auth.requireAdminPinHttp(req, res, "Download full portable backup", { tier: "critical" })) {
       return true;
     }
     const headerPassphraseRaw = req.headers["x-sapbot-backup-passphrase"];
@@ -777,7 +826,7 @@ export async function handleAuthRoutes(ctx: RouteContext): Promise<boolean> {
   }
 
   if (pathname === "/api/backup/full/restore" && method === "POST") {
-    if (!auth.requireAdminPinHttp(req, res, "Restore full portable backup")) {
+    if (!auth.requireAdminPinHttp(req, res, "Restore full portable backup", { tier: "critical" })) {
       return true;
     }
     const headerPassphraseRaw = req.headers["x-sapbot-backup-passphrase"];
@@ -813,7 +862,7 @@ export async function handleAuthRoutes(ctx: RouteContext): Promise<boolean> {
   }
 
   if (pathname === "/api/backup/drill" && method === "POST") {
-    if (!auth.requireAdminPinHttp(req, res, "Run isolated backup restore drill")) {
+    if (!auth.requireAdminPinHttp(req, res, "Run isolated backup restore drill", { tier: "sensitive" })) {
       return true;
     }
     const headerPassphraseRaw = req.headers["x-sapbot-backup-passphrase"];
@@ -871,7 +920,7 @@ export async function handleAuthRoutes(ctx: RouteContext): Promise<boolean> {
   }
 
   if (pathname === "/api/bundle/export" && method === "GET") {
-    if (!auth.requireAdminPinHttp(req, res, "Export instance bundle")) {
+    if (!auth.requireAdminPinHttp(req, res, "Export instance bundle", { tier: "sensitive" })) {
       return true;
     }
     const format = url.searchParams.get("format") === "json" ? "json" : "zip";
@@ -893,7 +942,7 @@ export async function handleAuthRoutes(ctx: RouteContext): Promise<boolean> {
   }
 
   if (pathname === "/api/bundle/preview" && method === "POST") {
-    if (!auth.requireAdminPinHttp(req, res, "Preview instance bundle")) {
+    if (!auth.requireAdminPinHttp(req, res, "Preview instance bundle", { tier: "daily" })) {
       return true;
     }
     const rawBuf = await readBinaryBody(req, 64 * 1024 * 1024);
@@ -921,7 +970,7 @@ export async function handleAuthRoutes(ctx: RouteContext): Promise<boolean> {
   }
 
   if (pathname === "/api/bundle/import" && method === "POST") {
-    if (!auth.requireAdminPinHttp(req, res, "Import instance bundle")) {
+    if (!auth.requireAdminPinHttp(req, res, "Import instance bundle", { tier: "sensitive" })) {
       return true;
     }
     const rawBuf = await readBinaryBody(req, 64 * 1024 * 1024);
@@ -946,7 +995,7 @@ export async function handleAuthRoutes(ctx: RouteContext): Promise<boolean> {
   }
 
   if (pathname === "/api/bundle/batches" && method === "GET") {
-    if (!auth.requireAdminPinHttp(req, res, "List bundle import batches")) {
+    if (!auth.requireAdminPinHttp(req, res, "List bundle import batches", { tier: "daily" })) {
       return true;
     }
     writeJson(res, 200, { batches: orchestrator.listBundleImportBatches() });
@@ -954,7 +1003,7 @@ export async function handleAuthRoutes(ctx: RouteContext): Promise<boolean> {
   }
 
   if (pathname === "/api/bundle/rollback" && method === "POST") {
-    if (!auth.requireAdminPinHttp(req, res, "Rollback bundle import")) {
+    if (!auth.requireAdminPinHttp(req, res, "Rollback bundle import", { tier: "sensitive" })) {
       return true;
     }
     const parsed = z.object({ batchId: z.string().min(1) }).parse(await readJsonBody(req));
