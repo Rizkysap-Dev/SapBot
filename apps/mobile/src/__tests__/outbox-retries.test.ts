@@ -19,7 +19,8 @@ function fixture() {
       slots.delete(k);
     },
   };
-  const enqueue = (prompt: string, hostKey = "A") => add({ hostKey, prompt, agentId: "writer" }, storage);
+  const enqueue = (prompt: string, hostKey = "A") =>
+    add({ hostKey, prompt, agentId: "writer", requiresReview: false }, storage);
   return { storage, slots, enqueue };
 }
 
@@ -255,4 +256,170 @@ it("retries only the messages confirmed in Inbox when storage changes before the
   assert.deepEqual(sent, ["reviewed"]);
   assert.deepEqual(result.sentIds, [confirmed.id]);
   assert.deepEqual(result.remaining, pending);
+});
+
+const selection = { environmentId: "env-A", isCurrent: () => true };
+const automatic = { automatic: true } as const;
+const hostInfo = { environmentId: "env-A", messageOperationReceipts: true };
+
+for (const mode of ["automatic", "confirmed"]) {
+  it(`preserves the queue on a missing or different host identity during ${mode} retries`, async () => {
+    const { storage, enqueue } = fixture();
+    const queued = await enqueue("private");
+    const options = mode === "automatic" ? automatic : { confirmedIds: [queued.id] };
+    let sends = 0;
+    for (const environmentId of ["env-B", undefined]) {
+      const sender = {
+        getHostInfo: async () => ({ ...hostInfo, environmentId }),
+        sendMessage: async () => {
+          sends++;
+          return { operationId: queued.id };
+        },
+      };
+      await assert.rejects(flush("A", sender, storage, options, selection), /environment/i);
+      assert.equal(sends, 0);
+      assert.deepEqual(await list("A", storage), [queued]);
+    }
+  });
+}
+
+it("stops when a selection changes while checking host capabilities", async () => {
+  const { storage, enqueue } = fixture();
+  const queued = await enqueue("pending");
+  let current = true;
+  let sends = 0;
+  const sender = {
+    getHostInfo: async () => {
+      current = false;
+      return hostInfo;
+    },
+    sendMessage: async () => {
+      sends++;
+      return { operationId: queued.id };
+    },
+  };
+  const result = await flush("A", sender, storage, automatic, { ...selection, isCurrent: () => current });
+  assert.equal(sends, 0);
+  assert.deepEqual(result.remaining, [queued]);
+});
+
+it("rechecks the selection after the final storage read", async () => {
+  const { storage, enqueue } = fixture();
+  const queued = await enqueue("pending");
+  let current = true;
+  let sends = 0;
+  const sender = {
+    getHostInfo: async () => {
+      const read = storage.readItem;
+      storage.readItem = async (key) => {
+        current = false;
+        return read(key);
+      };
+      return hostInfo;
+    },
+    sendMessage: async () => {
+      sends++;
+      return { operationId: queued.id };
+    },
+  };
+  await flush(
+    "A",
+    sender,
+    storage,
+    { confirmedIds: [queued.id] },
+    { ...selection, isCurrent: () => current },
+  );
+  assert.equal(sends, 0);
+  assert.deepEqual(await list("A", storage), [queued]);
+});
+
+it("finishes an in-flight receipt once and resumes the next item on a new selection of the same host", async () => {
+  const { storage, enqueue } = fixture();
+  const first = await enqueue("one");
+  const second = await enqueue("two");
+  const other = await enqueue("other", "B");
+  const started = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const calls: string[] = [];
+  let current = true;
+  const previous = flush(
+    "A",
+    {
+      getHostInfo: async () => hostInfo,
+      sendMessage: async (_, prompt) => {
+        calls.push(`previous:${prompt}`);
+        started.resolve();
+        await release.promise;
+        return { operationId: first.id };
+      },
+    },
+    storage,
+    automatic,
+    { ...selection, isCurrent: () => current },
+  );
+  await started.promise;
+  current = false;
+  const next = flush(
+    "A",
+    {
+      getHostInfo: async () => hostInfo,
+      sendMessage: async (_, prompt) => {
+        calls.push(`next:${prompt}`);
+        return { operationId: second.id };
+      },
+    },
+    storage,
+    automatic,
+    selection,
+  );
+  release.resolve();
+  const [oldResult, newResult] = await Promise.all([previous, next]);
+  assert.deepEqual(calls, ["previous:one", "next:two"]);
+  assert.deepEqual(oldResult.sentIds, [first.id]);
+  assert.deepEqual(newResult.sentIds, [second.id]);
+  assert.deepEqual(await list("A", storage), []);
+  assert.deepEqual(await list("B", storage), [other]);
+});
+
+it("only retries on a pairing without an environment ID after explicit review", async () => {
+  const { storage, enqueue } = fixture();
+  const queued = await enqueue("legacy");
+  const legacy = { isCurrent: () => true };
+  const sender = {
+    getHostInfo: async () => hostInfo,
+    sendMessage: async () => ({ operationId: queued.id }),
+  };
+  assert.deepEqual((await flush("A", sender, storage, automatic, legacy)).remaining, [queued]);
+  const result = await flush("A", sender, storage, { confirmedIds: [queued.id] }, legacy);
+  assert.deepEqual(result.sentIds, [queued.id]);
+});
+
+it("honors a manual confirmation during an automatic check without resending acknowledged items", async () => {
+  const { storage, enqueue } = fixture();
+  const first = await enqueue("one");
+  const second = await add(
+    { hostKey: "A", agentId: "writer", prompt: "review", requiresReview: true },
+    storage,
+  );
+  const started = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const calls: string[] = [];
+  const sender = {
+    getHostInfo: async () => {
+      started.resolve();
+      await release.promise;
+      return hostInfo;
+    },
+    sendMessage: async (_agent: string, prompt: string) => {
+      calls.push(prompt);
+      return { operationId: prompt === "one" ? first.id : second.id };
+    },
+  };
+  const auto = flush("A", sender, storage, automatic, selection);
+  await started.promise;
+  const manual = flush("A", sender, storage, { confirmedIds: [first.id, second.id] }, selection);
+  release.resolve();
+  assert.deepEqual((await auto).sentIds, [first.id]);
+  assert.deepEqual((await manual).sentIds, [second.id]);
+  assert.deepEqual(calls, ["one", "review"]);
 });

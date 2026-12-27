@@ -301,6 +301,7 @@ interface MobileHostInfo {
 
 export class SapBotMobileClient {
   private readonly baseUrl: string;
+  private readonly expectedEnvironmentId?: string;
   private readonly token: string;
   private activeWsProbe: (() => void) | null = null;
   private adminPinChallengeHandler: AdminPinChallengeHandler | null = null;
@@ -308,6 +309,7 @@ export class SapBotMobileClient {
   constructor(config: PairedHostConfig) {
     this.baseUrl = config.url.replace(/\/+$/, "");
     this.token = config.token;
+    this.expectedEnvironmentId = config.environmentId;
   }
 
   setAdminPinChallengeHandler(handler: AdminPinChallengeHandler | null): void {
@@ -486,7 +488,10 @@ export class SapBotMobileClient {
 
   async getHostInfo(): Promise<MobileHostInfo> {
     const info = await this.request<MobileHostInfo>("/api/info");
-    this.messageReceipts = info.messageOperationReceipts === true;
+    this.messageReceipts =
+      info.messageOperationReceipts === true &&
+      Boolean(this.expectedEnvironmentId) &&
+      info.environmentId === this.expectedEnvironmentId;
     return info;
   }
 

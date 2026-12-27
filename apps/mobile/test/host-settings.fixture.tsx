@@ -81,7 +81,12 @@ local("components/settings/UsageSummarySection.tsx", {
 });
 
 const pending = Promise.withResolvers<void>();
-const hosts = ["A", "B"].map((id) => ({ id, name: id, url: `https://${id}.invalid` }));
+const hosts = ["A", "B"].map((id) => ({
+  id,
+  environmentId: `env-${id}`,
+  name: id,
+  url: `https://${id}.invalid`,
+}));
 let active = hosts[0];
 const saved: string[] = [];
 const removed: string[] = [];
@@ -116,12 +121,15 @@ local("security/pinLock.ts", {
   clearBiometricRemoteAdminPin: async () => {},
   unlockBiometricRemoteAdminPin: noop,
 });
-local("offline/outbox.ts", {
-  listOfflineOutbox: async () => [],
-  enqueueOfflineOutboxItem: noop,
-  flushOfflineOutbox: async () => ({}),
-  removeOfflineOutboxItem: noop,
+const storage = new Map<string, string>();
+local("storage.ts", {
+  readStorageItemStrict: async (key: string) => storage.get(key) ?? null,
+  writeStorageItem: async (key: string, value: string) => storage.set(key, value),
+  deleteStorageItem: async (key: string) => storage.delete(key),
 });
+const checks: string[] = [];
+const sends: string[] = [];
+const probing = Promise.withResolvers<void>();
 local("push/expoPush.ts", {
   subscribePushNotificationTaps: () => noop,
   registerMobileExpoPushToken: async () => ({}),
@@ -149,6 +157,21 @@ class Client {
   listNotifications = async () => ({ unreadCount: 0 });
   logoutSession = async () => {};
   getDescriptor = async () => ({ version: this.id });
+  async getHostInfo() {
+    checks.push(this.id);
+    if (scenario === "outbox-switch" && this.id === "A") {
+      probing.resolve();
+      await pending.promise;
+    }
+    return {
+      environmentId: scenario === "outbox-mismatch" ? "env-B" : `env-${this.id}`,
+      messageOperationReceipts: true,
+    };
+  }
+  async sendMessage(_agent, prompt, _thread, _paths, options) {
+    sends.push(`${this.id}:${prompt}`);
+    return { operationId: options.operationId };
+  }
   async getEstopStatus() {
     if (this.id === "B") throw new Error("Offline");
     return { engaged: true };
@@ -185,6 +208,35 @@ await act(async () =>
     </HostProvider>,
   ),
 );
+if (scenario?.startsWith("outbox-")) {
+  const { listOfflineOutbox } = await import("../src/offline/outbox");
+  if (scenario !== "outbox-empty") {
+    await act(async () => {
+      for (const hostKey of ["A", "B"]) {
+        await current.enqueueOfflineMessage({ hostKey, prompt: `for-${hostKey}`, agentId: "writer" });
+      }
+    });
+  }
+  await act(async () => sockets.get("A").state("connected"));
+  if (scenario === "outbox-switch") {
+    await probing.promise;
+    await act(async () => current.switchHost("B"));
+    await act(async () => sockets.get("B").state("connected"));
+    await act(async () => pending.resolve());
+  }
+  console.log(
+    JSON.stringify({
+      checks,
+      sends,
+      host: current.host?.id,
+      error: current.outboxError,
+      visible: current.outboxItems.map((item) => item.prompt),
+      remainingA: (await listOfflineOutbox("A")).map((item) => item.prompt),
+    }),
+  );
+  await act(async () => root.unmount());
+  process.exit(0);
+}
 const original = current;
 const oldSocket = sockets.get("A");
 const unpair = scenario === "unpair" || scenario === "confirmed" ? original.unpair() : null;

@@ -7,9 +7,11 @@ import {
   type OfflineOutboxItem,
   type OfflineOutboxSender,
   type OfflineOutboxStorageAdapter,
+  OutboxEnvironmentError,
   type OutboxFlushOptions,
   OutboxFullError,
   type OutboxInput,
+  type OutboxSelection,
   removeOfflineOutboxItemWithStorage,
 } from "./outboxCore";
 
@@ -18,6 +20,7 @@ export {
   type OfflineOutboxItem,
   type OfflineOutboxSender,
   type OfflineOutboxStorageAdapter,
+  OutboxEnvironmentError,
   type OutboxFlushOptions,
   OutboxFullError,
   type OutboxInput,
@@ -54,8 +57,9 @@ export function removeOfflineOutboxItem(
 export function flushOfflineOutbox(
   hostKey: string,
   sender: OfflineOutboxSender,
+  options: OutboxFlushOptions,
+  selection: OutboxSelection,
   storage: OfflineOutboxStorageAdapter = DEFAULT_OUTBOX_STORAGE,
-  options?: OutboxFlushOptions,
 ): Promise<{ sentIds: string[]; remaining: OfflineOutboxItem[] }> {
-  return flushOfflineOutboxWithStorage(hostKey, sender, storage, options);
+  return flushOfflineOutboxWithStorage(hostKey, sender, storage, options, selection);
 }
