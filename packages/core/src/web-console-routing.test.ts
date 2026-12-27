@@ -237,3 +237,34 @@ it("keeps a rejected prompt editable without redirecting the new selection", asy
   assert.equal(app.state.selectedThreadId, "B");
   assert.equal(app.errors.length, 1);
 });
+
+it("acknowledges only visible channel history and keeps edits out of unread counts", async () => {
+  const reads: string[] = [];
+  const { app } = consoleClient(async (url, options) => {
+    if (options.method === "POST") reads.push(url);
+    return Response.json({ messages: [{ id: "first", channelId: "A" }] });
+  });
+  app.state.channels = [
+    { id: "A", name: "Alpha", unreadCount: 1 },
+    { id: "B", name: "Beta", unreadCount: 0 },
+  ];
+  app.state.activeNav = "overview";
+  await app.selectChannel("A");
+  assert.deepEqual(reads, []);
+  const message = { channelId: "B", senderType: "agent", id: "second" };
+  for (const change of ["created", "created", "updated"]) {
+    app.handleWsEvent({ type: "channel.message", change, message, unreadCount: 1 });
+  }
+  assert.equal(app.state.channels[1].unreadCount, 1);
+  app.state.activeNav = "channels";
+  await app.selectChannel("A");
+  assert.deepEqual(reads, ["/api/channels/A/read?through=first"]);
+  app.handleWsEvent({
+    type: "channel.message",
+    change: "updated",
+    message: { ...message, channelId: "A" },
+    unreadCount: 0,
+  });
+  assert.equal(app.state.channelMessages.length, 1);
+  assert.equal(reads.length, 1);
+});

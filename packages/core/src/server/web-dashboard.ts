@@ -86,6 +86,8 @@ const state = {
   channelSearchQuery: "",
   channelSearchHits: [],
   channelLoad: 0,
+  loadedChannelId: null,
+  channelJump: 0,
   channelStreamingByChannel: {},
   channelStatusByChannel: {},
   channelEditorMode: null,
@@ -577,6 +579,7 @@ function disconnectSession(reason) {
   state.threadLoad++;
   state.agentLoad++;
   state.channelLoad++;
+  state.loadedChannelId = null;
   state.chatDrafts.clear();
   state.channelDrafts.clear();
   state.streamingByThread = {};
@@ -701,30 +704,34 @@ function handleWsEvent(event) {
   } else if (event.type === "interaction.requested" || event.type === "interaction.resolved") {
     void loadInteractions();
   } else if (event.type === "channel.message" && event.message) {
-    const chId = event.message.channelId;
-    if (chId === state.selectedChannelId) {
-      const existingIdx = state.channelMessages.findIndex((m) => m.id === event.message.id);
-      if (existingIdx >= 0) {
-        state.channelMessages[existingIdx] = event.message;
-      } else {
-        state.channelMessages.push(event.message);
-      }
-      if (state.activeNav === "channels") {
-        renderChannelMessagesOnly();
-        if (event.message.senderType !== "user") {
-          void api("POST", "/api/channels/" + encodeURIComponent(chId) + "/read").catch(() => {});
-        }
-      }
-    } else if (event.message.senderType !== "user") {
-      state.channels = state.channels.map((c) =>
-        c.id === chId ? { ...c, unreadCount: (c.unreadCount || 0) + 1 } : c,
-      );
-      if (state.activeNav === "channels") renderChannels();
+    const msg = event.message;
+    const chId = msg.channelId;
+    const selected = chId === state.selectedChannelId;
+    if (typeof event.unreadCount === "number") {
+      state.channels = state.channels.map(c => c.id === chId ? {...c, unreadCount:event.unreadCount} : c);
     }
-  } else if (event.type === "channel.message.deleted" && event.channelId === state.selectedChannelId) {
-    state.channelMessages = state.channelMessages.filter((m) => m.id !== event.messageId);
-    state.channelPinnedMessages = state.channelPinnedMessages.filter((m) => m.id !== event.messageId);
-    if (state.activeNav === "channels") renderChannelMessagesOnly();
+    if (selected) {
+      const idx = state.channelMessages.findIndex(m => m.id === msg.id);
+      if (idx >= 0) state.channelMessages[idx] = msg;
+      else if (event.change !== "updated") state.channelMessages.push(msg);
+      state.channelPinnedMessages = state.channelPinnedMessages.filter(m => m.id !== msg.id);
+      if (msg.pinned) state.channelPinnedMessages.unshift(msg);
+      if (state.activeNav === "channels") {
+        if (state.channelPinnedOpen) renderChannels();
+        else renderChannelMessagesOnly();
+        if (event.change !== "updated" && idx < 0 && msg.senderType !== "user") markVisibleChannelRead();
+      }
+    } else if (state.activeNav === "channels" && event.change !== "updated") renderChannels();
+  } else if (event.type === "channel.message.deleted") {
+    if (typeof event.unreadCount === "number") {
+      state.channels = state.channels.map(c => c.id === event.channelId ? {...c, unreadCount:event.unreadCount} : c);
+    }
+    if (event.channelId === state.selectedChannelId) {
+      state.channelJump++;
+      state.channelMessages = state.channelMessages.filter(m => m.id !== event.messageId);
+      state.channelPinnedMessages = state.channelPinnedMessages.filter(m => m.id !== event.messageId);
+    }
+    if (state.activeNav === "channels") renderChannels();
   } else if (event.type === "channel.agent.delta" && event.channelId && event.processId) {
     const chId = event.channelId;
     if (!state.channelStreamingByChannel[chId]) state.channelStreamingByChannel[chId] = {};
@@ -2528,7 +2535,7 @@ function renderChannels() {
     left.appendChild(el("div", { className: "empty-state-inline", text: "No collaboration channels yet." }));
   }
   for (const ch of state.channels) {
-    const unread = ch.id === state.selectedChannelId ? 0 : ch.unreadCount || 0;
+    const unread = ch.unreadCount || 0;
     left.appendChild(
       el(
         "button",
@@ -3397,7 +3404,17 @@ async function loadThreadMessages(threadId, incremental = false) {
   } catch {}
 }
 
+function markVisibleChannelRead() {
+  const id = state.selectedChannelId;
+  if (!id || state.loadedChannelId !== id || state.activeNav !== "channels" || document.hidden) return;
+  const last = state.channelMessages.at(-1);
+  if (!last?.id) return;
+  void api("POST", "/api/channels/" + encodeURIComponent(id) + "/read?through=" + encodeURIComponent(last.id)).catch(() => {});
+}
+
 async function selectChannel(channelId) {
+  state.loadedChannelId = null;
+  state.channelJump++;
   state.selectedChannelId = channelId;
   state.channelMessages = [];
   state.channelPinnedMessages = [];
@@ -3408,8 +3425,6 @@ async function selectChannel(channelId) {
   state.channelPinnedOpen = false;
   renderChannels();
   if (!channelId) return;
-  state.channels = state.channels.map((c) => (c.id === channelId ? { ...c, unreadCount: 0 } : c));
-  void api("POST", "/api/channels/" + encodeURIComponent(channelId) + "/read").catch(() => {});
   await loadChannelMessages(channelId, false);
 }
 
@@ -3420,11 +3435,14 @@ async function loadChannelMessages(channelId, incremental = false) {
     const res = await api("GET", "/api/channels/" + encodeURIComponent(channelId) + "/messages");
     if (generation !== state.channelLoad || channelId !== state.selectedChannelId) return;
     state.channelMessages = res.messages || [];
+    state.loadedChannelId = channelId;
+    state.channelJump++;
     if (incremental && $("channel-messages-box")) {
       renderChannelMessagesOnly();
     } else {
       renderChannels();
     }
+    markVisibleChannelRead();
   } catch {}
 }
 
@@ -4006,6 +4024,7 @@ function switchNav(navId) {
     if (panelEl) panelEl.classList.toggle("hidden", id !== navId);
   }
   renderApprovalsStrip();
+  if (navId === "channels") markVisibleChannelRead();
 }
 
 async function toggleEstopAction(forceRelease = false) {
@@ -4030,6 +4049,7 @@ async function toggleEstopAction(forceRelease = false) {
 }
 
 function wireEvents() {
+  document.addEventListener("visibilitychange", markVisibleChannelRead);
   setTheme(localStorage.getItem(STORAGE_THEME_KEY) === "light" ? "light" : "dark");
 
   const menuBtn = $("menu-toggle-btn");

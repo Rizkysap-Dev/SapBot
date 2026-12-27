@@ -264,6 +264,11 @@ export class ChannelDispatchService {
     return channel;
   }
 
+  #publishMessage(message: ChannelMessage, change: "created" | "updated") {
+    const unreadCount = this.deps.db.getChannel(message.channelId)?.unreadCount;
+    this.deps.emit({ type: "channel.message", message, change, unreadCount });
+  }
+
   listChannelMessages(channelId: string, limit = 200): ChannelMessage[] {
     return this.deps.db.listChannelMessages(channelId, limit);
   }
@@ -271,7 +276,7 @@ export class ChannelDispatchService {
   toggleChannelMessageReaction(messageId: string, emoji: string, actor = "user"): ChannelMessage | null {
     const updated = this.deps.db.toggleChannelMessageReaction(messageId, emoji, actor);
     if (updated) {
-      this.deps.emit({ type: "channel.message", message: updated });
+      this.#publishMessage(updated, "updated");
     }
     return updated;
   }
@@ -279,7 +284,7 @@ export class ChannelDispatchService {
   editChannelMessage(messageId: string, content: string): ChannelMessage | null {
     const updated = this.deps.db.updateChannelMessage(messageId, content);
     if (updated) {
-      this.deps.emit({ type: "channel.message", message: updated });
+      this.#publishMessage(updated, "updated");
     }
     return updated;
   }
@@ -291,6 +296,7 @@ export class ChannelDispatchService {
       type: "channel.message.deleted",
       channelId: deleted.channelId,
       messageId: deleted.id,
+      unreadCount: this.deps.db.getChannel(deleted.channelId)?.unreadCount,
     });
     return true;
   }
@@ -298,7 +304,7 @@ export class ChannelDispatchService {
   toggleChannelMessagePin(messageId: string): ChannelMessage | null {
     const updated = this.deps.db.toggleChannelMessagePin(messageId);
     if (updated) {
-      this.deps.emit({ type: "channel.message", message: updated });
+      this.#publishMessage(updated, "updated");
     }
     return updated;
   }
@@ -320,8 +326,8 @@ export class ChannelDispatchService {
     return this.deps.db.readChannelMessageWindow(channelId, aroundMessageId, before, after);
   }
 
-  markChannelRead(channelId: string, timestamp?: string): Channel | null {
-    const updated = this.deps.db.markChannelRead(channelId, timestamp);
+  markChannelRead(channelId: string, timestamp?: string, through?: string): Channel | null {
+    const updated = this.deps.db.markChannelRead(channelId, timestamp, through);
     if (updated) {
       this.deps.emit({ type: "channel.upserted", channel: updated });
     }
@@ -552,7 +558,7 @@ export class ChannelDispatchService {
       mentions,
       attachments,
     });
-    this.deps.emit({ type: "channel.message", message: created });
+    this.#publishMessage(created, "created");
     if (channel.mirrorToBridge && !options?.skipBridgeMirror) {
       this.deps.mirrorChannelMessageToBridges?.(channel, created);
     }
@@ -1125,7 +1131,7 @@ export class ChannelDispatchService {
               undefined,
               processId,
             );
-            this.deps.emit({ type: "channel.message", message: errMsg });
+            this.#publishMessage(errMsg, "created");
           } else {
             if (agent.status === "error") {
               markAgentStatus("idle");
@@ -1156,10 +1162,11 @@ export class ChannelDispatchService {
                 type: "channel.message.deleted",
                 channelId: channel.id,
                 messageId: replacement.id,
+                unreadCount: this.deps.db.getChannel(replacement.channelId)?.unreadCount,
               });
             }
             postedAgentMsg = agentMsg;
-            this.deps.emit({ type: "channel.message", message: agentMsg });
+            this.#publishMessage(agentMsg, "created");
             if (currentChannel.mirrorToBridge && !options?.skipBridgeMirror) {
               this.deps.mirrorChannelMessageToBridges?.(currentChannel, agentMsg);
             }
@@ -1214,7 +1221,7 @@ export class ChannelDispatchService {
             undefined,
             processId,
           );
-          this.deps.emit({ type: "channel.message", message: errMsg });
+          this.#publishMessage(errMsg, "created");
         }
       } finally {
         channelControllers?.delete(processId);

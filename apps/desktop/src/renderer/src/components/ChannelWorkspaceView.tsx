@@ -1479,6 +1479,7 @@ export function ChannelWorkspaceView({
           return next;
         });
         setSharedKv(kvList);
+        if (!document.hidden) void window.sapbot.markChannelRead?.(targetChannelId).catch(() => {});
         if (loadFailedRef.current) {
           setLoadFailed(false);
           setSendError(null);
@@ -1515,7 +1516,6 @@ export function ChannelWorkspaceView({
     setEditingMessageId(null);
     setEditingMessageDraft("");
     setConfirmDeleteMsgId(null);
-    void window.sapbot.markChannelRead?.(channel.id).catch(() => {});
     void window.sapbot
       .listPinnedChannelMessages?.(channel.id)
       .then((list) => {
@@ -1610,6 +1610,7 @@ export function ChannelWorkspaceView({
         flushPendingChannelDeltas();
         setMessages((prev) => {
           const idx = prev.findIndex((m) => m.id === event.message.id);
+          if (idx < 0 && event.change === "updated") return prev;
           const next =
             idx >= 0 ? prev.map((item, i) => (i === idx ? event.message : item)) : [...prev, event.message];
           messagesCacheRef.current.set(channel.id, next);
@@ -1624,7 +1625,12 @@ export function ChannelWorkspaceView({
           }
           return exists ? prev.filter((p) => p.id !== event.message.id) : prev;
         });
-        if (event.message.senderType !== "user") {
+        if (
+          event.change !== "updated" &&
+          !document.hidden &&
+          !loadFailedRef.current &&
+          event.message.senderType !== "user"
+        ) {
           void window.sapbot.markChannelRead?.(channel.id).catch(() => {});
         }
       } else if (event.type === "channel.message.deleted" && event.channelId === channel.id) {

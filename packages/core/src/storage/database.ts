@@ -1736,8 +1736,8 @@ export class SapBotDatabase {
     return this.#messagingStore.searchChannelMessagesFts(channelId, query, limit);
   }
 
-  markChannelRead(channelId: string, timestamp?: string): Channel | null {
-    return this.#messagingStore.markChannelRead(channelId, timestamp);
+  markChannelRead(channelId: string, timestamp?: string, through?: string): Channel | null {
+    return this.#messagingStore.markChannelRead(channelId, timestamp, through);
   }
 
   countActiveChannelMessages(channelId: string): number {

@@ -230,10 +230,13 @@ export const WsServerEventSchema = z
     }),
     z.object({
       type: z.literal("channel.message"),
+      change: z.enum(["created", "updated"]).optional(),
+      unreadCount: z.number().int().nonnegative().optional(),
       message: ChannelMessageSchema,
     }),
     z.object({
       type: z.literal("channel.message.deleted"),
+      unreadCount: z.number().int().nonnegative().optional(),
       channelId: z.string(),
       messageId: z.string(),
     }),

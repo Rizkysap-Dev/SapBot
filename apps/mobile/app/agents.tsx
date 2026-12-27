@@ -281,10 +281,6 @@ function AgentsWorkspace() {
 
   const handleSelectChannel = useCallback((channelId: string | null) => {
     setSelectedChannelId(channelId);
-    if (channelId) {
-      setChannels((prev) => prev.map((c) => (c.id === channelId ? { ...c, unreadCount: 0 } : c)));
-      void activeClientRef.current?.markChannelRead(channelId).catch(() => {});
-    }
   }, []);
 
   const handleMergeChannelMessages = useCallback((channelId: string, incoming: ChannelMessage[]) => {
@@ -320,6 +316,8 @@ function AgentsWorkspace() {
         const page = await client.listChannelMessages(channelId, before);
         if (!valid()) return;
         loadedChannels.current.add(channelId);
+        if (!before && expandedChannelIdRef.current === channelId)
+          void client.markChannelRead(channelId).catch(() => {});
         if (reset || !snapshot.length || before || page.length < 200 || snapshot.length < 200)
           setMoreChannels((prev) => ({ ...prev, [channelId]: page.length >= 200 }));
         setChannelMessagesById((prev) => {
@@ -411,8 +409,11 @@ function AgentsWorkspace() {
 
   useEffect(() => {
     if (!expandedChannelId) return;
-    if (loadedChannels.current.has(expandedChannelId) || channelRequests.current.has(expandedChannelId))
+    if (loadedChannels.current.has(expandedChannelId)) {
+      void activeClientRef.current?.markChannelRead(expandedChannelId).catch(() => {});
       return;
+    }
+    if (channelRequests.current.has(expandedChannelId)) return;
     void fetchChannelMessages(expandedChannelId, undefined, true);
   }, [expandedChannelId, fetchChannelMessages]);
 
@@ -440,12 +441,26 @@ function AgentsWorkspace() {
           const current = prev[msg.channelId] ?? [];
           if (current.some((item) => item.id === msg.id))
             return { ...prev, [msg.channelId]: current.map((m) => (m.id === msg.id ? msg : m)) };
+          if (event.change === "updated") return prev;
           return { ...prev, [msg.channelId]: [...current, msg] };
         });
-        if (expandedChannelIdRef.current === msg.channelId && msg.senderType !== "user") {
+        if (event.unreadCount !== undefined)
+          setChannels((prev) =>
+            prev.map((c) => (c.id === msg.channelId ? { ...c, unreadCount: event.unreadCount ?? 0 } : c)),
+          );
+        if (
+          event.change !== "updated" &&
+          loadedChannels.current.has(msg.channelId) &&
+          expandedChannelIdRef.current === msg.channelId &&
+          msg.senderType !== "user"
+        ) {
           void activeClientRef.current?.markChannelRead(msg.channelId).catch(() => {});
         }
       } else if (event.type === "channel.message.deleted") {
+        if (event.unreadCount !== undefined)
+          setChannels((prev) =>
+            prev.map((c) => (c.id === event.channelId ? { ...c, unreadCount: event.unreadCount ?? 0 } : c)),
+          );
         setChannelMessagesById((prev) => {
           const current = prev[event.channelId];
           if (!current) return prev;

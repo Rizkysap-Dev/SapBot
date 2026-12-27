@@ -90,6 +90,35 @@ describe("Stage 2: Channel routing modes, @all, pins, edit/delete/regenerate, FT
     assert.deepEqual(transcript.match(/entry-\d+/g), expected);
   });
 
+  it("counts unseen IDs once and acknowledges only the visible prefix", async () => {
+    const { orchestrator, alpha, db } = await setupEnv();
+    const channel = orchestrator.createChannel({
+      name: "read",
+      topic: "",
+      ownerAgentId: alpha.id,
+      memberAgentIds: [alpha.id],
+    });
+    const post = (content: string) =>
+      db.createChannelMessage({
+        channelId: channel.id,
+        senderType: "agent",
+        senderId: alpha.id,
+        senderName: alpha.name,
+        content,
+      });
+    const first = post("first");
+    const second = post("second");
+    db.toggleChannelMessagePin(second.id);
+    db.toggleChannelMessageReaction(second.id, "👍");
+    assert.equal(db.getChannel(channel.id)?.unreadCount, 2);
+    assert.equal(db.markChannelRead(channel.id, undefined, first.id)?.unreadCount, 1);
+    assert.equal(db.markChannelRead(channel.id, undefined, "stale")?.unreadCount, 1);
+    db.deleteChannelMessage(second.id);
+    assert.equal(db.getChannel(channel.id)?.unreadCount, 0);
+    post("third");
+    assert.equal(db.getChannel(channel.id)?.unreadCount, 1);
+  });
+
   it("recovers only unfinished channel work once and never replays tool effects", async () => {
     const { orchestrator, alpha, beta, gamma, db } = await setupEnv();
     const channel = orchestrator.createChannel({

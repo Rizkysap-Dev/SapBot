@@ -489,7 +489,11 @@ export function useWorkspaceStream({
       }
 
       if (event.type === "channel.message") {
-        if (event.message.channelId !== selectedChannelIdRef.current) {
+        if (
+          event.change !== "updated" &&
+          event.message.senderType !== "user" &&
+          event.message.channelId !== selectedChannelIdRef.current
+        ) {
           setUnreadChannelIds((prev) => {
             if (prev.has(event.message.channelId)) return prev;
             const next = new Set(prev);
