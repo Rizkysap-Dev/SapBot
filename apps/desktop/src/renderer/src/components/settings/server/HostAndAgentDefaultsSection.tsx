@@ -1134,11 +1134,25 @@ export function HostMemorySection({
                         ` Pemindaian parsial: ${res.skippedOverflowFiles} berkas lain ditunda; indeks lama dipertahankan.`,
                       )
                     : "";
+                  const skippedOfficeCount = res.skippedUnsupportedCount ?? 0;
+                  const officeSummary = Object.entries(res.skippedUnsupportedByExt ?? {})
+                    .sort((a, b) => b[1] - a[1])
+                    .map(([ext, count]) => `${ext}: ${count}`)
+                    .join(", ");
+                  const officeSuffix =
+                    skippedOfficeCount > 0
+                      ? t(
+                          ` Skipped ${skippedOfficeCount} Office file(s) (${officeSummary}) — convert to Markdown or PDF to make searchable.`,
+                          ` Melewati ${skippedOfficeCount} file Office (${officeSummary}) — konversi ke Markdown atau PDF agar bisa dicari.`,
+                        )
+                      : "";
                   setRagNotice(
                     t(
                       `Indexed ${res.indexedFiles} changed file(s), skipped ${res.unchangedFiles} unchanged, removed ${res.removedFiles} deleted (${res.durationMs}ms).`,
                       `Mengindeks ${res.indexedFiles} berkas baru/berubah, melewati ${res.unchangedFiles} tetap, menghapus ${res.removedFiles} usang (${res.durationMs}ms).`,
-                    ) + partialSuffix,
+                    ) +
+                      partialSuffix +
+                      officeSuffix,
                   );
                 } catch (err) {
                   setRagNotice(

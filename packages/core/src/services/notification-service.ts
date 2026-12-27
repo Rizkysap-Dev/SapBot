@@ -11,12 +11,80 @@ import type { CreateNotificationInput } from "../storage/notification-store.js";
 const EXPO_PUSH_ENDPOINT = "https://exp.host/--/api/v2/push/send";
 
 /**
- * Checks whether `now` falls inside the user's configured Do-Not-Disturb window
- * (handling overnight ranges like 22:00 → 07:00 accurately).
+ * Validates whether `timeZone` is a supported IANA timezone identifier in Node's Intl runtime.
  */
-export function isWithinDndWindow(prefs: NotificationPreferences, now: Date = new Date()): boolean {
+export function isValidIanaTimeZone(timeZone: string | null | undefined): timeZone is string {
+  const clean = timeZone?.trim();
+  if (!clean) return false;
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone: clean });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Resolves the effective IANA timezone for Do-Not-Disturb checks across all users:
+ * 1. Explicit `prefs.dndTimezone` override (if set & valid)
+ * 2. Host/user `ServerSettings.timezone` (e.g. "America/New_York", "Europe/London", "Asia/Jakarta")
+ * 3. Process local timezone as final fallback
+ */
+export function resolveEffectiveDndTimeZone(
+  prefs: { dndTimezone?: string },
+  fallbackTimeZone?: string | null,
+): string {
+  if (isValidIanaTimeZone(prefs.dndTimezone)) {
+    return prefs.dndTimezone.trim();
+  }
+  if (isValidIanaTimeZone(fallbackTimeZone)) {
+    return fallbackTimeZone.trim();
+  }
+  try {
+    const localTz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    if (isValidIanaTimeZone(localTz)) return localTz;
+  } catch {
+    // Fall through
+  }
+  return "UTC";
+}
+
+export function getHourInTimeZone(now: Date, timeZone?: string | null): number {
+  if (isValidIanaTimeZone(timeZone)) {
+    try {
+      const parts = new Intl.DateTimeFormat("en-US", {
+        timeZone: timeZone.trim(),
+        hour: "2-digit",
+        hour12: false,
+      }).formatToParts(now);
+      const rawHour = Number(parts.find((p) => p.type === "hour")?.value);
+      if (Number.isFinite(rawHour)) {
+        return ((rawHour % 24) + 24) % 24;
+      }
+    } catch {
+      // Fallback to local process hour below
+    }
+  }
+  return now.getHours();
+}
+
+/**
+ * Checks whether `now` falls inside the user's configured Do-Not-Disturb window
+ * in the resolved user/server IANA timezone (handling overnight ranges like 22:00 → 07:00 accurately).
+ */
+export function isWithinDndWindow(
+  prefs: Pick<NotificationPreferences, "dndEnabled" | "dndStartHour" | "dndEndHour"> & {
+    dndTimezone?: string;
+  },
+  now: Date = new Date(),
+  fallbackTimeZone?: string | null,
+): boolean {
   if (!prefs.dndEnabled) return false;
-  const hour = now.getHours();
+  const effectiveTz =
+    isValidIanaTimeZone(prefs.dndTimezone) || isValidIanaTimeZone(fallbackTimeZone)
+      ? resolveEffectiveDndTimeZone(prefs, fallbackTimeZone)
+      : undefined;
+  const hour = effectiveTz ? getHourInTimeZone(now, effectiveTz) : now.getHours();
   const start = prefs.dndStartHour;
   const end = prefs.dndEndHour;
   if (start === end) return false;
@@ -97,8 +165,9 @@ export class NotificationService {
     this.#deps.emit({ type: "notification.created", notification: item });
 
     const prefs = this.#deps.db.notifications.getPreferences();
+    const serverTimeZone = this.#deps.db.getServerSettings().timezone;
     const now = options?.now ?? new Date();
-    const inDnd = isWithinDndWindow(prefs, now);
+    const inDnd = isWithinDndWindow(prefs, now, serverTimeZone);
     const silencedByDnd = inDnd && item.severity !== "critical";
 
     if (options?.skipPush || !prefs.pushEnabled || silencedByDnd) {
@@ -144,7 +213,8 @@ export class NotificationService {
     if (prefs.escalateApprovalMinutes <= 0) {
       return { escalatedCount: 0 };
     }
-    if (isWithinDndWindow(prefs, now)) {
+    const serverTimeZone = this.#deps.db.getServerSettings().timezone;
+    if (isWithinDndWindow(prefs, now, serverTimeZone)) {
       return { escalatedCount: 0 };
     }
 
