@@ -21,7 +21,7 @@
   "dependencies": {
     "@sapbot/contracts": "workspace:*",
     "@sapbot/core": "workspace:*",
-    "baileys": "7.0.0-rc14",
+    "baileys": "7.3.1",
     "pino": "10.4.0",
     "zod": "catalog:"
   },
