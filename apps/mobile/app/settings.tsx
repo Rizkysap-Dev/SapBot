@@ -31,7 +31,7 @@ import { useHost } from "../src/context/HostContext";
 import { useI18n } from "../src/i18n";
 import { getPairedHostKey } from "../src/pairing";
 import { createSettingsStyles } from "../src/styles/settingsStyles";
-import { getMobileThemePreference, type MobileThemePreference, useHorizonPalette } from "../src/theme";
+import { useHorizonPalette } from "../src/theme";
 
 export default function SettingsScreen() {
   const palette = useHorizonPalette();
@@ -83,14 +83,6 @@ export default function SettingsScreen() {
   const [devicesNotice, setDevicesNotice] = useState<string | null>(null);
   const [remoteAdminPinNotice, setRemoteAdminPinNotice] = useState<string | null>(null);
   const [unpairing, setUnpairing] = useState(false);
-  const [themePref, setThemePref] = useState<MobileThemePreference>(() => getMobileThemePreference());
-
-  useEffect(() => {
-    const mode = personalSettings?.appearanceMode;
-    if (mode === "system" || mode === "dark" || mode === "light") {
-      setThemePref(mode);
-    }
-  }, [personalSettings?.appearanceMode]);
 
   const loadAll = useCallback(async () => {
     if (!client) return;
@@ -279,9 +271,9 @@ export default function SettingsScreen() {
         />
 
         <AppSecuritySection
+          key={activeHostKey}
           client={client}
           isVpsHost={isVpsHost}
-          themePref={themePref}
           pinEnabled={pinEnabled}
           serverSettings={serverSettings}
           sessionAdminPin={sessionAdminPin}
@@ -290,7 +282,6 @@ export default function SettingsScreen() {
           strings={strings}
           styles={styles}
           t={t}
-          onSetThemePref={setThemePref}
           onUpdatePersonalSettings={updatePersonalSettings}
           onRefreshPinStatus={refreshPinStatus}
           onLockNow={lockNow}

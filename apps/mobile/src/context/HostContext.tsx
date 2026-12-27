@@ -68,6 +68,7 @@ import {
   unlockBiometricRemoteAdminPin,
 } from "../security/pinLock";
 import { setMobileThemePreference } from "../theme";
+import { createPersonalSettingsSync } from "./personalSettingsSync";
 
 export type BlockedPermissionNotice = Extract<WsServerEvent, { type: "permission.blocked" }>;
 
@@ -417,49 +418,16 @@ export function HostProvider({ children }: PropsWithChildren) {
     [],
   );
 
-  const syncPersonalSettingsLocally = useCallback(
-    async (settings: PersonalSettings, options?: { syncLanguage?: boolean; syncAppearance?: boolean }) => {
-      const syncLang = options?.syncLanguage ?? true;
-      const syncApp = options?.syncAppearance ?? true;
-      if (syncLang && (settings.language === "id" || settings.language === "en")) {
-        await setLanguage(settings.language);
-      }
-      if (
-        syncApp &&
-        (settings.appearanceMode === "dark" ||
-          settings.appearanceMode === "light" ||
-          settings.appearanceMode === "system")
-      ) {
-        await setMobileThemePreference(settings.appearanceMode);
-      }
-    },
-    [setLanguage],
-  );
-
-  const refreshPersonalSettings = useCallback(async (): Promise<PersonalSettings | null> => {
-    const activeClient = client;
-    if (!activeClient) return null;
-    const settings = await activeClient.getPersonalSettings();
-    if (clientRef.current !== activeClient) return null;
-    setPersonalSettings(settings);
-    await syncPersonalSettingsLocally(settings);
-    return settings;
-  }, [client, syncPersonalSettingsLocally]);
-
-  const updatePersonalSettings = useCallback(
-    async (patch: Partial<PersonalSettings>): Promise<PersonalSettings | null> => {
-      const activeClient = client;
-      if (!activeClient) return null;
-      const updated = await activeClient.updatePersonalSettings(patch);
-      if (clientRef.current !== activeClient) return null;
-      setPersonalSettings(updated);
-      await syncPersonalSettingsLocally(updated, {
-        syncLanguage: patch.language !== undefined,
-        syncAppearance: patch.appearanceMode !== undefined,
-      });
-      return updated;
-    },
-    [client, syncPersonalSettingsLocally],
+  const { refreshPersonalSettings, updatePersonalSettings } = useMemo(
+    () =>
+      createPersonalSettingsSync(
+        client,
+        () => clientRef.current === client,
+        setPersonalSettings,
+        setLanguage,
+        setMobileThemePreference,
+      ),
+    [client, setLanguage],
   );
 
   const syncHostListState = useCallback(async () => {

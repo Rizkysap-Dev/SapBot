@@ -318,6 +318,7 @@ export interface SapBotMobileStrings {
   settingsThemeSystem: string;
   settingsThemeDark: string;
   settingsThemeLight: string;
+  settingsThemeSaveFailed: string;
   settingsAppPinTitle: string;
   settingsAppPinEnabledSub: string;
   settingsAppPinDisabledSub: string;
@@ -1369,6 +1370,8 @@ const ID: SapBotMobileStrings = {
   settingsThemeSystem: "Sistem",
   settingsThemeDark: "Gelap",
   settingsThemeLight: "Terang",
+  settingsThemeSaveFailed:
+    "Tema diterapkan, tetapi gagal disimpan atau disinkronkan. Pilih lagi untuk mencoba ulang.",
   settingsAppPinTitle: "Kunci PIN Aplikasi",
   settingsAppPinEnabledSub: "Aktif · Ketuk tombol switch untuk kelola atau nonaktifkan PIN",
   settingsAppPinDisabledSub: "Nonaktif · Ketuk untuk mengatur PIN",
@@ -2432,6 +2435,7 @@ const EN: SapBotMobileStrings = {
   settingsThemeSystem: "System",
   settingsThemeDark: "Dark",
   settingsThemeLight: "Light",
+  settingsThemeSaveFailed: "Theme applied, but saving or syncing failed. Select it again to retry.",
   settingsAppPinTitle: "App PIN Lock",
   settingsAppPinEnabledSub: "Enabled · Toggle switch to manage or disable PIN",
   settingsAppPinDisabledSub: "Disabled · Tap to set a PIN",
