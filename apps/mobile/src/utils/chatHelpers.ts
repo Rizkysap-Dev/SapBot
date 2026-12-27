@@ -17,6 +17,7 @@ export interface FilePreviewState {
 }
 
 export interface WebFileHandle {
+  size?: number;
   name: string;
   arrayBuffer: () => Promise<ArrayBuffer>;
 }
