@@ -373,6 +373,7 @@ import {
   CompactionAndReviewService,
   detectUsedSkills,
   extractUserProfileUpdates,
+  hasExactScopedDuplicateMemory,
   selectLightweightUtilityModel,
 } from "./compaction-and-review.js";
 import { EstopManager } from "./estop.js";
@@ -380,7 +381,12 @@ import { RoutineWorkflowService } from "./routine-workflow-service.js";
 import { type SendMessageResult, TurnRunner } from "./turn-runner.js";
 
 export type { SendMessageResult };
-export { detectUsedSkills, extractUserProfileUpdates, selectLightweightUtilityModel };
+export {
+  detectUsedSkills,
+  extractUserProfileUpdates,
+  hasExactScopedDuplicateMemory,
+  selectLightweightUtilityModel,
+};
 
 export interface OrchestratorOptions {
   db: SapBotDatabase;

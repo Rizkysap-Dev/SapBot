@@ -78,6 +78,51 @@ const SEMANTIC_CONCEPT_CLUSTERS: ReadonlyArray<readonly string[]> = [
     "skrip",
   ],
   ["security", "permission", "turbo", "approval", "pin", "sandbox", "keamanan", "izin", "persetujuan"],
+  ["meeting", "call", "standup", "minutes", "notes", "agenda", "rapat", "pertemuan", "notulen", "catatan"],
+  [
+    "invoice",
+    "bill",
+    "receipt",
+    "payment",
+    "pay",
+    "transfer",
+    "faktur",
+    "tagihan",
+    "kwitansi",
+    "pembayaran",
+    "bayar",
+  ],
+  ["client", "customer", "buyer", "account", "partner", "klien", "pelanggan", "pembeli", "mitra"],
+  ["deadline", "due", "overdue", "target", "milestone", "tenggat", "batas", "jatuh", "tempo"],
+  ["report", "summary", "brief", "digest", "audit", "laporan", "ringkasan", "ikhtisar", "rekap"],
+  ["policy", "rule", "guideline", "standard", "sop", "kebijakan", "aturan", "panduan", "prosedur"],
+  ["backup", "restore", "snapshot", "archive", "recovery", "cadangan", "pulihkan", "pemulihan", "arsip"],
+  ["vendor", "supplier", "provider", "merchant", "pemasok", "penyedia", "rekanan"],
+  ["office", "address", "location", "headquarters", "branch", "kantor", "alamat", "lokasi", "cabang"],
+  ["email", "mail", "inbox", "newsletter", "surel", "kotak", "surat"],
+  ["phone", "mobile", "number", "contact", "call", "telepon", "ponsel", "nomor", "kontak"],
+  ["document", "file", "folder", "draft", "contract", "dokumen", "berkas", "draf", "kontrak"],
+  ["shipping", "delivery", "courier", "package", "tracking", "pengiriman", "kurir", "paket", "ekspedisi"],
+  ["refund", "return", "cancel", "cancellation", "pengembalian", "retur", "batal", "pembatalan"],
+  ["team", "member", "manager", "lead", "owner", "tim", "anggota", "manajer", "pemilik"],
+  ["port", "endpoint", "url", "domain", "proxy", "gateway", "jaringan", "jalur"],
+  ["test", "verify", "check", "benchmark", "eval", "uji", "pengujian", "verifikasi", "periksa"],
+  [
+    "Monday",
+    "Tuesday",
+    "Wednesday",
+    "Thursday",
+    "Friday",
+    "Saturday",
+    "Sunday",
+    "senin",
+    "selasa",
+    "rabu",
+    "kamis",
+    "jumat",
+    "sabtu",
+    "minggu",
+  ].map((t) => t.toLowerCase()),
 ];
 
 const TOKEN_TO_CONCEPT_IDS = new Map<string, number[]>();
@@ -92,6 +137,67 @@ for (let i = 0; i < SEMANTIC_CONCEPT_CLUSTERS.length; i += 1) {
       TOKEN_TO_CONCEPT_IDS.set(term, [i]);
     }
   }
+}
+
+/**
+ * Expands query tokens with bilingual EN/ID synonyms from local concept clusters.
+ * Returns only newly added synonym terms (never duplicating original query tokens).
+ */
+export function expandBilingualQueryTerms(query: string, maxTerms = 18): string[] {
+  const tokens = (query.toLowerCase().match(/[\p{L}\p{N}_-]+/gu) ?? []).filter((t) => t.length >= 2);
+  if (tokens.length === 0) return [];
+  const original = new Set(tokens);
+  const expanded: string[] = [];
+  const seen = new Set<string>(original);
+
+  for (const tok of tokens) {
+    const cids = TOKEN_TO_CONCEPT_IDS.get(tok);
+    if (!cids) continue;
+    for (const cid of cids) {
+      const cluster = SEMANTIC_CONCEPT_CLUSTERS[cid];
+      if (!cluster) continue;
+      for (const term of cluster) {
+        if (seen.has(term)) continue;
+        seen.add(term);
+        expanded.push(term);
+        if (expanded.length >= maxTerms) return expanded;
+      }
+    }
+  }
+  return expanded;
+}
+
+/**
+ * Verifies that a local hash-vector match has actual lexical, stem (4-char prefix),
+ * or bilingual concept-cluster overlap so random hash collisions do not produce false hits.
+ */
+export function hasLocalSemanticEvidence(query: string, target: string): boolean {
+  const qTokens = (query.toLowerCase().match(/[\p{L}\p{N}_-]+/gu) ?? []).filter((t) => t.length >= 2);
+  const tTokens = (target.toLowerCase().match(/[\p{L}\p{N}_-]+/gu) ?? []).filter((t) => t.length >= 2);
+  if (qTokens.length === 0 || tTokens.length === 0) return false;
+
+  const tSet = new Set(tTokens);
+  const tConcepts = new Set<number>();
+  const tStems = new Set<string>();
+  for (const tok of tTokens) {
+    if (tok.length >= 4) tStems.add(tok.slice(0, 4));
+    const cids = TOKEN_TO_CONCEPT_IDS.get(tok);
+    if (cids) {
+      for (const cid of cids) tConcepts.add(cid);
+    }
+  }
+
+  for (const tok of qTokens) {
+    if (tSet.has(tok)) return true;
+    if (tok.length >= 4 && tStems.has(tok.slice(0, 4))) return true;
+    const cids = TOKEN_TO_CONCEPT_IDS.get(tok);
+    if (cids) {
+      for (const cid of cids) {
+        if (tConcepts.has(cid)) return true;
+      }
+    }
+  }
+  return false;
 }
 
 function fnv1aHash(str: string): number {

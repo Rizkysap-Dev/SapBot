@@ -2406,6 +2406,7 @@ export const ServerSettingsSchema = z.object({
   // 4. Memory
   memoryLimitPerAgent: z.number().int().min(10).max(2000).default(200),
   memoryReviewFrequency: z.enum(["every-turn", "daily", "weekly", "manual"]).default("daily"),
+  autoProfileMemoryEnabled: z.boolean().default(true),
   skillLearningFromMemory: z.boolean().default(true),
   browsingMemoryEnabled: z.boolean().default(true),
 

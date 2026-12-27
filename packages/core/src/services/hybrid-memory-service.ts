@@ -4,7 +4,9 @@ import {
   cosineSimilarity,
   type EmbeddingProviderConfig,
   type EmbeddingVectorResult,
+  expandBilingualQueryTerms,
   generateEmbeddingVector,
+  hasLocalSemanticEvidence,
   LOCAL_EMBEDDING_DIMS,
   LOCAL_EMBEDDING_MODEL,
   LOCAL_EMBEDDING_PROVIDER,
@@ -283,6 +285,32 @@ export async function searchMemoriesHybrid(
     return { id: hit.id, rank: idx + 1 };
   });
 
+  // 1b. Optional bilingual local synonym expansion (lower weight than exact lexical BM25)
+  const synonymTerms = expandBilingualQueryTerms(rawQuery, 16);
+  const synonymRanks: Array<{ id: string; rank: number }> = [];
+  if (synonymTerms.length > 0) {
+    const synScores: Array<{ id: string; hits: number; updatedAt: string }> = [];
+    for (const mem of visibleMemories) {
+      const tokens = new Set(
+        (`${mem.content} ${mem.tags.join(" ")}`.toLowerCase().match(/[\p{L}\p{N}_-]+/gu) ?? []).filter(
+          (t) => t.length >= 2,
+        ),
+      );
+      let hits = 0;
+      for (const term of synonymTerms) {
+        if (tokens.has(term)) hits += 1;
+      }
+      if (hits > 0) {
+        synScores.push({ id: mem.id, hits, updatedAt: mem.updatedAt });
+      }
+    }
+    synScores.sort((a, b) => b.hits - a.hits || b.updatedAt.localeCompare(a.updatedAt));
+    for (let i = 0; i < Math.min(synScores.length, limit * 3); i += 1) {
+      const entry = synScores[i];
+      if (entry) synonymRanks.push({ id: entry.id, rank: i + 1 });
+    }
+  }
+
   // 2. Vector Cosine list (avoid paying remote embedding latency unless candidate memories actually have remote vectors)
   const memoryById = new Map<string, MemoryItem>();
   for (const m of visibleMemories) memoryById.set(m.id, m);
@@ -353,7 +381,10 @@ export async function searchMemoriesHybrid(
       sim = cosineSimilarity(localQueryVec, fallbackLocal);
     }
 
-    if (sim >= 0.14) {
+    const usingLocalVector =
+      stored.provider === LOCAL_EMBEDDING_PROVIDER || queryVecResult.provider === LOCAL_EMBEDDING_PROVIDER;
+    const minSim = usingLocalVector ? 0.14 : 0.14;
+    if (sim >= minSim && (!usingLocalVector || hasLocalSemanticEvidence(rawQuery, compositeText))) {
       vectorScored.push({ id: mem.id, sim });
     }
   }
@@ -365,11 +396,12 @@ export async function searchMemoriesHybrid(
     return { id: entry.id, rank: idx + 1 };
   });
 
-  // 3. Reciprocal Rank Fusion (BM25 + Vector Cosine)
+  // 3. Reciprocal Rank Fusion (BM25 + Vector Cosine + auxiliary bilingual synonym matches)
   const rrfScores = reciprocalRankFusion(
     [
       { weight: 1.0, items: bm25Ranks },
       { weight: 1.05, items: vectorRanks },
+      ...(synonymRanks.length > 0 ? [{ weight: 0.65, items: synonymRanks }] : []),
     ],
     60,
   );
