@@ -161,6 +161,7 @@ function AgentChatWorkspace() {
   const [draft, setDraft] = useThreadDraft(threadId, "");
   const [sending, setSending] = useState(false);
   const sendInFlight = useRef(false);
+  const previewingCheckpointRef = useRef(false);
   const [sendError, setSendError] = useState<string | null>(null);
   const [actionNotice, setActionNotice] = useState<string | null>(null);
   const [modelPickerOpen, setModelPickerOpen] = useState(false);
@@ -1242,7 +1243,6 @@ function AgentChatWorkspace() {
     }
   };
 
-  const previewingCheckpointRef = useRef(false);
   const handleRequestRestoreCheckpoint = async (checkpoint: TurnCheckpoint) => {
     if (previewingCheckpointRef.current || restoringCheckpointId) return;
     previewingCheckpointRef.current = true;

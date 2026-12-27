@@ -20,6 +20,13 @@
       "packages/*",
       "apps/*"
     ],
+    "catalogs": {
+      "mobile": {
+        "react": "19.3.0",
+        "react-dom": "19.3.0",
+        "typescript": "6.0.3"
+      }
+    },
     "catalog": {
       "@biomejs/biome": "2.6.8",
       "@tailwindcss/vite": "4.3.5",
