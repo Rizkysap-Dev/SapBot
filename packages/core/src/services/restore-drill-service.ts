@@ -15,7 +15,7 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { RestoreDrillReport } from "@sapbot/contracts";
 import { MIGRATIONS } from "../storage/migrations.js";
-import { resolvePortableVaultKeyHex } from "../storage/vault-store.js";
+import { resolvePortableVaultKeyHex, VaultStore } from "../storage/vault-store.js";
 import {
   decryptPortableBackupPayload,
   extractZipArchive,
@@ -82,7 +82,9 @@ function inspectStagedSqlite(
   workspaceRoot: string | undefined,
   warnings: string[],
   rollbackLimitations: string[],
+  keyHex: string | undefined,
 ): {
+  keyCheck?: RestoreDrillReport["vaultKeyStatus"];
   sqliteIntegrityOk: boolean;
   schemaVersion: number;
   latestRecordTimestamp: string | null;
@@ -97,6 +99,7 @@ function inspectStagedSqlite(
   let matchedWorkspaces = 0;
   const missingWorkspacePaths: string[] = [];
 
+  let keyCheck: RestoreDrillReport["vaultKeyStatus"] | undefined;
   const db = new DatabaseSync(drillDbPath);
   try {
     const integrity = db.prepare("PRAGMA integrity_check").get() as { integrity_check?: string } | undefined;
@@ -122,6 +125,16 @@ function inspectStagedSqlite(
       rollbackLimitations.push(
         "SQLite migrations are forward-only; keep this backup paired with its matching application version.",
       );
+    }
+
+    if (sqliteIntegrityOk && keyHex) {
+      keyCheck = VaultStore.checkBackupKey(db, keyHex);
+      if (keyCheck === "mismatch")
+        warnings.push("The vault key does not match this snapshot or its encrypted data is damaged.");
+      if (keyCheck === "unverified")
+        warnings.push(
+          "No encrypted vault sample or key check is available in this older snapshot. Key pairing could not be verified.",
+        );
     }
 
     const timestampQueries = [
@@ -166,6 +179,7 @@ function inspectStagedSqlite(
   }
 
   return {
+    keyCheck,
     sqliteIntegrityOk,
     schemaVersion,
     latestRecordTimestamp,
@@ -365,7 +379,7 @@ function runZipRestoreDrill(
       missingWorkspacePaths: [],
       workspaceFilesCount,
       encrypted,
-      vaultKeyStatus: vaultKeyBuf ? "valid" : "missing",
+      vaultKeyStatus: vaultKeyBuf ? "unverified" : "missing",
       walRecoveryStatus: "clean",
       rollbackLimitations: ["Portable backup archive does not contain a valid sapbot.db SQLite file."],
       warnings: [...warnings, "Missing or invalid sapbot.db inside portable backup archive."],
@@ -391,7 +405,7 @@ function runZipRestoreDrill(
       missingWorkspacePaths: [],
       workspaceFilesCount,
       encrypted,
-      vaultKeyStatus: vaultKeyBuf ? "valid" : "missing",
+      vaultKeyStatus: vaultKeyBuf ? "unverified" : "missing",
       walRecoveryStatus: walBuf ? "wal-orphaned" : "clean",
       rollbackLimitations: ["Insufficient disk space to extract snapshot safely; stopped before staging."],
       warnings: [...warnings, `Need at least ${requiredBytes} bytes free, found ${availableBytes} bytes.`],
@@ -399,14 +413,15 @@ function runZipRestoreDrill(
     };
   }
 
+  let keyHex: string | undefined;
   let vaultKeyStatus: RestoreDrillReport["vaultKeyStatus"] = "missing";
   if (!vaultKeyBuf) {
     warnings.push("Archive is missing sapbot.db.vault-key; encrypted credentials cannot be decrypted.");
   } else {
     try {
       const rawKey = vaultKeyBuf.toString("utf8").trim();
-      resolvePortableVaultKeyHex(rawKey, options.passphrase);
-      vaultKeyStatus = "valid";
+      keyHex = resolvePortableVaultKeyHex(rawKey, options.passphrase);
+      vaultKeyStatus = "unverified";
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       if (isPassphraseError(msg)) {
@@ -444,7 +459,9 @@ function runZipRestoreDrill(
       options.workspaceRoot,
       warnings,
       rollbackLimitations,
+      keyHex,
     );
+    vaultKeyStatus = inspected.keyCheck ?? vaultKeyStatus;
     sqliteIntegrityOk = inspected.sqliteIntegrityOk;
     schemaVersion = inspected.schemaVersion;
     latestRecordTimestamp = inspected.latestRecordTimestamp;
@@ -607,6 +624,7 @@ export function runIsolatedRestoreDrill(options: RestoreDrillOptions): RestoreDr
   const siblingKeyPath = `${candidatePath}.vault-key`;
   const dotKeyPath = path.join(path.dirname(candidatePath), ".vault-key");
   const keyPath = options.keyFilePath ?? (existsSync(siblingKeyPath) ? siblingKeyPath : dotKeyPath);
+  let keyHex: string | undefined;
   let vaultKeyStatus: RestoreDrillReport["vaultKeyStatus"] = "missing";
   let encrypted = false;
   if (!existsSync(keyPath)) {
@@ -616,8 +634,8 @@ export function runIsolatedRestoreDrill(options: RestoreDrillOptions): RestoreDr
     try {
       const rawKey = readFileSync(keyPath, "utf8").trim();
       encrypted = rawKey.startsWith("{") || rawKey.includes("ciphertext") || rawKey.startsWith("enc:");
-      resolvePortableVaultKeyHex(rawKey, options.passphrase);
-      vaultKeyStatus = "valid";
+      keyHex = resolvePortableVaultKeyHex(rawKey, options.passphrase);
+      vaultKeyStatus = "unverified";
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       if (isPassphraseError(msg)) {
@@ -656,7 +674,9 @@ export function runIsolatedRestoreDrill(options: RestoreDrillOptions): RestoreDr
       options.workspaceRoot,
       warnings,
       rollbackLimitations,
+      keyHex,
     );
+    vaultKeyStatus = inspected.keyCheck ?? vaultKeyStatus;
     sqliteIntegrityOk = inspected.sqliteIntegrityOk;
     schemaVersion = inspected.schemaVersion;
     latestRecordTimestamp = inspected.latestRecordTimestamp;

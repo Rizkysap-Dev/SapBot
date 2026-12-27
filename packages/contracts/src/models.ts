@@ -5484,7 +5484,7 @@ export const RestoreDrillReportSchema = z.object({
   missingWorkspacePaths: z.array(z.string()),
   workspaceFilesCount: z.number().int().nonnegative(),
   encrypted: z.boolean(),
-  vaultKeyStatus: z.enum(["valid", "wrong-passphrase", "missing", "corrupt"]),
+  vaultKeyStatus: z.enum(["valid", "wrong-passphrase", "missing", "corrupt", "unverified", "mismatch"]),
   walRecoveryStatus: z.enum(["clean", "wal-replayed", "wal-orphaned"]),
   rollbackLimitations: z.array(z.string()),
   warnings: z.array(z.string()),
