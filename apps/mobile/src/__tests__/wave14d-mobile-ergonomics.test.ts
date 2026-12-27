@@ -48,8 +48,9 @@ describe("Wave 14D — Mobile Ergonomics, Native Clipboard, File Chips & Expanda
     assert.equal(isPdfAttachment("Invoice April", undefined, "Shared/invoice.pdf"), true);
 
     const channelsTab = readMobile("src/components/agents/ChannelsTabView.tsx");
+    const channelsPreview = readMobile("src/hooks/useChannelFilePreview.ts");
     assert.ok(
-      channelsTab.includes("client.readFilePreview("),
+      channelsPreview.includes(".readFilePreview("),
       "Mobile channels must fallback to readFilePreview",
     );
     assert.ok(
