@@ -10,6 +10,8 @@ import {
   InstallMarketplaceSkillInputSchema,
   isAutonomousPermissionMode,
   LaunchSwarmInputSchema,
+  MemoryCorrectionApplyInputSchema,
+  MemoryCorrectionPreviewInputSchema,
   MemoryGraphQuerySchema,
   MemoryScopeSchema,
   NotificationCategorySchema,
@@ -576,6 +578,56 @@ export async function handleAgentsThreadsRoutes(ctx: RouteContext): Promise<bool
         : undefined,
     });
     writeJson(res, 200, { graph: orchestrator.getMemoryGraph(query) });
+    return true;
+  }
+
+  if (pathname === "/api/memories/correction-preview" && method === "POST") {
+    const body = MemoryCorrectionPreviewInputSchema.parse(await readJsonBody(req));
+    const preview = orchestrator.previewMemoryCorrectionImpact(body);
+    writeJson(res, 200, { preview });
+    return true;
+  }
+
+  if (pathname === "/api/memories/correction-apply" && method === "POST") {
+    const body = MemoryCorrectionApplyInputSchema.parse(await readJsonBody(req));
+    if (
+      body.mode === "global-preference" &&
+      !auth.requireAdminPinHttp(req, res, "Apply global-preference memory correction")
+    ) {
+      return true;
+    }
+    const actor = ctx.authContext.deviceId ? `Device ${ctx.authContext.deviceId}` : "Owner";
+    const result = orchestrator.applyMemoryCorrectionWithScope(body, actor);
+    writeJson(res, 200, { result });
+    return true;
+  }
+
+  const memoriesCorrectionPreviewMatch = pathname.match(
+    /^\/api\/agents\/([^/]+)\/memories\/correction-preview$/,
+  );
+  if (memoriesCorrectionPreviewMatch && method === "POST") {
+    const agentId = decodeRouteParam(memoriesCorrectionPreviewMatch[1], "agentId");
+    const body = JsonRecordSchema.parse(await readJsonBody(req));
+    const parsed = MemoryCorrectionPreviewInputSchema.parse({ ...body, agentId });
+    const preview = orchestrator.previewMemoryCorrectionImpact(parsed);
+    writeJson(res, 200, { preview });
+    return true;
+  }
+
+  const memoriesCorrectionApplyMatch = pathname.match(/^\/api\/agents\/([^/]+)\/memories\/correction-apply$/);
+  if (memoriesCorrectionApplyMatch && method === "POST") {
+    const agentId = decodeRouteParam(memoriesCorrectionApplyMatch[1], "agentId");
+    const body = JsonRecordSchema.parse(await readJsonBody(req));
+    const parsed = MemoryCorrectionApplyInputSchema.parse({ ...body, agentId });
+    if (
+      parsed.mode === "global-preference" &&
+      !auth.requireAdminPinHttp(req, res, "Apply global-preference memory correction")
+    ) {
+      return true;
+    }
+    const actor = ctx.authContext.deviceId ? `Device ${ctx.authContext.deviceId}` : "Owner";
+    const result = orchestrator.applyMemoryCorrectionWithScope(parsed, actor);
+    writeJson(res, 200, { result });
     return true;
   }
 

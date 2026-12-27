@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { SapBotDatabase } from "@sapbot/core";
+import { runIsolatedRestoreDrill, SapBotDatabase } from "@sapbot/core";
 import {
   getServerCliHelpText,
   importServerBackup,
@@ -23,6 +23,19 @@ async function main(): Promise<void> {
   }
 
   const config = resolveServerConfig();
+
+  if (action.kind === "drill-backup" && action.backupSource) {
+    const report = runIsolatedRestoreDrill({
+      backupDbPath: action.backupSource,
+      passphrase: action.passphrase ?? process.env.SAPBOT_BACKUP_PASSPHRASE,
+      workspaceRoot: config.workspaceRoot,
+    });
+    console.log(JSON.stringify(report, null, 2));
+    if (!report.ok) {
+      process.exitCode = 1;
+    }
+    return;
+  }
 
   if (action.kind === "import-backup" && action.backupSource) {
     const imported = importServerBackup(action.backupSource, config, {

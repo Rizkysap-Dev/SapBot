@@ -30,6 +30,15 @@ describe("@sapbot/server headless bootstrap", () => {
       kind: "export-backup",
       backupDest: path.resolve("/tmp/out.db"),
     });
+    assert.deepEqual(
+      parseServerCliAction(["--drill-backup", "/tmp/backup.zip", "--passphrase", "drill-secret"]),
+      {
+        kind: "drill-backup",
+        backupSource: path.resolve("/tmp/backup.zip"),
+        passphrase: "drill-secret",
+      },
+    );
+    assert.throws(() => parseServerCliAction(["--drill-backup"]));
     assert.throws(() => parseServerCliAction(["--export-backup"]));
 
     const dir = makeTempDir("sapbot-srv-cfg-");

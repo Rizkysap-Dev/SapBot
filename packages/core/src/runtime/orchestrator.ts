@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { existsSync, readdirSync, statSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, rmSync, statSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -112,6 +112,10 @@ import type {
   McpResourceReadResult,
   McpServer,
   MemoryAccessPreview,
+  MemoryCorrectionApplyInput,
+  MemoryCorrectionApplyResult,
+  MemoryCorrectionImpactPreview,
+  MemoryCorrectionPreviewInput,
   MemoryGraphQuery,
   MemoryGraphResult,
   MemoryItem,
@@ -158,6 +162,7 @@ import type {
   ResolveWorkflowApprovalInput,
   RestoreArtifactVersionInput,
   RestoreCheckpointResult,
+  RestoreDrillReport,
   RevokeMemoryShareInput,
   RollbackSkillRevisionInput,
   RoutineFlowLink,
@@ -313,6 +318,10 @@ import { requestMacAutomationAccess } from "../services/mac-automation.js";
 import { MacNodeHub, type MacNodeTriggerOrigin } from "../services/mac-node-hub.js";
 import { MeetingNotesService } from "../services/meeting-notes.js";
 import { buildCommandCenterOverview, buildMemoryGraph } from "../services/memory-graph.js";
+import {
+  previewMemoryCorrectionImpact as runMemoryCorrectionImpactPreview,
+  applyMemoryCorrectionWithScope as runMemoryCorrectionWithScope,
+} from "../services/memory-impact-service.js";
 import { NotificationService } from "../services/notification-service.js";
 import { LifecycleHookRegistry } from "../services/plugin-hooks.js";
 import { UserPluginLoader, type UserPluginSnapshot } from "../services/plugin-loader.js";
@@ -329,6 +338,7 @@ import {
 } from "../services/recorded-skill-service.js";
 import { RemoteDesktopService } from "../services/remote-desktop.js";
 import type { LinuxCapturePacket } from "../services/remote-desktop-linux-stream.js";
+import { runIsolatedRestoreDrill } from "../services/restore-drill-service.js";
 import { type CurateDirectoryResult, SkillCurator } from "../services/skill-curator.js";
 import {
   deleteSkillStudioFile,
@@ -2769,6 +2779,41 @@ export class SapBotOrchestrator {
     return this.db.previewMemoryAccess(memoryId);
   }
 
+  previewMemoryCorrectionImpact(input: MemoryCorrectionPreviewInput): MemoryCorrectionImpactPreview {
+    return runMemoryCorrectionImpactPreview(this.db, {
+      agentId: input.agentId,
+      newContent: input.newContent,
+      scope: input.scope,
+      channelId: input.channelId ?? null,
+      threadId: input.threadId ?? null,
+    });
+  }
+
+  applyMemoryCorrectionWithScope(
+    input: MemoryCorrectionApplyInput,
+    actor = "Owner",
+  ): MemoryCorrectionApplyResult {
+    const result = runMemoryCorrectionWithScope(this.db, {
+      agentId: input.agentId,
+      newContent: input.newContent,
+      mode: input.mode,
+      tags: input.tags,
+      scope: input.scope,
+      channelId: input.channelId ?? null,
+      threadId: input.threadId ?? null,
+    });
+    if (result.applied && result.createdMemory) {
+      this.db.appendAuditLog({
+        actor,
+        category: "permission",
+        action: "Apply Memory Correction",
+        detail: `Applied scoped memory correction (${result.mode}) for agent ${input.agentId}; created=${result.createdMemory.id}, superseded=${result.supersededMemoryIds.length}`,
+      });
+      this.emit({ type: "memory.updated", agentId: input.agentId });
+    }
+    return result;
+  }
+
   listRoutines(agentId: string): RoutineItem[] {
     return this.routineWorkflows.listRoutines(agentId);
   }
@@ -3396,6 +3441,10 @@ export class SapBotOrchestrator {
 
   generateDailyBrief(input?: Partial<GenerateDailyBriefInput> & { now?: Date }): Promise<DailyBriefRecord> {
     return this.dailyBriefService.generateBrief(input);
+  }
+
+  generateDeltaDailyBrief(options?: { now?: Date; requireDailyProof?: boolean; language?: "en" | "id" }) {
+    return this.dailyBriefService.generateDeltaBrief(options);
   }
 
   checkScheduledDailyBrief(now?: Date): Promise<DailyBriefRecord | null> {
@@ -4474,6 +4523,43 @@ export class SapBotOrchestrator {
         ? `mode=${mode} encryption=aes-256-gcm`
         : `mode=${mode} warning=unencrypted_plaintext_archive`,
     });
+  }
+
+  runPortableBackupZipDrill(zipBuffer: Buffer, options?: { passphrase?: string }): RestoreDrillReport {
+    return runIsolatedRestoreDrill({
+      zipBuffer,
+      sourceKind: "zip",
+      passphrase: options?.passphrase,
+      workspaceRoot: this.workspaceManager.baseRoot,
+    });
+  }
+
+  runBackupPathDrill(
+    backupPath: string,
+    options?: { keyFilePath?: string; passphrase?: string },
+  ): RestoreDrillReport {
+    return runIsolatedRestoreDrill({
+      backupDbPath: backupPath,
+      keyFilePath: options?.keyFilePath,
+      passphrase: options?.passphrase,
+      workspaceRoot: this.workspaceManager.baseRoot,
+    });
+  }
+
+  runLiveBackupDrill(): RestoreDrillReport {
+    const tempDir = mkdtempSync(path.join(os.tmpdir(), "sapbot-live-drill-src-"));
+    try {
+      const snapshotPath = path.join(tempDir, "live-snapshot.db");
+      const exported = this.db.exportPortableBackup(snapshotPath);
+      return runIsolatedRestoreDrill({
+        backupDbPath: exported.dbPath,
+        keyFilePath: exported.keyFilePath,
+        sourceKind: "live",
+        workspaceRoot: this.workspaceManager.baseRoot,
+      });
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true });
+    }
   }
 
   exportFullPortableBackupZip(mode: "local" | "vps" = this.mode, options?: { passphrase?: string }): Buffer {

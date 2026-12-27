@@ -166,6 +166,7 @@ import type {
   ResolveWorkflowApprovalInput,
   RestoreArtifactVersionInput,
   RestoreCheckpointResult,
+  RestoreDrillReport,
   ResumeWorkflowRunInput,
   RevokeMemoryShareInput,
   RollbackSkillRevisionInput,
@@ -835,6 +836,10 @@ export interface SapBotDesktopApi {
   }): Promise<BundleImportResult>;
   listBundleImportBatches(): Promise<ConfigImportBatchSummary[]>;
   rollbackBundleImportBatch(batchId: string): Promise<BundleRollbackResult>;
+  runBackupRestoreDrillFile(options?: {
+    passphrase?: string;
+  }): Promise<{ canceled: boolean; filePath: string | null; report: RestoreDrillReport | null }>;
+  runLiveBackupDrill(): Promise<RestoreDrillReport>;
   installMarketplaceSkill(input: InstallMarketplaceSkillInput): Promise<SkillSummary>;
   installSkillFromUrl(url: string, agentId?: string, selectedSlugs?: string[]): Promise<SkillSummary>;
   inspectSkillSource(source: string): Promise<SkillSourcePreviewItem[]>;

@@ -3,10 +3,11 @@ import type {
   BundleImportResult,
   ConfigImportBatchSummary,
   HostedSite,
+  RestoreDrillReport,
   ServerSettings,
   SystemMetrics,
 } from "@sapbot/contracts";
-import { Globe, Import, RotateCcw, Server, Trash2 } from "lucide-react";
+import { Globe, Import, RotateCcw, Server, ShieldCheck, Trash2 } from "lucide-react";
 import type React from "react";
 import { useCallback, useEffect, useState } from "react";
 import type { AppInfo, RemoteConnectionState } from "../../../../../shared/desktop-api.js";
@@ -533,6 +534,12 @@ export function TransferBackupSection({
   const [bundleImportResult, setBundleImportResult] = useState<BundleImportResult | null>(null);
   const [wizardOpen, setWizardOpen] = useState(false);
   const [batches, setBatches] = useState<ConfigImportBatchSummary[]>([]);
+  const [drillPassphrase, setDrillPassphrase] = useState("");
+  const [drillRunning, setDrillRunning] = useState(false);
+  const [drillResult, setDrillResult] = useState<{
+    sourceLabel: string;
+    report: RestoreDrillReport;
+  } | null>(null);
 
   const loadBatches = useCallback(async () => {
     try {
@@ -632,6 +639,156 @@ export function TransferBackupSection({
             >
               {strings.importBundle}
             </button>
+          </div>
+          <div className="k3-surface space-y-2.5 rounded-xl p-3">
+            <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--k3-text-primary)]">
+              <ShieldCheck className="h-3.5 w-3.5 text-emerald-400" />
+              <span>
+                {t("Isolated Backup Verification (Restore Drill)", "Uji Backup Terisolasi (Restore Drill)")}
+              </span>
+            </div>
+            <p className="text-[11px] text-[var(--k3-text-tertiary)]">
+              {t(
+                "Verify a portable .zip or CLI .db backup (or the active host snapshot) in a temporary directory without touching live data, bridges, or schedulers.",
+                "Verifikasi backup .zip portabel atau .db CLI (atau snapshot host aktif) di direktori sementara tanpa menyentuh data aktif, bridge, atau penjadwal.",
+              )}
+            </p>
+            <div className="flex flex-wrap items-center gap-2">
+              {!isRemote && (
+                <input
+                  type="password"
+                  value={drillPassphrase}
+                  onChange={(e) => setDrillPassphrase(e.target.value)}
+                  placeholder={t(
+                    "Optional backup passphrase (if encrypted)",
+                    "Frasa sandi backup opsional (jika terenkripsi)",
+                  )}
+                  aria-label={t("Backup drill passphrase", "Frasa sandi uji backup")}
+                  className="k3-input min-w-[220px] flex-1 rounded-xl px-3 py-1.5 text-xs"
+                />
+              )}
+              {!isRemote && (
+                <button
+                  type="button"
+                  disabled={drillRunning}
+                  onClick={async () => {
+                    setDrillRunning(true);
+                    try {
+                      const res = await window.sapbot.runBackupRestoreDrillFile(
+                        drillPassphrase.trim() ? { passphrase: drillPassphrase.trim() } : undefined,
+                      );
+                      if (!res.canceled && res.report) {
+                        setDrillResult({
+                          sourceLabel: res.filePath ?? t("Selected backup", "Backup terpilih"),
+                          report: res.report,
+                        });
+                        onNotify(
+                          res.report.ok
+                            ? t("Restore drill passed.", "Uji backup lulus.")
+                            : t(
+                                "Restore drill detected issues. Review the report below.",
+                                "Uji backup menemukan masalah. Periksa laporan di bawah.",
+                              ),
+                        );
+                      }
+                    } catch (err) {
+                      onNotify(
+                        err instanceof Error
+                          ? err.message
+                          : t("Failed to run restore drill.", "Gagal menjalankan uji backup."),
+                      );
+                    } finally {
+                      setDrillRunning(false);
+                    }
+                  }}
+                  className="k3-cta-secondary inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold disabled:opacity-50"
+                >
+                  <ShieldCheck className="h-3.5 w-3.5" />
+                  <span>
+                    {drillRunning
+                      ? t("Running Drill...", "Menjalankan Uji...")
+                      : t("Test Backup File (.zip / .db)", "Uji Backup / Restore Drill (.zip / .db)")}
+                  </span>
+                </button>
+              )}
+              <button
+                type="button"
+                disabled={drillRunning}
+                onClick={async () => {
+                  setDrillRunning(true);
+                  try {
+                    const report = await window.sapbot.runLiveBackupDrill();
+                    setDrillResult({
+                      sourceLabel: isRemote
+                        ? t("Remote host live snapshot", "Snapshot aktif server remote")
+                        : t("Local host live snapshot", "Snapshot aktif host lokal"),
+                      report,
+                    });
+                    onNotify(
+                      report.ok
+                        ? t("Live snapshot restore drill passed.", "Uji snapshot aktif lulus.")
+                        : t(
+                            "Live snapshot restore drill reported issues.",
+                            "Uji snapshot aktif melaporkan masalah.",
+                          ),
+                    );
+                  } catch (err) {
+                    onNotify(
+                      err instanceof Error
+                        ? err.message
+                        : t("Failed to run live backup drill.", "Gagal menjalankan uji snapshot aktif."),
+                    );
+                  } finally {
+                    setDrillRunning(false);
+                  }
+                }}
+                className="k3-cta-secondary inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold disabled:opacity-50"
+              >
+                <ShieldCheck className="h-3.5 w-3.5" />
+                <span>
+                  {drillRunning
+                    ? t("Running Drill...", "Menjalankan Uji...")
+                    : t("Test Live Snapshot", "Uji Snapshot Aktif")}
+                </span>
+              </button>
+            </div>
+            {drillResult && (
+              <div
+                className={`space-y-1.5 rounded-xl border p-3 text-xs text-[var(--k3-text-primary)] ${
+                  drillResult.report.ok
+                    ? "border-emerald-500/40 bg-emerald-500/10"
+                    : "border-rose-500/40 bg-rose-500/10"
+                }`}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2 font-semibold">
+                  <span>
+                    {drillResult.report.ok
+                      ? t("Restore Drill Passed", "Uji Backup Lulus")
+                      : t("Restore Drill Failed", "Uji Backup Gagal")}{" "}
+                    · {drillResult.sourceLabel}
+                  </span>
+                  <span className="font-mono text-[11px] text-[var(--k3-text-secondary)]">
+                    v{drillResult.report.schemaVersion}/v{drillResult.report.hostSchemaVersion} ·{" "}
+                    {drillResult.report.vaultKeyStatus} · {drillResult.report.walRecoveryStatus}
+                  </span>
+                </div>
+                <div className="text-[11px] text-[var(--k3-text-secondary)]">
+                  {t("SQLite:", "SQLite:")} {drillResult.report.sqliteIntegrityOk ? "ok" : "failed"} ·{" "}
+                  {t("Agents:", "Agen:")} {drillResult.report.agentCount} · {t("Workspaces:", "Workspace:")}{" "}
+                  {drillResult.report.matchedWorkspaces}/{drillResult.report.agentCount}
+                  {drillResult.report.latestRecordTimestamp
+                    ? ` · ${t("Latest:", "Terbaru:")} ${drillResult.report.latestRecordTimestamp}`
+                    : ""}
+                </div>
+                {drillResult.report.warnings.length > 0 && (
+                  <ul className="list-disc pl-4 text-[11px] text-[var(--k3-text-secondary)]">
+                    {drillResult.report.warnings.map((w, i) => (
+                      <li key={`${i}-${w}`}>{w}</li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            )}
           </div>
           {bundleImportResult ? (
             <div className="space-y-1 rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3 text-xs text-emerald-200">

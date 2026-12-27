@@ -4,6 +4,9 @@ import os from "node:os";
 import path from "node:path";
 import { describe, it } from "node:test";
 import type { InteractionRequest } from "@sapbot/contracts";
+import { ProviderRegistry } from "./providers/registry.js";
+import { SapBotOrchestrator } from "./runtime/orchestrator.js";
+import { HostBridgeServer } from "./server/host-bridge-server.js";
 import { DailyBriefService } from "./services/daily-brief-service.js";
 import { SapBotDatabase } from "./storage/database.js";
 import { WorkspaceManager } from "./workspace/workspace-manager.js";
@@ -165,11 +168,30 @@ describe("Delta Decision Daily Brief (7-day synthetic comparison)", () => {
             delta.changesSinceLastSeen.some((c) => c.groupedCount === 2),
             true,
           );
-          // Advance baseline snapshot after day 5 changes were seen
+          assert.ok(
+            delta.changesSinceLastSeen.some(
+              (c) => c.summary.includes("Client Portal") && !c.summary.includes(proj.id),
+            ),
+            "Should display real project name rather than raw projectId",
+          );
+          // Advance baseline snapshot after day 5 changes were seen (preserving issue fingerprints)
+          const openSnapshot = db
+            .listIssues()
+            .filter((i) => i.status !== "done")
+            .map((i) => ({
+              id: i.id,
+              status: i.status,
+              updatedAt: i.updatedAt,
+              projectId: i.projectId ?? null,
+            }));
           prevBrief = {
             ...prevBrief,
             createdAt: now.toISOString(),
-            stats: { ...prevBrief.stats, openIssues: 2 },
+            stats: {
+              ...prevBrief.stats,
+              openIssues: openSnapshot.length,
+              openIssueFingerprints: openSnapshot,
+            },
           };
         }
         if (day === 7) {
@@ -181,7 +203,104 @@ describe("Delta Decision Daily Brief (7-day synthetic comparison)", () => {
       assert.ok(deltaNotifications < 7, `Expected fewer than 7 notifications, got ${deltaNotifications}`);
       assert.equal(deltaLlmCalls, 0, "Short/quiet delta days should not spend LLM tokens");
       assert.equal(baselineLlmCalls, 1);
+
+      // Regression: 1 old issue closed + 1 new urgent issue opened keeps openIssues count identical (2 === 2),
+      // yet delta brief MUST detect the real ID/timestamp change and show the real project name.
+      const existingIssues = db.listIssues().filter((i) => i.status !== "done");
+      assert.equal(existingIssues.length, 2);
+      const firstOpen = existingIssues[0];
+      assert.ok(firstOpen);
+      db.updateIssue({ id: firstOpen.id, status: "done" });
+      db.createIssue({
+        projectId: proj.id,
+        title: "Urgent Payment Outage",
+        description: "Checkout failing",
+        acceptanceCriteria: "",
+        estimatedCostUsd: 0,
+        status: "backlog",
+        priority: "urgent",
+      });
+      const swapDelta = await service.generateDeltaBrief({
+        now: new Date("2026-12-28T08:00:00Z"),
+        previousBrief: prevBrief,
+        language: "en",
+      });
+      assert.equal(swapDelta.shouldNotify, true);
+      assert.ok(
+        swapDelta.changesSinceLastSeen.some(
+          (c) =>
+            c.summary.includes("Client Portal") &&
+            c.summary.includes("1 new") &&
+            !c.summary.includes(proj.id),
+        ),
+        `Expected real project name and new issue change, got: ${JSON.stringify(swapDelta.changesSinceLastSeen)}`,
+      );
+      assert.ok(
+        swapDelta.changesSinceLastSeen.some((c) => c.key === "issues:closed" && c.groupedCount === 1),
+        "Expected completed issue change when count stayed equal",
+      );
     } finally {
+      db.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("exposes briefMode='delta' through DailyBriefConfig and /api/briefs HTTP endpoints", async () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), "sapbot-delta-brief-http-"));
+    const db = new SapBotDatabase(path.join(dir, "sapbot.db"));
+    const wm = new WorkspaceManager(path.join(dir, "workspaces"));
+    const orchestrator = new SapBotOrchestrator({
+      db,
+      registry: new ProviderRegistry(),
+      workspaceManager: wm,
+    });
+    const server = new HostBridgeServer({ orchestrator, port: 0, host: "127.0.0.1" });
+    server.setAdminPin("135790");
+    try {
+      const info = await server.start();
+      const baseUrl = `http://127.0.0.1:${info.port}`;
+      const headers = {
+        Authorization: `Bearer ${info.token}`,
+        "X-SapBot-Admin-Pin": "135790",
+        "Content-Type": "application/json",
+      };
+
+      const cfgRes = await fetch(`${baseUrl}/api/briefs/config`, {
+        method: "PUT",
+        headers,
+        body: JSON.stringify({ briefMode: "delta", requireDailyProof: false, language: "en" }),
+      });
+      assert.equal(cfgRes.status, 200);
+      const cfgBody = (await cfgRes.json()) as {
+        config: { briefMode: string; requireDailyProof: boolean };
+      };
+      assert.equal(cfgBody.config.briefMode, "delta");
+      assert.equal(cfgBody.config.requireDailyProof, false);
+
+      const genRes = await fetch(`${baseUrl}/api/briefs/generate`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ kind: "manual", deliver: false, mode: "delta" }),
+      });
+      const genText = await genRes.text();
+      assert.equal(genRes.status, 201, `Unexpected status ${genRes.status}: ${genText}`);
+      const genBody = JSON.parse(genText) as {
+        brief: { title: string; markdown: string; stats: { openIssueFingerprints?: unknown[] } };
+      };
+      assert.ok(genBody.brief.title.includes("Delta Brief"));
+      assert.ok(Array.isArray(genBody.brief.stats.openIssueFingerprints));
+
+      const deltaRes = await fetch(`${baseUrl}/api/briefs/delta`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ language: "en", requireDailyProof: false }),
+      });
+      assert.equal(deltaRes.status, 200);
+      const deltaBody = (await deltaRes.json()) as { delta: { shouldNotify: boolean; markdown: string } };
+      assert.equal(deltaBody.delta.shouldNotify, false);
+    } finally {
+      await server.stop();
+      await orchestrator.dispose();
       db.close();
       rmSync(dir, { recursive: true, force: true });
     }

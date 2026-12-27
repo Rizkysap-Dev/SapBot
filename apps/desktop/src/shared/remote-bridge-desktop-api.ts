@@ -106,6 +106,7 @@ import {
   type RemoteDesktopStatus,
   type RemoteDesktopTarget,
   type RestoreCheckpointResult,
+  type RestoreDrillReport,
   type RoutineFlowLink,
   type RoutineImpactPreview,
   type RoutineItem,
@@ -2156,6 +2157,14 @@ export function createRemoteBridgeDesktopApi(transport: RemoteBridgeTransport): 
       (await req<{ batches: ConfigImportBatchSummary[] }>("GET", "/api/bundle/batches")).batches,
     rollbackBundleImportBatch: async (batchId) =>
       (await req<{ rollback: BundleRollbackResult }>("POST", "/api/bundle/rollback", { batchId })).rollback,
+    runBackupRestoreDrillFile: async () => ({
+      canceled: false,
+      filePath: null,
+      report: (await req<{ report: RestoreDrillReport }>("POST", "/api/backup/drill", { target: "live" }))
+        .report,
+    }),
+    runLiveBackupDrill: async () =>
+      (await req<{ report: RestoreDrillReport }>("POST", "/api/backup/drill", { target: "live" })).report,
     installMarketplaceSkill: async (input) =>
       (await req<{ skill: SkillSummary }>("POST", "/api/skills/marketplace", input)).skill,
     installSkillFromUrl: async (url, agentId, selectedSlugs) =>

@@ -3,6 +3,9 @@ import { mkdtempSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { describe, it } from "node:test";
+import { ProviderRegistry } from "./providers/registry.js";
+import { SapBotOrchestrator } from "./runtime/orchestrator.js";
+import { HostBridgeServer } from "./server/host-bridge-server.js";
 import {
   applyMemoryCorrectionWithScope,
   previewMemoryCorrectionImpact,
@@ -151,7 +154,137 @@ describe("Memory Correction Impact Preview", () => {
           .filter((m) => m.content.toLowerCase().startsWith("target klien"));
         assert.equal(active.length, 1, `Expected 1 active fact at iteration ${i}, got ${active.length}`);
       }
+
+      // Multi-conflict atomic supersession: ALL conflicting active memories are superseded in SQLite
+      const multiThread = db.createThread(primary.id, "Multi Conflict Scope");
+      const firstConflict = db.createMemory({
+        agentId: primary.id,
+        content: "Server tujuan adalah staging-1",
+        tags: ["ops"],
+        scope: "private",
+        threadId: multiThread.id,
+      });
+      // Seed a second active row with the same subject and same value (different phrasing) so 2 active rows coexist
+      const secondConflict = db.createMemory({
+        agentId: primary.id,
+        content: "Server tujuan is staging-1",
+        tags: ["ops"],
+        scope: "private",
+        threadId: multiThread.id,
+      });
+      const multiPreview = previewMemoryCorrectionImpact(db, {
+        agentId: primary.id,
+        newContent: "Server tujuan adalah production-eu",
+        scope: "private",
+        threadId: multiThread.id,
+      });
+      assert.equal(multiPreview.affectedMemories.length, 2);
+
+      const multiApply = applyMemoryCorrectionWithScope(db, {
+        agentId: primary.id,
+        newContent: "Server tujuan adalah production-eu",
+        mode: "project-only",
+        scope: "private",
+        threadId: multiThread.id,
+      });
+      assert.equal(multiApply.applied, true);
+      assert.ok(multiApply.createdMemory);
+      assert.equal(multiApply.supersededMemoryIds.length, 2);
+      assert.ok(multiApply.supersededMemoryIds.includes(firstConflict.id));
+      assert.ok(multiApply.supersededMemoryIds.includes(secondConflict.id));
+
+      // Verify in SQLite that BOTH old rows now carry supersededById === createdMemory.id
+      const allMulti = db.listMemories(primary.id).filter((m) => m.threadId === multiThread.id);
+      const old1 = allMulti.find((m) => m.id === firstConflict.id);
+      const old2 = allMulti.find((m) => m.id === secondConflict.id);
+      assert.equal(old1?.supersededById, multiApply.createdMemory.id);
+      assert.equal(old2?.supersededById, multiApply.createdMemory.id);
+      const activeMulti = db.listVisibleMemories(primary.id, { threadId: multiThread.id });
+      assert.equal(activeMulti.length, 1);
+      assert.equal(activeMulti[0]?.content, "Server tujuan adalah production-eu");
     } finally {
+      db.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("exposes preview and scoped apply via SapBotOrchestrator and HTTP routes", async () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), "sapbot-mem-impact-http-"));
+    const db = new SapBotDatabase(path.join(dir, "sapbot.db"));
+    const wm = new WorkspaceManager(path.join(dir, "workspaces"));
+    const orchestrator = new SapBotOrchestrator({
+      db,
+      registry: new ProviderRegistry(),
+      workspaceManager: wm,
+    });
+    const server = new HostBridgeServer({ orchestrator, port: 0, host: "127.0.0.1" });
+    try {
+      const { agent, defaultThread } = db.createAgent({
+        name: "MemApiAgent",
+        role: "Ops",
+        accent: "sky",
+        providerId: "openai",
+        model: "gpt-4.1-mini",
+        systemPrompt: "Ops",
+        permissionMode: "ask",
+        workspacePath: wm.sharedRoot,
+      });
+      db.createMemory({
+        agentId: agent.id,
+        content: "Bahasa laporan adalah Inggris",
+        tags: ["pref"],
+        scope: "private",
+        threadId: defaultThread.id,
+      });
+
+      const info = await server.start();
+      const baseUrl = `http://127.0.0.1:${info.port}`;
+      const headers = {
+        Authorization: `Bearer ${info.token}`,
+        "Content-Type": "application/json",
+      };
+
+      const prevRes = await fetch(`${baseUrl}/api/memories/correction-preview`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          agentId: agent.id,
+          newContent: "Bahasa laporan adalah Indonesia",
+          scope: "private",
+          threadId: defaultThread.id,
+        }),
+      });
+      assert.equal(prevRes.status, 200);
+      const prevBody = (await prevRes.json()) as {
+        preview: { hasImpact: boolean; affectedMemories: Array<{ id: string }> };
+      };
+      assert.equal(prevBody.preview.hasImpact, true);
+      assert.equal(prevBody.preview.affectedMemories.length, 1);
+
+      const applyRes = await fetch(`${baseUrl}/api/agents/${agent.id}/memories/correction-apply`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          newContent: "Bahasa laporan adalah Indonesia",
+          mode: "project-only",
+          scope: "private",
+          threadId: defaultThread.id,
+        }),
+      });
+      assert.equal(applyRes.status, 200);
+      const applyBody = (await applyRes.json()) as {
+        result: {
+          applied: boolean;
+          supersededMemoryIds: string[];
+          createdMemory: { content: string } | null;
+        };
+      };
+      assert.equal(applyBody.result.applied, true);
+      assert.equal(applyBody.result.supersededMemoryIds.length, 1);
+      assert.equal(applyBody.result.createdMemory?.content, "Bahasa laporan adalah Indonesia");
+    } finally {
+      await server.stop();
+      await orchestrator.dispose();
       db.close();
       rmSync(dir, { recursive: true, force: true });
     }

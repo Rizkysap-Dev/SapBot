@@ -441,6 +441,8 @@ const localApi: SapBotDesktopApi = {
   importInstanceBundleWithOptions: (input) => ipcRenderer.invoke(IPC_CHANNELS.bundleImportWithOptions, input),
   listBundleImportBatches: () => ipcRenderer.invoke(IPC_CHANNELS.bundleListBatches),
   rollbackBundleImportBatch: (batchId) => ipcRenderer.invoke(IPC_CHANNELS.bundleRollback, batchId),
+  runBackupRestoreDrillFile: (options) => ipcRenderer.invoke(IPC_CHANNELS.backupDrillFile, options),
+  runLiveBackupDrill: () => ipcRenderer.invoke(IPC_CHANNELS.backupDrillLive),
   installMarketplaceSkill: (input) => ipcRenderer.invoke(IPC_CHANNELS.skillsInstallMarketplace, input),
   installSkillFromUrl: (url, agentId, selectedSlugs) =>
     ipcRenderer.invoke(IPC_CHANNELS.skillsInstallFromUrl, url, agentId, selectedSlugs),

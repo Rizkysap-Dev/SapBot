@@ -1,6 +1,12 @@
 import { GenerateDailyBriefInputSchema, UpdateDailyBriefConfigInputSchema } from "@sapbot/contracts";
+import { z } from "zod";
 import { decodeRouteParam, readJsonBody, writeJson } from "../http-helpers.js";
 import type { RouteContext } from "./route-context.js";
+
+const DeltaBriefRequestSchema = z.object({
+  language: z.enum(["en", "id"]).optional(),
+  requireDailyProof: z.boolean().optional(),
+});
 
 /** Handle Proactive Daily Brief / Chief-of-Staff HTTP routes (`/api/briefs/*`). */
 export async function handleDailyBriefRoutes(ctx: RouteContext): Promise<boolean> {
@@ -38,6 +44,17 @@ export async function handleDailyBriefRoutes(ctx: RouteContext): Promise<boolean
     const parsed = GenerateDailyBriefInputSchema.parse(raw ?? {});
     const brief = await orchestrator.generateDailyBrief(parsed);
     writeJson(res, 201, { brief });
+    return true;
+  }
+
+  if (pathname === "/api/briefs/delta" && method === "POST") {
+    const raw = await readJsonBody(req).catch(() => ({}));
+    const parsed = DeltaBriefRequestSchema.parse(raw ?? {});
+    const delta = await orchestrator.generateDeltaDailyBrief({
+      language: parsed.language,
+      requireDailyProof: parsed.requireDailyProof,
+    });
+    writeJson(res, 200, { delta });
     return true;
   }
 
