@@ -155,7 +155,7 @@ interface HostContextValue {
   pairWithHost: (config: PairedHostConfig) => Promise<void>;
   loginWithCredentials: (input: CredentialLoginInput) => Promise<AuthSessionResult>;
   switchHost: (hostId: string) => Promise<void>;
-  removeHost: (hostId: string) => Promise<void>;
+  removeHost: (hostId: string) => Promise<boolean>;
   clearAllHosts: () => Promise<void>;
   updateHostRoutes: (patch: {
     url?: string;
@@ -163,7 +163,7 @@ interface HostContextValue {
     routeMode?: "auto" | "pinned";
   }) => Promise<PairedHostConfig | null>;
   runRouteFailover: () => Promise<RouteFailoverResult | null>;
-  unpair: () => Promise<void>;
+  unpair: () => Promise<boolean>;
   subscribeEvents: (listener: (event: WsServerEvent) => void) => () => void;
   unreadNotificationCount: number;
   refreshUnreadNotifications: () => Promise<void>;
@@ -251,6 +251,7 @@ export function HostProvider({ children }: PropsWithChildren) {
 
   useEffect(() => {
     let active = true;
+    setHasStoredBiometricAdminPin(false);
     void Promise.all([
       getBiometricUnlockAvailability(),
       activeHostKey ? hasBiometricRemoteAdminPin(activeHostKey) : Promise.resolve(false),
@@ -264,82 +265,91 @@ export function HostProvider({ children }: PropsWithChildren) {
     };
   }, [activeHostKey]);
 
-  const setSessionAdminPin = useCallback((pin: string) => {
-    const current = hostRef.current;
-    if (!current) return;
-    const key = getPairedHostKey(current);
-    setAdminPinsByHostId((prev) => {
-      if (!pin) {
-        if (!(key in prev)) return prev;
-        const copy = { ...prev };
-        delete copy[key];
-        return copy;
-      }
-      return { ...prev, [key]: pin };
-    });
-  }, []);
+  // Keep callbacks bound to the selection that created them, including a switch away and back.
+  const isCurrentHost = useCallback(
+    () => client !== null && clientRef.current === client && hostRef.current === host,
+    [client, host],
+  );
+
+  const setSessionAdminPin = useCallback(
+    (pin: string) => {
+      if (!isCurrentHost()) return;
+      const key = activeHostKey;
+      setAdminPinsByHostId((prev) => {
+        if (!pin) {
+          if (!(key in prev)) return prev;
+          const copy = { ...prev };
+          delete copy[key];
+          return copy;
+        }
+        return { ...prev, [key]: pin };
+      });
+    },
+    [activeHostKey, isCurrentHost],
+  );
 
   const clearSessionAdminPins = useCallback(() => {
     setAdminPinsByHostId({});
   }, []);
 
   const refreshAdminUnlockStatus = useCallback(async (): Promise<AdminUnlockStatus | null> => {
-    const activeClient = clientRef.current;
-    if (!activeClient) {
-      setAdminUnlockStatus(null);
-      return null;
-    }
+    if (!client || !isCurrentHost()) return null;
     try {
-      const status = await activeClient.getAdminUnlockStatus();
+      const status = await client.getAdminUnlockStatus();
+      if (!isCurrentHost()) return null;
       setAdminUnlockStatus(status);
       return status;
     } catch {
       return null;
     }
-  }, []);
+  }, [client, isCurrentHost]);
 
   const unlockAdminSession = useCallback(
     async (pin: string, ttlMinutes?: number): Promise<AdminUnlockStatus> => {
-      const activeClient = clientRef.current;
-      if (!activeClient) {
+      if (!client || !isCurrentHost()) {
         throw new Error("No active host paired.");
       }
-      const status = await activeClient.unlockAdminSession(pin, ttlMinutes);
-      setAdminUnlockStatus(status);
+      const status = await client.unlockAdminSession(pin, ttlMinutes);
+      if (isCurrentHost()) setAdminUnlockStatus(status);
       return status;
     },
-    [],
+    [client, isCurrentHost],
   );
 
-  const lockAdminSession = useCallback(async (all = false): Promise<AdminUnlockStatus | null> => {
-    const activeClient = clientRef.current;
-    setAdminPinsByHostId({});
-    if (!activeClient) {
-      setAdminUnlockStatus(null);
-      return null;
-    }
-    try {
-      const status = await activeClient.lockAdminSession(all);
-      setAdminUnlockStatus(status);
-      return status;
-    } catch {
-      return null;
+  const lockAdminSession = useCallback(
+    async (all = false): Promise<AdminUnlockStatus | null> => {
+      if (!client || !isCurrentHost()) return null;
+      setAdminPinsByHostId({});
+      try {
+        const status = await client.lockAdminSession(all);
+        if (!isCurrentHost()) return null;
+        setAdminUnlockStatus(status);
+        return status;
+      } catch {
+        return null;
+      }
+    },
+    [client, isCurrentHost],
+  );
+
+  const finishAdminPinChallenge = useCallback((result: { pin: string; sessionUnlocked?: boolean } | null) => {
+    setPendingAdminPinChallenge(null);
+    const waiters = adminChallengeWaitersRef.current.splice(0, adminChallengeWaitersRef.current.length);
+    for (const resolve of waiters) {
+      resolve(result);
     }
   }, []);
 
-  const resolveAdminPinChallenge = useCallback(
-    (result: { pin: string; sessionUnlocked?: boolean } | null) => {
-      setPendingAdminPinChallenge(null);
-      const waiters = adminChallengeWaitersRef.current.splice(0, adminChallengeWaitersRef.current.length);
-      for (const resolve of waiters) {
-        resolve(result);
-      }
+  const resolveAdminPinChallenge = useCallback<HostContextValue["resolveAdminPinChallenge"]>(
+    (result) => {
+      if (isCurrentHost()) finishAdminPinChallenge(result);
     },
-    [],
+    [finishAdminPinChallenge, isCurrentHost],
   );
 
   const requestAdminUnlock = useCallback(
     (challenge?: Partial<AdminPinChallenge>): Promise<{ pin: string; sessionUnlocked?: boolean } | null> => {
+      if (!isCurrentHost()) return Promise.resolve(null);
       return new Promise((resolve) => {
         adminChallengeWaitersRef.current.push(resolve);
         setPendingAdminPinChallenge((existing) => {
@@ -358,7 +368,7 @@ export function HostProvider({ children }: PropsWithChildren) {
         });
       });
     },
-    [],
+    [isCurrentHost],
   );
 
   useEffect(() => {
@@ -370,9 +380,9 @@ export function HostProvider({ children }: PropsWithChildren) {
     void refreshAdminUnlockStatus();
     return () => {
       client.setAdminPinChallengeHandler(null);
-      resolveAdminPinChallenge(null);
+      finishAdminPinChallenge(null);
     };
-  }, [client, refreshAdminUnlockStatus, requestAdminUnlock, resolveAdminPinChallenge]);
+  }, [client, refreshAdminUnlockStatus, requestAdminUnlock, finishAdminPinChallenge]);
 
   useEffect(() => {
     if (wsConnectedEpoch > 0) {
@@ -380,42 +390,41 @@ export function HostProvider({ children }: PropsWithChildren) {
     }
   }, [wsConnectedEpoch, refreshAdminUnlockStatus]);
 
-  const saveBiometricAdminPin = useCallback(async (pin: string) => {
-    const current = hostRef.current;
-    if (!current) {
-      throw new Error("No active host paired.");
-    }
-    const key = getPairedHostKey(current);
-    await saveBiometricRemoteAdminPin(key, pin);
-    if (hostRef.current && getPairedHostKey(hostRef.current) === key) {
-      setHasStoredBiometricAdminPin(true);
-    }
-  }, []);
+  const saveBiometricAdminPin = useCallback(
+    async (pin: string) => {
+      if (!isCurrentHost()) {
+        throw new Error("No active host paired.");
+      }
+      await saveBiometricRemoteAdminPin(activeHostKey, pin);
+      if (isCurrentHost()) {
+        setHasStoredBiometricAdminPin(true);
+      }
+    },
+    [activeHostKey, isCurrentHost],
+  );
 
   const clearBiometricAdminPin = useCallback(async () => {
-    const current = hostRef.current;
-    if (!current) return;
-    const key = getPairedHostKey(current);
-    await clearBiometricRemoteAdminPin(key);
-    if (hostRef.current && getPairedHostKey(hostRef.current) === key) {
+    if (!isCurrentHost()) return;
+    await clearBiometricRemoteAdminPin(activeHostKey);
+    if (isCurrentHost()) {
       setHasStoredBiometricAdminPin(false);
     }
-  }, []);
+  }, [activeHostKey, isCurrentHost]);
 
   const unlockBiometricAdminPin = useCallback(
     async (promptMessage?: string): Promise<{ ok: true; pin: string } | { ok: false; error: string }> => {
-      const current = hostRef.current;
-      if (!current) {
+      if (!isCurrentHost()) {
         return { ok: false, error: "No active host paired." };
       }
-      const key = getPairedHostKey(current);
+      const key = activeHostKey;
       const res = await unlockBiometricRemoteAdminPin(key, promptMessage);
+      if (!isCurrentHost()) return { ok: false, error: "The active host changed." };
       if (res.ok) {
         setAdminPinsByHostId((prev) => ({ ...prev, [key]: res.pin }));
       }
       return res;
     },
-    [],
+    [activeHostKey, isCurrentHost],
   );
 
   const { refreshPersonalSettings, updatePersonalSettings } = useMemo(
@@ -585,6 +594,7 @@ export function HostProvider({ children }: PropsWithChildren) {
       if (!client) return;
       const effectivePin = (adminPin ?? sessionAdminPin).trim() || undefined;
       await client.resolveInteraction(input, effectivePin);
+      if (clientRef.current !== client) return;
       setPendingInteractions((prev) => prev.filter((item) => item.id !== input.interactionId));
     },
     [client, sessionAdminPin],
@@ -727,6 +737,7 @@ export function HostProvider({ children }: PropsWithChildren) {
     }
 
     let cancelled = false;
+    const isStale = () => cancelled || clientRef.current !== client;
     setAuthError(null);
     let hasConnectedOnce = false;
     void Promise.all([
@@ -739,7 +750,7 @@ export function HostProvider({ children }: PropsWithChildren) {
     void client
       .getDescriptor()
       .then((desc) => {
-        if (!cancelled) {
+        if (!isStale()) {
           setHostPlatform(desc.platform ?? null);
           setHostVersion(desc.version && desc.version !== "0.0.0" ? desc.version : null);
           const compat = assessHostCompatibility(desc, { lang: languageRef.current });
@@ -750,7 +761,7 @@ export function HostProvider({ children }: PropsWithChildren) {
         }
       })
       .catch(() => {
-        if (!cancelled) {
+        if (!isStale()) {
           setHostPlatform(hostRef.current?.mode === "vps" ? "linux" : null);
           setHostVersion(null);
           setHostVersionWarning(null);
@@ -761,6 +772,7 @@ export function HostProvider({ children }: PropsWithChildren) {
     try {
       disconnect = client.connectWebSocket(
         (event) => {
+          if (isStale()) return;
           if (event.type === "agent.upserted") {
             setAgents((prev) => {
               const exists = prev.some((a) => a.id === event.agent.id);
@@ -800,13 +812,12 @@ export function HostProvider({ children }: PropsWithChildren) {
           }
         },
         (state) => {
+          if (isStale()) return;
           setConnectionState(state);
           if (state === "connected") {
             setAuthError(null);
-            if (!cancelled) {
-              setWsConnectedEpoch((e) => e + 1);
-            }
-            if (hasConnectedOnce && !cancelled) {
+            setWsConnectedEpoch((e) => e + 1);
+            if (hasConnectedOnce) {
               void refreshAgents().catch(() => {});
               void refreshInteractions().catch(() => {});
               void refreshGovernanceDrafts().catch(() => {});
@@ -817,9 +828,11 @@ export function HostProvider({ children }: PropsWithChildren) {
           }
         },
         (reason) => {
+          if (isStale()) return;
           setAuthError(reason);
         },
         () => {
+          if (isStale()) return;
           const cur = hostRef.current;
           if (cur && (cur.fallbackUrls?.length ?? 0) > 0 && cur.routeMode !== "pinned") {
             void runRouteFailover().catch(() => {});
@@ -844,6 +857,25 @@ export function HostProvider({ children }: PropsWithChildren) {
     runRouteFailover,
     wsReconnectKey,
   ]);
+
+  const resetHostState = useCallback(() => {
+    setAuthError(null);
+    setLastRouteSwitchNote(null);
+    setHostVersion(null);
+    setHostVersionWarning(null);
+    setConnectionState("disconnected");
+    setWsConnectedEpoch(0);
+    setAdminUnlockStatus(null);
+    setEstopStatus(null);
+    setAgents([]);
+    setActiveAgentId(null);
+    setPendingInteractions([]);
+    setPersonalSettings(null);
+    setBlockedPermissionNotices([]);
+    setGovernanceDrafts([]);
+    setUnreadNotificationCount(0);
+    setPushRegistration(null);
+  }, []);
 
   const pairWithHost = useCallback(
     async (config: PairedHostConfig) => {
@@ -886,8 +918,7 @@ export function HostProvider({ children }: PropsWithChildren) {
         const store = await listPairedHosts();
         if (!currentSelection()) return;
         setHosts(store.hosts);
-        setAuthError(null);
-        setLastRouteSwitchNote(null);
+        resetHostState();
         setHostPlatform(descriptor?.platform ?? (saved.mode === "vps" ? "linux" : null));
         setHostVersion(descriptor?.version && descriptor.version !== "0.0.0" ? descriptor.version : null);
         const compat = descriptor ? assessHostCompatibility(descriptor, { lang: language }) : null;
@@ -896,7 +927,7 @@ export function HostProvider({ children }: PropsWithChildren) {
         setHost(saved);
       });
     },
-    [language, selectHost, writeHost],
+    [language, resetHostState, selectHost, writeHost],
   );
 
   const loginWithCredentials = useCallback(
@@ -953,8 +984,7 @@ export function HostProvider({ children }: PropsWithChildren) {
         const store = await listPairedHosts();
         if (!currentSelection()) return result;
         setHosts(store.hosts);
-        setAuthError(null);
-        setLastRouteSwitchNote(null);
+        resetHostState();
         setHostPlatform(resolvedDescriptor?.platform ?? (saved.mode === "vps" ? "linux" : null));
         setHostVersion(
           resolvedDescriptor?.version && resolvedDescriptor.version !== "0.0.0"
@@ -970,7 +1000,7 @@ export function HostProvider({ children }: PropsWithChildren) {
         return result;
       });
     },
-    [language, selectHost, writeHost],
+    [language, resetHostState, selectHost, writeHost],
   );
 
   const switchHost = useCallback(
@@ -982,56 +1012,57 @@ export function HostProvider({ children }: PropsWithChildren) {
         const store = await listPairedHosts();
         if (!currentSelection()) return;
         setHosts(store.hosts);
-        setAuthError(null);
-        setLastRouteSwitchNote(null);
-        setAgents([]);
-        setPendingInteractions([]);
-        setPersonalSettings(null);
+        resetHostState();
         setHostPlatform(next.mode === "vps" ? "linux" : null);
         hostRef.current = next;
         setHost(next);
       });
     },
-    [selectHost, writeHost],
+    [resetHostState, selectHost, writeHost],
   );
 
   const removeHost = useCallback(
     async (hostId: string) => {
+      if (!isCurrentHost()) return false;
       return selectHost(async (currentSelection) => {
         const storeBefore = await listPairedHosts();
         const target =
           storeBefore.hosts.find((h) => getPairedHostKey(h) === hostId || h.url === hostId) ?? null;
-        if (target) {
+        if (!currentSelection() || !target) return false;
+        let timeout: ReturnType<typeof setTimeout> | undefined;
+        try {
           await Promise.race([
             new SapBotMobileClient(target).logoutSession().catch(() => {}),
-            new Promise<void>((resolve) => setTimeout(resolve, 1500)),
+            new Promise<void>((resolve) => {
+              timeout = setTimeout(resolve, 1500);
+            }),
           ]);
+        } finally {
+          clearTimeout(timeout);
         }
-        if (!currentSelection()) return;
-        const { activeHost, hosts: nextHosts } = await writeHost(() => removePairedHost(hostId));
-        if (target) {
-          const targetKey = getPairedHostKey(target);
-          await clearBiometricRemoteAdminPin(targetKey).catch(() => {});
-          setAdminPinsByHostId((prev) => {
-            if (!(targetKey in prev)) return prev;
-            const copy = { ...prev };
-            delete copy[targetKey];
-            return copy;
-          });
-        }
-        if (!currentSelection()) return;
+        if (!currentSelection()) return false;
+        const result = await writeHost(async () => (currentSelection() ? removePairedHost(hostId) : null));
+        if (!result) return false;
+        const { activeHost, hosts: nextHosts } = result;
+        const targetKey = getPairedHostKey(target);
+        await clearBiometricRemoteAdminPin(targetKey).catch(() => {});
+        setAdminPinsByHostId((prev) => {
+          if (!(targetKey in prev)) return prev;
+          const copy = { ...prev };
+          delete copy[targetKey];
+          return copy;
+        });
+        if (!currentSelection()) return false;
         setHosts(nextHosts);
-        setAuthError(null);
-        setLastRouteSwitchNote(null);
-        setAgents([]);
-        setPendingInteractions([]);
-        setPersonalSettings(null);
+        if (activeHost && getPairedHostKey(activeHost) === activeHostKey) return true;
+        resetHostState();
         setHostPlatform(activeHost?.mode === "vps" ? "linux" : null);
         hostRef.current = activeHost;
         setHost(activeHost);
+        return true;
       });
     },
-    [selectHost, writeHost],
+    [activeHostKey, isCurrentHost, resetHostState, selectHost, writeHost],
   );
 
   const clearAllHosts = useCallback(async () => {
@@ -1045,16 +1076,12 @@ export function HostProvider({ children }: PropsWithChildren) {
       setHasStoredBiometricAdminPin(false);
       if (!currentSelection()) return;
       setHosts([]);
-      setAuthError(null);
-      setLastRouteSwitchNote(null);
-      setAgents([]);
-      setPendingInteractions([]);
-      setPersonalSettings(null);
+      resetHostState();
       setHostPlatform(null);
       hostRef.current = null;
       setHost(null);
     });
-  }, [selectHost, writeHost]);
+  }, [resetHostState, selectHost, writeHost]);
 
   const updateHostRoutes = useCallback(
     async (patch: {
@@ -1062,9 +1089,9 @@ export function HostProvider({ children }: PropsWithChildren) {
       fallbackUrls?: string[];
       routeMode?: "auto" | "pinned";
     }): Promise<PairedHostConfig | null> => {
+      if (!host || !isCurrentHost() || manualChange.current) return null;
       return selectHost(async (currentSelection) => {
-        const current = hostRef.current;
-        if (!current) return null;
+        const current = host;
         const nextPrimary = patch.url
           ? assertAllowedEndpointTransport(normalizeRouteUrl(patch.url) ?? patch.url, language)
           : current.url;
@@ -1078,7 +1105,8 @@ export function HostProvider({ children }: PropsWithChildren) {
           routeMode: patch.routeMode ?? current.routeMode ?? "auto",
         });
         if (!currentSelection()) return null;
-        const saved = await writeHost(() => savePairedHost(updated));
+        const saved = await writeHost(async () => (currentSelection() ? savePairedHost(updated) : null));
+        if (!saved || !currentSelection()) return null;
         const store = await listPairedHosts();
         if (!currentSelection()) return null;
         setHosts(store.hosts);
@@ -1087,7 +1115,7 @@ export function HostProvider({ children }: PropsWithChildren) {
         return saved;
       });
     },
-    [language, selectHost, writeHost],
+    [host, isCurrentHost, language, selectHost, writeHost],
   );
 
   const refreshUnreadNotifications = useCallback(async () => {
@@ -1115,7 +1143,7 @@ export function HostProvider({ children }: PropsWithChildren) {
         return res;
       }
       const outcome = await registerMobileExpoPushToken(activeClient, { requestPermissions });
-      setPushRegistration(outcome);
+      if (clientRef.current === activeClient) setPushRegistration(outcome);
       return outcome;
     },
     [],
@@ -1206,13 +1234,12 @@ export function HostProvider({ children }: PropsWithChildren) {
   }, []);
 
   const unpair = useCallback(async () => {
-    if (clientRef.current) {
-      await unregisterMobileExpoPushToken(clientRef.current).catch(() => {});
-    }
-    const current = hostRef.current;
-    if (!current) return;
-    await removeHost(getPairedHostKey(current));
-  }, [removeHost]);
+    if (!client || !isCurrentHost() || manualChange.current) return false;
+    const epoch = hostEpoch.current;
+    await unregisterMobileExpoPushToken(client).catch(() => {});
+    if (!isCurrentHost() || epoch !== hostEpoch.current) return false;
+    return removeHost(activeHostKey);
+  }, [activeHostKey, client, isCurrentHost, removeHost]);
 
   const subscribeEvents = useCallback((listener: (event: WsServerEvent) => void) => {
     listenersRef.current.add(listener);

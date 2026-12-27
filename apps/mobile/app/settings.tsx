@@ -6,7 +6,7 @@ import type {
   UsageSummary,
 } from "@sapbot/contracts";
 import { Redirect, router, Stack } from "expo-router";
-import { type ComponentRef, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type ComponentRef, useEffect, useMemo, useRef, useState } from "react";
 import { ActivityIndicator, ScrollView, Text, View } from "react-native";
 import { useAppPinLock } from "../src/components/AppPinLockGate";
 import { MotionPressable } from "../src/components/MobileMotion";
@@ -34,6 +34,12 @@ import { createSettingsStyles } from "../src/styles/settingsStyles";
 import { useHorizonPalette } from "../src/theme";
 
 export default function SettingsScreen() {
+  const { host } = useHost();
+  // Remount all host-specific drafts and pending dialogs together when the selection changes.
+  return <HostSettings key={host ? getPairedHostKey(host) : ""} />;
+}
+
+function HostSettings() {
   const palette = useHorizonPalette();
   const { language, setLanguage, strings, t } = useI18n();
   const styles = useMemo(() => createSettingsStyles(palette), [palette]);
@@ -78,50 +84,68 @@ export default function SettingsScreen() {
   const [botStyleNotice, setBotStyleNotice] = useState<string | null>(null);
 
   const [authDevices, setAuthDevices] = useState<AuthDeviceSession[]>([]);
-  const [requireDeviceApproval, setRequireDeviceApproval] = useState(false);
+  const [requireDeviceApproval, setRequireDeviceApproval] = useState<boolean | null>(null);
   const [devicesLoaded, setDevicesLoaded] = useState(false);
   const [devicesNotice, setDevicesNotice] = useState<string | null>(null);
   const [remoteAdminPinNotice, setRemoteAdminPinNotice] = useState<string | null>(null);
   const [unpairing, setUnpairing] = useState(false);
 
-  const loadAll = useCallback(async () => {
+  const [reload, setReload] = useState(0);
+  const loadAll = () => setReload((count) => count + 1);
+
+  useEffect(() => {
     if (!client) return;
+    let cancelled = false;
     const activeClient = client;
-    const results = await Promise.allSettled([
-      activeClient.getSystemMetrics(),
-      activeClient.getUsageSummary(30),
-      activeClient.getServerSettings(),
-      refreshPersonalSettings(),
-      activeClient.getAdminPinStatus(),
-      activeClient.listProviders(true),
-    ]);
-    if (activeClient !== client) return;
-    const [mRes, uRes, srvRes, _perRes, pinRes, provRes] = results;
-    if (mRes.status === "fulfilled") setMetrics(mRes.value);
-    if (uRes.status === "fulfilled") setUsage(uRes.value);
-    if (srvRes.status === "fulfilled") setServerSettings(srvRes.value);
-    if (pinRes.status === "fulfilled") setAdminPinConfigured(pinRes.value.configured);
-    if (provRes.status === "fulfilled") setProviders(provRes.value);
+    async function load() {
+      const results = await Promise.allSettled([
+        activeClient.getSystemMetrics(),
+        activeClient.getUsageSummary(30),
+        activeClient.getServerSettings(),
+        refreshPersonalSettings(),
+        activeClient.getAdminPinStatus(),
+        activeClient.listProviders(true),
+      ]);
+      if (cancelled) return;
+      const [mRes, uRes, srvRes, _perRes, pinRes, provRes] = results;
+      if (mRes.status === "fulfilled") setMetrics(mRes.value);
+      if (uRes.status === "fulfilled") setUsage(uRes.value);
+      if (srvRes.status === "fulfilled") setServerSettings(srvRes.value);
+      if (pinRes.status === "fulfilled") setAdminPinConfigured(pinRes.value.configured);
+      if (provRes.status === "fulfilled") setProviders(provRes.value);
 
-    const firstRejected = results.find((r): r is PromiseRejectedResult => r.status === "rejected");
-    if (firstRejected) {
-      const reason = firstRejected.reason;
-      setLoadError(reason instanceof Error ? reason.message : strings.settingsPartialLoadError);
-    } else {
-      setLoadError(null);
-    }
+      const firstRejected = results.find((r): r is PromiseRejectedResult => r.status === "rejected");
+      if (firstRejected) {
+        const reason = firstRejected.reason;
+        setLoadError(reason instanceof Error ? reason.message : strings.settingsPartialLoadError);
+      } else {
+        setLoadError(null);
+      }
 
-    try {
-      const devData = await activeClient.listAuthDevices();
-      if (activeClient !== client) return;
-      setAuthDevices(devData.devices);
-      setRequireDeviceApproval(devData.requireApproval);
-      setDevicesLoaded(true);
-    } catch {
-      if (activeClient !== client) return;
-      setDevicesLoaded(true);
+      try {
+        const devData = await activeClient.listAuthDevices();
+        if (cancelled) return;
+        setDevicesNotice(null);
+        setAuthDevices(devData.devices);
+        setRequireDeviceApproval(devData.requireApproval);
+        setDevicesLoaded(true);
+      } catch {
+        if (cancelled) return;
+        setDevicesNotice(strings.settingsDeviceLoadFailed);
+        setDevicesLoaded(true);
+      }
     }
-  }, [client, refreshPersonalSettings, strings.settingsPartialLoadError]);
+    void load();
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    client,
+    refreshPersonalSettings,
+    reload,
+    strings.settingsPartialLoadError,
+    strings.settingsDeviceLoadFailed,
+  ]);
 
   useEffect(() => {
     setMetrics(null);
@@ -131,13 +155,13 @@ export default function SettingsScreen() {
     setAdminPinConfigured(null);
     setAuthDevices([]);
     setDevicesLoaded(false);
+    setRequireDeviceApproval(null);
     setLoadError(null);
     setPolicyNotice(null);
     setBotStyleNotice(null);
     setDevicesNotice(null);
     setRemoteAdminPinNotice(null);
-    void loadAll();
-  }, [loadAll]);
+  }, [client]);
 
   if (booting) {
     return (
@@ -160,8 +184,7 @@ export default function SettingsScreen() {
     if (unpairing) return;
     setUnpairing(true);
     try {
-      await unpair();
-      router.replace("/");
+      if (await unpair()) router.replace("/");
     } finally {
       setUnpairing(false);
     }
@@ -223,7 +246,7 @@ export default function SettingsScreen() {
         {loadError ? (
           <View style={styles.errorBanner}>
             <Text style={styles.errorBannerText}>{loadError}</Text>
-            <MotionPressable haptic="light" hitSlop={8} onPress={() => void loadAll()} style={styles.pillBtn}>
+            <MotionPressable haptic="light" hitSlop={8} onPress={loadAll} style={styles.pillBtn}>
               <Text style={styles.pillBtnText}>{strings.retry}</Text>
             </MotionPressable>
           </View>
@@ -249,7 +272,7 @@ export default function SettingsScreen() {
           onSwitchHost={switchHost}
           onRemoveHost={removeHost}
           onUpdateHostRoutes={updateHostRoutes}
-          onReloadAll={() => void loadAll()}
+          onReloadAll={loadAll}
         />
 
         <DeviceApprovalSection
@@ -271,7 +294,6 @@ export default function SettingsScreen() {
         />
 
         <AppSecuritySection
-          key={activeHostKey}
           client={client}
           isVpsHost={isVpsHost}
           pinEnabled={pinEnabled}
@@ -367,7 +389,7 @@ export default function SettingsScreen() {
             strings={strings}
             styles={styles}
             t={t}
-            onReloadAll={() => void loadAll()}
+            onReloadAll={loadAll}
             onSetAdminPinConfigured={setAdminPinConfigured}
             onSetServerSettings={setServerSettings}
             onSetSessionAdminPin={setSessionAdminPin}

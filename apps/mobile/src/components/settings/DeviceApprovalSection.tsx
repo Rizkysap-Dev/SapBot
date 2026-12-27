@@ -29,7 +29,7 @@ export function DeviceApprovalSection({
 }: {
   client: SapBotMobileClient | null;
   authDevices: AuthDeviceSession[];
-  requireDeviceApproval: boolean;
+  requireDeviceApproval: boolean | null;
   devicesLoaded: boolean;
   devicesNotice: string | null;
   sessionAdminPin: string;
@@ -41,7 +41,7 @@ export function DeviceApprovalSection({
   onSetRequireDeviceApproval: (next: boolean) => void;
   onSetDevicesNotice: (notice: string | null) => void;
   onSetSessionAdminPin: (pin: string) => void;
-  onUnpair: () => Promise<void>;
+  onUnpair: () => Promise<boolean>;
 }) {
   const [deviceActionId, setDeviceActionId] = useState<string | null>(null);
   const [pendingPinAction, setPendingPinAction] = useState<
@@ -124,8 +124,7 @@ export function DeviceApprovalSection({
     onSetDevicesNotice(null);
     try {
       if (device.current) {
-        await onUnpair();
-        router.replace("/");
+        if (await onUnpair()) router.replace("/");
         return;
       }
       const effectivePin = (pinOverride ?? sessionAdminPin).trim() || undefined;
@@ -172,18 +171,20 @@ export function DeviceApprovalSection({
         </MotionPressable>
       </View>
 
-      <View style={styles.switchRow}>
-        <View style={styles.switchMeta}>
-          <Text style={styles.switchTitle}>{strings.settingsRequireNewDeviceApproval}</Text>
-          <Text style={styles.muted}>{strings.settingsRequireNewDeviceSub}</Text>
+      {requireDeviceApproval !== null ? (
+        <View style={styles.switchRow}>
+          <View style={styles.switchMeta}>
+            <Text style={styles.switchTitle}>{strings.settingsRequireNewDeviceApproval}</Text>
+            <Text style={styles.muted}>{strings.settingsRequireNewDeviceSub}</Text>
+          </View>
+          <HorizonSwitch
+            value={requireDeviceApproval}
+            palette={palette}
+            accessibilityLabel={strings.settingsRequireNewDeviceApproval}
+            onPress={() => void handleToggleDeviceApprovalPolicy(!requireDeviceApproval)}
+          />
         </View>
-        <HorizonSwitch
-          value={requireDeviceApproval}
-          palette={palette}
-          accessibilityLabel={strings.settingsRequireNewDeviceApproval}
-          onPress={() => void handleToggleDeviceApprovalPolicy(!requireDeviceApproval)}
-        />
-      </View>
+      ) : null}
 
       {pendingPinAction ? (
         <MotionEntrance offsetY={6} style={styles.pinBox}>
@@ -228,7 +229,7 @@ export function DeviceApprovalSection({
 
       {!devicesLoaded ? (
         <Text style={styles.muted}>{strings.settingsLoadingDevices}</Text>
-      ) : authDevices.length === 0 ? (
+      ) : requireDeviceApproval === null ? null : authDevices.length === 0 ? (
         <Text style={styles.muted}>{strings.settingsNoDeviceSessions}</Text>
       ) : (
         <View style={{ gap: 8 }}>
