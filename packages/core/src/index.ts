@@ -268,14 +268,6 @@ export {
   previewMemoryCorrectionImpact,
 } from "./services/memory-impact-service.js";
 export {
-  type EfficiencyPrivacyScope,
-  evaluateModelEfficiency,
-  type ModelAdvisoryRecommendation,
-  type ModelEfficiencySummary,
-  type ModelOutcomeSample,
-  recommendModelForTaskCategory,
-} from "./services/model-efficiency-service.js";
-export {
   type ExpoPushPayload,
   isWithinDndWindow,
   NotificationService,
@@ -432,14 +424,6 @@ export {
   type WebSearchResultItem,
   type WebSearchRuntimeDeps,
 } from "./services/web-search-service.js";
-export {
-  type BuildWorkProofInput,
-  buildWorkProof,
-  formatWorkProofSummaryLine,
-  type WorkProofOutput,
-  type WorkProofRecord,
-  type WorkProofUncheckedItem,
-} from "./services/work-proof-service.js";
 export {
   evaluateWorkflowCondition,
   executeWorkflowGraph,
