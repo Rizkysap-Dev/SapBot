@@ -907,7 +907,7 @@ export function WindowPagesView({
                         }}
                         className={`rounded-lg px-2 py-1 font-medium transition ${
                           usageDays === opt.days
-                            ? "bg-[var(--sapbot-accent)] text-white"
+                            ? "bg-[var(--sapbot-accent)] text-[color:var(--k3-bg-sidebar)]"
                             : "text-[color:var(--k3-text-secondary)] hover:text-[color:var(--k3-text-primary)]"
                         }`}
                       >
@@ -1225,7 +1225,7 @@ export function WindowPagesView({
                         onClick={() => setUsageChartMetric("tokens")}
                         className={`rounded-md px-2 py-0.5 font-medium ${
                           usageChartMetric === "tokens"
-                            ? "bg-[var(--sapbot-accent)] text-white"
+                            ? "bg-[var(--sapbot-accent)] text-[color:var(--k3-bg-sidebar)]"
                             : "text-[color:var(--k3-text-secondary)]"
                         }`}
                       >
@@ -1236,7 +1236,7 @@ export function WindowPagesView({
                         onClick={() => setUsageChartMetric("cost")}
                         className={`rounded-md px-2 py-0.5 font-medium ${
                           usageChartMetric === "cost"
-                            ? "bg-emerald-500 text-white"
+                            ? "bg-[var(--sapbot-accent)] text-[color:var(--k3-bg-sidebar)]"
                             : "text-[color:var(--k3-text-secondary)]"
                         }`}
                       >

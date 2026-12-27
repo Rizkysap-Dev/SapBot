@@ -1038,7 +1038,7 @@ export function MarketplaceCatalogView({
                         className={`shrink-0 rounded px-1.5 py-0.5 text-[9.5px] font-semibold ${
                           conn.connected
                             ? "bg-emerald-500/15 text-emerald-300"
-                            : "bg-white/5 text-[color:var(--k3-text-tertiary)]"
+                            : "bg-white/5 text-[color:var(--k3-text-secondary)]"
                         }`}
                       >
                         {conn.connected ? t("Active", "Aktif") : conn.toolsLabel}

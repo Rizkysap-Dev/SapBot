@@ -352,7 +352,7 @@ export function RoutineCalendarBoard({
                   type="button"
                   onClick={() => shiftRange(-1)}
                   aria-label={t("Previous range", "Rentang sebelumnya")}
-                  className="rounded-[7px] p-1 text-[var(--k3-text-secondary)] hover:bg-[var(--k3-bg-hover)] hover:text-[var(--k3-text-primary)]"
+                  className="rounded-[7px] p-1.5 text-[var(--k3-text-secondary)] hover:bg-[var(--k3-bg-hover)] hover:text-[var(--k3-text-primary)]"
                 >
                   <ChevronLeft className="h-3.5 w-3.5" />
                 </button>
@@ -367,7 +367,7 @@ export function RoutineCalendarBoard({
                   type="button"
                   onClick={() => shiftRange(1)}
                   aria-label={t("Next range", "Rentang berikutnya")}
-                  className="rounded-[7px] p-1 text-[var(--k3-text-secondary)] hover:bg-[var(--k3-bg-hover)] hover:text-[var(--k3-text-primary)]"
+                  className="rounded-[7px] p-1.5 text-[var(--k3-text-secondary)] hover:bg-[var(--k3-bg-hover)] hover:text-[var(--k3-text-primary)]"
                 >
                   <ChevronRight className="h-3.5 w-3.5" />
                 </button>
