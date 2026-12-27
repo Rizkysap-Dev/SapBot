@@ -1,4 +1,6 @@
 import {
+  type AdminActionTier,
+  type AdminUnlockStatus,
   type Agent,
   type AgentGovernanceDraft,
   type ApplyRecordedSkillRepairInput,
@@ -122,6 +124,7 @@ import {
   type RunRecordedBrowserSkillResult,
   type SaveRecordedBrowserSkillInput,
   type SaveRecordedBrowserSkillResult,
+  type SecurityComfortLevel,
   type ServerSettings,
   type SkillStudioDetail,
   type SkillSummary,
@@ -231,15 +234,47 @@ async function publicRequest<T>(
   }
 }
 
+export interface BridgeHttpErrorMetadata {
+  code?: string;
+  tier?: AdminActionTier;
+  comfortLevel?: SecurityComfortLevel;
+  adminPinConfigured?: boolean;
+  retryAfterSeconds?: number;
+}
+
 export class BridgeHttpError extends Error {
   readonly status: number;
+  readonly code?: string;
+  readonly tier?: AdminActionTier;
+  readonly comfortLevel?: SecurityComfortLevel;
+  readonly adminPinConfigured?: boolean;
+  readonly retryAfterSeconds?: number;
 
-  constructor(status: number, message: string) {
+  constructor(status: number, message: string, meta?: BridgeHttpErrorMetadata) {
     super(message);
     this.name = "BridgeHttpError";
     this.status = status;
+    this.code = meta?.code;
+    this.tier = meta?.tier;
+    this.comfortLevel = meta?.comfortLevel;
+    this.adminPinConfigured = meta?.adminPinConfigured;
+    this.retryAfterSeconds = meta?.retryAfterSeconds;
   }
 }
+
+export interface AdminPinChallenge {
+  path: string;
+  method: string;
+  error: string;
+  code?: string;
+  tier?: AdminActionTier;
+  comfortLevel?: SecurityComfortLevel;
+  adminPinConfigured?: boolean;
+}
+
+export type AdminPinChallengeHandler = (
+  challenge: AdminPinChallenge,
+) => Promise<{ pin: string; sessionUnlocked?: boolean } | null>;
 
 interface MobileSendResult {
   agent: Agent;
@@ -255,6 +290,10 @@ interface MobileHostInfo {
   primaryUrl: string;
   paused?: boolean;
   adminPinConfigured?: boolean;
+  securityComfortLevel?: SecurityComfortLevel;
+  adminUnlockTtlMinutes?: number;
+  adminSessionUnlocked?: boolean;
+  adminSessionExpiresAt?: string | null;
   environmentId?: string;
   authConfigured?: boolean;
   currentDeviceId?: string | null;
@@ -264,10 +303,15 @@ export class SapBotMobileClient {
   private readonly baseUrl: string;
   private readonly token: string;
   private activeWsProbe: (() => void) | null = null;
+  private adminPinChallengeHandler: AdminPinChallengeHandler | null = null;
 
   constructor(config: PairedHostConfig) {
     this.baseUrl = config.url.replace(/\/+$/, "");
     this.token = config.token;
+  }
+
+  setAdminPinChallengeHandler(handler: AdminPinChallengeHandler | null): void {
+    this.adminPinChallengeHandler = handler;
   }
 
   nudgeWebSocket(): void {
@@ -307,58 +351,126 @@ export class SapBotMobileClient {
     });
   }
 
-  private async request<T>(path: string, init?: RequestInit & { timeoutMs?: number }): Promise<T> {
+  private async request<T>(
+    path: string,
+    init?: RequestInit & { timeoutMs?: number; skipAdminPinPrompt?: boolean },
+  ): Promise<T> {
     assertAllowedEndpointTransport(this.baseUrl);
-    const { timeoutMs = DEFAULT_REQUEST_TIMEOUT_MS, signal: externalSignal, ...fetchInit } = init ?? {};
-    const controller = new AbortController();
-    let timedOut = false;
-    const onExternalAbort = () => controller.abort();
-    if (externalSignal) {
-      if (externalSignal.aborted) {
-        controller.abort();
-      } else {
-        externalSignal.addEventListener("abort", onExternalAbort, { once: true });
-      }
-    }
-    const timer = setTimeout(() => {
-      timedOut = true;
-      controller.abort();
-    }, timeoutMs);
+    const {
+      timeoutMs = DEFAULT_REQUEST_TIMEOUT_MS,
+      signal: externalSignal,
+      skipAdminPinPrompt = false,
+      ...fetchInit
+    } = init ?? {};
 
-    try {
-      const response = await fetch(`${this.baseUrl}${path}`, {
-        ...fetchInit,
-        signal: controller.signal,
-        headers: {
-          Authorization: `Bearer ${this.token}`,
-          "Content-Type": "application/json",
-          ...(fetchInit.headers ?? {}),
-        },
-      });
-      const text = await response.text();
-      let data: Record<string, unknown> = {};
-      if (text) {
-        try {
-          data = JSON.parse(text) as Record<string, unknown>;
-        } catch {
-          data = {};
+    const executeOnce = async (overrideAdminPin?: string): Promise<T> => {
+      const controller = new AbortController();
+      let timedOut = false;
+      const onExternalAbort = () => controller.abort();
+      if (externalSignal) {
+        if (externalSignal.aborted) {
+          controller.abort();
+        } else {
+          externalSignal.addEventListener("abort", onExternalAbort, { once: true });
         }
       }
-      if (!response.ok) {
-        const msg = typeof data.error === "string" ? data.error : `HTTP ${response.status} from host`;
-        throw new BridgeHttpError(response.status, msg);
+      const timer = setTimeout(() => {
+        timedOut = true;
+        controller.abort();
+      }, timeoutMs);
+
+      try {
+        const mergedHeaders: Record<string, string> = {
+          Authorization: `Bearer ${this.token}`,
+          "Content-Type": "application/json",
+          ...(fetchInit.headers as Record<string, string> | undefined),
+        };
+        if (overrideAdminPin) {
+          mergedHeaders["X-SapBot-Admin-Pin"] = overrideAdminPin;
+        }
+        const response = await fetch(`${this.baseUrl}${path}`, {
+          ...fetchInit,
+          signal: controller.signal,
+          headers: mergedHeaders,
+        });
+        const text = await response.text();
+        let data: Record<string, unknown> = {};
+        if (text) {
+          try {
+            data = JSON.parse(text) as Record<string, unknown>;
+          } catch {
+            data = {};
+          }
+        }
+        if (!response.ok) {
+          const msg = typeof data.error === "string" ? data.error : `HTTP ${response.status} from host`;
+          const code = typeof data.code === "string" ? data.code : undefined;
+          const tier =
+            data.tier === "daily" ||
+            data.tier === "standard" ||
+            data.tier === "sensitive" ||
+            data.tier === "critical"
+              ? data.tier
+              : undefined;
+          const comfortLevel =
+            data.comfortLevel === "comfortable" ||
+            data.comfortLevel === "balanced" ||
+            data.comfortLevel === "strict"
+              ? data.comfortLevel
+              : undefined;
+          const adminPinConfigured =
+            typeof data.adminPinConfigured === "boolean" ? data.adminPinConfigured : undefined;
+          const retryAfterSeconds =
+            typeof data.retryAfterSeconds === "number" ? data.retryAfterSeconds : undefined;
+          throw new BridgeHttpError(response.status, msg, {
+            code,
+            tier,
+            comfortLevel,
+            adminPinConfigured,
+            retryAfterSeconds,
+          });
+        }
+        return data as T;
+      } catch (err) {
+        if (timedOut) {
+          throw new Error("Koneksi ke host SapBot habis waktu (timeout).");
+        }
+        throw err;
+      } finally {
+        clearTimeout(timer);
+        if (externalSignal) {
+          externalSignal.removeEventListener("abort", onExternalAbort);
+        }
       }
-      return data as T;
+    };
+
+    try {
+      return await executeOnce();
     } catch (err) {
-      if (timedOut) {
-        throw new Error("Koneksi ke host SapBot habis waktu (timeout).");
+      const isBypassPath =
+        path === "/api/admin/unlock" || path === "/api/admin/lock" || path === "/api/admin/pin";
+      const isPinChallenge =
+        err instanceof BridgeHttpError &&
+        err.status === 403 &&
+        err.code !== "ADMIN_PIN_NOT_CONFIGURED" &&
+        !/not configured/i.test(err.message) &&
+        (err.code === "ADMIN_PIN_REQUIRED" || /admin pin/i.test(err.message));
+
+      if (!skipAdminPinPrompt && !isBypassPath && isPinChallenge && this.adminPinChallengeHandler) {
+        const resolution = await this.adminPinChallengeHandler({
+          path,
+          method: (fetchInit.method ?? "GET").toUpperCase(),
+          error: err.message,
+          code: err.code,
+          tier: err.tier,
+          comfortLevel: err.comfortLevel,
+          adminPinConfigured: err.adminPinConfigured,
+        });
+        if (resolution?.pin) {
+          return await executeOnce(resolution.pin);
+        }
       }
       throw err;
-    } finally {
-      clearTimeout(timer);
-      if (externalSignal) {
-        externalSignal.removeEventListener("abort", onExternalAbort);
-      }
     }
   }
 
@@ -428,6 +540,29 @@ export class SapBotMobileClient {
 
   async getAdminPinStatus(): Promise<{ configured: boolean }> {
     return this.request("/api/admin/pin-status");
+  }
+
+  async getAdminUnlockStatus(): Promise<AdminUnlockStatus> {
+    return this.request<AdminUnlockStatus>("/api/admin/unlock-status", { skipAdminPinPrompt: true });
+  }
+
+  async unlockAdminSession(pin: string, ttlMinutes?: number): Promise<AdminUnlockStatus> {
+    return this.request<AdminUnlockStatus>("/api/admin/unlock", {
+      method: "POST",
+      skipAdminPinPrompt: true,
+      body: JSON.stringify({
+        pin: pin.trim(),
+        ...(ttlMinutes !== undefined ? { ttlMinutes } : {}),
+      }),
+    });
+  }
+
+  async lockAdminSession(all = false): Promise<AdminUnlockStatus> {
+    return this.request<AdminUnlockStatus>("/api/admin/lock", {
+      method: "POST",
+      skipAdminPinPrompt: true,
+      body: JSON.stringify(all ? { all: true } : {}),
+    });
   }
 
   async setBridgePaused(paused: boolean, adminPin?: string): Promise<{ paused: boolean }> {

@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Modal, Platform, Pressable, StyleSheet, Text, View } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { AppPinLockGate, useAppPinLock } from "../src/components/AppPinLockGate";
+import { GlobalAdminUnlockModal } from "../src/components/GlobalAdminUnlockModal";
 import { MobileVoiceHudProvider } from "../src/components/MobileVoiceHudModal";
 import { HostProvider, useHost } from "../src/context/HostContext";
 import { I18nProvider, useI18n } from "../src/i18n";
@@ -109,6 +110,7 @@ function RootLayoutContent() {
             <Stack.Screen name="settings" options={{ title: strings.screenSettingsTitle }} />
           </Stack>
           <GlobalDeepLinkPairModal />
+          <GlobalAdminUnlockModal />
         </MobileVoiceHudProvider>
       </AppPinLockGate>
     </HostProvider>
