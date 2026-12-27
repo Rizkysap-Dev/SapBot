@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import path from "node:path";
 import { describe, it } from "node:test";
 import { createElement } from "react";
@@ -33,6 +34,17 @@ function renderMarkdownHtml(source: string): string {
 }
 
 describe("Streaming Markdown & Render Layout Performance", () => {
+  it("renders inline and display math with the same KaTeX package as the desktop stylesheet", () => {
+    const fromDesktop = createRequire(import.meta.url);
+    const fromPlugin = createRequire(fromDesktop.resolve("rehype-katex"));
+    assert.equal(fromPlugin.resolve("katex"), fromDesktop.resolve("katex"));
+    const html = renderMarkdownHtml("Inline $x^2$.\n\n$$\n\\frac{1}{2}\n$$");
+    assert.match(html, /<msup>/);
+    assert.match(html, /class="katex-display"/);
+    assert.match(html, /<mfrac>/);
+    assert.doesNotMatch(html, /katex-error/);
+  });
+
   it("strips completed and trailing incomplete spoken directives safely", () => {
     assert.equal(stripSpokenTags("<spoken>Ringkasan suara</spoken>\n\n# Judul\nIsi"), "# Judul\nIsi");
     assert.equal(stripSpokenTags("Awal jawaban\n<spoken>masih mengalir"), "Awal jawaban");
