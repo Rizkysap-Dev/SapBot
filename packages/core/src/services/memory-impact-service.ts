@@ -1,4 +1,11 @@
-import type { MemoryItem, MemoryScope } from "@sapbot/contracts";
+import type {
+  MemoryCorrectionApplyMode,
+  MemoryCorrectionApplyResult,
+  MemoryCorrectionImpactPreview,
+  MemoryCorrectionRoutineImpact,
+  MemoryItem,
+  MemoryScope,
+} from "@sapbot/contracts";
 import type { SapBotDatabase } from "../storage/database.js";
 import {
   extractDeclarativeFact,
@@ -6,42 +13,12 @@ import {
   isMemoryActive,
 } from "./hybrid-memory-service.js";
 
-export type MemoryCorrectionApplyMode = "project-only" | "global-preference" | "one-time";
-
-export interface MemoryCorrectionRoutineImpact {
-  routineId: string;
-  name: string;
-  agentId: string;
-  matchedTerms: string[];
-  autoRescheduled: false;
-}
-
-export interface MemoryCorrectionImpactPreview {
-  hasImpact: boolean;
-  subject: string | null;
-  proposedValue: string | null;
-  targetScope: MemoryScope;
-  targetChannelId: string | null;
-  targetThreadId: string | null;
-  affectedMemories: Array<{
-    id: string;
-    content: string;
-    scope: MemoryScope;
-    channelId: string | null;
-    threadId: string | null;
-    agentId: string;
-  }>;
-  readerAgentIds: string[];
-  potentiallyAffectedRoutines: MemoryCorrectionRoutineImpact[];
-  recommendedModes: MemoryCorrectionApplyMode[];
-}
-
-export interface MemoryCorrectionApplyResult {
-  mode: MemoryCorrectionApplyMode;
-  applied: boolean;
-  createdMemory: MemoryItem | null;
-  supersededMemoryIds: string[];
-}
+export type {
+  MemoryCorrectionApplyMode,
+  MemoryCorrectionApplyResult,
+  MemoryCorrectionImpactPreview,
+  MemoryCorrectionRoutineImpact,
+};
 
 /**
  * Deterministically previews the scope, reader agents, conflicting facts, and
@@ -202,6 +179,7 @@ export function applyMemoryCorrectionWithScope(
     threadId: targetThreadId,
   });
 
+  const affectedIds = preview.affectedMemories.map((m) => m.id);
   const created = db.createMemory({
     agentId: params.agentId,
     content: params.newContent,
@@ -209,13 +187,20 @@ export function applyMemoryCorrectionWithScope(
     scope: targetScope,
     channelId: targetChannelId,
     threadId: targetThreadId,
-    supersedesId: preview.affectedMemories[0]?.id,
+    supersedesId: affectedIds[0],
+    supersedesIds: affectedIds,
   });
+
+  const affectedSet = new Set(affectedIds);
+  const supersededMemoryIds = db
+    .listMemories(params.agentId)
+    .filter((m) => affectedSet.has(m.id) && m.supersededById === created.id)
+    .map((m) => m.id);
 
   return {
     mode: params.mode,
     applied: true,
     createdMemory: created,
-    supersededMemoryIds: preview.affectedMemories.map((m) => m.id),
+    supersededMemoryIds,
   };
 }
