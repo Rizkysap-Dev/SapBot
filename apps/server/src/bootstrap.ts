@@ -69,9 +69,9 @@ export function getServerCliHelpText(): string {
     "Options:",
     "  --print-pairing              Print bridge descriptor, pairing token & terminal QR code, then exit",
     "  --json                       With --print-pairing, emit JSON only (suppress terminal QR banner)",
-    "  --export-backup <dest.db>    Export portable database (+ optional passphrase encryption)",
+    "  --export-backup <dest.db>    Export a portable backup. The database is not encrypted.",
     "  --import-backup <src.db>     Import portable database, vault key & workspace archive",
-    "  --passphrase <secret>        Passphrase for encrypted backup export/import",
+    "  --passphrase <secret>        Protect the vault key only. Keep the database and workspace private.",
     "  --version, -v                Print server version",
     "  --help, -h                   Show this help message",
   ].join("\n");
@@ -432,6 +432,27 @@ function removeSymlinksRecursivelyCheck(rootDir: string): void {
   }
 }
 
+// Import is an offline operation. Refuse a busy destination before touching any sidecars.
+function snapshotBeforeImport(databasePath: string, snapshotPath: string): void {
+  const db = new DatabaseSync(databasePath);
+  try {
+    db.exec("PRAGMA locking_mode = EXCLUSIVE; BEGIN EXCLUSIVE; COMMIT;");
+    const row = db.prepare("PRAGMA wal_checkpoint(TRUNCATE)").get();
+    if (row?.busy !== 0) throw new Error("Stop the server before importing a backup.");
+    copyFileSync(databasePath, snapshotPath);
+  } finally {
+    db.close();
+  }
+  const snapshot = new DatabaseSync(snapshotPath);
+  try {
+    if (snapshot.prepare("PRAGMA quick_check").get()?.quick_check !== "ok") {
+      throw new Error("The pre-import snapshot failed verification.");
+    }
+  } finally {
+    snapshot.close();
+  }
+}
+
 export function importServerBackup(
   sourceDbPath: string,
   config: ServerRuntimeConfig = resolveServerConfig(),
@@ -484,28 +505,6 @@ export function importServerBackup(
     prevKeySnapshots.set(keyPath, existsSync(keyPath) ? readFileSync(keyPath, "utf8") : null);
   }
 
-  let previousBackupPath: string | null = null;
-  if (existsSync(resolvedDestDb)) {
-    const stamp = new Date().toISOString().replace(/[:.]/g, "-");
-    previousBackupPath = `${resolvedDestDb}.pre-import-${stamp}.bak`;
-    copyFileSync(resolvedDestDb, previousBackupPath);
-    const existingKeyPath = existsSync(sidecarVaultKeyPath)
-      ? sidecarVaultKeyPath
-      : existsSync(dotVaultKeyPath)
-        ? dotVaultKeyPath
-        : existsSync(config.vaultKeyFilePath)
-          ? config.vaultKeyFilePath
-          : null;
-    if (existingKeyPath) {
-      copyFileSync(existingKeyPath, `${previousBackupPath}.vault-key`);
-      try {
-        chmodSync(`${previousBackupPath}.vault-key`, 0o600);
-      } catch {
-        // Ignore on filesystems without POSIX mode bits
-      }
-    }
-  }
-
   const workspaceArchivePath = `${resolvedSrc.replace(/\.db$/i, "")}.workspace.tar.gz`;
   const hasWorkspaceArchive = existsSync(workspaceArchivePath);
   let stagingDir: string | null = null;
@@ -527,8 +526,32 @@ export function importServerBackup(
     }
   }
 
+  let previousBackupPath: string | null = null;
   let workspaceRestored = false;
+  let replacing = false;
   try {
+    if (existsSync(resolvedDestDb)) {
+      const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+      previousBackupPath = `${resolvedDestDb}.pre-import-${stamp}.bak`;
+      snapshotBeforeImport(resolvedDestDb, previousBackupPath);
+      const existingKeyPath = existsSync(sidecarVaultKeyPath)
+        ? sidecarVaultKeyPath
+        : existsSync(dotVaultKeyPath)
+          ? dotVaultKeyPath
+          : existsSync(config.vaultKeyFilePath)
+            ? config.vaultKeyFilePath
+            : null;
+      if (existingKeyPath) {
+        copyFileSync(existingKeyPath, `${previousBackupPath}.vault-key`);
+        try {
+          chmodSync(`${previousBackupPath}.vault-key`, 0o600);
+        } catch {
+          // Ignore on filesystems without POSIX mode bits
+        }
+      }
+    }
+
+    replacing = true;
     rmSync(`${resolvedDestDb}-wal`, { force: true });
     rmSync(`${resolvedDestDb}-shm`, { force: true });
     rmSync(`${resolvedDestDb}-journal`, { force: true });
@@ -579,7 +602,8 @@ export function importServerBackup(
       workspaceRestored,
     };
   } catch (err) {
-    // Atomic rollback of DB, vault keys, and workspace
+    if (!replacing) throw err;
+    // Restore the verified snapshot, vault keys and workspace.
     rmSync(`${resolvedDestDb}-wal`, { force: true });
     rmSync(`${resolvedDestDb}-shm`, { force: true });
     rmSync(`${resolvedDestDb}-journal`, { force: true });

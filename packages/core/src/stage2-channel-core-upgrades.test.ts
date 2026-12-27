@@ -62,6 +62,72 @@ describe("Stage 2: Channel routing modes, @all, pins, edit/delete/regenerate, FT
     return { db, orchestrator, alpha, beta, gamma };
   }
 
+  it("rebuilds archived context on edits and deletion", async () => {
+    const { orchestrator, alpha, db } = await setupEnv();
+    const ch = orchestrator.createChannel({
+      name: "notes",
+      topic: "Notes",
+      ownerAgentId: alpha.id,
+      memberAgentIds: [alpha.id],
+    });
+    const add = (content: string) =>
+      db.createChannelMessage({
+        channelId: ch.id,
+        senderType: "user",
+        senderId: "user",
+        senderName: "Owner",
+        content,
+      });
+    const first = add("withdrawnText");
+    const second = add("oldProject");
+    for (let i = 0; i < 10; i++) add("recent");
+    db.compactChannel(ch.id, 8);
+    orchestrator.editChannelMessage(second.id, "newProject");
+    orchestrator.deleteChannelMessage(first.id);
+    const summary = db.getChannel(ch.id)?.compactedSummary ?? "";
+    assert.match(summary, /newProject/);
+    assert.doesNotMatch(summary, /withdrawnText|oldProject/);
+    assert.doesNotMatch(orchestrator.exportChannelMarkdown(ch.id).markdown, /withdrawnText|oldProject/);
+  });
+
+  it("keeps the original reply when a regeneration fails outside the recent history window", async () => {
+    const { orchestrator, alpha, db } = await setupEnv();
+    const ch = orchestrator.createChannel({
+      name: "notes",
+      topic: "Notes",
+      ownerAgentId: alpha.id,
+      memberAgentIds: [alpha.id],
+    });
+    const add = (content: string) =>
+      db.createChannelMessage({
+        channelId: ch.id,
+        senderType: "user",
+        senderId: "user",
+        senderName: "Owner",
+        content,
+      });
+    const parent = add("originalQuestion");
+    const reply = db.createChannelMessage({
+      channelId: ch.id,
+      senderType: "agent",
+      senderId: alpha.id,
+      senderName: "Alpha",
+      content: "previousAnswer",
+      replyToId: parent.id,
+    });
+    for (let i = 0; i < 33; i++) add("unrelated request");
+    let prompt = "";
+    orchestrator.runQuickPrompt = async (_, text) => {
+      prompt = text;
+      throw new Error("offline");
+    };
+    await orchestrator.regenerateChannelMessage(reply.id);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.equal(db.getChannelMessage(reply.id)?.content, "previousAnswer");
+    assert.match(prompt, /originalQuestion/);
+    assert.doesNotMatch(prompt, /unrelated request/);
+  });
+
   it("supports @all/@semua broadcast, broadcast routingMode, and sequential round-table routingMode", async () => {
     const { orchestrator, alpha, beta, gamma } = await setupEnv();
     const channel = orchestrator.createChannel({
@@ -323,6 +389,7 @@ describe("Stage 2: Channel routing modes, @all, pins, edit/delete/regenerate, FT
     assert.ok(searchJson.hits.length >= 1);
 
     const targetMsgId = searchJson.hits[0]?.messageId ?? "";
+    const originalParent = db.getChannelMessage(targetMsgId)?.replyToId;
     const pinRes = await fetch(`${baseUrl}/api/channel-messages/${encodeURIComponent(targetMsgId)}/pin`, {
       method: "POST",
       headers,
@@ -360,6 +427,8 @@ describe("Stage 2: Channel routing modes, @all, pins, edit/delete/regenerate, FT
     await new Promise((r) => setTimeout(r, 80));
     const afterRegen = db.listChannelMessages(channel.id, 50);
     assert.ok(!afterRegen.some((m) => m.id === targetMsgId));
-    assert.ok(afterRegen.some((m) => m.content.includes("Regenerated health report!")));
+    const replacement = afterRegen.find((m) => m.content.includes("Regenerated health report!"));
+    assert.ok(replacement);
+    assert.equal(replacement.replyToId, originalParent);
   });
 });

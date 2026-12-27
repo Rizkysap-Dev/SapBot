@@ -74,8 +74,9 @@ const state = {
   confirmDeleteThreadId: null,
   messages: [],
   streamingByThread: {},
-  stagedAttachments: [],
-  sendingChat: false,
+  chatDrafts: new Map(),
+  threadLoad: 0,
+  agentLoad: 0,
   channels: [],
   selectedChannelId: null,
   channelMessages: [],
@@ -84,11 +85,11 @@ const state = {
   channelSearchOpen: false,
   channelSearchQuery: "",
   channelSearchHits: [],
-  channelReplyTarget: null,
+  channelLoad: 0,
   channelStreamingByChannel: {},
   channelStatusByChannel: {},
   channelEditorMode: null,
-  channelStagedAttachments: [],
+  channelDrafts: new Map(),
   projects: [],
   selectedProjectId: "all",
   issues: [],
@@ -573,6 +574,16 @@ async function downloadMediaFile(filePath, fileName) {
 
 function disconnectSession(reason) {
   state.token = "";
+  state.threadLoad++;
+  state.agentLoad++;
+  state.channelLoad++;
+  state.chatDrafts.clear();
+  state.channelDrafts.clear();
+  state.streamingByThread = {};
+  state.selectedChannelId = state.selectedAgentId = state.selectedThreadId = null;
+  state.messages = [];
+  state.channelMessages = [];
+  state.adminPin = "";
   localStorage.removeItem(STORAGE_TOKEN_KEY);
   sessionStorage.removeItem(STORAGE_TOKEN_KEY);
   setDrawerOpen(false);
@@ -661,18 +672,27 @@ function handleWsEvent(event) {
   if (!event || typeof event.type !== "string") return;
   if (event.type === "message.delta" && event.threadId) {
     const tid = event.threadId;
-    const mid = event.messageId || "streaming";
+    const mid = event.messageId;
+    if (!mid || !event.textDelta) return;
     if (!state.streamingByThread[tid]) state.streamingByThread[tid] = {};
-    state.streamingByThread[tid][mid] = (state.streamingByThread[tid][mid] || "") + (event.delta || "");
+    state.streamingByThread[tid][mid] = (state.streamingByThread[tid][mid] || "") + event.textDelta;
     if (tid === state.selectedThreadId && state.activeNav === "chat") {
       renderChatMessagesOnly();
     }
   } else if (event.type === "message.completed" || event.type === "message.created") {
-    if (event.threadId && state.streamingByThread[event.threadId]) {
-      delete state.streamingByThread[event.threadId];
+    const message = event.message;
+    if (!message) return;
+    const drafts = state.streamingByThread[message.threadId];
+    if (drafts && event.type === "message.completed") {
+      delete drafts[message.id];
+      if (!Object.keys(drafts).length) delete state.streamingByThread[message.threadId];
     }
-    if (event.threadId && event.threadId === state.selectedThreadId) {
-      void loadThreadMessages(state.selectedThreadId, true);
+    if (message.threadId === state.selectedThreadId) {
+      const index = state.messages.findIndex((item) => item.id === message.id);
+      if (index < 0) state.messages.push(message);
+      else state.messages[index] = message;
+      if (state.activeNav === "chat") renderChatMessagesOnly();
+      if (event.type === "message.completed") void loadThreadMessages(message.threadId, true);
     }
   } else if (event.type === "notification.created") {
     void loadInbox();
@@ -754,10 +774,9 @@ function handleWsEvent(event) {
     }
   } else if (event.type === "channel.deleted" && event.channelId) {
     state.channels = state.channels.filter((c) => c.id !== event.channelId);
+    state.channelDrafts.delete(event.channelId);
     if (state.selectedChannelId === event.channelId) {
-      state.selectedChannelId = state.channels[0]?.id || null;
-      state.channelMessages = [];
-      if (state.selectedChannelId) void loadChannelMessages(state.selectedChannelId, false);
+      void selectChannel(state.channels[0]?.id || null);
     }
     if (state.activeNav === "channels") renderChannels();
   }
@@ -1559,18 +1578,39 @@ function buildMessageAttachmentsNode(attachments) {
   return wrap;
 }
 
-async function sendChatText(content, attachmentPaths = []) {
+function composerDraft(drafts, key) {
+  if (!drafts.has(key)) drafts.set(key, { text: "", attachments: [], reply: null, pending: false });
+  return drafts.get(key);
+}
+
+function chatDraft() {
+  return composerDraft(state.chatDrafts, JSON.stringify([state.selectedAgentId, state.selectedThreadId]));
+}
+
+function acknowledgeDraft(draft, submitted) {
+  if (draft.text === submitted.text) draft.text = "";
+  if (draft.reply === submitted.reply) draft.reply = null;
+  draft.attachments = draft.attachments.filter((item) => !submitted.attachments.includes(item));
+}
+
+async function sendChatText(content, attachmentPaths = [], onAccepted) {
   if (!state.selectedAgentId) return;
   const trimmed = String(content || "").trim();
   if (!trimmed && attachmentPaths.length === 0) return;
-  state.sendingChat = true;
+  const agentId = state.selectedAgentId;
+  const threadId = state.selectedThreadId;
+  const draft = chatDraft();
+  if (draft.pending) return;
+  draft.pending = true;
   renderChatToolbarStatus();
   try {
-    const res = await api("POST", "/api/agents/" + encodeURIComponent(state.selectedAgentId) + "/messages", {
-      threadId: state.selectedThreadId || undefined,
-      content: trimmed || "Attached files.",
+    const res = await api("POST", "/api/agents/" + encodeURIComponent(agentId) + "/messages", {
+      threadId: threadId || undefined,
+      prompt: trimmed || "Attached files.",
       ...(attachmentPaths.length > 0 ? { attachmentPaths } : {}),
     });
+    onAccepted?.();
+    if (agentId !== state.selectedAgentId || threadId !== state.selectedThreadId) return;
     const resolvedThreadId = res.thread?.id || res.userMessage?.threadId || state.selectedThreadId;
     const isNewThread = resolvedThreadId && resolvedThreadId !== state.selectedThreadId;
     if (resolvedThreadId) {
@@ -1580,6 +1620,7 @@ async function sendChatText(content, attachmentPaths = []) {
       const tRes = await api("GET", "/api/agents/" + encodeURIComponent(state.selectedAgentId) + "/threads").catch(() => ({
         threads: state.threads,
       }));
+      if (state.selectedAgentId !== agentId || state.selectedThreadId !== resolvedThreadId) return;
       state.threads = tRes.threads || [];
       renderChat();
     }
@@ -1589,7 +1630,7 @@ async function sendChatText(content, attachmentPaths = []) {
   } catch (err) {
     showToast(err.message);
   } finally {
-    state.sendingChat = false;
+    draft.pending = false;
     renderChatToolbarStatus();
   }
 }
@@ -1598,7 +1639,7 @@ function renderChatToolbarStatus() {
   const pill = $("chat-stream-pill");
   const stopBtn = $("chat-stop-btn");
   const activeDrafts = state.selectedThreadId ? state.streamingByThread[state.selectedThreadId] : null;
-  const isStreaming = Boolean(state.sendingChat || (activeDrafts && Object.keys(activeDrafts).length > 0));
+  const isStreaming = Boolean(chatDraft().pending || (activeDrafts && Object.keys(activeDrafts).length > 0));
   if (pill) {
     pill.textContent = isStreaming ? "Streaming..." : "Ready";
     pill.className = "pill " + (isStreaming ? "pill-warn" : "pill-muted");
@@ -1678,6 +1719,7 @@ function renderChatMessagesOnly() {
   };
 
   for (const msg of state.messages) {
+    if (state.streamingByThread[msg.threadId]?.[msg.id]) continue;
     const isUser = msg.role === "user";
     const head = el("div", { className: "msg-head" }, [
       el("div", { className: "msg-author" }, [
@@ -1749,11 +1791,12 @@ function renderChatMessagesOnly() {
 }
 
 function renderStagedAttachmentsStrip() {
+  const draft = chatDraft();
   const strip = $("chat-staged-strip");
   if (!strip) return;
   strip.textContent = "";
-  strip.classList.toggle("hidden", state.stagedAttachments.length === 0);
-  for (const att of state.stagedAttachments) {
+  strip.classList.toggle("hidden", draft.attachments.length === 0);
+  for (const att of draft.attachments) {
     strip.appendChild(
       el(
         "button",
@@ -1761,7 +1804,7 @@ function renderStagedAttachmentsStrip() {
           type: "button",
           className: "att-chip",
           onClick: () => {
-            state.stagedAttachments = state.stagedAttachments.filter((item) => item.filePath !== att.filePath);
+            draft.attachments = draft.attachments.filter((item) => item.filePath !== att.filePath);
             renderStagedAttachmentsStrip();
           },
         },
@@ -1774,7 +1817,7 @@ function renderStagedAttachmentsStrip() {
 function renderChat() {
   const panel = $("panel-chat");
   const prevInput = $("chat-composer-input");
-  const preservedDraft = prevInput ? prevInput.value : "";
+  const draft = chatDraft();
   const hadFocus = prevInput && document.activeElement === prevInput;
 
   panel.textContent = "";
@@ -1822,6 +1865,8 @@ function renderChat() {
       disabled: !state.selectedAgentId || state.threads.length === 0,
       onChange: (ev) => {
         state.selectedThreadId = ev.target.value || null;
+        state.messages = [];
+        renderChat();
         state.confirmDeleteThreadId = null;
         void loadThreadMessages(state.selectedThreadId, true);
       },
@@ -1845,12 +1890,13 @@ function renderChat() {
         text: "+ New Thread",
         disabled: !state.selectedAgentId,
         onClick: async () => {
-          if (!state.selectedAgentId) return;
+          const agentId = state.selectedAgentId;
+          if (!agentId) return;
           try {
-            const res = await api("POST", "/api/agents/" + encodeURIComponent(state.selectedAgentId) + "/threads", {
+            const res = await api("POST", "/api/agents/" + encodeURIComponent(agentId) + "/threads", {
               title: "Web Thread " + new Date().toLocaleTimeString(),
             });
-            if (res.thread) {
+            if (res.thread && state.selectedAgentId === agentId) {
               state.threads = [res.thread, ...state.threads];
               state.selectedThreadId = res.thread.id;
               state.messages = [];
@@ -1875,7 +1921,10 @@ function renderChat() {
                   return;
                 }
                 try {
+                  const key = JSON.stringify([state.selectedAgentId, state.selectedThreadId]);
                   await api("DELETE", "/api/threads/" + encodeURIComponent(state.selectedThreadId));
+                  state.chatDrafts.delete(key);
+                  if (key !== JSON.stringify([state.selectedAgentId, state.selectedThreadId])) return;
                   state.confirmDeleteThreadId = null;
                   showToast("Thread deleted.");
                   await selectAgent(state.selectedAgentId);
@@ -1899,9 +1948,11 @@ function renderChat() {
           onClick: async () => {
             if (!state.selectedAgentId) return;
             try {
-              await api("POST", "/api/agents/" + encodeURIComponent(state.selectedAgentId) + "/abort", {});
-              if (state.selectedThreadId) delete state.streamingByThread[state.selectedThreadId];
-              state.sendingChat = false;
+              const agentId = state.selectedAgentId;
+              const threadId = state.selectedThreadId;
+              await api("POST", "/api/agents/" + encodeURIComponent(agentId) + "/abort", {});
+              if (threadId) delete state.streamingByThread[threadId];
+              if (agentId !== state.selectedAgentId || threadId !== state.selectedThreadId) return;
               showToast("Aborted agent run.");
               renderChatMessagesOnly();
             } catch (err) {
@@ -1944,7 +1995,7 @@ function renderChat() {
           isText: false,
         });
         if (res.attachment?.filePath) {
-          state.stagedAttachments.push({
+          draft.attachments.push({
             fileName: res.attachment.fileName || file.name,
             filePath: res.attachment.filePath,
           });
@@ -1962,7 +2013,8 @@ function renderChat() {
     id: "chat-composer-input",
     type: "text",
     className: "input",
-    value: preservedDraft,
+    value: draft.text,
+    onInput: (ev) => { draft.text = ev.target.value; },
     placeholder: activeAgent ? "Send a message to " + activeAgent.name + "..." : "Select an agent first",
   });
 
@@ -1973,12 +2025,12 @@ function renderChat() {
       onSubmit: async (ev) => {
         ev.preventDefault();
         const content = input.value.trim();
-        const paths = state.stagedAttachments.map((a) => a.filePath);
-        if ((!content && paths.length === 0) || !state.selectedAgentId) return;
-        input.value = "";
-        state.stagedAttachments = [];
-        renderStagedAttachmentsStrip();
-        await sendChatText(content, paths);
+        if ((!content && !draft.attachments.length) || !state.selectedAgentId || draft.pending || chatDraft() !== draft) return;
+        const submitted = { ...draft, attachments: draft.attachments.slice() };
+        await sendChatText(content, submitted.attachments.map((item) => item.filePath), () => {
+          acknowledgeDraft(draft, submitted);
+          if (chatDraft() === draft) renderChat();
+        });
       },
     },
     [
@@ -2083,7 +2135,7 @@ function renderChannelMessagesOnly() {
       parts.push(
         el("div", { className: "channel-quote-box" }, [
           el("strong", { text: quotedParent.senderName + ": " }),
-          el("span", { text: (quotedParent.content || "").replace(/s+/g, " ").slice(0, 140) }),
+          el("span", { text: (quotedParent.content || "").replace(/\\s+/g, " ").slice(0, 140) }),
         ]),
       );
     }
@@ -2155,10 +2207,10 @@ function renderChannelMessagesOnly() {
         className: "channel-action-chip",
         text: "Quote",
         onClick: () => {
-          state.channelReplyTarget = {
+          composerDraft(state.channelDrafts, msg.channelId).reply = {
             id: msg.id,
             senderName: msg.senderName || "User",
-            content: (msg.content || "").replace(/s+/g, " ").slice(0, 140),
+            content: (msg.content || "").replace(/\\s+/g, " ").slice(0, 140),
           };
           renderChannels();
         },
@@ -2222,6 +2274,7 @@ async function loadChannelPinnedMessages(channelId) {
   if (!channelId) return;
   try {
     const res = await api("GET", "/api/channels/" + encodeURIComponent(channelId) + "/pinned");
+    if (channelId !== state.selectedChannelId) return;
     state.channelPinnedMessages = res.messages || [];
     if (state.activeNav === "channels") renderChannels();
   } catch {}
@@ -2239,6 +2292,7 @@ async function runWebChannelSearch(channelId, query) {
       "GET",
       "/api/channels/" + encodeURIComponent(channelId) + "/messages/search?q=" + encodeURIComponent(query.trim()),
     );
+    if (channelId !== state.selectedChannelId || query !== state.channelSearchQuery) return;
     state.channelSearchHits = res.hits || [];
     renderChannels();
   } catch (err) {
@@ -2408,6 +2462,7 @@ function renderChannelEditorPanel(activeCh) {
         onClick: async () => {
           try {
             await api("POST", "/api/channels/" + encodeURIComponent(activeCh.id) + "/clear");
+            if (activeCh.id !== state.selectedChannelId) return;
             state.channelMessages = [];
             renderChannels();
             showToast("Channel history cleared.");
@@ -2450,7 +2505,8 @@ function renderChannelEditorPanel(activeCh) {
 function renderChannels() {
   const panel = $("panel-channels");
   const prevInput = $("channel-composer-input");
-  const preservedDraft = prevInput ? prevInput.value : "";
+  const channelId = state.selectedChannelId;
+  const draft = composerDraft(state.channelDrafts, channelId);
   const hadFocus = prevInput && document.activeElement === prevInput;
 
   panel.textContent = "";
@@ -2693,6 +2749,7 @@ function renderChannels() {
                       "/messages/window?around=" +
                       encodeURIComponent(hit.messageId),
                   );
+                  if (activeCh.id !== state.selectedChannelId) return;
                   if (Array.isArray(win.messages) && win.messages.length > 0) {
                     const map = new Map(state.channelMessages.map((m) => [m.id, m]));
                     for (const wm of win.messages) map.set(wm.id, wm);
@@ -2757,7 +2814,8 @@ function renderChannels() {
     id: "channel-composer-input",
     type: "text",
     className: "input",
-    value: preservedDraft,
+    value: draft.text,
+    onInput: (ev) => { draft.text = ev.target.value; },
     placeholder: activeCh ? "Message #" + activeCh.name + " (use @AgentName or @all)..." : "Select a channel first",
   });
 
@@ -2789,7 +2847,7 @@ function renderChannels() {
           isText: false,
         });
         if (res.attachment?.filePath) {
-          state.channelStagedAttachments.push({
+          draft.attachments.push({
             fileName: res.attachment.fileName || file.name,
             filePath: res.attachment.filePath,
           });
@@ -2802,31 +2860,31 @@ function renderChannels() {
   });
 
   const composerTopNodes = [];
-  if (state.channelReplyTarget) {
+  if (draft.reply) {
     composerTopNodes.push(
       el("div", { className: "channel-reply-banner" }, [
         el("span", {
           className: "truncate",
-          text: "Replying to " + state.channelReplyTarget.senderName + ": " + state.channelReplyTarget.content,
+          text: "Replying to " + draft.reply.senderName + ": " + draft.reply.content,
         }),
         el("button", {
           type: "button",
           className: "channel-action-chip",
           text: "Cancel",
           onClick: () => {
-            state.channelReplyTarget = null;
+            draft.reply = null;
             renderChannels();
           },
         }),
       ]),
     );
   }
-  if (state.channelStagedAttachments.length > 0) {
+  if (draft.attachments.length > 0) {
     composerTopNodes.push(
       el(
         "div",
         { className: "channel-toolbar-actions" },
-        state.channelStagedAttachments.map((att, idx) =>
+        draft.attachments.map((att, idx) =>
           el("span", { className: "pill pill-muted tiny" }, [
             el("span", { text: att.fileName }),
             el("button", {
@@ -2834,7 +2892,7 @@ function renderChannels() {
               className: "channel-action-chip",
               text: "×",
               onClick: () => {
-                state.channelStagedAttachments.splice(idx, 1);
+                draft.attachments.splice(idx, 1);
                 renderChannels();
               },
             }),
@@ -2851,21 +2909,25 @@ function renderChannels() {
       onSubmit: async (ev) => {
         ev.preventDefault();
         const content = input.value.trim();
-        const attPaths = state.channelStagedAttachments.map((a) => a.filePath);
-        if ((!content && attPaths.length === 0) || !state.selectedChannelId) return;
-        const replyId = state.channelReplyTarget?.id || null;
-        input.value = "";
-        state.channelReplyTarget = null;
-        state.channelStagedAttachments = [];
+        if (!channelId || state.selectedChannelId !== channelId || draft.pending || (!content && !draft.attachments.length)) return;
+        const submitted = { ...draft, attachments: draft.attachments.slice() };
+        const paths = submitted.attachments.map((item) => item.filePath);
+        draft.pending = true;
         try {
-          await api("POST", "/api/channels/" + encodeURIComponent(state.selectedChannelId) + "/messages", {
+          await api("POST", "/api/channels/" + encodeURIComponent(channelId) + "/messages", {
             content,
-            ...(replyId ? { replyToId: replyId } : {}),
-            ...(attPaths.length > 0 ? { attachmentPaths: attPaths } : {}),
+            ...(submitted.reply ? { replyToId: submitted.reply.id } : {}),
+            ...(paths.length ? { attachmentPaths: paths } : {}),
           });
-          await loadChannelMessages(state.selectedChannelId, true);
+          acknowledgeDraft(draft, submitted);
+          if (state.selectedChannelId === channelId) {
+            renderChannels();
+            await loadChannelMessages(channelId, true);
+          }
         } catch (err) {
           showToast(err.message);
+        } finally {
+          draft.pending = false;
         }
       },
     },
@@ -2884,6 +2946,7 @@ function renderChannels() {
         onClick: () => {
           const cur = input.value;
           input.value = cur.trim() ? cur.trimEnd() + " @all " : "@all ";
+          draft.text = input.value;
           input.focus();
         },
       }),
@@ -3296,28 +3359,35 @@ function renderInbox() {
 }
 
 async function selectAgent(agentId) {
+  const generation = ++state.agentLoad;
   state.selectedAgentId = agentId;
+  state.selectedThreadId = null;
+  state.messages = [];
+  state.threads = [];
+  renderChat();
   state.confirmDeleteThreadId = null;
   try {
     const res = await api("GET", "/api/agents/" + encodeURIComponent(agentId) + "/threads");
+    if (generation !== state.agentLoad || state.selectedAgentId !== agentId) return;
     state.threads = res.threads || [];
     state.selectedThreadId = state.threads[0]?.id || null;
     if (state.selectedThreadId) {
-      const mRes = await api("GET", "/api/threads/" + encodeURIComponent(state.selectedThreadId) + "/messages");
-      state.messages = mRes.messages || [];
+      renderChat();
+      await loadThreadMessages(state.selectedThreadId, true);
     } else {
-      state.messages = [];
+      renderChat();
     }
-    renderChat();
   } catch (err) {
     showToast(err.message);
   }
 }
 
 async function loadThreadMessages(threadId, incremental = false) {
-  if (!threadId) return;
+  if (!threadId || threadId !== state.selectedThreadId) return;
+  const generation = ++state.threadLoad;
   try {
     const res = await api("GET", "/api/threads/" + encodeURIComponent(threadId) + "/messages");
+    if (generation !== state.threadLoad || threadId !== state.selectedThreadId) return;
     state.messages = res.messages || [];
     if (incremental && $("chat-messages-box")) {
       renderChatMessagesOnly();
@@ -3329,18 +3399,26 @@ async function loadThreadMessages(threadId, incremental = false) {
 
 async function selectChannel(channelId) {
   state.selectedChannelId = channelId;
-  state.channelReplyTarget = null;
+  state.channelMessages = [];
+  state.channelPinnedMessages = [];
+  state.channelSearchQuery = "";
   state.channelSearchHits = [];
+  state.channelSearchOpen = false;
+  state.channelEditorMode = null;
   state.channelPinnedOpen = false;
+  renderChannels();
+  if (!channelId) return;
   state.channels = state.channels.map((c) => (c.id === channelId ? { ...c, unreadCount: 0 } : c));
   void api("POST", "/api/channels/" + encodeURIComponent(channelId) + "/read").catch(() => {});
   await loadChannelMessages(channelId, false);
 }
 
 async function loadChannelMessages(channelId, incremental = false) {
-  if (!channelId) return;
+  if (!channelId || state.selectedChannelId !== channelId) return;
+  const generation = ++state.channelLoad;
   try {
     const res = await api("GET", "/api/channels/" + encodeURIComponent(channelId) + "/messages");
+    if (generation !== state.channelLoad || channelId !== state.selectedChannelId) return;
     state.channelMessages = res.messages || [];
     if (incremental && $("channel-messages-box")) {
       renderChannelMessagesOnly();
@@ -3464,6 +3542,10 @@ async function loadSecurityPanel() {
     // Ignore partial security fetch failures
   }
   renderSecurityPanel();
+}
+
+async function revokeDevice(deviceId) {
+  return api("DELETE", "/api/auth/devices/" + encodeURIComponent(deviceId));
 }
 
 function renderSecurityPanel() {
@@ -3817,7 +3899,7 @@ function renderSecurityPanel() {
               className: "btn btn-danger btn-xs",
               onClick: async () => {
                 try {
-                  await api("POST", "/api/auth/devices/" + encodeURIComponent(dev.id) + "/revoke", {});
+                  await revokeDevice(dev.id);
                   showToast("Revoked " + dev.deviceName);
                   await loadSecurityPanel();
                 } catch (err) {

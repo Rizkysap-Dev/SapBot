@@ -236,7 +236,7 @@ export class SwarmAndByoaStore {
          SET status = COALESCE(?, status),
              summary = COALESCE(?, summary),
              completed_at = COALESCE(?, completed_at)
-         WHERE id = ?`,
+         WHERE id = ? AND status = 'running'`,
       )
       .run(patch.status ?? null, patch.summary ?? null, completedAt, swarmId);
   }

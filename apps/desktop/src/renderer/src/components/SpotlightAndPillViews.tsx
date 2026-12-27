@@ -30,6 +30,7 @@ import {
   buildSpotlightQuickActionPrompt,
   SPOTLIGHT_QUICK_ACTIONS,
   type SpotlightQuickActionId,
+  spotlightSource,
 } from "../../../shared/productivity-helpers.js";
 import { type ActiveMeetingRecorderHandle, startMeetingAudioRecording } from "../lib/meeting-recorder.js";
 import { BotAvatar } from "./BotAvatar.js";
@@ -320,10 +321,18 @@ export function QuickSpotlightHud() {
     }
   };
 
+  const actionSource = spotlightSource(prompt, capturedContext);
+  const sourceLabel = {
+    screen: isId ? "Layar" : "Screen",
+    "screen-and-text": isId ? "Layar dan teks" : "Screen and text",
+    text: isId ? "Teks" : "Text",
+    clipboard: isId ? "Papan klip" : "Clipboard",
+  }[actionSource.kind];
+  const actionAgent = agents.find((agent) => agent.id === selectedAgentId);
   const handleQuickContextAction = async (actionId: SpotlightQuickActionId) => {
     if (!selectedAgentId || sending) return;
-    let sourceText = prompt.trim() || capturedContext?.ocrText?.trim() || "";
-    if (!sourceText && navigator.clipboard?.readText) {
+    let sourceText: string = actionSource.text;
+    if (actionSource.kind === "clipboard" && navigator.clipboard?.readText) {
       try {
         sourceText = (await navigator.clipboard.readText()).trim();
       } catch {
@@ -580,7 +589,8 @@ export function QuickSpotlightHud() {
 
             <div className="flex flex-wrap items-center gap-1.5">
               <span className="text-[10px] font-semibold uppercase tracking-wider text-[var(--k3-text-tertiary)]">
-                {isId ? "Aksi Cepat:" : "Quick Actions:"}
+                {isId ? "Aksi Cepat" : "Quick Actions"} · {sourceLabel}
+                {actionAgent ? ` → ${actionAgent.name} (${actionAgent.providerId})` : ""}
               </span>
               {SPOTLIGHT_QUICK_ACTIONS.map((action) => (
                 <button
