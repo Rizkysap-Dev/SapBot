@@ -27,7 +27,12 @@ export function BiometricRemotePinButton({
   const palette = useHorizonPalette();
   const { language } = useI18n();
   const styles = useMemo(() => createStyles(palette), [palette]);
-  const { biometricAdminPinAvailable, hasStoredBiometricAdminPin, unlockBiometricAdminPin } = useHost();
+  const {
+    biometricAdminPinAvailable,
+    hasStoredBiometricAdminPin,
+    unlockBiometricAdminPin,
+    unlockAdminSession,
+  } = useHost();
   const pinLock = useOptionalAppPinLock();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -54,6 +59,7 @@ export function BiometricRemotePinButton({
       const res = pinLock ? await pinLock.runWithPickerGuard(runUnlock) : await runUnlock();
       if (res.ok) {
         triggerHaptic("success");
+        void unlockAdminSession(res.pin).catch(() => {});
         onUnlocked(res.pin);
       } else {
         setError(res.error);

@@ -1,4 +1,5 @@
 import {
+  type AdminUnlockStatus,
   type Agent,
   type AgentGovernanceDraft,
   type AuthSessionResult,
@@ -23,7 +24,12 @@ import {
   useState,
 } from "react";
 import { AppState, type AppStateStatus, Platform } from "react-native";
-import { BridgeHttpError, SapBotMobileClient, type WsConnectionState } from "../client";
+import {
+  type AdminPinChallenge,
+  BridgeHttpError,
+  SapBotMobileClient,
+  type WsConnectionState,
+} from "../client";
 import { useI18n } from "../i18n";
 import {
   enqueueOfflineOutboxItem,
@@ -72,6 +78,10 @@ export interface DeepLinkPairProposal {
   environmentId?: string;
 }
 
+export interface ActiveAdminPinChallenge extends AdminPinChallenge {
+  id: string;
+}
+
 export interface CredentialLoginInput {
   url: string;
   username: string;
@@ -113,6 +123,15 @@ interface HostContextValue {
   remoteDesktopAdminPin: string;
   setRemoteDesktopAdminPin: (pin: string) => void;
   clearSessionAdminPins: () => void;
+  adminUnlockStatus: AdminUnlockStatus | null;
+  refreshAdminUnlockStatus: () => Promise<AdminUnlockStatus | null>;
+  unlockAdminSession: (pin: string, ttlMinutes?: number) => Promise<AdminUnlockStatus>;
+  lockAdminSession: (all?: boolean) => Promise<AdminUnlockStatus | null>;
+  pendingAdminPinChallenge: ActiveAdminPinChallenge | null;
+  requestAdminUnlock: (
+    challenge?: Partial<AdminPinChallenge>,
+  ) => Promise<{ pin: string; sessionUnlocked?: boolean } | null>;
+  resolveAdminPinChallenge: (result: { pin: string; sessionUnlocked?: boolean } | null) => void;
   biometricAdminPinAvailable: { supported: boolean; enrolled: boolean; label: string };
   hasStoredBiometricAdminPin: boolean;
   saveBiometricAdminPin: (pin: string) => Promise<void>;
@@ -170,6 +189,14 @@ export function HostProvider({ children }: PropsWithChildren) {
   const [hostVersion, setHostVersion] = useState<string | null>(null);
   const [hostVersionWarning, setHostVersionWarning] = useState<string | null>(null);
   const [adminPinsByHostId, setAdminPinsByHostId] = useState<Record<string, string>>({});
+  const [adminUnlockStatus, setAdminUnlockStatus] = useState<AdminUnlockStatus | null>(null);
+  const [pendingAdminPinChallenge, setPendingAdminPinChallenge] = useState<ActiveAdminPinChallenge | null>(
+    null,
+  );
+  const adminChallengeWaitersRef = useRef<
+    Array<(result: { pin: string; sessionUnlocked?: boolean } | null) => void>
+  >([]);
+  const adminChallengeSeqRef = useRef(0);
   const [biometricAdminPinAvailable, setBiometricAdminPinAvailable] = useState<{
     supported: boolean;
     enrolled: boolean;
@@ -254,6 +281,103 @@ export function HostProvider({ children }: PropsWithChildren) {
   const clearSessionAdminPins = useCallback(() => {
     setAdminPinsByHostId({});
   }, []);
+
+  const refreshAdminUnlockStatus = useCallback(async (): Promise<AdminUnlockStatus | null> => {
+    const activeClient = clientRef.current;
+    if (!activeClient) {
+      setAdminUnlockStatus(null);
+      return null;
+    }
+    try {
+      const status = await activeClient.getAdminUnlockStatus();
+      setAdminUnlockStatus(status);
+      return status;
+    } catch {
+      return null;
+    }
+  }, []);
+
+  const unlockAdminSession = useCallback(
+    async (pin: string, ttlMinutes?: number): Promise<AdminUnlockStatus> => {
+      const activeClient = clientRef.current;
+      if (!activeClient) {
+        throw new Error("No active host paired.");
+      }
+      const status = await activeClient.unlockAdminSession(pin, ttlMinutes);
+      setAdminUnlockStatus(status);
+      return status;
+    },
+    [],
+  );
+
+  const lockAdminSession = useCallback(async (all = false): Promise<AdminUnlockStatus | null> => {
+    const activeClient = clientRef.current;
+    setAdminPinsByHostId({});
+    if (!activeClient) {
+      setAdminUnlockStatus(null);
+      return null;
+    }
+    try {
+      const status = await activeClient.lockAdminSession(all);
+      setAdminUnlockStatus(status);
+      return status;
+    } catch {
+      return null;
+    }
+  }, []);
+
+  const resolveAdminPinChallenge = useCallback(
+    (result: { pin: string; sessionUnlocked?: boolean } | null) => {
+      setPendingAdminPinChallenge(null);
+      const waiters = adminChallengeWaitersRef.current.splice(0, adminChallengeWaitersRef.current.length);
+      for (const resolve of waiters) {
+        resolve(result);
+      }
+    },
+    [],
+  );
+
+  const requestAdminUnlock = useCallback(
+    (challenge?: Partial<AdminPinChallenge>): Promise<{ pin: string; sessionUnlocked?: boolean } | null> => {
+      return new Promise((resolve) => {
+        adminChallengeWaitersRef.current.push(resolve);
+        setPendingAdminPinChallenge((existing) => {
+          if (existing) return existing;
+          adminChallengeSeqRef.current += 1;
+          return {
+            id: `adm-${adminChallengeSeqRef.current}`,
+            path: challenge?.path ?? "/api/admin/unlock",
+            method: challenge?.method ?? "POST",
+            error: challenge?.error ?? "Admin PIN verification is required.",
+            code: challenge?.code,
+            tier: challenge?.tier,
+            comfortLevel: challenge?.comfortLevel,
+            adminPinConfigured: challenge?.adminPinConfigured,
+          };
+        });
+      });
+    },
+    [],
+  );
+
+  useEffect(() => {
+    if (!client) {
+      setAdminUnlockStatus(null);
+      return;
+    }
+    client.setAdminPinChallengeHandler((challenge) => requestAdminUnlock(challenge));
+    void refreshAdminUnlockStatus();
+    return () => {
+      client.setAdminPinChallengeHandler(null);
+      resolveAdminPinChallenge(null);
+    };
+  }, [client, refreshAdminUnlockStatus, requestAdminUnlock, resolveAdminPinChallenge]);
+
+  useEffect(() => {
+    if (wsConnectedEpoch > 0) {
+      void refreshAdminUnlockStatus();
+    }
+  }, [wsConnectedEpoch, refreshAdminUnlockStatus]);
 
   const saveBiometricAdminPin = useCallback(async (pin: string) => {
     const current = hostRef.current;
@@ -1155,6 +1279,13 @@ export function HostProvider({ children }: PropsWithChildren) {
       remoteDesktopAdminPin: sessionAdminPin,
       setRemoteDesktopAdminPin: setSessionAdminPin,
       clearSessionAdminPins,
+      adminUnlockStatus,
+      refreshAdminUnlockStatus,
+      unlockAdminSession,
+      lockAdminSession,
+      pendingAdminPinChallenge,
+      requestAdminUnlock,
+      resolveAdminPinChallenge,
       biometricAdminPinAvailable,
       hasStoredBiometricAdminPin,
       saveBiometricAdminPin,
@@ -1218,6 +1349,13 @@ export function HostProvider({ children }: PropsWithChildren) {
       sessionAdminPin,
       setSessionAdminPin,
       clearSessionAdminPins,
+      adminUnlockStatus,
+      refreshAdminUnlockStatus,
+      unlockAdminSession,
+      lockAdminSession,
+      pendingAdminPinChallenge,
+      requestAdminUnlock,
+      resolveAdminPinChallenge,
       biometricAdminPinAvailable,
       hasStoredBiometricAdminPin,
       saveBiometricAdminPin,

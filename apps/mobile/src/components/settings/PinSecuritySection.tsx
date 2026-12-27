@@ -2,6 +2,7 @@ import {
   DEFAULT_HOST_PERSONALITY,
   MAX_HOST_PERSONALITY_LENGTH,
   type PersonalSettings,
+  type SecurityComfortLevel,
   type ServerSettings,
   type SystemMetrics,
 } from "@sapbot/contracts";
@@ -554,8 +555,14 @@ export function HostTelemetryPolicySection({
     hasStoredBiometricAdminPin,
     saveBiometricAdminPin,
     clearBiometricAdminPin,
+    adminUnlockStatus,
+    refreshAdminUnlockStatus,
+    lockAdminSession,
+    requestAdminUnlock,
   } = useHost();
   const { language } = useI18n();
+  const [comfortBusy, setComfortBusy] = useState(false);
+  const [comfortNotice, setComfortNotice] = useState<string | null>(null);
   const [remoteAdminPinOpen, setRemoteAdminPinOpen] = useState(false);
   const [saveRemotePinBiometric, setSaveRemotePinBiometric] = useState(true);
   const [remoteCurrentAdminPin, setRemoteCurrentAdminPin] = useState("");
@@ -572,6 +579,42 @@ export function HostTelemetryPolicySection({
   const [showGlobalTurboPinPrompt, setShowGlobalTurboPinPrompt] = useState(false);
   const [globalTurboBusy, setGlobalTurboBusy] = useState(false);
   const [globalTurboNotice, setGlobalTurboNotice] = useState<string | null>(null);
+
+  const currentComfortLevel: SecurityComfortLevel =
+    serverSettings?.securityComfortLevel ?? adminUnlockStatus?.comfortLevel ?? "comfortable";
+  const currentUnlockTtl = serverSettings?.adminUnlockTtlMinutes ?? adminUnlockStatus?.ttlMinutes ?? 30;
+  const remainingMinutes = adminUnlockStatus?.unlocked
+    ? Math.max(1, Math.ceil(adminUnlockStatus.remainingSeconds / 60))
+    : 0;
+
+  const handleUpdateComfortPolicy = async (patch: {
+    securityComfortLevel?: SecurityComfortLevel;
+    adminUnlockTtlMinutes?: number;
+  }) => {
+    if (!client || comfortBusy) return;
+    setComfortBusy(true);
+    setComfortNotice(null);
+    try {
+      const updated = await client.updateServerSettings(patch, sessionAdminPin.trim() || undefined);
+      onSetServerSettings(updated);
+      await refreshAdminUnlockStatus();
+      setComfortNotice(
+        language === "en" ? "Security comfort policy updated." : "Pengaturan kenyamanan keamanan diperbarui.",
+      );
+      triggerHaptic("success");
+    } catch (err) {
+      setComfortNotice(
+        err instanceof Error
+          ? err.message
+          : language === "en"
+            ? "Failed to update security policy."
+            : "Gagal memperbarui kebijakan keamanan.",
+      );
+      triggerHaptic("error");
+    } finally {
+      setComfortBusy(false);
+    }
+  };
 
   const commitGlobalTurbo = async (enable: boolean, suppliedPin?: string) => {
     if (!client) return;
@@ -836,35 +879,217 @@ export function HostTelemetryPolicySection({
           </MotionPressable>
         </View>
       </View>
-      {adminPinConfigured && hasStoredBiometricAdminPin && biometricAdminPinAvailable.supported ? (
+      {adminPinConfigured && biometricAdminPinAvailable.supported && biometricAdminPinAvailable.enrolled ? (
         <View style={styles.switchRow}>
           <View style={styles.switchMeta}>
             <Text style={styles.switchTitle}>
               {t("settingsRemoteBiometricTitle", { label: biometricAdminPinAvailable.label })}
             </Text>
             <Text style={styles.muted}>
-              {t("settingsRemoteBiometricDesc", { label: biometricAdminPinAvailable.label })}
+              {hasStoredBiometricAdminPin
+                ? t("settingsRemoteBiometricDesc", { label: biometricAdminPinAvailable.label })
+                : language === "en"
+                  ? `Tap to verify your Admin PIN once and save it behind ${biometricAdminPinAvailable.label}.`
+                  : `Ketuk untuk verifikasi PIN Admin sekali dan simpan di Keychain ${biometricAdminPinAvailable.label}.`}
             </Text>
           </View>
-          <HorizonSwitch
-            value={hasStoredBiometricAdminPin}
-            palette={palette}
-            accessibilityLabel={t("settingsRemoteBiometricTitle", {
-              label: biometricAdminPinAvailable.label,
-            })}
-            onPress={() => {
-              void clearBiometricAdminPin()
-                .then(() => {
-                  onSetRemoteAdminPinNotice(
-                    t("settingsRemoteBiometricDisabled", { label: biometricAdminPinAvailable.label }),
-                  );
-                  triggerHaptic("selection");
-                })
-                .catch(() => {});
-            }}
-          />
+          {hasStoredBiometricAdminPin ? (
+            <HorizonSwitch
+              value={hasStoredBiometricAdminPin}
+              palette={palette}
+              accessibilityLabel={t("settingsRemoteBiometricTitle", {
+                label: biometricAdminPinAvailable.label,
+              })}
+              onPress={() => {
+                void clearBiometricAdminPin()
+                  .then(() => {
+                    onSetRemoteAdminPinNotice(
+                      t("settingsRemoteBiometricDisabled", { label: biometricAdminPinAvailable.label }),
+                    );
+                    triggerHaptic("selection");
+                  })
+                  .catch(() => {});
+              }}
+            />
+          ) : (
+            <MotionPressable
+              haptic="light"
+              onPress={() => {
+                void requestAdminUnlock({
+                  path: "/api/admin/unlock",
+                  method: "POST",
+                  tier: "sensitive",
+                  error:
+                    language === "en"
+                      ? `Verify Admin PIN to enable ${biometricAdminPinAvailable.label}.`
+                      : `Verifikasi PIN Admin untuk mengaktifkan ${biometricAdminPinAvailable.label}.`,
+                }).then((res) => {
+                  if (res?.pin) {
+                    onSetRemoteAdminPinNotice(
+                      language === "en"
+                        ? `${biometricAdminPinAvailable.label} ready for Admin PIN unlocks.`
+                        : `${biometricAdminPinAvailable.label} siap dipakai untuk membuka akses Admin.`,
+                    );
+                  }
+                });
+              }}
+              style={styles.pillBtn}
+            >
+              <Text style={styles.pillBtnText}>{language === "en" ? "Enable" : "Aktifkan"}</Text>
+            </MotionPressable>
+          )}
         </View>
       ) : null}
+
+      <View style={styles.divider} />
+      <View style={{ gap: 8 }}>
+        <View style={styles.switchRow}>
+          <View style={styles.switchMeta}>
+            <Text style={styles.switchTitle}>
+              {language === "en" ? "Security Comfort Level" : "Mode Kenyamanan Keamanan"}
+            </Text>
+            <Text style={styles.muted}>
+              {currentComfortLevel === "comfortable"
+                ? language === "en"
+                  ? "Comfortable: daily chat, channels, workflows, MCP & skills run without PIN; Vault & settings unlock once per session."
+                  : "Nyaman: chat, channel, workflow, MCP & skill jalan tanpa PIN; Vault & pengaturan cukup 1× buka per sesi."
+                : currentComfortLevel === "balanced"
+                  ? language === "en"
+                    ? "Balanced: daily workspace runs without PIN; integrations, Vault & settings unlock once per session."
+                    : "Seimbang: aktivitas harian tanpa PIN; integrasi, Vault & pengaturan perlu 1× buka per sesi."
+                  : language === "en"
+                    ? "Strict: all protected host mutations require an unlocked session or direct PIN confirmation."
+                    : "Ketat: semua perubahan host memerlukan sesi terbuka atau konfirmasi PIN langsung."}
+            </Text>
+          </View>
+        </View>
+        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+          {(
+            [
+              { id: "comfortable", en: "Comfortable", idLabel: "Nyaman" },
+              { id: "balanced", en: "Balanced", idLabel: "Seimbang" },
+              { id: "strict", en: "Strict", idLabel: "Ketat" },
+            ] as const
+          ).map((opt) => {
+            const active = currentComfortLevel === opt.id;
+            return (
+              <MotionPressable
+                key={opt.id}
+                haptic="selection"
+                disabled={comfortBusy || !client}
+                onPress={() => {
+                  if (!active) void handleUpdateComfortPolicy({ securityComfortLevel: opt.id });
+                }}
+                style={[
+                  styles.pillBtn,
+                  active && { backgroundColor: palette.accent, borderColor: palette.accent },
+                  (comfortBusy || !client) && styles.disabled,
+                ]}
+              >
+                <Text style={[styles.pillBtnText, active && { color: "#FFFFFF", fontWeight: "700" }]}>
+                  {language === "en" ? opt.en : opt.idLabel}
+                </Text>
+              </MotionPressable>
+            );
+          })}
+        </View>
+
+        <View style={styles.switchRow}>
+          <View style={styles.switchMeta}>
+            <Text style={styles.switchTitle}>
+              {language === "en" ? "Admin Unlock Session Duration" : "Durasi Sesi Unlock Admin"}
+            </Text>
+            <Text style={styles.muted}>
+              {adminUnlockStatus?.unlocked
+                ? language === "en"
+                  ? `Session active · ~${remainingMinutes} min remaining on this device.`
+                  : `Sesi aktif · sisa ~${remainingMinutes} menit di perangkat ini.`
+                : language === "en"
+                  ? "Session locked · verify once with Face ID or PIN to unlock sensitive actions."
+                  : "Sesi terkunci · verifikasi sekali pakai Face ID atau PIN untuk aksi sensitif."}
+            </Text>
+          </View>
+          {adminPinConfigured ? (
+            adminUnlockStatus?.unlocked ? (
+              <MotionPressable
+                haptic="warning"
+                onPress={() => {
+                  void lockAdminSession(false).then(() => {
+                    setComfortNotice(
+                      language === "en"
+                        ? "Admin session locked on this device."
+                        : "Sesi Admin dikunci di perangkat ini.",
+                    );
+                    triggerHaptic("selection");
+                  });
+                }}
+                style={styles.pillBtn}
+              >
+                <Text style={styles.pillBtnText}>{language === "en" ? "Lock Now" : "Kunci"}</Text>
+              </MotionPressable>
+            ) : (
+              <MotionPressable
+                haptic="light"
+                onPress={() => {
+                  void requestAdminUnlock({
+                    path: "/api/admin/unlock",
+                    method: "POST",
+                    tier: "sensitive",
+                    error:
+                      language === "en"
+                        ? "Unlock timed Admin session on this device."
+                        : "Buka sesi Admin sementara di perangkat ini.",
+                  });
+                }}
+                style={styles.pillBtn}
+              >
+                <Text style={styles.pillBtnText}>
+                  {biometricAdminPinAvailable.supported &&
+                  biometricAdminPinAvailable.enrolled &&
+                  hasStoredBiometricAdminPin
+                    ? biometricAdminPinAvailable.label
+                    : language === "en"
+                      ? "Unlock"
+                      : "Buka"}
+                </Text>
+              </MotionPressable>
+            )
+          ) : null}
+        </View>
+        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+          {(
+            [
+              { ttl: 0, en: "Always ask", idLabel: "Selalu tanya" },
+              { ttl: 15, en: "15m", idLabel: "15 mnt" },
+              { ttl: 30, en: "30m", idLabel: "30 mnt" },
+              { ttl: 60, en: "1h", idLabel: "1 jam" },
+              { ttl: 480, en: "8h", idLabel: "8 jam" },
+            ] as const
+          ).map((opt) => {
+            const active = currentUnlockTtl === opt.ttl;
+            return (
+              <MotionPressable
+                key={opt.ttl}
+                haptic="selection"
+                disabled={comfortBusy || !client}
+                onPress={() => {
+                  if (!active) void handleUpdateComfortPolicy({ adminUnlockTtlMinutes: opt.ttl });
+                }}
+                style={[
+                  styles.pillBtn,
+                  active && { backgroundColor: palette.accent, borderColor: palette.accent },
+                  (comfortBusy || !client) && styles.disabled,
+                ]}
+              >
+                <Text style={[styles.pillBtnText, active && { color: "#FFFFFF", fontWeight: "700" }]}>
+                  {language === "en" ? opt.en : opt.idLabel}
+                </Text>
+              </MotionPressable>
+            );
+          })}
+        </View>
+        {comfortNotice ? <Text style={styles.muted}>{comfortNotice}</Text> : null}
+      </View>
       {remoteAdminPinOpen ? (
         <View style={styles.pinBox}>
           {adminPinConfigured ? (
