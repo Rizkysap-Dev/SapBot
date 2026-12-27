@@ -16,7 +16,7 @@
     <img src="https://img.shields.io/badge/Desktop-Electron%2045%20(macOS%20%2F%20Win)-0D0E12?style=flat-square&logo=apple&logoColor=white" alt="Electron 45" />
     <img src="https://img.shields.io/badge/Mobile-Expo%20SDK%2058%20(iOS%20%2F%20Android)-0D0E12?style=flat-square&logo=expo&logoColor=white" alt="Expo SDK 58" />
     <img src="https://img.shields.io/badge/VPS-Node%2022%20%2B%20Docker%20Xvfb-0D241C?style=flat-square&logo=docker&logoColor=2CE58B" alt="Docker Server" />
-    <img src="https://img.shields.io/badge/Runtime-Bun%201.4%20%2B%20node%3Asqlite%20(v44)-14161D?style=flat-square&logo=bun&logoColor=white" alt="Bun 1.4" />
+    <img src="https://img.shields.io/badge/Runtime-Bun%201.4%20%2B%20node%3Asqlite%20(v45)-14161D?style=flat-square&logo=bun&logoColor=white" alt="Bun 1.4" />
     <img src="https://img.shields.io/badge/Providers-23%20Built--in-171426?style=flat-square&color=A67BFF" alt="23 Providers" />
     <img src="https://img.shields.io/badge/Tests-CI%20Verified-0D241C?style=flat-square&color=2CE58B" alt="Tests CI Verified" />
   </p>
@@ -26,7 +26,7 @@
 
 ## Overview
 
-**SapBot** gives each AI agent its own isolated workspace (`~/SapBot/Agents/<agent>`), persistent conversation threads, SQLite WAL FIFO queue (`v44` schema), Temporal & Hybrid Semantic Memory + Knowledge Base RAG, `SKILL.md` skills, visual DAG workflows, Kanban project boards, Proactive Daily Briefs, and weekly cron schedules.
+**SapBot** gives each AI agent its own isolated workspace (`~/SapBot/Agents/<agent>`), persistent conversation threads, SQLite WAL FIFO queue (`v45` schema), Temporal & Hybrid Semantic Memory + Knowledge Base RAG, `SKILL.md` skills, visual DAG workflows, Kanban project boards, Proactive Daily Briefs, and weekly cron schedules.
 
 Whether running locally on your Mac/Windows desktop, hosted 24/7 on a Linux VPS (`@sapbot/server` with its built-in **Hosted Web Console** at `/`), or controlled on the go from iOS/Android (`@sapbot/mobile`), every client connects directly to your own host bridge over Wi-Fi LAN, Tailscale `100.x`, or Caddy HTTPS.
 
@@ -90,7 +90,7 @@ Whether running locally on your Mac/Windows desktop, hosted 24/7 on a Linux VPS 
 | Workspace / Binary   | Package Name        | Responsibility                                                                                                                                                                                                            |
 | :------------------- | :------------------ | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `packages/contracts` | `@sapbot/contracts` | Platform-neutral Zod schemas, **23 built-in AI provider descriptors**, IPC channels, `#token=` pairing URI helpers, and WebSocket event protocol.                                                                         |
-| `packages/core`      | `@sapbot/core`      | Runtime (`node:sqlite` WAL DB `v1`–`v44`, `WorkspaceManager`, Hosted Web Console, Daily Briefs, Temporal/Hybrid Memory & RAG, Realtime Voice, A2A, User Plugins, Swarm, Artifacts, Projects/Issues, Heartbeats, Eval Suite, Full MCP, Bridges, `HostBridgeServer`, `MacNodeHub`). |
+| `packages/core`      | `@sapbot/core`      | Runtime (`node:sqlite` WAL DB `v1`–`v45`, `WorkspaceManager`, Hosted Web Console, Daily Briefs, Temporal/Hybrid Memory & RAG, Realtime Voice, A2A, User Plugins, Swarm, Artifacts, Projects/Issues, Heartbeats, Eval Suite, Full MCP, Bridges, `HostBridgeServer`, `MacNodeHub`). |
 | `apps/desktop`       | `@sapbot/desktop`   | Electron 45 + React 19 + Tailwind CSS v4 macOS/Windows workspace app with Multi-Host Cockpit, Daily Briefs, Generative UI (`a2ui`/`mcp-app`), Swarm & Eval UI, Artifacts Canvas, Auto-Triage Kanban, Deliverables bar, Spotlight Quick Actions, Voice HUD, and embedded `WebContentsView` browser. |
 | `apps/server`        | `@sapbot/server`    | Standalone headless Node 22 / Docker Compose + Caddy HTTPS daemon with built-in Hosted Web Console (`/`), Playwright browser automation, and optional Xvfb virtual Linux desktop (`SAPBOT_DOCKER_TARGET=runner-desktop`). |
 | `apps/mobile`        | `@sapbot/mobile`    | Expo SDK 58 / React Native iOS & Android companion with Horizon Matte Dark/Light UI, Face ID/Touch ID/Biometric Admin PIN, SVG charts, `a2ui` cards, Daily Briefs, Kanban CRUD, Agent Inspector, Channels, and H.264 Remote Desktop. |
