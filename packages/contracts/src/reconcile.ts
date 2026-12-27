@@ -68,3 +68,57 @@ export function selectDisplayCheckpointByMessage<
   }
   return result;
 }
+
+// Channel windows include the anchor. Walk forward until the page meets the
+// current history, never presenting disconnected ranges as adjacent rows.
+export async function connectChannelHistory<T extends { id: string }>(
+  target: string,
+  current: readonly T[],
+  read: (anchor: string, before: number, after: number) => Promise<T[]>,
+  valid: () => boolean,
+) {
+  if (current.some((row) => row.id === target)) return { rows: [] as T[], hasEarlier: undefined };
+  const first = current[0]?.id;
+  const rows: T[] = [];
+  const seen = new Set<string>();
+  let anchor = target;
+  let hasEarlier = false;
+  while (valid()) {
+    const initial = rows.length === 0;
+    const page = await read(anchor, initial ? 100 : 0, 100);
+    if (!valid()) return null;
+    const index = page.findIndex((row) => row.id === anchor);
+    if (index < 0) throw new Error("The message is no longer available. Refresh the channel.");
+    if (initial) hasEarlier = index === 100;
+    for (const row of page.slice(initial ? 0 : index + 1)) {
+      if (row.id === first) return { rows, hasEarlier };
+      if (seen.has(row.id)) throw new Error("Channel history changed. Refresh the channel.");
+      rows.push(row);
+      seen.add(row.id);
+    }
+    if (page.length - index <= 100) return { rows, hasEarlier };
+    const next = page.at(-1)?.id;
+    if (!next || next === anchor) throw new Error("Channel history stopped advancing.");
+    anchor = next;
+  }
+  return null;
+}
+
+export async function readEarlierChannelHistory<T extends { id: string }>(
+  anchor: string,
+  read: (anchor: string, before: number, after: number) => Promise<T[]>,
+) {
+  const page = await read(anchor, 100, 0);
+  if (page.at(-1)?.id !== anchor) throw new Error("Channel history changed. Refresh the channel.");
+  return page.slice(0, -1);
+}
+
+export function reconcileChannelPin<T extends { id: string; pinned?: boolean }>(
+  pins: T[],
+  change: T | { id: string; deleted: true },
+): T[] {
+  const index = pins.findIndex((item) => item.id === change.id);
+  if ("deleted" in change || !change.pinned)
+    return index < 0 ? pins : pins.filter((item) => item.id !== change.id);
+  return index < 0 ? [change, ...pins] : pins.map((item) => (item.id === change.id ? change : item));
+}

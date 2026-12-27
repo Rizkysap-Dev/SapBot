@@ -88,6 +88,7 @@ const state = {
   channelLoad: 0,
   loadedChannelId: null,
   channelJump: 0,
+  channelHasEarlier: false,
   channelStreamingByChannel: {},
   channelStatusByChannel: {},
   channelEditorMode: null,
@@ -711,6 +712,7 @@ function handleWsEvent(event) {
       state.channels = state.channels.map(c => c.id === chId ? {...c, unreadCount:event.unreadCount} : c);
     }
     if (selected) {
+      if (event.change === "updated") state.channelJump++;
       const idx = state.channelMessages.findIndex(m => m.id === msg.id);
       if (idx >= 0) state.channelMessages[idx] = msg;
       else if (event.change !== "updated") state.channelMessages.push(msg);
@@ -2073,6 +2075,35 @@ function renderChat() {
   if (hadFocus) input.focus();
 }
 
+async function extendChannelHistory(targetId) {
+  const id = state.selectedChannelId;
+  const token = ++state.channelJump;
+  let anchor = state.channelMessages[0]?.id;
+  const pages = [];
+  const seen = new Set();
+  let more = false;
+  while (anchor && !seen.has(anchor)) {
+    seen.add(anchor);
+    const win = await api("GET", "/api/channels/" + encodeURIComponent(id) +
+      "/messages/window?around=" + encodeURIComponent(anchor) + "&before=100&after=0");
+    if (id !== state.selectedChannelId || token !== state.channelJump) return;
+    const page = win.messages || [];
+    if (page.at(-1)?.id !== anchor) throw new Error("Channel history changed. Refresh the channel.");
+    page.pop();
+    more = page.length === 100;
+    pages.push(page);
+    if (!targetId || page.some(row => row.id === targetId)) break;
+    if (!more) throw new Error("The message is no longer available.");
+    anchor = page[0].id;
+  }
+  const combined = [...pages.reverse().flat(), ...state.channelMessages];
+  state.channelMessages = Array.from(new Map(combined.map(row => [row.id,row])).values());
+  state.channelHasEarlier = more;
+  renderChannelMessagesOnly();
+  const target = $("web-ch-msg-" + (targetId || anchor));
+  if (target) target.scrollIntoView({block:targetId ? "center" : "start"});
+}
+
 function renderChannelMessagesOnly() {
   const msgBox = $("channel-messages-box");
   if (!msgBox) {
@@ -2104,6 +2135,10 @@ function renderChannelMessagesOnly() {
     );
   }
 
+  if (state.channelHasEarlier && state.channelMessages.length) {
+    msgBox.appendChild(el("button", {type:"button", className:"btn btn-sm", text:"Load earlier messages",
+      onClick:()=>void extendChannelHistory().catch(err=>showToast(err.message))}));
+  }
   const msgById = new Map(state.channelMessages.map((m) => [m.id, m]));
   const streamingEntries = Object.entries(state.channelStreamingByChannel[state.selectedChannelId] || {});
 
@@ -2749,24 +2784,7 @@ function renderChannels() {
                   return;
                 }
                 try {
-                  const win = await api(
-                    "GET",
-                    "/api/channels/" +
-                      encodeURIComponent(activeCh.id) +
-                      "/messages/window?around=" +
-                      encodeURIComponent(hit.messageId),
-                  );
-                  if (activeCh.id !== state.selectedChannelId) return;
-                  if (Array.isArray(win.messages) && win.messages.length > 0) {
-                    const map = new Map(state.channelMessages.map((m) => [m.id, m]));
-                    for (const wm of win.messages) map.set(wm.id, wm);
-                    state.channelMessages = Array.from(map.values()).sort((a, b) =>
-                      a.createdAt.localeCompare(b.createdAt),
-                    );
-                    renderChannelMessagesOnly();
-                    const elAfter = $("web-ch-msg-" + hit.messageId);
-                    if (elAfter) elAfter.scrollIntoView({ behavior: "smooth", block: "center" });
-                  }
+                  await extendChannelHistory(hit.messageId);
                 } catch (err) {
                   showToast(err.message);
                 }
@@ -3435,6 +3453,7 @@ async function loadChannelMessages(channelId, incremental = false) {
     const res = await api("GET", "/api/channels/" + encodeURIComponent(channelId) + "/messages");
     if (generation !== state.channelLoad || channelId !== state.selectedChannelId) return;
     state.channelMessages = res.messages || [];
+    state.channelHasEarlier = state.channelMessages.length >= 200;
     state.loadedChannelId = channelId;
     state.channelJump++;
     if (incremental && $("channel-messages-box")) {

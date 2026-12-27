@@ -12,7 +12,7 @@ import type {
   Workflow,
   WorkflowRun,
 } from "@sapbot/contracts";
-import { getProviderDescriptor, mergeHistoryPage } from "@sapbot/contracts";
+import { getProviderDescriptor, mergeHistoryPage, readEarlierChannelHistory } from "@sapbot/contracts";
 import * as DocumentPicker from "expo-document-picker";
 import { File as ExpoFile } from "expo-file-system";
 import { Redirect, router, useLocalSearchParams } from "expo-router";
@@ -283,15 +283,16 @@ function AgentsWorkspace() {
     setSelectedChannelId(channelId);
   }, []);
 
-  const handleMergeChannelMessages = useCallback((channelId: string, incoming: ChannelMessage[]) => {
-    if (incoming.length === 0) return;
-    setChannelMessagesById((prev) => {
-      const merged = new Map((prev[channelId] ?? []).map((m) => [m.id, m]));
-      for (const item of incoming) merged.set(item.id, item);
-      const sorted = [...merged.values()].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
-      return { ...prev, [channelId]: sorted };
-    });
-  }, []);
+  const handleMergeChannelMessages = useCallback(
+    (channelId: string, incoming: ChannelMessage[], snapshot: ChannelMessage[], hasEarlier?: boolean) => {
+      if (hasEarlier !== undefined) setMoreChannels((prev) => ({ ...prev, [channelId]: hasEarlier }));
+      setChannelMessagesById((prev) => ({
+        ...prev,
+        [channelId]: mergeHistoryPage(incoming, prev[channelId] ?? [], snapshot),
+      }));
+    },
+    [],
+  );
 
   const activeClientRef = useRef(client);
   activeClientRef.current = client;
@@ -313,13 +314,17 @@ function AgentsWorkspace() {
       const snapshot = historyRef.current[channelId] ?? [];
       setLoadingChannelId(channelId);
       try {
-        const page = await client.listChannelMessages(channelId, before);
+        const page = before
+          ? await readEarlierChannelHistory(before, (anchor, count, after) =>
+              client.readChannelMessageWindow(channelId, anchor, count, after),
+            )
+          : await client.listChannelMessages(channelId);
         if (!valid()) return;
         loadedChannels.current.add(channelId);
         if (!before && expandedChannelIdRef.current === channelId)
           void client.markChannelRead(channelId).catch(() => {});
         if (reset || !snapshot.length || before || page.length < 200 || snapshot.length < 200)
-          setMoreChannels((prev) => ({ ...prev, [channelId]: page.length >= 200 }));
+          setMoreChannels((prev) => ({ ...prev, [channelId]: page.length >= (before ? 100 : 200) }));
         setChannelMessagesById((prev) => {
           const current = prev[channelId] ?? [];
           const rows = reset ? current.filter((row) => !snapshot.includes(row)) : current;

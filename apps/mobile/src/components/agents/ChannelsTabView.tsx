@@ -8,8 +8,9 @@ import type {
   InteractionRequest,
   ResolveInteractionInput,
 } from "@sapbot/contracts";
+import { connectChannelHistory, reconcileChannelPin } from "@sapbot/contracts";
 import * as Sharing from "expo-sharing";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type ComponentRef, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
@@ -105,7 +106,12 @@ interface ChannelsTabViewProps {
   refreshing: boolean;
   onRefresh: () => void;
   onSelectChannel: (channelId: string | null) => void;
-  onMergeChannelMessages?: (channelId: string, messages: ChannelMessage[]) => void;
+  onMergeChannelMessages: (
+    channelId: string,
+    messages: ChannelMessage[],
+    snapshot: ChannelMessage[],
+    hasEarlier?: boolean,
+  ) => void;
   onOpenCreateChannel: () => void;
   moreChannels: Record<string, boolean>;
   onLoadEarlier: (id: string) => void;
@@ -150,7 +156,7 @@ export function ChannelsTabView({
 }: ChannelsTabViewProps) {
   const palette = useHorizonPalette();
   const { language, strings, t } = useI18n();
-  const { setSessionAdminPin, setChatVoiceActive } = useHost();
+  const { setSessionAdminPin, setChatVoiceActive, subscribeEvents, wsConnectedEpoch } = useHost();
   const pinLock = useOptionalAppPinLock();
   const shared = useMemo(() => createAgentsSharedStyles(palette), [palette]);
   const styles = useMemo(() => createStyles(palette), [palette]);
@@ -194,6 +200,10 @@ export function ChannelsTabView({
 
   // Full-screen room drawers & inline message actions
   const [pinnedOpen, setPinnedOpen] = useState(false);
+  const feedRef = useRef<ComponentRef<typeof ScrollView> | null>(null);
+  const jumpVersion = useRef(0);
+  const searchVersion = useRef(0);
+  const [jumpTarget, setJumpTarget] = useState<string | null>(null);
   const [pinnedMsgs, setPinnedMsgs] = useState<ChannelMessage[]>([]);
   const [summaryExpanded, setSummaryExpanded] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
@@ -264,23 +274,58 @@ export function ChannelsTabView({
     setEditingMsgId(null);
     setConfirmDeleteMsgId(null);
     setChannelActionNotice(null);
-    if (!activeChannel || !client) {
-      setPinnedMsgs([]);
-      return;
-    }
-    let cancelled = false;
-    void client
-      .listPinnedChannelMessages(activeChannel.id)
-      .then((list) => {
-        if (!cancelled) setPinnedMsgs(list);
-      })
-      .catch(() => {
-        if (!cancelled) setPinnedMsgs([]);
-      });
+    setPinnedMsgs([]);
+    setJumpTarget(null);
+    setSearching(false);
     return () => {
-      cancelled = true;
+      jumpVersion.current++;
+      searchVersion.current++;
     };
   }, [activeChannel?.id, client]);
+
+  const channelId = activeChannel?.id;
+  useEffect(() => {
+    if (!channelId || !client) return;
+    let cancelled = false;
+    let revision = 0;
+    const refresh = () => {
+      const request = ++revision;
+      void client
+        .listPinnedChannelMessages(channelId)
+        .then((list) => {
+          if (!cancelled && request === revision) setPinnedMsgs(list);
+        })
+        .catch(() => {
+          if (!cancelled && request === revision)
+            setChannelActionNotice(language === "id" ? "Gagal memuat sematan." : "Could not load pins.");
+        });
+    };
+    refresh();
+    const unsubscribe = subscribeEvents((event) => {
+      if (event.type === "channel.message" && event.message.channelId === channelId) {
+        if (event.change === "updated") jumpVersion.current++;
+        setPinnedMsgs((prev) => reconcileChannelPin(prev, event.message));
+        if (event.change !== "created" || event.message.pinned) refresh();
+      } else if (event.type === "channel.message.deleted" && event.channelId === channelId) {
+        jumpVersion.current++;
+        setPinnedMsgs((prev) => reconcileChannelPin(prev, { id: event.messageId, deleted: true }));
+        refresh();
+      } else if (
+        event.type === "channel.upserted" &&
+        event.historyChanged &&
+        event.channel.id === channelId
+      ) {
+        jumpVersion.current++;
+        setPinnedMsgs([]);
+        refresh();
+      }
+    });
+    return () => {
+      cancelled = true;
+      jumpVersion.current++;
+      unsubscribe();
+    };
+  }, [client, channelId, subscribeEvents, wsConnectedEpoch, language]);
 
   const openChannelEditor = (ch: Channel) => {
     setEditingChannel(ch);
@@ -516,33 +561,42 @@ export function ChannelsTabView({
   };
 
   const handleSearchChannel = async (channelId: string, q: string) => {
+    const version = ++searchVersion.current;
+    jumpVersion.current++;
     setSearchQuery(q);
-    if (!client || !q.trim()) {
-      setSearchHits([]);
-      return;
-    }
-    setSearching(true);
+    setSearchHits([]);
+    setSearching(Boolean(client && q.trim()));
+    if (!client || !q.trim()) return;
     try {
       const hits = await client.searchChannelMessages(channelId, q.trim(), 30);
-      setSearchHits(hits);
+      if (searchVersion.current === version) setSearchHits(hits);
     } catch {
-      setSearchHits([]);
+      if (searchVersion.current === version) setSearchHits([]);
     } finally {
-      setSearching(false);
+      if (searchVersion.current === version) setSearching(false);
     }
   };
 
   const handleJumpToSearchHit = async (channelId: string, hit: ChannelMessageSearchHit) => {
     if (!client) return;
+    const jump = ++jumpVersion.current;
+    const valid = () => mountedRef.current && jumpVersion.current === jump;
+    const snapshot = channelMessagesById[channelId] ?? [];
     try {
-      const win = await client.readChannelMessageWindow(channelId, hit.messageId, 15, 15);
-      if (win.length > 0) {
-        onMergeChannelMessages?.(channelId, win);
-        onExpandHistory(channelId);
-      }
+      const result = await connectChannelHistory(
+        hit.messageId,
+        snapshot,
+        (anchor, before, after) => client.readChannelMessageWindow(channelId, anchor, before, after),
+        valid,
+      );
+      if (!result || !valid()) return;
+      onMergeChannelMessages(channelId, result.rows, snapshot, result.hasEarlier);
+      onExpandHistory(channelId);
+      setJumpTarget(hit.messageId);
       setSearchOpen(false);
     } catch (err) {
-      setChannelActionNotice(err instanceof Error ? err.message : "Failed to load message context.");
+      if (valid())
+        setChannelActionNotice(err instanceof Error ? err.message : "Failed to load message context.");
     }
   };
 
@@ -911,30 +965,41 @@ export function ChannelsTabView({
                 {language === "id" ? "Belum ada pesan disematkan." : "No pinned messages yet."}
               </Text>
             ) : (
-              pinnedMsgs.slice(0, 8).map((pm) => (
-                <View key={pm.id} style={styles.pinnedItemRow}>
-                  <View style={{ flex: 1 }}>
-                    <Text style={styles.channelMsgSender} numberOfLines={1}>
-                      {pm.senderName}
-                    </Text>
-                    <Text style={styles.previewMeta} numberOfLines={2}>
-                      {pm.content}
-                    </Text>
+              <ScrollView style={{ maxHeight: 220 }} nestedScrollEnabled>
+                {pinnedMsgs.map((pm) => (
+                  <View key={pm.id} style={styles.pinnedItemRow}>
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.channelMsgSender} numberOfLines={1}>
+                        {pm.senderName}
+                      </Text>
+                      <Text style={styles.previewMeta} numberOfLines={2}>
+                        {pm.content}
+                      </Text>
+                    </View>
+                    <Pressable
+                      hitSlop={6}
+                      onPress={() => {
+                        if (!client) return;
+                        void client
+                          .toggleChannelMessagePin(pm.id)
+                          .then(() => {
+                            if (activeChannelIdRef.current !== pm.channelId) return;
+                            setPinnedMsgs((prev) => prev.filter((x) => x.id !== pm.id));
+                          })
+                          .catch(() => {
+                            if (activeChannelIdRef.current === pm.channelId)
+                              setChannelActionNotice(
+                                language === "id" ? "Gagal melepas sematan." : "Could not unpin the message.",
+                              );
+                          });
+                      }}
+                      style={styles.previewBtn}
+                    >
+                      <Text style={styles.previewBtnText}>{language === "id" ? "Lepas" : "Unpin"}</Text>
+                    </Pressable>
                   </View>
-                  <Pressable
-                    hitSlop={6}
-                    onPress={() => {
-                      if (!client) return;
-                      void client.toggleChannelMessagePin(pm.id).then(() => {
-                        setPinnedMsgs((prev) => prev.filter((x) => x.id !== pm.id));
-                      });
-                    }}
-                    style={styles.previewBtn}
-                  >
-                    <Text style={styles.previewBtnText}>{language === "id" ? "Lepas" : "Unpin"}</Text>
-                  </Pressable>
-                </View>
-              ))
+                ))}
+              </ScrollView>
             )}
           </View>
         ) : null}
@@ -978,6 +1043,7 @@ export function ChannelsTabView({
 
         {/* Full-Height Scrollable Message Feed */}
         <ScrollView
+          ref={feedRef}
           style={{ flex: 1 }}
           contentContainerStyle={styles.roomFeedContent}
           keyboardShouldPersistTaps="handled"
@@ -1043,7 +1109,21 @@ export function ChannelsTabView({
               const isEditingThis = editingMsgId === msg.id;
 
               return (
-                <View key={msg.id} style={[styles.roomBubble, isUser && styles.roomBubbleUser]}>
+                <View
+                  key={jumpTarget === msg.id ? `target-${msg.id}` : msg.id}
+                  onLayout={
+                    jumpTarget === msg.id
+                      ? (event) => {
+                          feedRef.current?.scrollTo({
+                            y: Math.max(0, event.nativeEvent.layout.y - 24),
+                            animated: true,
+                          });
+                          setJumpTarget(null);
+                        }
+                      : undefined
+                  }
+                  style={[styles.roomBubble, isUser && styles.roomBubbleUser]}
+                >
                   <View style={styles.roomBubbleHead}>
                     <View
                       style={{
@@ -1279,12 +1359,8 @@ export function ChannelsTabView({
                         void client
                           .toggleChannelMessagePin(msg.id)
                           .then((updated) => {
-                            if (!updated) return;
-                            setPinnedMsgs((prev) =>
-                              updated.pinned
-                                ? [updated, ...prev.filter((p) => p.id !== updated.id)]
-                                : prev.filter((p) => p.id !== updated.id),
-                            );
+                            if (!updated || activeChannelIdRef.current !== updated.channelId) return;
+                            setPinnedMsgs((prev) => reconcileChannelPin(prev, updated));
                           })
                           .catch(() => {});
                       }}

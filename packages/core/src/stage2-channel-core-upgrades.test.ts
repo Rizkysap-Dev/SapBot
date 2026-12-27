@@ -3,7 +3,13 @@ import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, it } from "node:test";
-import type { WsServerEvent } from "@sapbot/contracts";
+import {
+  connectChannelHistory,
+  mergeHistoryPage,
+  readEarlierChannelHistory,
+  reconcileChannelPin,
+  type WsServerEvent,
+} from "@sapbot/contracts";
 import { SapBotOrchestrator } from "./runtime/orchestrator.js";
 import { HostBridgeServer } from "./server/host-bridge-server.js";
 import { SapBotDatabase } from "./storage/database.js";
@@ -88,6 +94,68 @@ describe("Stage 2: Channel routing modes, @all, pins, edit/delete/regenerate, FT
     const transcript =
       orchestrator.exportChannelMarkdown(channel.id).markdown.split("## Transcript")[1] ?? "";
     assert.deepEqual(transcript.match(/entry-\d+/g), expected);
+  });
+
+  it("connects old hits to recent history in both directions without dropping archived rows", async () => {
+    const { orchestrator, alpha, db } = await setupEnv();
+    const ch = orchestrator.createChannel({
+      name: "search",
+      topic: "",
+      ownerAgentId: alpha.id,
+      memberAgentIds: [alpha.id],
+    });
+    const all = Array.from({ length: 1000 }, (_, i) =>
+      db.createChannelMessage({
+        channelId: ch.id,
+        senderType: "user",
+        senderId: "user",
+        senderName: "Owner",
+        content: String(i),
+      }),
+    );
+    db.compactChannel(ch.id, 200);
+    const current = all.slice(-200);
+    const read = async (anchor: string, before: number, after: number) =>
+      db.readChannelMessageWindow(ch.id, anchor, before, after);
+    assert.ok(all[155] && all[2]);
+    const result = await connectChannelHistory(all[155].id, current, read, () => true);
+    assert.ok(result?.hasEarlier);
+    const joined = mergeHistoryPage(result.rows, current, current);
+    assert.ok(joined[0]);
+    const prefix = await readEarlierChannelHistory(joined[0].id, read);
+    assert.deepEqual(
+      [...prefix, ...joined].map((row) => row.id),
+      all.map((row) => row.id),
+    );
+    await assert.rejects(
+      connectChannelHistory("missing", current, read, () => true),
+      /no longer/,
+    );
+    let valid = true;
+    assert.equal(
+      await connectChannelHistory(
+        all[2].id,
+        current,
+        async (...args) => {
+          valid = false;
+          return read(...args);
+        },
+        () => valid,
+      ),
+      null,
+    );
+  });
+
+  it("reconciles pin changes outside loaded history, including the ninth pin", () => {
+    let pins = Array.from({ length: 8 }, (_, i) => ({ id: String(i), content: "old", pinned: true }));
+    for (const content of ["old", "edited"])
+      pins = reconcileChannelPin(pins, { id: "ninth", pinned: true, content });
+    assert.equal(pins.length, 9);
+    assert.equal(pins[0]?.content, "edited");
+    pins = reconcileChannelPin(pins, { id: "ninth", content: "edited", pinned: false });
+    pins = reconcileChannelPin(pins, { id: "3", deleted: true });
+    assert.equal(pins.length, 7);
+    assert.ok(pins.every((row) => !["ninth", "3"].includes(row.id)));
   });
 
   it("counts unseen IDs once and acknowledges only the visible prefix", async () => {
