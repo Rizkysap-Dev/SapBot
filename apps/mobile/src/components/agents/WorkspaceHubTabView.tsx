@@ -12,7 +12,7 @@ import type {
   SwarmSession,
   SwarmSessionDetail,
 } from "@sapbot/contracts";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ActivityIndicator, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import type { SapBotMobileClient } from "../../client";
 import { useI18n } from "../../i18n";
@@ -45,6 +45,9 @@ export function WorkspaceHubTabView({
   filterThreadId = null,
 }: WorkspaceHubTabViewProps) {
   const { t } = useI18n();
+  const tRef = useRef(t);
+  tRef.current = t;
+
   const [subTab, setSubTab] = useState<WorkspaceHubSubTab>(initialSubTab);
   const [notice, setNotice] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -90,12 +93,110 @@ export function WorkspaceHubTabView({
   const [artifactContentDraft, setArtifactContentDraft] = useState("");
   const [editingArtifact, setEditingArtifact] = useState(false);
 
+  const mountedRef = useRef(true);
+  const hostSessionRef = useRef(0);
+  const canvasSessionRef = useRef(0);
+  const loadSeqRef = useRef(0);
+  const briefModeSeqRef = useRef(0);
+  const issueStatusSeqRef = useRef(new Map<string, number>());
+  const swarmDetailSeqRef = useRef(0);
+  const ragSearchSeqRef = useRef(0);
+
+  const generatingBriefSessionRef = useRef<number | null>(null);
+  const creatingProjectSessionRef = useRef<number | null>(null);
+  const creatingIssueSessionRef = useRef<number | null>(null);
+  const updatingIssueSessionRef = useRef<number | null>(null);
+  const launchingSwarmSessionRef = useRef<number | null>(null);
+  const ragBusySessionRef = useRef<number | null>(null);
+  const savingArtifactSessionRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      hostSessionRef.current += 1;
+      canvasSessionRef.current += 1;
+      loadSeqRef.current += 1;
+      briefModeSeqRef.current += 1;
+      swarmDetailSeqRef.current += 1;
+      ragSearchSeqRef.current += 1;
+    };
+  }, []);
+
+  useLayoutEffect(() => {
+    hostSessionRef.current += 1;
+    canvasSessionRef.current += 1;
+    loadSeqRef.current += 1;
+    briefModeSeqRef.current += 1;
+    swarmDetailSeqRef.current += 1;
+    ragSearchSeqRef.current += 1;
+    issueStatusSeqRef.current.clear();
+    generatingBriefSessionRef.current = null;
+    creatingProjectSessionRef.current = null;
+    creatingIssueSessionRef.current = null;
+    updatingIssueSessionRef.current = null;
+    launchingSwarmSessionRef.current = null;
+    ragBusySessionRef.current = null;
+    savingArtifactSessionRef.current = null;
+
+    setNotice(null);
+    setLoading(false);
+    setBriefs([]);
+    setBriefConfig(null);
+    setSavingBriefMode(false);
+    setSelectedBriefId(null);
+    setGeneratingBrief(false);
+    setConfirmDeleteBriefId(null);
+    setProjects([]);
+    setIssues([]);
+    setSelectedProjectId("all");
+    setNewProjectName("");
+    setNewIssueTitle("");
+    setNewIssuePriority("medium");
+    setEditingIssueId(null);
+    setEditIssueTitle("");
+    setEditIssueDesc("");
+    setEditIssuePriority("medium");
+    setConfirmDeleteIssueId(null);
+    setSwarms([]);
+    setSelectedSwarm(null);
+    setSwarmTitle("");
+    setSwarmGoal("");
+    setConfirmCancelSwarmId(null);
+    setRagStatus(null);
+    setRagQuery("");
+    setRagHits([]);
+    setRagBusy(false);
+    setArtifacts([]);
+    setActiveArtifact(null);
+    setArtifactTitleDraft("");
+    setArtifactContentDraft("");
+    setEditingArtifact(false);
+  }, [client]);
+
+  useLayoutEffect(() => {
+    canvasSessionRef.current += 1;
+    savingArtifactSessionRef.current = null;
+    setArtifacts([]);
+    setActiveArtifact(null);
+    setArtifactTitleDraft("");
+    setArtifactContentDraft("");
+    setEditingArtifact(false);
+  }, [client, filterAgentId, filterThreadId]);
+
   const loadSubTab = useCallback(async () => {
+    const hostSession = hostSessionRef.current;
+    const canvasSession = canvasSessionRef.current;
+    const seq = ++loadSeqRef.current;
+    const isCurrent = () =>
+      mountedRef.current && hostSessionRef.current === hostSession && loadSeqRef.current === seq;
+
     setLoading(true);
     setNotice(null);
     try {
       if (subTab === "brief") {
         const res = await client.listDailyBriefs(20);
+        if (!isCurrent()) return;
         setBriefs(res.briefs);
         setBriefConfig(res.config);
         setSelectedBriefId((prev) =>
@@ -103,17 +204,25 @@ export function WorkspaceHubTabView({
         );
       } else if (subTab === "kanban") {
         const [projList, issueList] = await Promise.all([client.listProjects(), client.listIssues()]);
+        if (!isCurrent()) return;
         setProjects(projList);
         setIssues(issueList);
       } else if (subTab === "swarm") {
         const list = await client.listSwarmSessions(20);
+        if (!isCurrent()) return;
         setSwarms(list);
         if (list[0]) {
+          const detailSeq = ++swarmDetailSeqRef.current;
           const detail = await client.getSwarmDetail(list[0].id);
+          if (!isCurrent() || swarmDetailSeqRef.current !== detailSeq) return;
           setSelectedSwarm(detail);
+        } else {
+          swarmDetailSeqRef.current += 1;
+          setSelectedSwarm(null);
         }
       } else if (subTab === "rag") {
         const status = await client.getKnowledgeRagStatus();
+        if (!isCurrent()) return;
         setRagStatus(status);
       } else if (subTab === "canvas") {
         const list = await client.listArtifacts({
@@ -124,6 +233,7 @@ export function WorkspaceHubTabView({
               : {}),
           limit: 50,
         });
+        if (!isCurrent() || canvasSessionRef.current !== canvasSession) return;
         setArtifacts(list);
         setActiveArtifact((prev) =>
           prev && list.some((a) => a.id === prev.id)
@@ -132,11 +242,16 @@ export function WorkspaceHubTabView({
         );
       }
     } catch (err) {
-      setNotice(err instanceof Error ? err.message : t("Failed to load data.", "Gagal memuat data."));
+      if (!isCurrent()) return;
+      setNotice(
+        err instanceof Error ? err.message : tRef.current("Failed to load data.", "Gagal memuat data."),
+      );
     } finally {
-      setLoading(false);
+      if (isCurrent()) {
+        setLoading(false);
+      }
     }
-  }, [client, subTab, filterAgentId, filterThreadId, t]);
+  }, [client, subTab, filterAgentId, filterThreadId]);
 
   useEffect(() => {
     void loadSubTab();
@@ -200,6 +315,10 @@ export function WorkspaceHubTabView({
                   haptic="medium"
                   disabled={generatingBrief}
                   onPress={async () => {
+                    const session = hostSessionRef.current;
+                    if (generatingBrief || generatingBriefSessionRef.current === session) return;
+                    const isCurrent = () => mountedRef.current && hostSessionRef.current === session;
+                    generatingBriefSessionRef.current = session;
                     setGeneratingBrief(true);
                     try {
                       const created = await client.generateDailyBrief({
@@ -208,17 +327,24 @@ export function WorkspaceHubTabView({
                         mode: briefConfig?.briefMode ?? "full",
                         requireDailyProof: briefConfig?.requireDailyProof ?? false,
                       });
+                      if (!isCurrent()) return;
                       setBriefs((prev) => [created, ...prev.filter((b) => b.id !== created.id)]);
                       setSelectedBriefId(created.id);
-                      setNotice(t("Daily Brief generated.", "Daily Brief berhasil dibuat."));
+                      setNotice(tRef.current("Daily Brief generated.", "Daily Brief berhasil dibuat."));
                     } catch (err) {
+                      if (!isCurrent()) return;
                       setNotice(
                         err instanceof Error
                           ? err.message
-                          : t("Failed to generate brief.", "Gagal membuat brief."),
+                          : tRef.current("Failed to generate brief.", "Gagal membuat brief."),
                       );
                     } finally {
-                      setGeneratingBrief(false);
+                      if (generatingBriefSessionRef.current === session) {
+                        generatingBriefSessionRef.current = null;
+                      }
+                      if (isCurrent()) {
+                        setGeneratingBrief(false);
+                      }
                     }
                   }}
                   style={[styles.smallPrimaryBtn, { backgroundColor: palette.accent }]}
@@ -242,29 +368,42 @@ export function WorkspaceHubTabView({
                       haptic="light"
                       disabled={savingBriefMode}
                       onPress={async () => {
+                        const session = hostSessionRef.current;
+                        const modeSeq = ++briefModeSeqRef.current;
+                        const isCurrent = () =>
+                          mountedRef.current &&
+                          hostSessionRef.current === session &&
+                          briefModeSeqRef.current === modeSeq;
                         setSavingBriefMode(true);
                         try {
                           const updated = await client.updateDailyBriefConfig(
                             { briefMode: modeOpt.id },
                             sessionAdminPin || undefined,
                           );
+                          if (!isCurrent()) return;
                           setBriefConfig(updated);
                           setNotice(
                             modeOpt.id === "delta"
-                              ? t(
+                              ? tRef.current(
                                   "Switched Daily Brief to Delta mode.",
                                   "Daily Brief beralih ke Mode Perubahan.",
                                 )
-                              : t("Switched Daily Brief to Full mode.", "Daily Brief beralih ke Mode Penuh."),
+                              : tRef.current(
+                                  "Switched Daily Brief to Full mode.",
+                                  "Daily Brief beralih ke Mode Penuh.",
+                                ),
                           );
                         } catch (err) {
+                          if (!isCurrent()) return;
                           setNotice(
                             err instanceof Error
                               ? err.message
-                              : t("Failed to update brief mode.", "Gagal mengubah mode brief."),
+                              : tRef.current("Failed to update brief mode.", "Gagal mengubah mode brief."),
                           );
                         } finally {
-                          setSavingBriefMode(false);
+                          if (isCurrent()) {
+                            setSavingBriefMode(false);
+                          }
                         }
                       }}
                       style={[
@@ -337,18 +476,24 @@ export function WorkspaceHubTabView({
                           setConfirmDeleteBriefId(activeBrief.id);
                           return;
                         }
+                        const session = hostSessionRef.current;
+                        const isCurrent = () => mountedRef.current && hostSessionRef.current === session;
                         try {
                           await client.deleteDailyBrief(activeBrief.id, sessionAdminPin || undefined);
+                          if (!isCurrent()) return;
                           setConfirmDeleteBriefId(null);
                           setBriefs((prev) => {
                             const next = prev.filter((b) => b.id !== activeBrief.id);
                             setSelectedBriefId(next[0]?.id ?? null);
                             return next;
                           });
-                          setNotice(t("Brief deleted.", "Brief dihapus."));
+                          setNotice(tRef.current("Brief deleted.", "Brief dihapus."));
                         } catch (err) {
+                          if (!isCurrent()) return;
                           setNotice(
-                            err instanceof Error ? err.message : t("Delete failed.", "Gagal menghapus."),
+                            err instanceof Error
+                              ? err.message
+                              : tRef.current("Delete failed.", "Gagal menghapus."),
                           );
                         }
                       }}
@@ -395,19 +540,29 @@ export function WorkspaceHubTabView({
                 <MotionPressable
                   haptic="light"
                   onPress={async () => {
-                    if (!newProjectName.trim()) return;
+                    const name = newProjectName.trim();
+                    const session = hostSessionRef.current;
+                    if (!name || creatingProjectSessionRef.current === session) return;
+                    const isCurrent = () => mountedRef.current && hostSessionRef.current === session;
+                    creatingProjectSessionRef.current = session;
                     try {
-                      const created = await client.createProject({ name: newProjectName.trim() });
+                      const created = await client.createProject({ name });
+                      if (!isCurrent()) return;
                       setProjects((prev) => [created, ...prev]);
                       setSelectedProjectId(created.id);
                       setNewProjectName("");
-                      setNotice(t("Project created.", "Proyek dibuat."));
+                      setNotice(tRef.current("Project created.", "Proyek dibuat."));
                     } catch (err) {
+                      if (!isCurrent()) return;
                       setNotice(
                         err instanceof Error
                           ? err.message
-                          : t("Failed to create project.", "Gagal membuat proyek."),
+                          : tRef.current("Failed to create project.", "Gagal membuat proyek."),
                       );
+                    } finally {
+                      if (creatingProjectSessionRef.current === session) {
+                        creatingProjectSessionRef.current = null;
+                      }
                     }
                   }}
                   style={[styles.smallPrimaryBtn, { backgroundColor: palette.accent }]}
@@ -482,22 +637,32 @@ export function WorkspaceHubTabView({
                 <MotionPressable
                   haptic="light"
                   onPress={async () => {
-                    if (!newIssueTitle.trim()) return;
+                    const title = newIssueTitle.trim();
+                    const session = hostSessionRef.current;
+                    if (!title || creatingIssueSessionRef.current === session) return;
+                    const isCurrent = () => mountedRef.current && hostSessionRef.current === session;
+                    creatingIssueSessionRef.current = session;
                     try {
                       const created = await client.createIssue({
-                        title: newIssueTitle.trim(),
+                        title,
                         projectId: selectedProjectId !== "all" ? selectedProjectId : null,
                         priority: newIssuePriority,
                       });
+                      if (!isCurrent()) return;
                       setIssues((prev) => [created, ...prev]);
                       setNewIssueTitle("");
-                      setNotice(t("Issue added.", "Tiket ditambahkan."));
+                      setNotice(tRef.current("Issue added.", "Tiket ditambahkan."));
                     } catch (err) {
+                      if (!isCurrent()) return;
                       setNotice(
                         err instanceof Error
                           ? err.message
-                          : t("Failed to create issue.", "Gagal membuat tiket."),
+                          : tRef.current("Failed to create issue.", "Gagal membuat tiket."),
                       );
+                    } finally {
+                      if (creatingIssueSessionRef.current === session) {
+                        creatingIssueSessionRef.current = null;
+                      }
                     }
                   }}
                   style={[styles.smallPrimaryBtn, { backgroundColor: palette.emerald }]}
@@ -579,24 +744,35 @@ export function WorkspaceHubTabView({
                           <MotionPressable
                             haptic="medium"
                             onPress={async () => {
-                              if (!editIssueTitle.trim()) return;
+                              const title = editIssueTitle.trim();
+                              const session = hostSessionRef.current;
+                              if (!title || updatingIssueSessionRef.current === session) return;
+                              const isCurrent = () =>
+                                mountedRef.current && hostSessionRef.current === session;
+                              updatingIssueSessionRef.current = session;
                               try {
                                 const updated = await client.updateIssue(issue.id, {
-                                  title: editIssueTitle.trim(),
+                                  title,
                                   description: editIssueDesc,
                                   priority: editIssuePriority,
                                 });
+                                if (!isCurrent()) return;
                                 if (updated) {
                                   setIssues((prev) => prev.map((i) => (i.id === updated.id ? updated : i)));
                                 }
                                 setEditingIssueId(null);
-                                setNotice(t("Issue updated.", "Tiket diperbarui."));
+                                setNotice(tRef.current("Issue updated.", "Tiket diperbarui."));
                               } catch (err) {
+                                if (!isCurrent()) return;
                                 setNotice(
                                   err instanceof Error
                                     ? err.message
-                                    : t("Failed to update issue.", "Gagal memperbarui tiket."),
+                                    : tRef.current("Failed to update issue.", "Gagal memperbarui tiket."),
                                 );
+                              } finally {
+                                if (updatingIssueSessionRef.current === session) {
+                                  updatingIssueSessionRef.current = null;
+                                }
                               }
                             }}
                             style={[styles.smallPrimaryBtn, { backgroundColor: palette.emerald }]}
@@ -633,18 +809,27 @@ export function WorkspaceHubTabView({
                                 haptic="light"
                                 onPress={async () => {
                                   if (active) return;
+                                  const session = hostSessionRef.current;
+                                  const nextSeq = (issueStatusSeqRef.current.get(issue.id) ?? 0) + 1;
+                                  issueStatusSeqRef.current.set(issue.id, nextSeq);
+                                  const isCurrent = () =>
+                                    mountedRef.current &&
+                                    hostSessionRef.current === session &&
+                                    issueStatusSeqRef.current.get(issue.id) === nextSeq;
                                   try {
                                     const updated = await client.updateIssue(issue.id, { status: st });
+                                    if (!isCurrent()) return;
                                     if (updated) {
                                       setIssues((prev) =>
                                         prev.map((i) => (i.id === updated.id ? updated : i)),
                                       );
                                     }
                                   } catch (err) {
+                                    if (!isCurrent()) return;
                                     setNotice(
                                       err instanceof Error
                                         ? err.message
-                                        : t("Status update failed.", "Gagal ubah status."),
+                                        : tRef.current("Status update failed.", "Gagal ubah status."),
                                     );
                                   }
                                 }}
@@ -691,16 +876,21 @@ export function WorkspaceHubTabView({
                                 setConfirmDeleteIssueId(issue.id);
                                 return;
                               }
+                              const session = hostSessionRef.current;
+                              const isCurrent = () =>
+                                mountedRef.current && hostSessionRef.current === session;
                               try {
                                 await client.deleteIssue(issue.id);
+                                if (!isCurrent()) return;
                                 setConfirmDeleteIssueId(null);
                                 setIssues((prev) => prev.filter((i) => i.id !== issue.id));
-                                setNotice(t("Issue deleted.", "Tiket dihapus."));
+                                setNotice(tRef.current("Issue deleted.", "Tiket dihapus."));
                               } catch (err) {
+                                if (!isCurrent()) return;
                                 setNotice(
                                   err instanceof Error
                                     ? err.message
-                                    : t("Failed to delete issue.", "Gagal menghapus tiket."),
+                                    : tRef.current("Failed to delete issue.", "Gagal menghapus tiket."),
                                 );
                               }
                             }}
@@ -755,28 +945,42 @@ export function WorkspaceHubTabView({
                 disabled={agents.length === 0 || !swarmTitle.trim() || !swarmGoal.trim()}
                 onPress={async () => {
                   const lead = agents[0];
-                  if (!lead) return;
+                  const title = swarmTitle.trim();
+                  const goal = swarmGoal.trim();
+                  const session = hostSessionRef.current;
+                  if (!lead || !title || !goal || launchingSwarmSessionRef.current === session) return;
+                  const isCurrent = () => mountedRef.current && hostSessionRef.current === session;
+                  launchingSwarmSessionRef.current = session;
                   try {
                     const launched = await client.launchSwarm({
                       coordinatorAgentId: lead.id,
-                      title: swarmTitle.trim(),
-                      goal: swarmGoal.trim(),
+                      title,
+                      goal,
                       workers: agents.slice(0, 2).map((a, idx) => ({
                         name: `worker-${idx + 1}`,
                         agentId: a.id,
-                        taskBrief: swarmGoal.trim(),
+                        taskBrief: goal,
                         workspaceMode: "inherit",
                       })),
                     });
+                    if (!isCurrent()) return;
+                    swarmDetailSeqRef.current += 1;
                     setSelectedSwarm(launched);
                     setSwarms((prev) => [launched, ...prev]);
                     setSwarmTitle("");
                     setSwarmGoal("");
-                    setNotice(t("Swarm launched!", "Swarm dimulai!"));
+                    setNotice(tRef.current("Swarm launched!", "Swarm dimulai!"));
                   } catch (err) {
+                    if (!isCurrent()) return;
                     setNotice(
-                      err instanceof Error ? err.message : t("Swarm launch failed.", "Gagal memulai swarm."),
+                      err instanceof Error
+                        ? err.message
+                        : tRef.current("Swarm launch failed.", "Gagal memulai swarm."),
                     );
+                  } finally {
+                    if (launchingSwarmSessionRef.current === session) {
+                      launchingSwarmSessionRef.current = null;
+                    }
                   }
                 }}
                 style={[styles.smallPrimaryBtn, { backgroundColor: palette.accent, alignSelf: "flex-start" }]}
@@ -795,14 +999,23 @@ export function WorkspaceHubTabView({
                   key={s.id}
                   haptic="light"
                   onPress={async () => {
+                    const session = hostSessionRef.current;
+                    const detailSeq = ++swarmDetailSeqRef.current;
+                    const isCurrent = () =>
+                      mountedRef.current &&
+                      hostSessionRef.current === session &&
+                      swarmDetailSeqRef.current === detailSeq;
+                    setConfirmCancelSwarmId(null);
                     try {
                       const detail = await client.getSwarmDetail(s.id);
+                      if (!isCurrent()) return;
                       setSelectedSwarm(detail);
                     } catch (err) {
+                      if (!isCurrent()) return;
                       setNotice(
                         err instanceof Error
                           ? err.message
-                          : t("Failed to load swarm detail.", "Gagal memuat detail swarm."),
+                          : tRef.current("Failed to load swarm detail.", "Gagal memuat detail swarm."),
                       );
                     }
                   }}
@@ -836,15 +1049,20 @@ export function WorkspaceHubTabView({
                       <MotionPressable
                         haptic="warning"
                         onPress={async () => {
+                          const session = hostSessionRef.current;
+                          const isCurrent = () => mountedRef.current && hostSessionRef.current === session;
+                          const targetId = selectedSwarm.id;
                           setConfirmCancelSwarmId(null);
                           try {
-                            await client.cancelSwarm(selectedSwarm.id);
+                            await client.cancelSwarm(targetId);
+                            if (!isCurrent()) return;
                             await loadSubTab();
                           } catch (err) {
+                            if (!isCurrent()) return;
                             setNotice(
                               err instanceof Error
                                 ? err.message
-                                : t("Failed to cancel swarm.", "Gagal membatalkan swarm."),
+                                : tRef.current("Failed to cancel swarm.", "Gagal membatalkan swarm."),
                             );
                           }
                         }}
@@ -887,25 +1105,38 @@ export function WorkspaceHubTabView({
                   haptic="light"
                   disabled={ragBusy}
                   onPress={async () => {
+                    const session = hostSessionRef.current;
+                    if (ragBusy || ragBusySessionRef.current === session) return;
+                    const isCurrent = () => mountedRef.current && hostSessionRef.current === session;
+                    ragBusySessionRef.current = session;
                     setRagBusy(true);
                     try {
                       const res = await client.reindexKnowledgeBase(
                         { force: true },
                         sessionAdminPin || undefined,
                       );
+                      if (!isCurrent()) return;
                       setNotice(
-                        t(
+                        tRef.current(
                           `Indexed ${res.indexedFiles} docs (${res.totalChunksIndexed} chunks).`,
                           `Mengindeks ${res.indexedFiles} dokumen (${res.totalChunksIndexed} potongan).`,
                         ),
                       );
                       await loadSubTab();
                     } catch (err) {
+                      if (!isCurrent()) return;
                       setNotice(
-                        err instanceof Error ? err.message : t("Re-index failed.", "Gagal re-index."),
+                        err instanceof Error
+                          ? err.message
+                          : tRef.current("Re-index failed.", "Gagal re-index."),
                       );
                     } finally {
-                      setRagBusy(false);
+                      if (ragBusySessionRef.current === session) {
+                        ragBusySessionRef.current = null;
+                      }
+                      if (isCurrent()) {
+                        setRagBusy(false);
+                      }
                     }
                   }}
                   style={[styles.smallSecondaryBtn, { borderColor: palette.accent }]}
@@ -936,12 +1167,34 @@ export function WorkspaceHubTabView({
                   haptic="light"
                   disabled={ragBusy || !ragQuery.trim()}
                   onPress={async () => {
+                    const query = ragQuery.trim();
+                    const session = hostSessionRef.current;
+                    if (!query || ragBusy || ragBusySessionRef.current === session) return;
+                    const searchSeq = ++ragSearchSeqRef.current;
+                    const isCurrent = () =>
+                      mountedRef.current &&
+                      hostSessionRef.current === session &&
+                      ragSearchSeqRef.current === searchSeq;
+                    ragBusySessionRef.current = session;
                     setRagBusy(true);
                     try {
-                      const hits = await client.searchKnowledgeBase(ragQuery.trim(), { limit: 10 });
+                      const hits = await client.searchKnowledgeBase(query, { limit: 10 });
+                      if (!isCurrent()) return;
                       setRagHits(hits);
+                    } catch (err) {
+                      if (!isCurrent()) return;
+                      setNotice(
+                        err instanceof Error
+                          ? err.message
+                          : tRef.current("Search failed.", "Pencarian gagal."),
+                      );
                     } finally {
-                      setRagBusy(false);
+                      if (ragBusySessionRef.current === session) {
+                        ragBusySessionRef.current = null;
+                      }
+                      if (isCurrent()) {
+                        setRagBusy(false);
+                      }
                     }
                   }}
                   style={[styles.smallPrimaryBtn, { backgroundColor: palette.accent }]}
@@ -1036,37 +1289,50 @@ export function WorkspaceHubTabView({
                     haptic="medium"
                     disabled={!artifactTitleDraft.trim()}
                     onPress={async () => {
+                      const title = artifactTitleDraft.trim();
+                      const canvasSession = canvasSessionRef.current;
+                      if (!title || savingArtifactSessionRef.current === canvasSession) return;
+                      const isCurrent = () =>
+                        mountedRef.current && canvasSessionRef.current === canvasSession;
+                      savingArtifactSessionRef.current = canvasSession;
                       try {
                         if (activeArtifact) {
                           const updated = await client.updateArtifact(activeArtifact.id, {
-                            title: artifactTitleDraft.trim(),
+                            title,
                             content: artifactContentDraft,
                             editedBy: "Owner",
                           });
+                          if (!isCurrent()) return;
                           if (updated) {
                             setActiveArtifact(updated);
                             setArtifacts((prev) => prev.map((a) => (a.id === updated.id ? updated : a)));
                           }
                         } else {
                           const created = await client.createArtifact({
-                            title: artifactTitleDraft.trim(),
+                            title,
                             kind: "markdown",
                             content: artifactContentDraft,
                             agentId: filterAgentId ?? agents[0]?.id ?? null,
                             threadId: filterThreadId ?? null,
                             createdBy: "Owner",
                           });
+                          if (!isCurrent()) return;
                           setActiveArtifact(created);
                           setArtifacts((prev) => [created, ...prev]);
                         }
                         setEditingArtifact(false);
-                        setNotice(t("Artifact saved.", "Artifak disimpan."));
+                        setNotice(tRef.current("Artifact saved.", "Artifak disimpan."));
                       } catch (err) {
+                        if (!isCurrent()) return;
                         setNotice(
                           err instanceof Error
                             ? err.message
-                            : t("Failed to save artifact.", "Gagal menyimpan artifak."),
+                            : tRef.current("Failed to save artifact.", "Gagal menyimpan artifak."),
                         );
+                      } finally {
+                        if (savingArtifactSessionRef.current === canvasSession) {
+                          savingArtifactSessionRef.current = null;
+                        }
                       }
                     }}
                     style={[styles.smallPrimaryBtn, { backgroundColor: palette.emerald }]}
