@@ -767,7 +767,7 @@ export const KnowledgeSyncConfigSchema = z.object({
 });
 export type KnowledgeSyncConfig = z.infer<typeof KnowledgeSyncConfigSchema>;
 
-export const UpdateKnowledgeSyncConfigInputSchema = KnowledgeSyncConfigSchema.partial();
+export const UpdateKnowledgeSyncConfigInputSchema = stripDefaultsToPatch(KnowledgeSyncConfigSchema);
 export type UpdateKnowledgeSyncConfigInput = z.infer<typeof UpdateKnowledgeSyncConfigInputSchema>;
 
 export const KnowledgeSyncConflictSchema = z.object({
@@ -4542,7 +4542,7 @@ export const NotificationPreferencesSchema = z.object({
 });
 export type NotificationPreferences = z.infer<typeof NotificationPreferencesSchema>;
 
-export const UpdateNotificationPreferencesInputSchema = NotificationPreferencesSchema.partial();
+export const UpdateNotificationPreferencesInputSchema = stripDefaultsToPatch(NotificationPreferencesSchema);
 export type UpdateNotificationPreferencesInput = z.infer<typeof UpdateNotificationPreferencesInputSchema>;
 
 export const PushDevicePlatformSchema = z.enum(["ios", "android", "web"]);
@@ -5438,10 +5438,12 @@ export const DailyBriefConfigSchema = z.object({
 });
 export type DailyBriefConfig = z.infer<typeof DailyBriefConfigSchema>;
 
-export const UpdateDailyBriefConfigInputSchema = DailyBriefConfigSchema.omit({
-  lastScheduledDateKey: true,
-  lastEveningDateKey: true,
-}).partial();
+export const UpdateDailyBriefConfigInputSchema = stripDefaultsToPatch(
+  DailyBriefConfigSchema.omit({
+    lastScheduledDateKey: true,
+    lastEveningDateKey: true,
+  }),
+);
 export type UpdateDailyBriefConfigInput = z.infer<typeof UpdateDailyBriefConfigInputSchema>;
 
 export const DailyBriefRecordSchema = z.object({
