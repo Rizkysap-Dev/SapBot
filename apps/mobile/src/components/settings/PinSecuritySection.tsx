@@ -6,7 +6,7 @@ import {
   type ServerSettings,
   type SystemMetrics,
 } from "@sapbot/contracts";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Text, TextInput, View } from "react-native";
 import type { SapBotMobileClient } from "../../client";
 import { useHost } from "../../context/HostContext";
@@ -23,7 +23,7 @@ import {
   verifyAppPin,
 } from "../../security/pinLock";
 import type { SettingsStyles } from "../../styles/settingsStyles";
-import { type HorizonPalette, type MobileThemePreference, setMobileThemePreference } from "../../theme";
+import { type HorizonPalette, type MobileThemePreference, useMobileThemePreference } from "../../theme";
 import { isAdminPinRequiredError, isAdminPinUnconfiguredError } from "../agents/shared";
 import { BiometricRemotePinButton } from "../BiometricRemotePinButton";
 import { ExpandableTextArea } from "../ExpandableTextArea";
@@ -34,7 +34,6 @@ import { HorizonSwitch } from "./HorizonSwitch";
 export function AppSecuritySection({
   client,
   isVpsHost,
-  themePref,
   pinEnabled,
   serverSettings,
   sessionAdminPin,
@@ -43,7 +42,6 @@ export function AppSecuritySection({
   strings,
   styles,
   t,
-  onSetThemePref,
   onUpdatePersonalSettings,
   onRefreshPinStatus,
   onLockNow,
@@ -53,7 +51,6 @@ export function AppSecuritySection({
 }: {
   client: SapBotMobileClient | null;
   isVpsHost: boolean;
-  themePref: MobileThemePreference;
   pinEnabled: boolean;
   serverSettings: ServerSettings | null;
   sessionAdminPin: string;
@@ -62,7 +59,6 @@ export function AppSecuritySection({
   strings: SapBotMobileStrings;
   styles: SettingsStyles;
   t: MobileTranslator;
-  onSetThemePref: (pref: MobileThemePreference) => void;
   onUpdatePersonalSettings: (patch: Partial<PersonalSettings>) => Promise<PersonalSettings | null>;
   onRefreshPinStatus: () => Promise<void>;
   onLockNow: () => void;
@@ -70,6 +66,18 @@ export function AppSecuritySection({
   onSetSessionAdminPin: (pin: string) => void;
   onSetPolicyNotice: (notice: string | null) => void;
 }) {
+  const themePref = useMobileThemePreference();
+  const themeRequest = useRef(0);
+  const [themeSaveFailed, setThemeSaveFailed] = useState(false);
+
+  function chooseTheme(next: MobileThemePreference) {
+    const request = ++themeRequest.current;
+    setThemeSaveFailed(false);
+    void onUpdatePersonalSettings({ appearanceMode: next }).catch(() => {
+      if (themeRequest.current === request) setThemeSaveFailed(true);
+    });
+  }
+
   const [currentAppPin, setCurrentAppPin] = useState("");
   const [newAppPin, setNewAppPin] = useState("");
   const [confirmAppPin, setConfirmAppPin] = useState("");
@@ -237,18 +245,11 @@ export function AppSecuritySection({
           value={palette.mode === "dark"}
           palette={palette}
           accessibilityLabel={strings.settingsThemeA11y}
-          onPress={() => {
-            const next: MobileThemePreference = palette.mode === "dark" ? "light" : "dark";
-            onSetThemePref(next);
-            void setMobileThemePreference(next);
-            if (client) {
-              void onUpdatePersonalSettings({ appearanceMode: next }).catch(() => {});
-            }
-          }}
+          onPress={() => chooseTheme(palette.mode === "dark" ? "light" : "dark")}
         />
       </View>
 
-      <View style={styles.themeModeRow}>
+      <View accessibilityRole="radiogroup" style={styles.themeModeRow}>
         {(
           [
             { id: "system", label: strings.settingsThemeSystem },
@@ -261,13 +262,9 @@ export function AppSecuritySection({
             <MotionPressable
               key={opt.id}
               haptic="selection"
-              onPress={() => {
-                onSetThemePref(opt.id);
-                void setMobileThemePreference(opt.id);
-                if (client) {
-                  void onUpdatePersonalSettings({ appearanceMode: opt.id }).catch(() => {});
-                }
-              }}
+              accessibilityRole="radio"
+              accessibilityState={{ checked: active }}
+              onPress={() => chooseTheme(opt.id)}
               style={[
                 styles.themeModeChip,
                 active && { backgroundColor: palette.dockActiveBg, borderColor: palette.dockActiveBg },
@@ -280,6 +277,12 @@ export function AppSecuritySection({
           );
         })}
       </View>
+
+      {themeSaveFailed ? (
+        <Text accessibilityRole="alert" style={styles.policyNotice}>
+          {strings.settingsThemeSaveFailed}
+        </Text>
+      ) : null}
 
       <View style={styles.divider} />
 

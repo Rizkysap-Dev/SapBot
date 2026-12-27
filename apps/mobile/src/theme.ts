@@ -1,30 +1,21 @@
-import { useEffect, useState } from "react";
+import { useSyncExternalStore } from "react";
 import { useColorScheme } from "react-native";
 import { readStorageItem, writeStorageItem } from "./storage";
+import { createThemePreferenceStore, resolveThemeMode } from "./themePreference";
 
-export type MobileThemePreference = "system" | "dark" | "light";
+export type { MobileThemePreference } from "./themePreference";
 
 const THEME_STORAGE_KEY = "sapbot.mobile_theme.v1";
-let currentThemePref: MobileThemePreference = "system";
-const themeListeners = new Set<() => void>();
+const theme = createThemePreferenceStore(
+  () => readStorageItem(THEME_STORAGE_KEY),
+  (pref) => writeStorageItem(THEME_STORAGE_KEY, pref),
+);
 
-export async function loadMobileThemePreference(): Promise<MobileThemePreference> {
-  const saved = await readStorageItem(THEME_STORAGE_KEY);
-  if (saved === "system" || saved === "dark" || saved === "light") {
-    currentThemePref = saved;
-    for (const notify of themeListeners) notify();
-  }
-  return currentThemePref;
-}
+export const loadMobileThemePreference = theme.load;
+export const setMobileThemePreference = theme.set;
 
-export async function setMobileThemePreference(pref: MobileThemePreference): Promise<void> {
-  currentThemePref = pref;
-  for (const notify of themeListeners) notify();
-  await writeStorageItem(THEME_STORAGE_KEY, pref);
-}
-
-export function getMobileThemePreference(): MobileThemePreference {
-  return currentThemePref;
+export function useMobileThemePreference() {
+  return useSyncExternalStore(theme.subscribe, theme.getSnapshot, theme.getSnapshot);
 }
 
 /**
@@ -116,18 +107,8 @@ export const HORIZON_LIGHT: HorizonPalette = {
 
 export function useHorizonPalette(): HorizonPalette {
   const scheme = useColorScheme();
-  const [pref, setPref] = useState<MobileThemePreference>(currentThemePref);
-
-  useEffect(() => {
-    const sync = () => setPref(currentThemePref);
-    themeListeners.add(sync);
-    return () => {
-      themeListeners.delete(sync);
-    };
-  }, []);
-
-  const effective = pref === "system" ? (scheme === "light" ? "light" : "dark") : pref;
-  return effective === "light" ? HORIZON_LIGHT : HORIZON;
+  const pref = useMobileThemePreference();
+  return resolveThemeMode(pref, scheme) === "light" ? HORIZON_LIGHT : HORIZON;
 }
 
 export const MOBILE_ACCENT_HEX: Record<string, string> = {
