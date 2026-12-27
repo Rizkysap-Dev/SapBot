@@ -15,10 +15,8 @@ export interface PushRegistrationOutcome {
 }
 
 export interface PushNotificationTapPayload {
-  agentId?: string;
-  threadId?: string;
-  channelId?: string;
-  notificationId?: string;
+  notificationId: string;
+  environmentId?: string;
 }
 
 let handlerConfigured = false;
@@ -123,21 +121,37 @@ export function subscribePushNotificationTaps(
   onTap: (payload: PushNotificationTapPayload) => void,
 ): () => void {
   if (Platform.OS === "web") return () => {};
-  try {
-    const sub = Notifications.addNotificationResponseReceivedListener((response) => {
-      const data = response.notification.request.content.data as Record<string, unknown> | undefined;
-      if (!data) return;
-      onTap({
-        agentId: typeof data.agentId === "string" ? data.agentId : undefined,
-        threadId: typeof data.threadId === "string" ? data.threadId : undefined,
-        channelId: typeof data.channelId === "string" ? data.channelId : undefined,
-        notificationId: typeof data.notificationId === "string" ? data.notificationId : undefined,
-      });
+  let lastResponse: string | undefined;
+  const receive = (response: Notifications.NotificationResponse) => {
+    const { identifier, content } = response.notification.request;
+    const data = content.data;
+    if (!data || typeof data.notificationId !== "string" || !data.notificationId.trim()) return;
+    if (data.environmentId != null && (typeof data.environmentId !== "string" || !data.environmentId.trim()))
+      return;
+    // Expo can deliver the launch response through both the listener and the initial read.
+    if (identifier && identifier === lastResponse) return;
+    lastResponse = identifier;
+    onTap({
+      notificationId: data.notificationId.trim(),
+      environmentId: typeof data.environmentId === "string" ? data.environmentId.trim() : undefined,
     });
-    return () => {
-      sub.remove();
-    };
+    try {
+      Notifications.clearLastNotificationResponse();
+    } catch {
+      // Older native builds may only support the live listener.
+    }
+  };
+  let sub: ReturnType<typeof Notifications.addNotificationResponseReceivedListener>;
+  try {
+    sub = Notifications.addNotificationResponseReceivedListener(receive);
   } catch {
     return () => {};
   }
+  try {
+    const initial = Notifications.getLastNotificationResponse();
+    if (initial) receive(initial);
+  } catch {
+    // Keep the listener active if reading the launch response is unsupported.
+  }
+  return () => sub.remove();
 }

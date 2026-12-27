@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { useHost } from "../context/HostContext";
 import { useI18n } from "../i18n";
+import { notificationHostKey, notificationRoute } from "../push/notificationRouting";
 import { useHorizonPalette } from "../theme";
 import { KeyboardSheetModal } from "./KeyboardSheetModal";
 import { MobileIcon } from "./MobileIcons";
@@ -14,11 +15,18 @@ export interface MobileInboxModalProps {
   onClose: () => void;
 }
 
-export function MobileInboxModal({ visible, onClose }: MobileInboxModalProps) {
+export function MobileInboxModal(props: MobileInboxModalProps) {
+  const { host } = useHost();
+  if (!props.visible || !host) return null;
+  return <InboxContent key={notificationHostKey(host)} {...props} />;
+}
+
+function InboxContent({ visible, onClose }: MobileInboxModalProps) {
   const palette = useHorizonPalette();
   const { t } = useI18n();
   const {
     client,
+    host,
     pushRegistration,
     registerPushNotifications,
     refreshUnreadNotifications,
@@ -213,6 +221,7 @@ export function MobileInboxModal({ visible, onClose }: MobileInboxModalProps) {
             ) : null}
             <MotionPressable
               haptic="light"
+              disabled={!summary || busy}
               onPress={() => setQuietHoursOpen((v) => !v)}
               style={[styles.secondaryBtn, { borderColor: palette.border, backgroundColor: palette.surface }]}
             >
@@ -431,20 +440,17 @@ export function MobileInboxModal({ visible, onClose }: MobileInboxModalProps) {
             <MotionPressable
               key={item.id}
               haptic="light"
-              onPress={async () => {
-                if (client && !item.readAt) {
-                  await client.markNotificationRead(item.id).catch(() => {});
-                  await refreshUnreadNotifications();
+              onPress={() => {
+                if (!host || !client) return;
+                if (!item.readAt) {
+                  void client
+                    .markNotificationRead(item.id)
+                    .then(refreshUnreadNotifications)
+                    .catch(() => {});
                 }
+                const route = notificationRoute(host, item);
                 onClose();
-                if (item.channelId) {
-                  router.replace({
-                    pathname: "/agents",
-                    params: { tab: "channels", channelId: item.channelId },
-                  });
-                } else if (item.agentId) {
-                  router.replace(`/chat/${encodeURIComponent(item.agentId)}`);
-                }
+                if (route) router.replace(route);
               }}
               style={[
                 styles.notifCard,

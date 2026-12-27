@@ -12,7 +12,6 @@ import {
   type WsServerEvent,
 } from "@sapbot/contracts";
 import * as Linking from "expo-linking";
-import { router } from "expo-router";
 import {
   createContext,
   type PropsWithChildren,
@@ -56,7 +55,6 @@ import { assertAllowedEndpointTransport, assessHostCompatibility } from "../pair
 import {
   type PushRegistrationOutcome,
   registerMobileExpoPushToken,
-  subscribePushNotificationTaps,
   unregisterMobileExpoPushToken,
 } from "../push/expoPush";
 import { type RouteFailoverResult, selectBestServerRoute } from "../routes";
@@ -154,7 +152,7 @@ interface HostContextValue {
   resolveInteraction: (input: ResolveInteractionInput, adminPin?: string | null) => Promise<void>;
   pairWithHost: (config: PairedHostConfig) => Promise<void>;
   loginWithCredentials: (input: CredentialLoginInput) => Promise<AuthSessionResult>;
-  switchHost: (hostId: string) => Promise<void>;
+  switchHost: (hostId: string) => Promise<boolean>;
   removeHost: (hostId: string) => Promise<boolean>;
   clearAllHosts: () => Promise<void>;
   updateHostRoutes: (patch: {
@@ -1006,16 +1004,17 @@ export function HostProvider({ children }: PropsWithChildren) {
   const switchHost = useCallback(
     async (hostId: string) => {
       return selectHost(async (currentSelection) => {
-        if (!currentSelection()) return;
+        if (!currentSelection()) return false;
         const next = await writeHost(() => switchActivePairedHost(hostId));
-        if (!next) return;
+        if (!next) return false;
         const store = await listPairedHosts();
-        if (!currentSelection()) return;
+        if (!currentSelection()) return false;
         setHosts(store.hosts);
         resetHostState();
         setHostPlatform(next.mode === "vps" ? "linux" : null);
         hostRef.current = next;
         setHost(next);
+        return true;
       });
     },
     [resetHostState, selectHost, writeHost],
@@ -1219,19 +1218,6 @@ export function HostProvider({ children }: PropsWithChildren) {
     registerPushNotifications,
     flushOutbox,
   ]);
-
-  useEffect(() => {
-    return subscribePushNotificationTaps((payload) => {
-      if (payload.channelId) {
-        router.replace({
-          pathname: "/agents",
-          params: { tab: "channels", channelId: payload.channelId },
-        });
-      } else if (payload.agentId) {
-        router.replace(`/chat/${encodeURIComponent(payload.agentId)}`);
-      }
-    });
-  }, []);
 
   const unpair = useCallback(async () => {
     if (!client || !isCurrentHost() || manualChange.current) return false;
