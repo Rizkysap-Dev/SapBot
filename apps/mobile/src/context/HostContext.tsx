@@ -35,6 +35,7 @@ import {
   flushOfflineOutbox,
   listOfflineOutbox,
   type OfflineOutboxItem,
+  OutboxEnvironmentError,
   type OutboxFlushOptions,
   type OutboxInput,
   removeOfflineOutboxItem,
@@ -168,7 +169,7 @@ interface HostContextValue {
   pushRegistration: PushRegistrationOutcome | null;
   registerPushNotifications: (requestPermissions?: boolean) => Promise<PushRegistrationOutcome>;
   outboxItems: OfflineOutboxItem[];
-  outboxError: boolean;
+  outboxError: "environment" | "unavailable" | null;
   enqueueOfflineMessage: (input: OutboxInput) => Promise<OfflineOutboxItem>;
   flushOutbox: (options: OutboxFlushOptions) => Promise<{
     sentIds: string[];
@@ -216,7 +217,7 @@ export function HostProvider({ children }: PropsWithChildren) {
   const [pendingDeepLinkPair, setPendingDeepLinkPair] = useState<DeepLinkPairProposal | null>(null);
   const [unreadNotificationCount, setUnreadNotificationCount] = useState(0);
   const [pushRegistration, setPushRegistration] = useState<PushRegistrationOutcome | null>(null);
-  const [outboxError, setOutboxError] = useState(false);
+  const [outboxError, setOutboxError] = useState<HostContextValue["outboxError"]>(null);
   const [outboxItems, setOutboxItems] = useState<OfflineOutboxItem[]>([]);
   const [wsReconnectKey, setWsReconnectKey] = useState(0);
   const listenersRef = useRef(new Set<(event: WsServerEvent) => void>());
@@ -1148,16 +1149,16 @@ export function HostProvider({ children }: PropsWithChildren) {
     [],
   );
 
-  const refreshOutbox = useCallback(async (key: string) => {
+  const refreshOutbox = useCallback(async (key: string, failure: HostContextValue["outboxError"] = null) => {
     const isCurrent = () => hostRef.current && getPairedHostKey(hostRef.current) === key;
     try {
       const items = await listOfflineOutbox(key);
       if (isCurrent()) {
         setOutboxItems(items);
-        setOutboxError(false);
+        setOutboxError(failure);
       }
     } catch {
-      if (isCurrent()) setOutboxError(true);
+      if (isCurrent()) setOutboxError("unavailable");
     }
   }, []);
 
@@ -1173,14 +1174,23 @@ export function HostProvider({ children }: PropsWithChildren) {
 
   const flushOutbox = useCallback(
     async (options: OutboxFlushOptions) => {
-      if (!activeHostKey || !client || clientRef.current !== client) return { sentIds: [], remaining: [] };
+      const epoch = hostEpoch.current;
+      const isCurrent = () => isCurrentHost() && epoch === hostEpoch.current && !manualChange.current;
+      if (!activeHostKey || !client || !isCurrent()) return { sentIds: [], remaining: [] };
+      let failure: HostContextValue["outboxError"] = null;
       try {
-        return await flushOfflineOutbox(activeHostKey, client, undefined, options);
+        return await flushOfflineOutbox(activeHostKey, client, options, {
+          environmentId: host?.environmentId,
+          isCurrent,
+        });
+      } catch (error) {
+        failure = error instanceof OutboxEnvironmentError ? "environment" : "unavailable";
+        throw error;
       } finally {
-        await refreshOutbox(activeHostKey);
+        if (isCurrent()) await refreshOutbox(activeHostKey, failure);
       }
     },
-    [activeHostKey, client, refreshOutbox],
+    [activeHostKey, client, host?.environmentId, isCurrentHost, refreshOutbox],
   );
 
   const removeOutboxItem = useCallback(
@@ -1194,7 +1204,7 @@ export function HostProvider({ children }: PropsWithChildren) {
 
   useEffect(() => {
     setOutboxItems([]);
-    setOutboxError(false);
+    setOutboxError(null);
     if (!activeHostKey) {
       setUnreadNotificationCount(0);
       setPushRegistration(null);
@@ -1208,7 +1218,7 @@ export function HostProvider({ children }: PropsWithChildren) {
     void refreshUnreadNotifications();
     void registerPushNotifications(false);
     void flushOutbox({ automatic: true }).catch(() => {
-      if (clientRef.current === client) setOutboxError(true);
+      // The inbox displays the failure for the current selection.
     });
   }, [
     connectionState,

@@ -42,3 +42,36 @@ describe("mobile settings across host changes", () => {
     expect(runScenario("confirmed")).toMatchObject({ removed: ["A"], didRemove: true });
   });
 });
+
+describe("mobile outbox across host changes", () => {
+  it("sends only the active queue after a switch during a delayed host check", () => {
+    expect(runScenario("outbox-switch")).toMatchObject({
+      host: "B",
+      checks: ["A", "B"],
+      sends: ["B:for-B"],
+      visible: [],
+      remainingA: ["for-A"],
+      error: null,
+    });
+  });
+  it("keeps the queue visible and reports a mismatched environment", () => {
+    expect(runScenario("outbox-mismatch")).toMatchObject({
+      host: "A",
+      checks: ["A"],
+      sends: [],
+      visible: ["for-A"],
+      remainingA: ["for-A"],
+      error: "environment",
+    });
+  });
+  it("checks receipt support on first connection even before anything is queued", () => {
+    expect(runScenario("outbox-empty")).toMatchObject({
+      host: "A",
+      checks: ["A"],
+      sends: [],
+      visible: [],
+      remainingA: [],
+      error: null,
+    });
+  });
+});

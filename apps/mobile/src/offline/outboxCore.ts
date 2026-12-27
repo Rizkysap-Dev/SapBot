@@ -18,7 +18,7 @@ export interface OfflineOutboxStorageAdapter {
 }
 
 export interface OfflineOutboxSender {
-  getHostInfo?: () => Promise<{ messageOperationReceipts?: boolean }>;
+  getHostInfo?: () => Promise<{ messageOperationReceipts?: boolean; environmentId?: string }>;
   sendMessage: (
     agentId: string,
     prompt: string,
@@ -65,10 +65,19 @@ export class OutboxFullError extends Error {
   }
 }
 export type OutboxFlushOptions = { automatic: true } | { confirmedIds: readonly string[] };
+export interface OutboxSelection {
+  environmentId?: string;
+  isCurrent: () => boolean;
+}
+export class OutboxEnvironmentError extends Error {
+  constructor() {
+    super("Could not verify the paired host environment. Queued messages were preserved.");
+  }
+}
 type FlushResult = { sentIds: string[]; remaining: OfflineOutboxItem[] };
 interface StorageState {
   writes: Map<string, Promise<void>>;
-  flushes: Map<string, Promise<FlushResult>>;
+  flushes: Map<string, { result: Promise<FlushResult>; selection?: OutboxSelection; automatic: boolean }>;
 }
 const states = new WeakMap<OfflineOutboxStorageAdapter, StorageState>();
 function stateFor(storage: OfflineOutboxStorageAdapter) {
@@ -211,15 +220,29 @@ async function drain(
   sender: OfflineOutboxSender,
   storage: OfflineOutboxStorageAdapter,
   options?: OutboxFlushOptions,
+  selection?: OutboxSelection,
 ): Promise<FlushResult> {
   const automatic = options && "automatic" in options;
   const confirmed = options && "confirmedIds" in options ? new Set(options.confirmedIds) : null;
   const initial = await listOfflineOutboxWithStorage(hostKey, storage);
   const sentIds: string[] = [];
-  if (!initial.length) return { sentIds, remaining: initial };
-  const supports = (await sender.getHostInfo?.())?.messageOperationReceipts === true;
-  if (automatic && !supports) return { sentIds, remaining: initial };
+  const isCurrent = () => !selection || selection.isCurrent();
+  if (!isCurrent()) return { sentIds, remaining: initial };
+  if (!initial.length) {
+    // Let the connected client learn receipt support before the first offline send.
+    if (automatic && selection) await sender.getHostInfo?.().catch(() => {});
+    return { sentIds, remaining: initial };
+  }
+  const info = await sender.getHostInfo?.();
+  if (!isCurrent()) return { sentIds, remaining: initial };
+  if (selection?.environmentId && info?.environmentId !== selection.environmentId) {
+    throw new OutboxEnvironmentError();
+  }
+  const supports = info?.messageOperationReceipts === true;
+  if (automatic && (!supports || (selection && !selection.environmentId)))
+    return { sentIds, remaining: initial };
   for (const item of initial) {
+    if (!isCurrent()) break;
     // An enqueue can finish after Inbox renders but before the first storage read.
     if (confirmed && !confirmed.has(item.id)) break;
     if (automatic && item.requiresReview) break;
@@ -230,7 +253,9 @@ async function drain(
             items.map((m) => (m.id === item.id ? { ...m, requiresReview: true } : m)),
           )
         : await listOfflineOutboxWithStorage(hostKey, storage);
+    if (!isCurrent()) break;
     if (!current.some((m) => m.id === item.id)) continue;
+    // A request already sent still owns its receipt, even after a host change.
     try {
       const response = await sender.sendMessage(
         item.agentId,
@@ -268,11 +293,19 @@ export function flushOfflineOutboxWithStorage(
   sender: OfflineOutboxSender,
   storage: OfflineOutboxStorageAdapter,
   options?: OutboxFlushOptions,
+  selection?: OutboxSelection,
 ): Promise<FlushResult> {
   const flushes = stateFor(storage).flushes;
   const active = flushes.get(hostKey);
-  if (active) return active;
-  const pending = drain(hostKey, sender, storage, options).finally(() => flushes.delete(hostKey));
-  flushes.set(hostKey, pending);
+  if (active) {
+    const replaced = active.selection && !active.selection.isCurrent();
+    const confirmedDuringAutomaticCheck = active.automatic && options && "confirmedIds" in options;
+    if (!replaced && !confirmedDuringAutomaticCheck) return active.result;
+    // A new client or explicit confirmation must re-read the queue after pending receipts settle.
+    const resume = () => flushOfflineOutboxWithStorage(hostKey, sender, storage, options, selection);
+    return active.result.then(resume, resume);
+  }
+  const pending = drain(hostKey, sender, storage, options, selection).finally(() => flushes.delete(hostKey));
+  flushes.set(hostKey, { result: pending, selection, automatic: !!options && "automatic" in options });
   return pending;
 }

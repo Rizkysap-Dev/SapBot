@@ -465,6 +465,21 @@ describe("Mobile pairing, storage, crypto lock, client & color helpers", () => {
     });
   });
 
+  it("trusts message receipts only for the paired environment", async () => {
+    const { SapBotMobileClient } = await import("../client");
+    const config = { url: "https://host.invalid", name: "Host", token: "synthetic" };
+    const paired = new SapBotMobileClient({ ...config, environmentId: "env-A" });
+    const legacy = new SapBotMobileClient(config);
+    for (const environmentId of ["env-A", "env-B", undefined]) {
+      globalThis.fetch = (async () =>
+        Response.json({ environmentId, messageOperationReceipts: true })) as unknown as typeof fetch;
+      await paired.getHostInfo();
+      await legacy.getHostInfo();
+      expect(paired.supportsMessageReceipts).toBe(environmentId === "env-A");
+      expect(legacy.supportsMessageReceipts).toBe(false);
+    }
+  });
+
   it("supports auth, device session, and ws-ticket endpoints in SapBotMobileClient", async () => {
     const { SapBotMobileClient } = await import("../client");
     const calls: Array<{ url: string; method: string; body?: string; pin?: string }> = [];

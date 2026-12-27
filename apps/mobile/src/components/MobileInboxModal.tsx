@@ -57,12 +57,8 @@ function InboxContent({ visible, onClose }: MobileInboxModalProps) {
         remaining.length ? t("Some messages are still queued.", "Sebagian pesan masih dalam antrean.") : null,
       );
     } catch {
-      setStatusNote(
-        t(
-          "Could not retry. Check the host connection and storage.",
-          "Gagal mengirim ulang. Periksa koneksi host dan penyimpanan.",
-        ),
-      );
+      // The provider reports both automatic and manual retry failures in the outbox.
+      setStatusNote(null);
     } finally {
       setBusy(false);
     }
@@ -322,10 +318,15 @@ function InboxContent({ visible, onClose }: MobileInboxModalProps) {
         {/* Offline Outbox Queue */}
         {outboxError ? (
           <Text style={[styles.statusNote, { color: palette.danger }]}>
-            {t(
-              "Outbox unavailable. Check storage and the host connection.",
-              "Antrean tidak tersedia. Periksa penyimpanan dan koneksi host.",
-            )}
+            {outboxError === "environment"
+              ? t(
+                  "Could not verify this host. Check the server address in Settings. Your messages are still queued.",
+                  "Host ini tidak bisa diverifikasi. Periksa alamat server di Setelan. Pesan tetap dalam antrean.",
+                )
+              : t(
+                  "Outbox unavailable. Check storage and the host connection.",
+                  "Antrean tidak tersedia. Periksa penyimpanan dan koneksi host.",
+                )}
           </Text>
         ) : null}
         {outboxItems.length > 0 ? (
@@ -368,7 +369,7 @@ function InboxContent({ visible, onClose }: MobileInboxModalProps) {
                   <Text numberOfLines={2} style={[styles.itemTitle, { color: palette.text }]}>
                     {item.prompt}
                   </Text>
-                  {item.requiresReview ? (
+                  {item.requiresReview || !host?.environmentId ? (
                     <Text style={[styles.itemSub, { color: palette.amber }]}>
                       {t(
                         "Check the conversation before retrying manually.",
