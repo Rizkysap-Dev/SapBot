@@ -1,4 +1,4 @@
-import { deleteStorageItem, readStorageItem, writeStorageItem } from "../storage";
+import { deleteStorageItem, readStorageItemStrict, writeStorageItem } from "../storage";
 import {
   enqueueOfflineOutboxItemWithStorage,
   flushOfflineOutboxWithStorage,
@@ -7,6 +7,8 @@ import {
   type OfflineOutboxItem,
   type OfflineOutboxSender,
   type OfflineOutboxStorageAdapter,
+  OutboxFullError,
+  type OutboxInput,
   removeOfflineOutboxItemWithStorage,
 } from "./outboxCore";
 
@@ -15,10 +17,12 @@ export {
   type OfflineOutboxItem,
   type OfflineOutboxSender,
   type OfflineOutboxStorageAdapter,
+  OutboxFullError,
+  type OutboxInput,
 };
 
 const DEFAULT_OUTBOX_STORAGE: OfflineOutboxStorageAdapter = {
-  readItem: readStorageItem,
+  readItem: readStorageItemStrict,
   writeItem: writeStorageItem,
   deleteItem: deleteStorageItem,
 };
@@ -31,14 +35,7 @@ export function listOfflineOutbox(
 }
 
 export function enqueueOfflineOutboxItem(
-  input: {
-    hostKey: string;
-    agentId: string;
-    threadId?: string | null;
-    prompt: string;
-    attachmentPaths?: string[];
-    lastError?: string | null;
-  },
+  input: OutboxInput,
   storage: OfflineOutboxStorageAdapter = DEFAULT_OUTBOX_STORAGE,
 ): Promise<OfflineOutboxItem> {
   return enqueueOfflineOutboxItemWithStorage(input, storage);
@@ -56,6 +53,7 @@ export function flushOfflineOutbox(
   hostKey: string,
   sender: OfflineOutboxSender,
   storage: OfflineOutboxStorageAdapter = DEFAULT_OUTBOX_STORAGE,
+  options?: { automatic?: boolean },
 ): Promise<{ sentIds: string[]; remaining: OfflineOutboxItem[] }> {
-  return flushOfflineOutboxWithStorage(hostKey, sender, storage);
+  return flushOfflineOutboxWithStorage(hostKey, sender, storage, options);
 }
