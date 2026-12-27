@@ -275,6 +275,7 @@ function AgentChatWorkspace({ requestedThread }: { requestedThread: string | nul
     cleanupVoiceResources,
   } = useChatVoice({
     client,
+    scopeKey: threadId,
     mountedRef,
     strings,
     onTranscript: handleVoiceTranscript,

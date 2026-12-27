@@ -247,6 +247,7 @@ export function ChannelsTabView({
 
   const { dictating, transcribingVoice, handleVoiceDictation } = useChatVoice({
     client: client ?? null,
+    scopeKey: activeChannel?.id ?? null,
     mountedRef,
     strings,
     onTranscript: useCallback(
