@@ -62,6 +62,9 @@ export function BiometricAdminPinControl({
         reason,
       });
       if (res.ok) {
+        if (targetId && targetId !== "local") {
+          void window.sapbot.remote?.unlockAdminSession?.(res.pin).catch(() => {});
+        }
         onUnlockedRef.current(res.pin);
       } else {
         setError(res.error);
@@ -108,6 +111,9 @@ export function BiometricAdminPinControl({
             .then((unlockRes) => {
               if (!active || !unlockRes) return;
               if (unlockRes.ok) {
+                if (targetId && targetId !== "local") {
+                  void window.sapbot.remote?.unlockAdminSession?.(unlockRes.pin).catch(() => {});
+                }
                 onUnlockedRef.current(unlockRes.pin);
               } else {
                 setError(
@@ -154,6 +160,9 @@ export function BiometricAdminPinControl({
       if (res.ok) {
         setMacPassword("");
         setShowMacPasswordInput(false);
+        if (targetId && targetId !== "local") {
+          void window.sapbot.remote?.unlockAdminSession?.(res.pin).catch(() => {});
+        }
         onUnlockedRef.current(res.pin);
       } else {
         setError(res.error);

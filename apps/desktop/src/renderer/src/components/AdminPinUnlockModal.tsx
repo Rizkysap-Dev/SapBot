@@ -58,6 +58,7 @@ export function AdminPinUnlockModal({ request, onResolve }: AdminPinUnlockModalP
   const [saveBiometric, setSaveBiometric] = useState(false);
   const [biometricStatus, setBiometricStatus] = useState<BiometricAdminPinStatus | null>(null);
   const [validationError, setValidationError] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
   const pinInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
@@ -67,20 +68,40 @@ export function AdminPinUnlockModal({ request, onResolve }: AdminPinUnlockModalP
     setSaveBiometric(false);
     setBiometricStatus(null);
     setValidationError(null);
+    setSubmitting(false);
     window.requestAnimationFrame(() => pinInputRef.current?.focus());
   }, [request]);
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
+    if (submitting) return;
     const clean = pin.trim();
     if (clean.length < 4) {
       setValidationError(t("Admin PIN must be at least 4 characters.", "Admin PIN minimal 4 karakter."));
       return;
     }
-    if (request && saveBiometric && biometricStatus?.supported) {
-      await window.sapbot.saveAdminPinBiometric?.(clean, request.profileId).catch(() => {});
+    setSubmitting(true);
+    setValidationError(null);
+    try {
+      if (window.sapbot.remote?.unlockAdminSession) {
+        try {
+          await window.sapbot.remote.unlockAdminSession(clean);
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          // Reject wrong PIN or lockout before saving to macOS Keychain; ignore 404 on older servers.
+          if (/invalid admin pin|too many incorrect|locked|not configured/i.test(msg)) {
+            setValidationError(msg);
+            return;
+          }
+        }
+      }
+      if (request && saveBiometric && biometricStatus?.supported) {
+        await window.sapbot.saveAdminPinBiometric?.(clean, request.profileId).catch(() => {});
+      }
+      onResolve({ pin: clean, saveToProfile });
+    } finally {
+      setSubmitting(false);
     }
-    onResolve({ pin: clean, saveToProfile });
   };
 
   return (
@@ -134,6 +155,7 @@ export function AdminPinUnlockModal({ request, onResolve }: AdminPinUnlockModalP
               reason={t("unlock SapBot Admin PIN", "buka Admin PIN SapBot")}
               triggerKey={`${request.profileId}:${request.method}:${request.path}`}
               autoPromptTouchId
+              disabled={submitting}
               onStatusLoaded={(nextStatus) => {
                 setBiometricStatus(nextStatus);
                 if (nextStatus.supported && !nextStatus.hasStoredPin) {

@@ -1,4 +1,5 @@
 import type {
+  AdminUnlockStatus,
   Agent,
   AuthDeviceSession,
   Channel,
@@ -6,9 +7,11 @@ import type {
   InitOwnerAccountInput,
   PersonalSettings,
   RoutineItem,
+  SecurityComfortLevel,
+  ServerSettings,
   Workflow,
 } from "@sapbot/contracts";
-import { ArrowRight, Fingerprint, ShieldCheck } from "lucide-react";
+import { ArrowRight, Fingerprint, Lock, ShieldCheck, Unlock } from "lucide-react";
 import type React from "react";
 import { useCallback, useEffect, useState } from "react";
 import type { BiometricAdminPinStatus } from "../../../../../shared/desktop-api.js";
@@ -484,10 +487,15 @@ export function MobileConnectTab({
   );
 }
 
-export type ServerSecurityAccessSectionProps = MobileConnectTabProps;
+export interface ServerSecurityAccessSectionProps extends MobileConnectTabProps {
+  serverSettings?: ServerSettings;
+  onUpdateServer?: (patch: Partial<ServerSettings>) => Promise<void>;
+}
 
 export function ServerSecurityAccessSection({
   bridgeInfo,
+  serverSettings,
+  onUpdateServer,
   isRemote,
   activeServerId = "local",
   platform,
@@ -506,6 +514,12 @@ export function ServerSecurityAccessSection({
   const [savingAdminPin, setSavingAdminPin] = useState(false);
   const [biometricPinStatus, setBiometricPinStatus] = useState<BiometricAdminPinStatus | null>(null);
   const [enableBiometricSave, setEnableBiometricSave] = useState(true);
+  const [unlockStatus, setUnlockStatus] = useState<AdminUnlockStatus | null>(null);
+  const [comfortBusy, setComfortBusy] = useState(false);
+  const [quickUnlockOpen, setQuickUnlockOpen] = useState(false);
+  const [quickUnlockPin, setQuickUnlockPin] = useState("");
+  const [quickUnlockSaveKeychain, setQuickUnlockSaveKeychain] = useState(true);
+  const [quickUnlockBusy, setQuickUnlockBusy] = useState(false);
   const [togglingBridgePause, setTogglingBridgePause] = useState(false);
   const [confirmClearPin, setConfirmClearPin] = useState(false);
   const [pinPromptAction, setPinPromptAction] = useState<
@@ -537,15 +551,31 @@ export function ServerSecurityAccessSection({
     }
   }, [activeServerId]);
 
+  const loadUnlockStatus = useCallback(async () => {
+    if (!isRemote || !window.sapbot.remote?.getAdminUnlockStatus) {
+      setUnlockStatus(null);
+      return;
+    }
+    try {
+      const st = await window.sapbot.remote.getAdminUnlockStatus();
+      setUnlockStatus(st ?? null);
+    } catch {
+      setUnlockStatus(null);
+    }
+  }, [isRemote]);
+
   useEffect(() => {
     setDevicesLoaded(false);
     setCurrentAdminPinDraft("");
     setAdminPinDraft("");
     setAdminPinConfirmDraft("");
     setAdminPinOwnerPasswordDraft("");
+    setQuickUnlockOpen(false);
+    setQuickUnlockPin("");
     void loadDevices();
     void loadBiometricPinStatus();
-  }, [loadDevices, loadBiometricPinStatus, isRemote, activeServerId]);
+    void loadUnlockStatus();
+  }, [loadDevices, loadBiometricPinStatus, loadUnlockStatus, isRemote, activeServerId]);
 
   if (!bridgeInfo) {
     return <div className="space-y-6" />;
@@ -741,6 +771,324 @@ export function ServerSecurityAccessSection({
           </div>
         </SettingsCardGroup>
       ) : null}
+
+      <SettingsCardGroup
+        title={t("Security Comfort & Timed Unlock Session", "Mode Kenyamanan Keamanan & Sesi Unlock")}
+      >
+        <div className="space-y-4 p-4 text-xs">
+          <div className="space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <div className="font-semibold text-[var(--k3-text-primary)]">
+                  {t("Admin Security Comfort Level", "Level Kenyamanan Keamanan Admin")}
+                </div>
+                <p className="mt-0.5 text-[11px] text-[var(--k3-text-tertiary)]">
+                  {(serverSettings?.securityComfortLevel ?? unlockStatus?.comfortLevel ?? "comfortable") ===
+                  "comfortable"
+                    ? t(
+                        "Comfortable: daily chat, channels, workflows, MCP & skills run without PIN; Vault & host settings unlock once per session.",
+                        "Nyaman: chat, channel, workflow, MCP & skill jalan tanpa PIN; Brankas & pengaturan host cukup 1× buka per sesi.",
+                      )
+                    : (serverSettings?.securityComfortLevel ?? unlockStatus?.comfortLevel) === "balanced"
+                      ? t(
+                          "Balanced: daily workspace runs without PIN; integrations, Vault & settings unlock once per session.",
+                          "Seimbang: aktivitas harian tanpa PIN; integrasi, Brankas & pengaturan perlu 1× buka per sesi.",
+                        )
+                      : t(
+                          "Strict: all protected host mutations require an unlocked session or direct Admin PIN.",
+                          "Ketat: semua perubahan host memerlukan sesi terbuka atau konfirmasi PIN Admin langsung.",
+                        )}
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {(
+                  [
+                    { id: "comfortable", en: "Comfortable", idLabel: "Nyaman" },
+                    { id: "balanced", en: "Balanced", idLabel: "Seimbang" },
+                    { id: "strict", en: "Strict", idLabel: "Ketat" },
+                  ] as const
+                ).map((opt) => {
+                  const currentLevel: SecurityComfortLevel =
+                    serverSettings?.securityComfortLevel ?? unlockStatus?.comfortLevel ?? "comfortable";
+                  const active = currentLevel === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      disabled={comfortBusy || !onUpdateServer}
+                      onClick={() => {
+                        if (active || !onUpdateServer) return;
+                        setComfortBusy(true);
+                        void onUpdateServer({ securityComfortLevel: opt.id })
+                          .then(async () => {
+                            await loadUnlockStatus();
+                            onNotify(
+                              t("Security comfort level updated.", "Level kenyamanan keamanan diperbarui."),
+                              "success",
+                            );
+                          })
+                          .catch((err) => {
+                            onNotify(
+                              err instanceof Error
+                                ? err.message
+                                : t(
+                                    "Failed to update security comfort level.",
+                                    "Gagal mengubah level keamanan.",
+                                  ),
+                              "error",
+                            );
+                          })
+                          .finally(() => setComfortBusy(false));
+                      }}
+                      className={`rounded-lg px-2.5 py-1 text-[11px] font-medium transition disabled:opacity-50 ${
+                        active
+                          ? "sapbot-linear-cta font-semibold"
+                          : "k3-cta-secondary text-[var(--k3-text-secondary)]"
+                      }`}
+                    >
+                      {t(opt.en, opt.idLabel)}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+
+          <div className="border-t border-[var(--k3-border-subtle)] pt-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <div className="font-semibold text-[var(--k3-text-primary)]">
+                  {t("Admin Unlock Session Duration", "Durasi Sesi Unlock Admin")}
+                </div>
+                <p className="mt-0.5 text-[11px] text-[var(--k3-text-tertiary)]">
+                  {t(
+                    "How long sensitive actions stay unlocked on a device after verifying once with Touch ID, Face ID, Passkey, or PIN.",
+                    "Lama akses sensitif tetap terbuka di satu perangkat setelah verifikasi sekali dengan Touch ID, Face ID, Passkey, atau PIN.",
+                  )}
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {(
+                  [
+                    { ttl: 0, en: "Always ask", idLabel: "Selalu tanya" },
+                    { ttl: 15, en: "15m", idLabel: "15 mnt" },
+                    { ttl: 30, en: "30m", idLabel: "30 mnt" },
+                    { ttl: 60, en: "1h", idLabel: "1 jam" },
+                    { ttl: 480, en: "8h", idLabel: "8 jam" },
+                  ] as const
+                ).map((opt) => {
+                  const currentTtl = serverSettings?.adminUnlockTtlMinutes ?? unlockStatus?.ttlMinutes ?? 30;
+                  const active = currentTtl === opt.ttl;
+                  return (
+                    <button
+                      key={opt.ttl}
+                      type="button"
+                      disabled={comfortBusy || !onUpdateServer}
+                      onClick={() => {
+                        if (active || !onUpdateServer) return;
+                        setComfortBusy(true);
+                        void onUpdateServer({ adminUnlockTtlMinutes: opt.ttl })
+                          .then(async () => {
+                            await loadUnlockStatus();
+                            onNotify(
+                              t("Admin unlock duration updated.", "Durasi sesi unlock Admin diperbarui."),
+                              "success",
+                            );
+                          })
+                          .catch((err) => {
+                            onNotify(
+                              err instanceof Error
+                                ? err.message
+                                : t("Failed to update unlock duration.", "Gagal mengubah durasi sesi."),
+                              "error",
+                            );
+                          })
+                          .finally(() => setComfortBusy(false));
+                      }}
+                      className={`rounded-lg px-2.5 py-1 text-[11px] font-medium transition disabled:opacity-50 ${
+                        active
+                          ? "sapbot-linear-cta font-semibold"
+                          : "k3-cta-secondary text-[var(--k3-text-secondary)]"
+                      }`}
+                    >
+                      {t(opt.en, opt.idLabel)}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+
+          {isRemoteVps && bridgeInfo.adminPinConfigured ? (
+            <div className="space-y-2.5 border-t border-[var(--k3-border-subtle)] pt-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  {unlockStatus?.unlocked ? (
+                    <Unlock className="h-4 w-4 text-emerald-400" />
+                  ) : (
+                    <Lock className="h-4 w-4 text-[var(--k3-text-tertiary)]" />
+                  )}
+                  <div>
+                    <div className="font-semibold text-[var(--k3-text-primary)]">
+                      {unlockStatus?.unlocked
+                        ? t(
+                            `Admin Session Unlocked (~${Math.max(1, Math.ceil(unlockStatus.remainingSeconds / 60))}m remaining)`,
+                            `Sesi Admin Terbuka (sisa ~${Math.max(1, Math.ceil(unlockStatus.remainingSeconds / 60))} menit)`,
+                          )
+                        : t("Admin Session Locked", "Sesi Admin Terkunci")}
+                    </div>
+                    <p className="text-[11px] text-[var(--k3-text-tertiary)]">
+                      {unlockStatus?.unlocked
+                        ? t(
+                            "Sensitive actions on this Mac will proceed smoothly without re-prompting until locked or expired.",
+                            "Aksi sensitif dari Mac ini berjalan lancar tanpa menanya ulang sampai dikunci atau kedaluwarsa.",
+                          )
+                        : t(
+                            "Unlock once with Touch ID or Admin PIN to work smoothly across Vault, Providers, and Server settings.",
+                            "Buka sekali pakai Touch ID atau PIN Admin agar akses Brankas, Penyedia AI, dan Setelan lancar.",
+                          )}
+                    </p>
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {unlockStatus?.unlocked ? (
+                    <button
+                      type="button"
+                      disabled={quickUnlockBusy}
+                      onClick={() => {
+                        setQuickUnlockBusy(true);
+                        void window.sapbot.remote
+                          ?.lockAdminSession?.(false)
+                          .then((next) => {
+                            setUnlockStatus(next ?? null);
+                            onNotify(t("Admin session locked.", "Sesi Admin dikunci."), "info");
+                          })
+                          .catch((err) => {
+                            onNotify(
+                              err instanceof Error
+                                ? err.message
+                                : t("Failed to lock session.", "Gagal mengunci sesi."),
+                              "error",
+                            );
+                          })
+                          .finally(() => setQuickUnlockBusy(false));
+                      }}
+                      className="k3-cta-secondary inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-[11px] font-medium"
+                    >
+                      <Lock className="h-3 w-3" />
+                      {t("Lock Now", "Kunci Sekarang")}
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setQuickUnlockOpen((prev) => !prev)}
+                      className="sapbot-linear-cta inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-[11px] font-semibold"
+                    >
+                      <Unlock className="h-3 w-3" />
+                      {quickUnlockOpen ? t("Close", "Tutup") : t("Unlock Session", "Buka Sesi")}
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {quickUnlockOpen && !unlockStatus?.unlocked ? (
+                <div className="space-y-2.5 rounded-xl border border-[var(--k3-border-subtle)] bg-[var(--k3-bg-pane)] p-3">
+                  <BiometricAdminPinControl
+                    targetId={activeServerId}
+                    reason={t("unlock timed SapBot Admin session", "buka sesi Admin SapBot")}
+                    triggerKey={`settings-unlock-${activeServerId}`}
+                    autoPromptTouchId
+                    disabled={quickUnlockBusy}
+                    onUnlocked={(pin) => {
+                      setQuickUnlockBusy(true);
+                      void window.sapbot.remote
+                        ?.unlockAdminSession?.(pin)
+                        .then((next) => {
+                          setUnlockStatus(next ?? null);
+                          setQuickUnlockOpen(false);
+                          setQuickUnlockPin("");
+                          onNotify(t("Admin session unlocked.", "Sesi Admin terbuka."), "success");
+                        })
+                        .catch((err) => {
+                          onNotify(
+                            err instanceof Error ? err.message : t("Unlock failed.", "Gagal membuka sesi."),
+                            "error",
+                          );
+                        })
+                        .finally(() => setQuickUnlockBusy(false));
+                    }}
+                  />
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      const clean = quickUnlockPin.trim();
+                      if (clean.length < 4 || quickUnlockBusy) return;
+                      setQuickUnlockBusy(true);
+                      void window.sapbot.remote
+                        ?.unlockAdminSession?.(clean)
+                        .then(async (next) => {
+                          setUnlockStatus(next ?? null);
+                          if (quickUnlockSaveKeychain && biometricPinStatus?.supported) {
+                            await window.sapbot
+                              .saveAdminPinBiometric?.(clean, activeServerId)
+                              .catch(() => {});
+                            await loadBiometricPinStatus();
+                          }
+                          setQuickUnlockOpen(false);
+                          setQuickUnlockPin("");
+                          onNotify(t("Admin session unlocked.", "Sesi Admin terbuka."), "success");
+                        })
+                        .catch((err) => {
+                          onNotify(
+                            err instanceof Error ? err.message : t("Invalid Admin PIN.", "PIN Admin salah."),
+                            "error",
+                          );
+                        })
+                        .finally(() => setQuickUnlockBusy(false));
+                    }}
+                    className="space-y-2"
+                  >
+                    <div className="flex flex-wrap items-center gap-2">
+                      <PasswordInput
+                        wrapperClassName="flex-1 min-w-[180px]"
+                        value={quickUnlockPin}
+                        onChange={(e) => setQuickUnlockPin(e.target.value)}
+                        placeholder={t("Enter Admin PIN (4–32 chars)", "Masukkan PIN Admin (4–32 karakter)")}
+                        className="k3-input w-full px-2.5 py-1.5 font-mono text-xs"
+                      />
+                      <button
+                        type="submit"
+                        disabled={quickUnlockBusy || quickUnlockPin.trim().length < 4}
+                        className="k3-cta-primary px-3 py-1.5 text-xs disabled:opacity-50"
+                      >
+                        {quickUnlockBusy ? t("Verifying...", "Memverifikasi...") : t("Unlock", "Buka")}
+                      </button>
+                    </div>
+                    {biometricPinStatus?.supported && !biometricPinStatus.hasStoredPin ? (
+                      <K3Checkbox
+                        checked={quickUnlockSaveKeychain}
+                        onChange={setQuickUnlockSaveKeychain}
+                        className="text-[11px] text-[var(--k3-text-secondary)]"
+                        label={
+                          biometricPinStatus.touchIdAvailable
+                            ? t(
+                                "Save in Mac Keychain so Touch ID unlocks automatically next time",
+                                "Simpan di Keychain Mac agar lain kali Touch ID membuka otomatis",
+                              )
+                            : t(
+                                "Save in Mac Keychain for quick Mac login password unlock",
+                                "Simpan di Keychain Mac untuk buka cepat pakai Password Mac",
+                              )
+                        }
+                      />
+                    ) : null}
+                  </form>
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+        </div>
+      </SettingsCardGroup>
 
       <SettingsCardGroup
         title={t("Server Admin PIN & Bridge Kill-Switch", "PIN Admin Server & Kill-Switch Bridge")}
