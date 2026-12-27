@@ -71,8 +71,14 @@ it("keeps queue edits, cancellations, session reset and history consistent", () 
     assert.equal(db.getMessage(message.id)?.status, "interrupted");
     db.saveProviderSession(agentId, threadId, "openai", "s");
     db.saveProviderSession(agentId, threadId, "openai", "s2", "alt");
-    enq();
+    const pending = enq();
+    const other = db.createThread(agentId, "Other");
+    const keep = db.enqueueMessage({ agentId, threadId: other.id, prompt: "keep", attachments: [] });
+    db.cancelQueueItem(keep.id);
     db.clearThreadMessages(threadId);
+    assert.equal(db.getQueueItem(q.id), null);
+    assert.equal(db.getQueueItem(pending.id), null);
+    assert.equal(db.getQueueItem(keep.id)?.prompt, "keep");
     assert.equal(db.getProviderSession(agentId, threadId, "openai"), null);
     assert.equal(db.getProviderSession(agentId, threadId, "openai", "alt"), null);
     assert.equal(db.listPendingQueue(agentId).length, 0);

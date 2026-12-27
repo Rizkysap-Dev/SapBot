@@ -160,6 +160,7 @@ export class ChannelDispatchService {
       collectors: ChannelMessage[][];
       waiters: Array<() => void>;
       options?: {
+        replaceReply?: ChannelMessage;
         nonInteractive?: boolean;
         attachments?: AttachmentRef[];
         visitedEdges?: Set<string>;
@@ -416,15 +417,10 @@ export class ChannelDispatchService {
       throw new Error(`Agent is not a member of channel "${channel.id}"`);
     }
 
-    // Remove the previous agent reply and re-dispatch this agent against the triggering prompt
-    this.deleteChannelMessage(existing.id);
-    const fallbackPrompt =
-      parent?.content ??
-      this.deps.db
-        .listChannelMessages(channel.id, 10)
-        .reverse()
-        .find((m) => m.senderType === "user")?.content ??
-      "Regenerate your previous response.";
+    if (existing.replyToId && (!parent || parent.channelId !== channel.id)) {
+      throw new Error("The original request is no longer available.");
+    }
+    const fallbackPrompt = parent?.content ?? `Regenerate this previous response:\n${existing.content}`;
 
     void this.#dispatchChannelAgentResponses(
       channel,
@@ -434,6 +430,7 @@ export class ChannelDispatchService {
       0,
       undefined,
       {
+        replaceReply: existing,
         nonInteractive: options?.nonInteractive,
         attachments: parent?.attachments ?? [],
         visitedEdges: new Set<string>(),
@@ -744,6 +741,7 @@ export class ChannelDispatchService {
     hop: number,
     collected?: ChannelMessage[],
     options?: {
+      replaceReply?: ChannelMessage;
       nonInteractive?: boolean;
       attachments?: AttachmentRef[];
       visitedEdges?: Set<string>;
@@ -951,7 +949,14 @@ export class ChannelDispatchService {
                 .join("\n")}`
             : "";
 
-        const recent = guest ? [] : this.deps.db.listChannelMessages(channel.id, 30);
+        const replacement = hop === 0 ? options?.replaceReply : undefined;
+        const recent = guest
+          ? []
+          : replacement
+            ? this.deps.db
+                .readChannelMessageWindow(channel.id, replyToId, 29, 0)
+                .filter((m) => m.id !== replacement.id)
+            : this.deps.db.listChannelMessages(channel.id, 30);
         const recentById = new Map(recent.map((item) => [item.id, item]));
         const transcript = recent
           .map((m) => {
@@ -1012,11 +1017,12 @@ export class ChannelDispatchService {
                     )
                     .join("\n")}`
                 : "",
-              currentChannel.compactedSummary.trim()
+              !replacement && currentChannel.compactedSummary.trim()
                 ? `Compacted Earlier Channel Context:\n${currentChannel.compactedSummary.trim()}`
                 : "",
               memberNames ? `Teammates in this channel (mention @Name to delegate): ${memberNames}` : "",
               `Recent channel conversation:\n${transcript}`,
+              replacement ? `Regenerate a reply to this original request:\n${requestContent}` : "",
               `Respond concisely as ${agent.name}.`,
             ]
               .filter(Boolean)
@@ -1115,16 +1121,26 @@ export class ChannelDispatchService {
             ]);
             nextMentions = findMentionedAgentIds(responseText, allAgents, agent.id, priorityIds);
 
-            const agentMsg = this.deps.db.createChannelMessage({
-              channelId: channel.id,
-              senderType: "agent",
-              senderId: agent.id,
-              senderName: agent.name,
-              content: responseText,
-              replyToId,
-              mentions: nextMentions,
-              attachments: authorizedAgentAttachments,
-            });
+            const agentMsg = this.deps.db.createChannelMessage(
+              {
+                channelId: channel.id,
+                senderType: "agent",
+                senderId: agent.id,
+                senderName: agent.name,
+                content: responseText,
+                replyToId: replacement ? replacement.replyToId : replyToId,
+                mentions: nextMentions,
+                attachments: authorizedAgentAttachments,
+              },
+              replacement,
+            );
+            if (replacement) {
+              this.deps.emit({
+                type: "channel.message.deleted",
+                channelId: channel.id,
+                messageId: replacement.id,
+              });
+            }
             postedAgentMsg = agentMsg;
             this.deps.emit({ type: "channel.message", message: agentMsg });
             if (currentChannel.mirrorToBridge && !options?.skipBridgeMirror) {

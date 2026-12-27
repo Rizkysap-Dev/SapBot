@@ -1560,17 +1560,36 @@ export class SapBotDatabase {
     return this.#messagingStore.listChannelMessages(channelId, limit, options);
   }
 
-  createChannelMessage(params: {
-    channelId: string;
-    senderType: "user" | "agent" | "system";
-    senderId: string;
-    senderName: string;
-    content: string;
-    replyToId?: string | null;
-    mentions?: string[];
-    attachments?: AttachmentRef[];
-  }): ChannelMessage {
-    return this.#messagingStore.createChannelMessage(params);
+  createChannelMessage(
+    params: {
+      channelId: string;
+      senderType: "user" | "agent" | "system";
+      senderId: string;
+      senderName: string;
+      content: string;
+      replyToId?: string | null;
+      mentions?: string[];
+      attachments?: AttachmentRef[];
+    },
+    replaceReply?: ChannelMessage,
+  ): ChannelMessage {
+    if (!replaceReply) return this.#messagingStore.createChannelMessage(params);
+    return this.#withTransaction(() => {
+      const current = this.getChannelMessage(replaceReply.id);
+      if (
+        !current ||
+        current.channelId !== params.channelId ||
+        current.senderId !== params.senderId ||
+        current.senderType !== "agent" ||
+        current.content !== replaceReply.content ||
+        current.editedAt !== replaceReply.editedAt
+      ) {
+        throw new Error("The reply changed during regeneration. Refresh and try again.");
+      }
+      const created = this.#messagingStore.createChannelMessage(params);
+      if (!this.deleteChannelMessage(current.id)) throw new Error("Could not replace the previous reply.");
+      return created;
+    });
   }
 
   toggleChannelMessageReaction(messageId: string, emoji: string, actor = "user"): ChannelMessage | null {

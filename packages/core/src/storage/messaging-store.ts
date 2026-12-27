@@ -131,11 +131,7 @@ export class MessagingStore {
         this.#db.prepare("SELECT 1 FROM message_queue WHERE thread_id=? AND status='running'").get(threadId)
       )
         throw new Error("Stop the current turn before clearing this chat.");
-      this.#db
-        .prepare(
-          "UPDATE message_queue SET status='cancelled',completed_at=? WHERE thread_id=? AND status='queued'",
-        )
-        .run(nowIso(), threadId);
+      this.#db.prepare("DELETE FROM message_queue WHERE thread_id = ?").run(threadId);
       this.#db.prepare("DELETE FROM provider_sessions WHERE thread_id=?").run(threadId);
       this.#db.prepare("DELETE FROM provider_account_sessions WHERE thread_id=?").run(threadId);
       this.#db.prepare("DELETE FROM messages WHERE thread_id = ?").run(threadId);
@@ -1066,7 +1062,8 @@ export class MessagingStore {
         input.browserPolicy ?? "shared",
         input.keepMemoriesInChannel === false ? 0 : 1,
         JSON.stringify(input.goals ?? []),
-        now,
+        // Entries written in the creation millisecond are unread until the first explicit read.
+        new Date(Date.parse(now) - 1).toISOString(),
         now,
         now,
       );
@@ -1350,6 +1347,23 @@ export class MessagingStore {
     return row ? mapChannelMessageRow(row) : null;
   }
 
+  // Summaries may include generated prose, so redacting individual substrings is insufficient.
+  // Rebuild a bounded excerpt from the surviving archive inside the mutation transaction.
+  #refreshArchive(channelId: string): void {
+    const rows = this.#db
+      .prepare(
+        "SELECT sender_name, content FROM channel_messages WHERE channel_id=? AND archived=1 ORDER BY created_at DESC, rowid DESC LIMIT 25",
+      )
+      .all(channelId) as Array<{ sender_name: string; content: string }>;
+    const lines = rows
+      .reverse()
+      .map((row) => `- [${row.sender_name}]: ${row.content.replace(/\s+/g, " ").trim().slice(0, 220)}`);
+    this.updateChannelCompactedSummary(
+      channelId,
+      lines.length ? ["Earlier channel messages:", ...lines].join("\n") : "",
+    );
+  }
+
   updateChannelMessage(messageId: string, content: string): ChannelMessage | null {
     return this.#withTransaction(() => {
       const existing = this.getChannelMessage(messageId);
@@ -1362,6 +1376,9 @@ export class MessagingStore {
       this.#db
         .prepare("UPDATE channel_messages SET content = ?, edited_at = ? WHERE id = ?")
         .run(trimmed, now, messageId);
+      if (this.#db.prepare("SELECT 1 FROM channel_messages WHERE id=? AND archived=1").get(messageId)) {
+        this.#refreshArchive(existing.channelId);
+      }
       this.#db.prepare("UPDATE channels SET updated_at = ? WHERE id = ?").run(now, existing.channelId);
       return this.getChannelMessage(messageId);
     });
@@ -1371,8 +1388,11 @@ export class MessagingStore {
     return this.#withTransaction(() => {
       const existing = this.getChannelMessage(messageId);
       if (!existing) return null;
-      const res = this.#db.prepare("DELETE FROM channel_messages WHERE id = ?").run(messageId);
-      if (res.changes === 0) return null;
+      const deleted = this.#db
+        .prepare("DELETE FROM channel_messages WHERE id = ? RETURNING archived")
+        .get(messageId);
+      if (!deleted) return null;
+      if (deleted.archived) this.#refreshArchive(existing.channelId);
       this.#db.prepare("UPDATE channels SET updated_at = ? WHERE id = ?").run(nowIso(), existing.channelId);
       return existing;
     });
