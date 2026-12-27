@@ -38,6 +38,9 @@ jobs:
           key: ${{ runner.os }}-bun-${{ hashFiles('bun.lock') }}
           restore-keys: ${{ runner.os }}-bun-
 
+      - name: Install pinned history scanner
+        run: bash scripts/install-ci-gitleaks.sh
+
       - name: Install dependencies
         run: bun install --frozen-lockfile
 

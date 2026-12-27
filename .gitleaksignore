@@ -1,0 +1,14 @@
+# Historical conditional assignment to a redirect configuration object.
+57aee0aebe9bca58efff7b7885f1b75a96c3e00e:packages/core/src/server/routes/connectors-macnode-routes.ts:linkedin-client-id:286
+# Historical synthetic test data. Do not exempt entire test paths or rules.
+17e018e903dec9898e424789d9e408b6770a74ec:packages/core/src/remote-desktop-backup.test.ts:generic-api-key:301
+17e018e903dec9898e424789d9e408b6770a74ec:packages/core/src/remote-desktop-backup.test.ts:generic-api-key:391
+1970b2a0e8cafd699a918364fa9ddfe6207ce5b2:apps/mobile/src/__tests__/mobile.test.ts:generic-api-key:621
+1ebdbedea0008073d4b8dbec47e50ad5fe7d5a3f:packages/core/src/wave15a-speed-search-deep-research.test.ts:generic-api-key:279
+1ebdbedea0008073d4b8dbec47e50ad5fe7d5a3f:packages/core/src/wave15a-speed-search-deep-research.test.ts:generic-api-key:290
+4cf625486ca4d4251f70133aeea013141c4e71d9:packages/core/src/wave15c-hidden-treasures.test.ts:generic-api-key:76
+b340a0cd1e6ce5101230644d7f24ec28856f6dcd:packages/core/src/wave1-mcp-foundation.test.ts:generic-api-key:123
+b340a0cd1e6ce5101230644d7f24ec28856f6dcd:packages/core/src/wave1-mcp-foundation.test.ts:generic-api-key:57
+b340a0cd1e6ce5101230644d7f24ec28856f6dcd:packages/core/src/wave1-mcp-foundation.test.ts:generic-api-key:74
+bae8d361aad1f36282480b9ff238f0cabeec4cf2:packages/core/src/wave1-remediation.test.ts:generic-api-key:878
+f83cb20f55b79683a56dae95120824995aa4b575:packages/core/src/security-hardening.test.ts:generic-api-key:53

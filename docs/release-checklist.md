@@ -32,7 +32,7 @@ This verifies:
 - `bun run typecheck` across all 5 packages (`contracts`, `core`, `desktop`, `server`, `mobile`) and `scripts/`
 - `bun run build` and `bun run server:build`
 - `SAPBOT_REQUIRE_PRELOAD=1 bun run test` against the fresh desktop preload
-- `bun run audit:secrets` (`0` non-test leaks across full Git history; requires `fetch-depth: 0` in CI)
+- `bun run audit:secrets` with Gitleaks 8.30.1 on the full history reachable from HEAD. Review any new match, including tests. Keep exceptions limited to individually reviewed fingerprints.
 - `bun audit --audit-level=high` (`0` high/critical dependency advisories; enforced in both CI and release workflows)
 
 When hosted GitHub Actions quota is available, verify green CI runs matching the release candidate commit SHA in addition to local verification.
@@ -63,3 +63,10 @@ Before cutting a release tag or deploying to live hosts:
 - [ ] Bump root and workspace package versions per Semantic Versioning with Owner approval (`node scripts/verify-release-tag.mjs --tag v<version>`).
 - [ ] Confirm tagged Android builds verify the uploaded APK SHA-256 digest before publication, and verify the APK certificate against the release keystore whenever `ANDROID_KEYSTORE_*` secrets are configured (falling back to Expo debug signing with a CI warning otherwise).
 - [ ] Generate build artifacts (`apps/desktop` macOS `.dmg`/`.zip` + Windows `.exe`/`.zip`, `apps/mobile` Android `.apk`/iOS build, and self-contained `sapbot-server-linux.tar.gz` bundle with standalone `Dockerfile` + `docker-compose.yml`), attach `SHA256SUMS.txt` on the GitHub Release, verify checksums cleanly, and note signing status clearly (binaries are unsigned/ad-hoc unless signing & Apple notarization secrets are configured).
+
+## Runtime dependency verification
+
+- After a server dependency change, run `bun scripts/stage-server-bundle.mjs --manifest-out <empty-dir>/package.json`, then run `npm install --package-lock-only --ignore-scripts --no-audit --no-fund` there. Review and copy the resulting lock to `apps/server/production-lock.json`. Build both Docker targets and compare the component list from two clean installs on the same architecture.
+- Inspect `/app/apps/server/components.cdx.json` and `/app/system-packages.tsv` in the image. Check distribution notices against installed package licenses and the system copyright files under `/usr/share/doc`.
+- Inspect `components.json` in the packaged desktop resources and `out/{main,preload,renderer}/third-party-licenses.json` inside the application archive. Review missing licenses, notices, native assets and bundled third-party code before publishing.
+- Test the messaging bridge with a dedicated account. Verify QR linking, reopening an existing session, attachment transfer, reconnect and logout. Keep a private backup of the stopped session before upgrading.
