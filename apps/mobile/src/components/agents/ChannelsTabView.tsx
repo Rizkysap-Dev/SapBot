@@ -9,7 +9,6 @@ import type {
   ResolveInteractionInput,
 } from "@sapbot/contracts";
 import { connectChannelHistory, reconcileChannelPin } from "@sapbot/contracts";
-import * as Sharing from "expo-sharing";
 import { type ComponentRef, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
@@ -31,6 +30,7 @@ import {
 } from "react-native";
 import type { SapBotMobileClient } from "../../client";
 import { useHost } from "../../context/HostContext";
+import { useChannelFilePreview } from "../../hooks/useChannelFilePreview";
 import { useChatVoice } from "../../hooks/useChatVoice";
 import { useI18n } from "../../i18n";
 import { type HorizonPalette, MOBILE_ACCENT_HEX, useHorizonPalette } from "../../theme";
@@ -182,17 +182,6 @@ export function ChannelsTabView({
   const [actionPinError, setActionPinError] = useState<string | null>(null);
 
   const [lightboxUri, setLightboxUri] = useState<string | null>(null);
-  const [previewFile, setPreviewFile] = useState<{
-    name: string;
-    path: string;
-    content: string;
-    contentType?: string;
-    truncated: boolean;
-    loading: boolean;
-    isBinary?: boolean;
-    error: string | null;
-  } | null>(null);
-  const [channelMdMode, setChannelMdMode] = useState<"preview" | "source">("preview");
   const [cursorByChannelId, setCursorByChannelId] = useState<Record<string, number>>({});
   const [replyTargetByChannel, setReplyTargetByChannel] = useState<Record<string, ChannelReplyTarget | null>>(
     {},
@@ -233,7 +222,6 @@ export function ChannelsTabView({
   const [confirmDeleteChannel, setConfirmDeleteChannel] = useState(false);
   const [editChannelError, setEditChannelError] = useState<string | null>(null);
   const [expandedComposerChannel, setExpandedComposerChannel] = useState<Channel | null>(null);
-  const [copiedPreviewText, setCopiedPreviewText] = useState(false);
   const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
 
   const activeChannel = useMemo(
@@ -266,6 +254,24 @@ export function ChannelsTabView({
     onVoiceActivityChange: setChatVoiceActive,
   });
 
+  const {
+    previewFile,
+    closeFilePreview,
+    channelMdMode,
+    setChannelMdMode,
+    copiedPreviewText,
+    handleOpenChannelFilePreview,
+    downloadOrShareChannelMedia,
+    handleCopyPreviewText,
+  } = useChannelFilePreview({
+    client: client ?? null,
+    channelId: activeChannel?.id ?? null,
+    agents,
+    mountedRef,
+    strings,
+    runWithPickerGuard: pinLock?.runWithPickerGuard,
+  });
+
   useEffect(() => {
     setPinnedOpen(false);
     setSummaryExpanded(false);
@@ -278,6 +284,7 @@ export function ChannelsTabView({
     setPinnedMsgs([]);
     setJumpTarget(null);
     setSearching(false);
+    setLightboxUri(null);
     return () => {
       jumpVersion.current++;
       searchVersion.current++;
@@ -598,171 +605,6 @@ export function ChannelsTabView({
     } catch (err) {
       if (valid())
         setChannelActionNotice(err instanceof Error ? err.message : "Failed to load message context.");
-    }
-  };
-
-  const downloadOrShareChannelMedia = async (file: { name: string; path: string }) => {
-    if (!client) return;
-    try {
-      const url = client.getMediaUrl(file.path, { download: true });
-      const res = await fetch(url, { headers: client.getAuthHeaders() });
-      if (!res.ok) return;
-      if (Platform.OS === "web") {
-        const blob = await res.blob();
-        const webG = globalThis as unknown as {
-          URL?: {
-            createObjectURL?: (b: Blob) => string;
-            revokeObjectURL?: (u: string) => void;
-          };
-          document?: {
-            createElement: (tag: string) => {
-              href: string;
-              download: string;
-              click: () => void;
-              remove?: () => void;
-            };
-            body?: { appendChild?: (n: unknown) => void };
-          };
-        };
-        const objUrl = webG.URL?.createObjectURL?.(blob);
-        if (!objUrl || !webG.document) return;
-        const a = webG.document.createElement("a");
-        a.href = objUrl;
-        a.download = file.name || "attachment";
-        webG.document.body?.appendChild?.(a);
-        a.click();
-        a.remove?.();
-        setTimeout(() => webG.URL?.revokeObjectURL?.(objUrl), 2_000);
-        return;
-      }
-      const { File: ExpoFile, Paths } = await import("expo-file-system");
-      const safeName = file.name.replace(/[^a-zA-Z0-9._-]+/g, "_") || "attachment";
-      const cacheFile = new ExpoFile(Paths.cache, `${Date.now()}-${safeName}`);
-      cacheFile.write(new Uint8Array(await res.arrayBuffer()));
-      const contentType = res.headers.get("content-type")?.split(";")[0]?.trim() || undefined;
-      const runShare = async () => {
-        const canNativeShare = await Sharing.isAvailableAsync().catch(() => false);
-        if (canNativeShare) {
-          await Sharing.shareAsync(cacheFile.uri, {
-            mimeType: contentType,
-            dialogTitle: file.name,
-          });
-          return;
-        }
-        await Share.share({ url: cacheFile.uri, title: file.name });
-      };
-      try {
-        await (pinLock ? pinLock.runWithPickerGuard(runShare) : runShare());
-      } finally {
-        try {
-          cacheFile.delete();
-        } catch {
-          // Ignore temp cache cleanup error
-        }
-      }
-    } catch {
-      // Ignore user cancel or transient share failure
-    }
-  };
-
-  const handleOpenChannelFilePreview = async (
-    att: AttachmentRef,
-    options?: { fallbackPaths?: string[]; preferredAgentId?: string; channel?: Channel },
-  ) => {
-    if (!client) return;
-    setChannelMdMode("preview");
-    setCopiedPreviewText(false);
-    setPreviewFile({
-      name: att.name,
-      path: att.path,
-      content: "",
-      truncated: false,
-      loading: true,
-      error: null,
-    });
-    const candidates = [att.path, ...(options?.fallbackPaths ?? [])].filter(
-      (p, idx, arr) => Boolean(p) && arr.indexOf(p) === idx,
-    );
-    const agentIdsToTry = [
-      options?.preferredAgentId,
-      options?.channel?.ownerAgentId ?? undefined,
-      ...(options?.channel?.memberAgentIds ?? []),
-      agents[0]?.id,
-    ].filter((id, idx, arr): id is string => Boolean(id) && arr.indexOf(id) === idx);
-
-    try {
-      let lastError: unknown = null;
-      for (const candidatePath of candidates) {
-        try {
-          const res = await client.readMediaTextPreview(candidatePath);
-          if (res.content || res.contentType.startsWith("text/")) {
-            setPreviewFile({
-              name: att.name,
-              path: candidatePath,
-              content: res.content || strings.chatEmptyTextFile,
-              contentType: res.contentType,
-              truncated: res.truncated,
-              loading: false,
-              error: null,
-            });
-            return;
-          }
-          if (res.contentType) {
-            setPreviewFile({
-              name: att.name,
-              path: candidatePath,
-              content: "",
-              contentType: res.contentType || att.mimeType,
-              truncated: false,
-              loading: false,
-              isBinary: true,
-              error: null,
-            });
-            return;
-          }
-        } catch (err) {
-          lastError = err;
-        }
-
-        for (const targetAgentId of agentIdsToTry) {
-          try {
-            const preview = await client.readFilePreview(targetAgentId, candidatePath);
-            setPreviewFile({
-              name: att.name,
-              path: candidatePath,
-              content: preview.content || strings.chatEmptyTextFile,
-              contentType: att.mimeType,
-              truncated: preview.truncated,
-              loading: false,
-              error: null,
-            });
-            return;
-          } catch (previewErr) {
-            if (!candidatePath.startsWith("/")) {
-              lastError = previewErr;
-            }
-          }
-        }
-      }
-      throw lastError instanceof Error ? lastError : new Error(strings.chatPreviewLoadFailed);
-    } catch (err) {
-      setPreviewFile({
-        name: att.name,
-        path: att.path,
-        content: "",
-        truncated: false,
-        loading: false,
-        error: err instanceof Error ? err.message : strings.chatPreviewLoadFailed,
-      });
-    }
-  };
-
-  const handleCopyPreviewText = async () => {
-    if (!previewFile?.content) return;
-    const ok = await copyToClipboard(previewFile.content);
-    if (ok) {
-      setCopiedPreviewText(true);
-      setTimeout(() => setCopiedPreviewText(false), 1600);
     }
   };
 
@@ -1853,7 +1695,7 @@ export function ChannelsTabView({
 
       <KeyboardSheetModal
         visible={Boolean(previewFile)}
-        onClose={() => setPreviewFile(null)}
+        onClose={closeFilePreview}
         scrollable={false}
         sheetStyle={{ height: Math.max(320, Math.round(windowHeight * 0.86)) }}
         contentContainerStyle={{ flex: 1, gap: 10 }}
@@ -1900,7 +1742,7 @@ export function ChannelsTabView({
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel={strings.close}
-                onPress={() => setPreviewFile(null)}
+                onPress={closeFilePreview}
                 hitSlop={8}
                 style={styles.previewBtn}
               >

@@ -65,10 +65,11 @@ describe("Wave 13D — Mobile Stability, Android Sharing & Feature Parity", () =
     expect(chatAttach).toContain("runWithPickerGuard");
     expect(chatAttach).toContain(".delete()");
 
-    const channelsTab = readMobileFile("src/components/agents/ChannelsTabView.tsx");
-    expect(channelsTab).toContain("expo-sharing");
-    expect(channelsTab).toContain("Sharing.shareAsync");
-    expect(channelsTab).toContain("runWithPickerGuard");
+    const channelsPreview = readMobileFile("src/hooks/useChannelFilePreview.ts");
+    expect(channelsPreview).toContain("expo-sharing");
+    expect(channelsPreview).toContain("Sharing.shareAsync");
+    expect(channelsPreview).toContain("runWithPickerGuard");
+    expect(channelsPreview).toContain(".delete()");
   });
 
   it("13D-3: prevents language changes from re-locking AppPinLockGate or reconnecting HostContext WebSocket", () => {
