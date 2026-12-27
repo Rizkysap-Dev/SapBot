@@ -8,7 +8,7 @@ import {
   useAudioRecorder,
 } from "expo-audio";
 import { File as ExpoFile, Paths } from "expo-file-system";
-import { type MutableRefObject, useCallback, useEffect, useRef, useState } from "react";
+import { type MutableRefObject, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AppState, Platform } from "react-native";
 import type { SapBotMobileClient } from "../client";
 import type { SapBotMobileStrings } from "../i18n";
@@ -23,6 +23,7 @@ import {
 
 export function useChatVoice({
   client,
+  scopeKey,
   mountedRef,
   strings,
   onTranscript,
@@ -30,6 +31,7 @@ export function useChatVoice({
   onVoiceActivityChange,
 }: {
   client: SapBotMobileClient | null;
+  scopeKey?: string | null;
   mountedRef: MutableRefObject<boolean>;
   strings: SapBotMobileStrings;
   onTranscript: (transcript: string) => void;
@@ -40,6 +42,13 @@ export function useChatVoice({
   const [transcribingVoice, setTranscribingVoice] = useState(false);
   const [speakingMessageId, setSpeakingMessageId] = useState<string | null>(null);
 
+  const clientRef = useRef(client);
+  clientRef.current = client;
+  const onTranscriptRef = useRef(onTranscript);
+  onTranscriptRef.current = onTranscript;
+  const onErrorRef = useRef(onError);
+  onErrorRef.current = onError;
+
   useEffect(() => {
     const busy = Boolean(dictating || transcribingVoice || speakingMessageId);
     onVoiceActivityChange?.(busy);
@@ -48,7 +57,11 @@ export function useChatVoice({
     };
   }, [dictating, transcribingVoice, speakingMessageId, onVoiceActivityChange]);
 
-  const startingDictationRef = useRef(false);
+  const dictationSessionRef = useRef(0);
+  const startingSessionRef = useRef<number | null>(null);
+  const activeDictationSessionRef = useRef<number | null>(null);
+  const transcribingSessionRef = useRef<number | null>(null);
+  const nativeAudioRecordingModeRef = useRef(false);
   const speechReqSeqRef = useRef(0);
   const lastSpeechFileRef = useRef<ExpoFile | null>(null);
   const webSpeechAudioRef = useRef<{
@@ -68,6 +81,17 @@ export function useChatVoice({
   const nativeAudioRecorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
   const nativeRecorderRef = useRef(nativeAudioRecorder);
   nativeRecorderRef.current = nativeAudioRecorder;
+
+  const resetNativeAudioModeIfIdle = useCallback(async () => {
+    if (Platform.OS === "web") return;
+    if (startingSessionRef.current !== null || activeDictationSessionRef.current !== null) return;
+    if (!nativeAudioRecordingModeRef.current && !nativeRecorderRef.current.isRecording) return;
+    nativeAudioRecordingModeRef.current = false;
+    await setAudioModeAsync({
+      allowsRecording: false,
+      playsInSilentMode: true,
+    }).catch(() => {});
+  }, []);
 
   const cleanupSpeechCacheFile = useCallback(() => {
     const prev = lastSpeechFileRef.current;
@@ -124,86 +148,146 @@ export function useChatVoice({
   }, [chatAudioStatus.didJustFinish, cleanupSpeechCacheFile, mountedRef]);
 
   const cleanupVoiceResources = useCallback(() => {
+    const hadNativeRecording =
+      Platform.OS !== "web" && (nativeRecorderRef.current.isRecording || nativeAudioRecordingModeRef.current);
+
     stopChatSpeech();
+    dictationSessionRef.current += 1;
+    startingSessionRef.current = null;
+    activeDictationSessionRef.current = null;
+    transcribingSessionRef.current = null;
+
     if (dictationTimerRef.current) {
       clearTimeout(dictationTimerRef.current);
       dictationTimerRef.current = null;
     }
-    if (dictationRecorderRef.current && dictationRecorderRef.current.state === "recording") {
-      dictationRecorderRef.current.onstop = null;
-      dictationRecorderRef.current.stop();
-    }
-    dictationRecorderRef.current = null;
-    if (dictationStreamRef.current) {
-      for (const tr of dictationStreamRef.current.getTracks()) tr.stop();
-      dictationStreamRef.current = null;
-    }
-    if (Platform.OS !== "web") {
-      if (nativeRecorderRef.current.isRecording) {
-        void nativeRecorderRef.current.stop().catch(() => {});
-      }
-      void setAudioModeAsync({
-        allowsRecording: false,
-        playsInSilentMode: true,
-      }).catch(() => {});
-    }
-  }, [stopChatSpeech]);
 
-  const stopAndTranscribeNative = useCallback(async () => {
-    if (!client) return;
-    const recorder = nativeRecorderRef.current;
-    let recordedUri: string | null = null;
-    setTranscribingVoice(true);
-    try {
-      await recorder.stop();
-      recordedUri = recorder.uri ?? null;
-      if (!recordedUri || !mountedRef.current) return;
-      const buf = await new ExpoFile(recordedUri).arrayBuffer();
-      if (!mountedRef.current) return;
-      if (buf.byteLength === 0) {
-        onError(strings.chatVoiceEmpty);
-        return;
-      }
-      const nativeMime = getNativeAudioMime(recordedUri);
-      const res = await client.transcribeVoice(bytesToBase64(new Uint8Array(buf)), nativeMime);
-      if (!mountedRef.current) return;
-      if (res.transcript) {
-        onTranscript(res.transcript);
-      } else if (!res.ok && res.error) {
-        onError(res.error);
-      }
-    } catch (err) {
-      if (mountedRef.current) {
-        onError(err instanceof Error ? err.message : strings.chatTranscribeFailed);
-      }
-    } finally {
-      if (recordedUri) {
+    const webRecorder = dictationRecorderRef.current;
+    dictationRecorderRef.current = null;
+    if (webRecorder) {
+      webRecorder.ondataavailable = null;
+      webRecorder.onstop = null;
+      if (webRecorder.state === "recording") {
         try {
-          new ExpoFile(recordedUri).delete();
+          webRecorder.stop();
         } catch {
-          // Ignore temp audio cleanup error
+          // Ignore recorder stop error during cleanup
         }
       }
-      await setAudioModeAsync({
-        allowsRecording: false,
-        playsInSilentMode: true,
-      }).catch(() => {});
-      if (mountedRef.current) {
-        setDictating(false);
-        setTranscribingVoice(false);
+    }
+    const webStream = dictationStreamRef.current;
+    dictationStreamRef.current = null;
+    if (webStream) {
+      for (const tr of webStream.getTracks()) tr.stop();
+    }
+
+    if (Platform.OS !== "web") {
+      const recorder = nativeRecorderRef.current;
+      if (recorder.isRecording) {
+        void Promise.resolve(recorder.stop())
+          .then(() => {
+            const uri = recorder.uri;
+            if (uri) {
+              try {
+                new ExpoFile(uri).delete();
+              } catch {
+                // Ignore temp audio cleanup error
+              }
+            }
+          })
+          .catch(() => {});
+      }
+      if (hadNativeRecording) {
+        nativeAudioRecordingModeRef.current = false;
+        void setAudioModeAsync({
+          allowsRecording: false,
+          playsInSilentMode: true,
+        }).catch(() => {});
       }
     }
-  }, [client, mountedRef, onError, onTranscript, strings.chatTranscribeFailed, strings.chatVoiceEmpty]);
+
+    if (mountedRef.current) {
+      setDictating(false);
+      setTranscribingVoice(false);
+    }
+  }, [mountedRef, stopChatSpeech]);
+
+  useLayoutEffect(() => {
+    return () => {
+      cleanupVoiceResources();
+    };
+  }, [scopeKey, client, cleanupVoiceResources]);
+
+  const stopAndTranscribeNative = useCallback(
+    async (sessionOverride?: number) => {
+      const session = sessionOverride ?? activeDictationSessionRef.current;
+      if (session === null || transcribingSessionRef.current === session) return;
+      if (dictationSessionRef.current !== session) return;
+
+      const activeClient = clientRef.current;
+      const recorder = nativeRecorderRef.current;
+      const isCurrent = () => mountedRef.current && dictationSessionRef.current === session;
+
+      activeDictationSessionRef.current = null;
+      transcribingSessionRef.current = session;
+      let recordedUri: string | null = null;
+      if (mountedRef.current) {
+        setTranscribingVoice(true);
+      }
+
+      try {
+        await recorder.stop();
+        recordedUri = recorder.uri ?? null;
+        if (!activeClient || !recordedUri || !isCurrent()) return;
+        const buf = await new ExpoFile(recordedUri).arrayBuffer();
+        if (!isCurrent()) return;
+        if (buf.byteLength === 0) {
+          onErrorRef.current(strings.chatVoiceEmpty);
+          return;
+        }
+        const nativeMime = getNativeAudioMime(recordedUri);
+        const res = await activeClient.transcribeVoice(bytesToBase64(new Uint8Array(buf)), nativeMime);
+        if (!isCurrent()) return;
+        if (res.transcript) {
+          onTranscriptRef.current(res.transcript);
+        } else if (!res.ok && res.error) {
+          onErrorRef.current(res.error);
+        }
+      } catch (err) {
+        if (isCurrent()) {
+          onErrorRef.current(err instanceof Error ? err.message : strings.chatTranscribeFailed);
+        }
+      } finally {
+        if (recordedUri) {
+          try {
+            new ExpoFile(recordedUri).delete();
+          } catch {
+            // Ignore temp audio cleanup error
+          }
+        }
+        if (transcribingSessionRef.current === session) {
+          transcribingSessionRef.current = null;
+        }
+        await resetNativeAudioModeIfIdle();
+        if (isCurrent()) {
+          setDictating(false);
+          setTranscribingVoice(false);
+        }
+      }
+    },
+    [mountedRef, resetNativeAudioModeIfIdle, strings.chatTranscribeFailed, strings.chatVoiceEmpty],
+  );
 
   useEffect(() => {
     if (Platform.OS === "web") return;
     const sub = AppState.addEventListener("change", (nextState) => {
-      if (nextState === "background" && nativeRecorderRef.current.isRecording) {
+      const activeSession = activeDictationSessionRef.current;
+      if (nextState === "background" && activeSession !== null && nativeRecorderRef.current.isRecording) {
         if (dictationTimerRef.current) {
           clearTimeout(dictationTimerRef.current);
           dictationTimerRef.current = null;
         }
-        void stopAndTranscribeNative();
+        void stopAndTranscribeNative(activeSession);
       }
     });
     return () => {
@@ -212,83 +296,106 @@ export function useChatVoice({
   }, [stopAndTranscribeNative]);
 
   const handleVoiceDictation = useCallback(async () => {
-    if (!client || transcribingVoice || startingDictationRef.current) return;
-    if (dictating) {
+    const activeClient = clientRef.current;
+    if (
+      !activeClient ||
+      transcribingVoice ||
+      transcribingSessionRef.current !== null ||
+      startingSessionRef.current !== null
+    ) {
+      return;
+    }
+
+    if (dictating || activeDictationSessionRef.current !== null) {
       if (dictationTimerRef.current) {
         clearTimeout(dictationTimerRef.current);
         dictationTimerRef.current = null;
       }
       if (Platform.OS === "web") {
-        if (dictationRecorderRef.current && dictationRecorderRef.current.state === "recording") {
+        const recorder = dictationRecorderRef.current;
+        if (recorder && recorder.state === "recording") {
+          transcribingSessionRef.current = activeDictationSessionRef.current;
           setTranscribingVoice(true);
-          dictationRecorderRef.current.stop();
+          recorder.stop();
+        } else {
+          activeDictationSessionRef.current = null;
+          dictationRecorderRef.current = null;
+          if (dictationStreamRef.current) {
+            for (const tr of dictationStreamRef.current.getTracks()) tr.stop();
+            dictationStreamRef.current = null;
+          }
+          setDictating(false);
         }
-      } else if (nativeRecorderRef.current.isRecording) {
-        await stopAndTranscribeNative();
+      } else if (nativeRecorderRef.current.isRecording && activeDictationSessionRef.current !== null) {
+        await stopAndTranscribeNative(activeDictationSessionRef.current);
       } else {
+        activeDictationSessionRef.current = null;
+        await resetNativeAudioModeIfIdle();
         setDictating(false);
       }
       return;
     }
 
+    const session = ++dictationSessionRef.current;
+    const isCurrent = () => mountedRef.current && dictationSessionRef.current === session;
+
     if (Platform.OS !== "web") {
-      startingDictationRef.current = true;
+      startingSessionRef.current = session;
+      let audioModeEnabled = false;
       try {
         const perm = await requestRecordingPermissionsAsync();
-        if (!mountedRef.current) return;
+        if (!isCurrent()) return;
         if (!perm.granted) {
-          onError(strings.chatMicPermDictation);
+          onErrorRef.current(strings.chatMicPermDictation);
           return;
         }
+        nativeAudioRecordingModeRef.current = true;
         await setAudioModeAsync({
           allowsRecording: true,
           playsInSilentMode: true,
         });
-        if (!mountedRef.current) {
-          await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(() => {});
-          return;
-        }
-        onError(null);
+        audioModeEnabled = true;
+        if (!isCurrent()) return;
+        onErrorRef.current(null);
         await nativeRecorderRef.current.prepareToRecordAsync();
-        if (!mountedRef.current) {
-          await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(() => {});
-          return;
-        }
+        if (!isCurrent()) return;
         nativeRecorderRef.current.record();
+        activeDictationSessionRef.current = session;
         setDictating(true);
         dictationTimerRef.current = setTimeout(() => {
           dictationTimerRef.current = null;
-          if (nativeRecorderRef.current.isRecording) {
-            void stopAndTranscribeNative();
+          if (isCurrent() && nativeRecorderRef.current.isRecording) {
+            void stopAndTranscribeNative(session);
           }
         }, 60_000);
       } catch (err) {
-        await setAudioModeAsync({
-          allowsRecording: false,
-          playsInSilentMode: true,
-        }).catch(() => {});
-        if (mountedRef.current) {
+        if (isCurrent()) {
           setDictating(false);
-          onError(err instanceof Error ? err.message : strings.chatDictationStartFailed);
+          onErrorRef.current(err instanceof Error ? err.message : strings.chatDictationStartFailed);
         }
       } finally {
-        startingDictationRef.current = false;
+        if (startingSessionRef.current === session) {
+          startingSessionRef.current = null;
+        }
+        if (audioModeEnabled && activeDictationSessionRef.current !== session) {
+          await resetNativeAudioModeIfIdle();
+        }
       }
       return;
     }
 
     const webGlobals = globalThis as unknown as WebHostGlobals;
     if (!webGlobals.navigator?.mediaDevices?.getUserMedia || !webGlobals.MediaRecorder) {
-      onError(strings.chatWebRecordUnsupported);
+      onErrorRef.current(strings.chatWebRecordUnsupported);
       return;
     }
     let acquiredStream: WebAudioStreamLike | null = null;
-    startingDictationRef.current = true;
+    startingSessionRef.current = session;
     try {
-      onError(null);
+      onErrorRef.current(null);
       const stream = await webGlobals.navigator.mediaDevices.getUserMedia({ audio: true });
       acquiredStream = stream;
-      if (!mountedRef.current) {
+      if (!isCurrent()) {
         for (const tr of stream.getTracks()) tr.stop();
         return;
       }
@@ -301,6 +408,7 @@ export function useChatVoice({
         ? new webGlobals.MediaRecorder(stream, { mimeType: chosenMime })
         : new webGlobals.MediaRecorder(stream);
       dictationRecorderRef.current = recorder;
+      activeDictationSessionRef.current = session;
       setDictating(true);
       const chunkPromises: Array<Promise<Uint8Array>> = [];
       recorder.ondataavailable = (ev) => {
@@ -310,16 +418,24 @@ export function useChatVoice({
       };
       recorder.onstop = async () => {
         for (const tr of stream.getTracks()) tr.stop();
-        dictationStreamRef.current = null;
-        dictationRecorderRef.current = null;
-        if (!mountedRef.current) return;
+        if (dictationStreamRef.current === stream) {
+          dictationStreamRef.current = null;
+        }
+        if (dictationRecorderRef.current === recorder) {
+          dictationRecorderRef.current = null;
+        }
+        if (activeDictationSessionRef.current === session) {
+          activeDictationSessionRef.current = null;
+        }
+        if (!isCurrent()) return;
+        transcribingSessionRef.current = session;
         setTranscribingVoice(true);
         try {
           const buffers = await Promise.all(chunkPromises);
-          if (!mountedRef.current) return;
+          if (!isCurrent()) return;
           const totalLen = buffers.reduce((sum, item) => sum + item.length, 0);
           if (totalLen === 0) {
-            onError(strings.chatVoiceEmptyRetry);
+            onErrorRef.current(strings.chatVoiceEmptyRetry);
             return;
           }
           const merged = new Uint8Array(totalLen);
@@ -329,19 +445,22 @@ export function useChatVoice({
             offset += chunk.length;
           }
           const mimeType = recorder.mimeType || chosenMime || "audio/webm";
-          const res = await client.transcribeVoice(bytesToBase64(merged), mimeType);
-          if (!mountedRef.current) return;
+          const res = await activeClient.transcribeVoice(bytesToBase64(merged), mimeType);
+          if (!isCurrent()) return;
           if (res.transcript) {
-            onTranscript(res.transcript);
+            onTranscriptRef.current(res.transcript);
           } else if (!res.ok && res.error) {
-            onError(res.error);
+            onErrorRef.current(res.error);
           }
         } catch (err) {
-          if (mountedRef.current) {
-            onError(err instanceof Error ? err.message : strings.chatTranscribeFailed);
+          if (isCurrent()) {
+            onErrorRef.current(err instanceof Error ? err.message : strings.chatTranscribeFailed);
           }
         } finally {
-          if (mountedRef.current) {
+          if (transcribingSessionRef.current === session) {
+            transcribingSessionRef.current = null;
+          }
+          if (isCurrent()) {
             setDictating(false);
             setTranscribingVoice(false);
           }
@@ -350,7 +469,8 @@ export function useChatVoice({
       recorder.start();
       dictationTimerRef.current = setTimeout(() => {
         dictationTimerRef.current = null;
-        if (recorder.state === "recording") {
+        if (isCurrent() && recorder.state === "recording") {
+          transcribingSessionRef.current = session;
           setTranscribingVoice(true);
           recorder.stop();
         }
@@ -362,20 +482,23 @@ export function useChatVoice({
           dictationStreamRef.current = null;
         }
       }
-      if (mountedRef.current) {
+      if (activeDictationSessionRef.current === session) {
+        activeDictationSessionRef.current = null;
+      }
+      if (isCurrent()) {
         setDictating(false);
         setTranscribingVoice(false);
-        onError(err instanceof Error ? err.message : strings.chatMicDenied);
+        onErrorRef.current(err instanceof Error ? err.message : strings.chatMicDenied);
       }
     } finally {
-      startingDictationRef.current = false;
+      if (startingSessionRef.current === session) {
+        startingSessionRef.current = null;
+      }
     }
   }, [
-    client,
     dictating,
     mountedRef,
-    onError,
-    onTranscript,
+    resetNativeAudioModeIfIdle,
     stopAndTranscribeNative,
     strings.chatDictationStartFailed,
     strings.chatMicDenied,
@@ -388,17 +511,18 @@ export function useChatVoice({
 
   const handleSpeakMessage = useCallback(
     async (messageId: string, content: string) => {
-      if (!client) return;
+      const activeClient = clientRef.current;
+      if (!activeClient) return;
       if (speakingMessageId === messageId) {
         stopChatSpeech();
         return;
       }
       stopChatSpeech();
       const seq = ++speechReqSeqRef.current;
-      onError(null);
+      onErrorRef.current(null);
       setSpeakingMessageId(messageId);
       try {
-        const synth = await client.synthesizeVoice(content);
+        const synth = await activeClient.synthesizeVoice(content);
         if (!mountedRef.current || speechReqSeqRef.current !== seq) return;
         if (synth.ok && synth.audioBase64) {
           const mime = synth.mimeType || "audio/mp4";
@@ -418,6 +542,13 @@ export function useChatVoice({
                 }
               };
               await audio.play();
+              if (!mountedRef.current || speechReqSeqRef.current !== seq) {
+                try {
+                  audio.pause();
+                } catch {
+                  // Ignore pause error
+                }
+              }
               return;
             }
           } else {
@@ -464,20 +595,18 @@ export function useChatVoice({
 
         if (mountedRef.current && speechReqSeqRef.current === seq) {
           setSpeakingMessageId(null);
-          onError(strings.chatTtsUnavailable);
+          onErrorRef.current(strings.chatTtsUnavailable);
         }
       } catch (err) {
         if (mountedRef.current && speechReqSeqRef.current === seq) {
           setSpeakingMessageId(null);
-          onError(err instanceof Error ? err.message : strings.chatSpeakFailed);
+          onErrorRef.current(err instanceof Error ? err.message : strings.chatSpeakFailed);
         }
       }
     },
     [
       cleanupSpeechCacheFile,
-      client,
       mountedRef,
-      onError,
       speakingMessageId,
       stopChatSpeech,
       strings.chatSpeakFailed,
