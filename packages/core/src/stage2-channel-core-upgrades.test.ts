@@ -62,6 +62,78 @@ describe("Stage 2: Channel routing modes, @all, pins, edit/delete/regenerate, FT
     return { db, orchestrator, alpha, beta, gamma };
   }
 
+  it("exports every message in insertion order across timestamp ties and archives", async () => {
+    const { orchestrator, alpha, db } = await setupEnv();
+    const channel = orchestrator.createChannel({
+      name: "history",
+      topic: "",
+      ownerAgentId: alpha.id,
+      memberAgentIds: [alpha.id],
+    });
+    const expected = Array.from({ length: 2001 }, (_, i) => `entry-${i}`);
+    const times = new Set<string>();
+    for (const content of expected) {
+      times.add(
+        db.createChannelMessage({
+          channelId: channel.id,
+          senderType: "user",
+          senderId: "user",
+          senderName: "Owner",
+          content,
+        }).createdAt,
+      );
+    }
+    assert.ok(times.size < expected.length);
+    db.compactChannel(channel.id, 8);
+    const transcript =
+      orchestrator.exportChannelMarkdown(channel.id).markdown.split("## Transcript")[1] ?? "";
+    assert.deepEqual(transcript.match(/entry-\d+/g), expected);
+  });
+
+  it("recovers only unfinished channel work once and never replays tool effects", async () => {
+    const { orchestrator, alpha, beta, gamma, db } = await setupEnv();
+    const channel = orchestrator.createChannel({
+      name: "recovery",
+      topic: "",
+      ownerAgentId: alpha.id,
+      memberAgentIds: [alpha.id, beta.id, gamma.id],
+    });
+    const request = db.createChannelMessage({
+      channelId: channel.id,
+      senderType: "user",
+      senderId: "user",
+      senderName: "Owner",
+      content: "Work",
+    });
+    db.queueChannelDispatches(
+      request.id,
+      [alpha, beta, gamma].map((agent) => ({ processId: agent.name, agentId: agent.id })),
+    );
+    db.advanceChannelDispatch(beta.name, "tool");
+    db.advanceChannelDispatch(beta.name, "thinking");
+    db.createChannelMessage(
+      {
+        channelId: channel.id,
+        senderType: "agent",
+        senderId: gamma.id,
+        senderName: gamma.name,
+        content: "Done",
+        replyToId: request.id,
+      },
+      undefined,
+      gamma.name,
+    );
+    db.reload();
+    db.recoverInterruptedState();
+    db.recoverInterruptedState();
+    const rows = db.listChannelMessages(channel.id);
+    assert.equal(rows.length, 4);
+    assert.equal(rows[1]?.content, "Done");
+    assert.match(rows[2]?.content ?? "", /Alpha was interrupted .queued/);
+    assert.match(rows[3]?.content ?? "", /Beta was interrupted .tool/);
+    assert.ok(rows.slice(1).every((row) => row.replyToId === request.id));
+  });
+
   it("rebuilds archived context on edits and deletion", async () => {
     const { orchestrator, alpha, db } = await setupEnv();
     const ch = orchestrator.createChannel({

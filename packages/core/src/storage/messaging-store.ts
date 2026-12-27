@@ -166,6 +166,9 @@ export class MessagingStore {
     if (!source) throw new Error(`Thread not found: ${sourceThreadId}`);
     const messages = this.listAllMessages(sourceThreadId);
     const cutoffIdx = upToMessageId ? messages.findIndex((m) => m.id === upToMessageId) : -1;
+    if (upToMessageId !== undefined && cutoffIdx < 0) {
+      throw new Error("The branch point is no longer in this thread. Refresh and select a message.");
+    }
     const slice = cutoffIdx >= 0 ? messages.slice(0, cutoffIdx + 1) : messages;
 
     return this.#withTransaction(() => {
@@ -1250,6 +1253,13 @@ export class MessagingStore {
       .prepare("UPDATE channels SET compacted_summary = ?, updated_at = ? WHERE id = ?")
       .run(sliceBoundedUtf16Tail(nextSummary, 8_000), nowIso(), channelId);
     return this.getChannel(channelId);
+  }
+
+  *iterateChannelHistory(channelId: string): IterableIterator<ChannelMessage> {
+    const rows = this.#db
+      .prepare("SELECT * FROM channel_messages WHERE channel_id=? ORDER BY created_at, rowid")
+      .iterate(channelId);
+    for (const row of rows) yield mapChannelMessageRow(row as unknown as ChannelMessageRow);
   }
 
   listChannelMessages(

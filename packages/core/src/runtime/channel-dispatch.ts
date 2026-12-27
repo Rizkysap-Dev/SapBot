@@ -158,6 +158,7 @@ export class ChannelDispatchService {
       replyToId: string;
       requestContent: string;
       hop: number;
+      processId: string;
       collectors: ChannelMessage[][];
       waiters: Array<() => void>;
       options?: {
@@ -187,6 +188,7 @@ export class ChannelDispatchService {
     for (const [key, entry] of this.pendingChannelAgentReruns.entries()) {
       if (entry.channelId === channelId) {
         this.pendingChannelAgentReruns.delete(key);
+        this.deps.db.finishChannelDispatch(entry.processId);
         for (const resolve of entry.waiters) resolve();
       }
     }
@@ -202,6 +204,7 @@ export class ChannelDispatchService {
           const entry = this.pendingChannelAgentReruns.get(key);
           this.pendingChannelAgentReruns.delete(key);
           if (entry) {
+            this.deps.db.finishChannelDispatch(entry.processId);
             for (const resolve of entry.waiters) resolve();
           }
         }
@@ -334,7 +337,7 @@ export class ChannelDispatchService {
       new Set([...(channel.ownerAgentId ? [channel.ownerAgentId] : []), ...channel.memberAgentIds]),
     ).map((id) => agentById.get(id)?.name ?? id);
     const pinned = this.deps.db.listPinnedChannelMessages(channel.id, 100);
-    const messages = this.deps.db.listChannelMessages(channel.id, 2000, { includeArchive: true });
+    const messages = this.deps.db.iterateChannelHistory(channel.id);
 
     const lines: string[] = [
       `# #${channel.name}`,
@@ -749,6 +752,7 @@ export class ChannelDispatchService {
       callerAgentId?: string;
       skipBridgeMirror?: boolean;
     },
+    pendingProcessId?: string,
   ): Promise<void> {
     if (
       hop > MAX_CHANNEL_HOPS ||
@@ -785,7 +789,10 @@ export class ChannelDispatchService {
             waiters.push(resolve);
           }),
         );
+        const processId = existingPending?.processId ?? randomUUID();
+        this.deps.db.queueChannelDispatches(replyToId, [{ processId, agentId: target.agentId }]);
         this.pendingChannelAgentReruns.set(runKey, {
+          processId,
           channelId: channel.id,
           agentId: target.agentId,
           guest: target.guest,
@@ -808,8 +815,7 @@ export class ChannelDispatchService {
     }
 
     const queuedTargets = immediateTargets.map((target) => {
-      const processId = randomUUID();
-      this.activeChannelAgentRuns.set(`${channel.id}:${target.agentId}`, processId);
+      const processId = pendingProcessId ?? randomUUID();
       return {
         ...target,
         processId,
@@ -817,6 +823,7 @@ export class ChannelDispatchService {
         controller: new AbortController(),
       };
     });
+    this.deps.db.queueChannelDispatches(replyToId, queuedTargets);
     const finalizedProcesses = new Set<string>();
     let channelControllers = this.activeControllers.get(channel.id);
     if (!channelControllers) {
@@ -824,6 +831,7 @@ export class ChannelDispatchService {
       this.activeControllers.set(channel.id, channelControllers);
     }
     for (const entry of queuedTargets) {
+      this.activeChannelAgentRuns.set(`${channel.id}:${entry.agentId}`, entry.processId);
       channelControllers.set(entry.processId, entry.controller);
     }
 
@@ -840,6 +848,9 @@ export class ChannelDispatchService {
       if (params.stage === "completed" || params.stage === "failed" || params.stage === "aborted") {
         if (finalizedProcesses.has(params.processId)) return;
         finalizedProcesses.add(params.processId);
+        if (params.stage === "aborted") this.deps.db.finishChannelDispatch(params.processId);
+      } else if (params.stage === "thinking" || params.stage === "tool") {
+        this.deps.db.advanceChannelDispatch(params.processId, params.stage);
       }
       this.deps.emit({
         type: "channel.agent.status",
@@ -1102,14 +1113,18 @@ export class ChannelDispatchService {
               guest,
             });
             markAgentStatus("error");
-            const errMsg = this.deps.db.createChannelMessage({
-              channelId: channel.id,
-              senderType: "system",
-              senderId: "system",
-              senderName: "System",
-              content: emptyFailureMsg,
-              replyToId,
-            });
+            const errMsg = this.deps.db.createChannelMessage(
+              {
+                channelId: channel.id,
+                senderType: "system",
+                senderId: "system",
+                senderName: "System",
+                content: emptyFailureMsg,
+                replyToId,
+              },
+              undefined,
+              processId,
+            );
             this.deps.emit({ type: "channel.message", message: errMsg });
           } else {
             if (agent.status === "error") {
@@ -1134,6 +1149,7 @@ export class ChannelDispatchService {
                 attachments: authorizedAgentAttachments,
               },
               replacement,
+              processId,
             );
             if (replacement) {
               this.deps.emit({
@@ -1186,14 +1202,18 @@ export class ChannelDispatchService {
         });
         if (!this.deps.isDisposed() && !isIntentionalAbort) {
           markAgentStatus("error");
-          const errMsg = this.deps.db.createChannelMessage({
-            channelId: channel.id,
-            senderType: "system",
-            senderId: "system",
-            senderName: "System",
-            content: `${agent.name} error: ${formattedFailure}`,
-            replyToId,
-          });
+          const errMsg = this.deps.db.createChannelMessage(
+            {
+              channelId: channel.id,
+              senderType: "system",
+              senderId: "system",
+              senderName: "System",
+              content: `${agent.name} error: ${formattedFailure}`,
+              replyToId,
+            },
+            undefined,
+            processId,
+          );
           this.deps.emit({ type: "channel.message", message: errMsg });
         }
       } finally {
@@ -1276,6 +1296,7 @@ export class ChannelDispatchService {
                 trailing.hop,
                 trailingCollected,
                 trailing.options,
+                trailing.processId,
               );
               for (const msg of trailingCollected) {
                 if (collected && !collected.some((c) => c.id === msg.id)) {
@@ -1290,6 +1311,7 @@ export class ChannelDispatchService {
             }
           }
         } finally {
+          this.deps.db.finishChannelDispatch(trailing.processId);
           for (const resolve of trailing.waiters) resolve();
         }
       }
@@ -1310,6 +1332,9 @@ export class ChannelDispatchService {
     } finally {
       for (const entry of queuedTargets) {
         channelControllers.delete(entry.processId);
+        const runKey = `${channel.id}:${entry.agentId}`;
+        if (this.activeChannelAgentRuns.get(runKey) === entry.processId)
+          this.activeChannelAgentRuns.delete(runKey);
         if (!finalizedProcesses.has(entry.processId)) {
           emitStatus({
             agentId: entry.agentId,

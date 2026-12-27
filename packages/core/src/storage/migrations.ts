@@ -1511,4 +1511,17 @@ export const MIGRATIONS: readonly Migration[] = [
         END;
     `,
   },
+  {
+    version: 44,
+    name: "channel_dispatch_recovery",
+    sql: `
+      CREATE TABLE IF NOT EXISTS channel_dispatches (
+        process_id TEXT PRIMARY KEY,
+        message_id TEXT NOT NULL REFERENCES channel_messages(id) ON DELETE CASCADE,
+        agent_id TEXT NOT NULL,
+        stage TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_dispatch_message ON channel_dispatches(message_id);
+    `,
+  },
 ];
