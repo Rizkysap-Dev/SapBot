@@ -46,6 +46,13 @@ it("acknowledges the same operation once across parallel submissions, lost repli
       const server = new HostBridgeServer({ orchestrator: host, host: "127.0.0.1", port: 0 });
       try {
         const info = await server.start();
+        const capabilities = await fetch(`http://127.0.0.1:${info.port}/api/info`, {
+          headers: { Authorization: `Bearer ${info.token}` },
+        });
+        assert.equal(
+          ((await capabilities.json()) as { messageOperationReceipts?: boolean }).messageOperationReceipts,
+          true,
+        );
         const send = (prompt = "hello") =>
           fetch(`http://127.0.0.1:${info.port}/api/agents/${agent.id}/messages`, {
             method: "POST",
@@ -55,7 +62,8 @@ it("acknowledges the same operation once across parallel submissions, lost repli
         const responses = await Promise.all([send(), send()]);
         for (const response of responses) {
           assert.equal(response.status, 202);
-          const body = (await response.json()) as { userMessage: { id: string } };
+          const body = (await response.json()) as { operationId: string; userMessage: { id: string } };
+          assert.equal(body.operationId, operationId);
           original ||= body.userMessage.id;
           assert.equal(body.userMessage.id, original);
         }
