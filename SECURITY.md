@@ -7,9 +7,9 @@ Support status (reviewed December 27, 2026):
 | Version Line | Status | Notes |
 | --- | --- | --- |
 | `main` | Active development | Receives all fixes and security hardening |
-| `v0.9.x` | Supported (current) | Receives security and stability patch releases |
-| `v0.8.x` | Security fixes only | Maintained until superseded by the next minor release |
-| `< v0.8.0` | Unsupported | Upgrade to the latest `v0.9.x` release |
+| `v0.10.x` | Supported (current) | Receives security and stability patch releases |
+| `v0.9.x` | Security fixes only | Maintained until superseded by the next minor release |
+| `< v0.9.0` | Unsupported | Upgrade to the latest `v0.10.x` release |
 
 ## Architecture & Threat Model
 

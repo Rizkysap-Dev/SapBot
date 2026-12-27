@@ -682,7 +682,7 @@ class PooledStdioConnection {
             {
               protocolVersion: MCP_SUPPORTED_PROTOCOL_VERSION,
               capabilities: { sampling: {}, elicitation: {} },
-              clientInfo: { name: "SapBot", version: "0.9.2" },
+              clientInfo: { name: "SapBot", version: "0.10.0" },
             },
             45_000,
             signal,
@@ -1234,7 +1234,7 @@ export class McpManager {
         params: {
           protocolVersion: MCP_SUPPORTED_PROTOCOL_VERSION,
           capabilities: { sampling: {}, elicitation: {} },
-          clientInfo: { name: "SapBot", version: "0.9.2" },
+          clientInfo: { name: "SapBot", version: "0.10.0" },
         },
       },
       signal,
@@ -1619,7 +1619,7 @@ export async function searchOfficialMcpRegistry(params: {
 
   const res = await safeHttpMcpRequest(url.toString(), {
     method: "GET",
-    headers: { Accept: "application/json", "User-Agent": "SapBot-MCP-Client/0.9.2" },
+    headers: { Accept: "application/json", "User-Agent": "SapBot-MCP-Client/0.10.0" },
     signal: params.signal ?? AbortSignal.timeout(12_000),
   });
   if (!res.ok) {

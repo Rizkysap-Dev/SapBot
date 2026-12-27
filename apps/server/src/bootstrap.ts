@@ -28,7 +28,7 @@ import {
 import QRCode from "qrcode";
 import { PlaywrightBrowserManager } from "./playwright-browser.js";
 
-export const SERVER_VERSION = "0.9.2";
+export const SERVER_VERSION = "0.10.0";
 
 export interface ServerRuntimeConfig {
   dataDir: string;
