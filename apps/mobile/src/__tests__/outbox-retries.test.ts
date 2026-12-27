@@ -235,3 +235,24 @@ it("preserves unreadable storage and safely resumes a partially completed migrat
   );
   assert.equal(slots.get(legacy), "[]");
 });
+
+it("retries only the messages confirmed in Inbox when storage changes before the next read", async () => {
+  const { storage, enqueue } = fixture();
+  const confirmed = await enqueue("reviewed");
+  await enqueue("new");
+  const pending = (await list("A", storage)).slice(1);
+  const sent: string[] = [];
+  const result = await flush(
+    "A",
+    {
+      sendMessage: async (_agent, prompt) => {
+        sent.push(prompt);
+      },
+    },
+    storage,
+    { confirmedIds: [confirmed.id] },
+  );
+  assert.deepEqual(sent, ["reviewed"]);
+  assert.deepEqual(result.sentIds, [confirmed.id]);
+  assert.deepEqual(result.remaining, pending);
+});

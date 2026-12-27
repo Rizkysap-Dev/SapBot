@@ -64,6 +64,7 @@ export class OutboxFullError extends Error {
     super("Offline outbox full. Review queued messages in Inbox before sending again.");
   }
 }
+export type OutboxFlushOptions = { automatic: true } | { confirmedIds: readonly string[] };
 type FlushResult = { sentIds: string[]; remaining: OfflineOutboxItem[] };
 interface StorageState {
   writes: Map<string, Promise<void>>;
@@ -209,13 +210,18 @@ async function drain(
   hostKey: string,
   sender: OfflineOutboxSender,
   storage: OfflineOutboxStorageAdapter,
-  automatic: boolean,
+  options?: OutboxFlushOptions,
 ): Promise<FlushResult> {
+  const automatic = options && "automatic" in options;
+  const confirmed = options && "confirmedIds" in options ? new Set(options.confirmedIds) : null;
   const initial = await listOfflineOutboxWithStorage(hostKey, storage);
   const sentIds: string[] = [];
+  if (!initial.length) return { sentIds, remaining: initial };
   const supports = (await sender.getHostInfo?.())?.messageOperationReceipts === true;
   if (automatic && !supports) return { sentIds, remaining: initial };
   for (const item of initial) {
+    // An enqueue can finish after Inbox renders but before the first storage read.
+    if (confirmed && !confirmed.has(item.id)) break;
     if (automatic && item.requiresReview) break;
     // Record uncertain delivery before contacting a host without receipts.
     const current =
@@ -261,14 +267,12 @@ export function flushOfflineOutboxWithStorage(
   hostKey: string,
   sender: OfflineOutboxSender,
   storage: OfflineOutboxStorageAdapter,
-  options?: { automatic?: boolean },
+  options?: OutboxFlushOptions,
 ): Promise<FlushResult> {
   const flushes = stateFor(storage).flushes;
   const active = flushes.get(hostKey);
   if (active) return active;
-  const pending = drain(hostKey, sender, storage, !!options?.automatic).finally(() =>
-    flushes.delete(hostKey),
-  );
+  const pending = drain(hostKey, sender, storage, options).finally(() => flushes.delete(hostKey));
   flushes.set(hostKey, pending);
   return pending;
 }

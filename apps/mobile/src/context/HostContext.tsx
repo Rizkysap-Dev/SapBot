@@ -30,6 +30,7 @@ import {
   flushOfflineOutbox,
   listOfflineOutbox,
   type OfflineOutboxItem,
+  type OutboxFlushOptions,
   type OutboxInput,
   removeOfflineOutboxItem,
 } from "../offline/outbox";
@@ -151,7 +152,10 @@ interface HostContextValue {
   outboxItems: OfflineOutboxItem[];
   outboxError: boolean;
   enqueueOfflineMessage: (input: OutboxInput) => Promise<OfflineOutboxItem>;
-  flushOutbox: (automatic?: boolean) => Promise<{ sentIds: string[]; remaining: OfflineOutboxItem[] }>;
+  flushOutbox: (options: OutboxFlushOptions) => Promise<{
+    sentIds: string[];
+    remaining: OfflineOutboxItem[];
+  }>;
   removeOutboxItem: (id: string) => Promise<void>;
 }
 
@@ -1049,10 +1053,10 @@ export function HostProvider({ children }: PropsWithChildren) {
   );
 
   const flushOutbox = useCallback(
-    async (automatic = false) => {
+    async (options: OutboxFlushOptions) => {
       if (!activeHostKey || !client || clientRef.current !== client) return { sentIds: [], remaining: [] };
       try {
-        return await flushOfflineOutbox(activeHostKey, client, undefined, { automatic });
+        return await flushOfflineOutbox(activeHostKey, client, undefined, options);
       } finally {
         await refreshOutbox(activeHostKey);
       }
@@ -1084,7 +1088,7 @@ export function HostProvider({ children }: PropsWithChildren) {
     if (connectionState !== "connected" || !client || !activeHostKey) return;
     void refreshUnreadNotifications();
     void registerPushNotifications(false);
-    void flushOutbox(true).catch(() => {
+    void flushOutbox({ automatic: true }).catch(() => {
       if (clientRef.current === client) setOutboxError(true);
     });
   }, [

@@ -44,7 +44,7 @@ export function MobileInboxModal({ visible, onClose }: MobileInboxModalProps) {
     setRetryConfirmedFor(null);
     setBusy(true);
     try {
-      const { remaining } = await flushOutbox();
+      const { remaining } = await flushOutbox({ confirmedIds: outboxItems.map((item) => item.id) });
       setStatusNote(
         remaining.length ? t("Some messages are still queued.", "Sebagian pesan masih dalam antrean.") : null,
       );

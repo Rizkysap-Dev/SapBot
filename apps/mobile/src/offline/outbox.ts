@@ -7,6 +7,7 @@ import {
   type OfflineOutboxItem,
   type OfflineOutboxSender,
   type OfflineOutboxStorageAdapter,
+  type OutboxFlushOptions,
   OutboxFullError,
   type OutboxInput,
   removeOfflineOutboxItemWithStorage,
@@ -17,6 +18,7 @@ export {
   type OfflineOutboxItem,
   type OfflineOutboxSender,
   type OfflineOutboxStorageAdapter,
+  type OutboxFlushOptions,
   OutboxFullError,
   type OutboxInput,
 };
@@ -53,7 +55,7 @@ export function flushOfflineOutbox(
   hostKey: string,
   sender: OfflineOutboxSender,
   storage: OfflineOutboxStorageAdapter = DEFAULT_OUTBOX_STORAGE,
-  options?: { automatic?: boolean },
+  options?: OutboxFlushOptions,
 ): Promise<{ sentIds: string[]; remaining: OfflineOutboxItem[] }> {
   return flushOfflineOutboxWithStorage(hostKey, sender, storage, options);
 }
