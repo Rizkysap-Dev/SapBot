@@ -6,7 +6,7 @@ import type {
   SkillStudioDetail,
   SkillSummary,
 } from "@sapbot/contracts";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import type { SapBotMobileClient } from "../../client";
 import { useI18n } from "../../i18n";
@@ -39,25 +39,73 @@ export function AgentInspectorModal({ visible, agent, client, onClose }: AgentIn
   const [newMemory, setNewMemory] = useState("");
   const [savingMem, setSavingMem] = useState(false);
   const [impactPreview, setImpactPreview] = useState<MemoryCorrectionImpactPreview | null>(null);
+  const mountedRef = useRef(true);
+  const sessionRef = useRef(0);
+  const loadRequestRef = useRef(0);
+  const skillDetailRequestRef = useRef(0);
   const previewRequest = useRef(0);
+  const savingMemSessionRef = useRef<number | null>(null);
+  const applyingSessionRef = useRef<number | null>(null);
+  const installingSkillSessionRef = useRef<number | null>(null);
   const [correctionMode, setCorrectionMode] = useState<MemoryCorrectionApplyMode>("project-only");
   const [loadingImpact, setLoadingImpact] = useState(false);
   const [applyingImpact, setApplyingImpact] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      sessionRef.current += 1;
+      loadRequestRef.current += 1;
+      skillDetailRequestRef.current += 1;
+      previewRequest.current += 1;
+    };
+  }, []);
+
   const resetPreview = useCallback(() => {
-    previewRequest.current++;
+    previewRequest.current += 1;
     setLoadingImpact(false);
     setImpactPreview(null);
   }, []);
-  useEffect(() => {
-    resetPreview();
+
+  useLayoutEffect(() => {
+    sessionRef.current += 1;
+    loadRequestRef.current += 1;
+    skillDetailRequestRef.current += 1;
+    previewRequest.current += 1;
+    savingMemSessionRef.current = null;
+    applyingSessionRef.current = null;
+    installingSkillSessionRef.current = null;
+    setMemories([]);
+    setSkills([]);
+    setSelectedSkillPath(null);
+    setSelectedSkillDetail(null);
+    setLoadingSkillDetail(false);
+    setSkillUrlInput("");
+    setInstallingSkill(false);
+    setLoading(false);
     setNewMemory("");
+    setSavingMem(false);
+    setImpactPreview(null);
+    setLoadingImpact(false);
+    setApplyingImpact(false);
     setCorrectionMode("project-only");
-  }, [visible, agent?.id, client, resetPreview]);
+    setError(null);
+    return () => {
+      sessionRef.current += 1;
+      loadRequestRef.current += 1;
+      skillDetailRequestRef.current += 1;
+      previewRequest.current += 1;
+    };
+  }, [visible, agent?.id, client]);
 
   const loadData = useCallback(async () => {
     if (!client || !agent) return;
+    const session = sessionRef.current;
+    const request = ++loadRequestRef.current;
+    const isCurrent = () =>
+      mountedRef.current && sessionRef.current === session && loadRequestRef.current === request;
     setLoading(true);
     setError(null);
     try {
@@ -65,12 +113,16 @@ export function AgentInspectorModal({ visible, agent, client, onClose }: AgentIn
         client.listMemories(agent.id).catch(() => []),
         client.listSkills(agent.id).catch(() => []),
       ]);
+      if (!isCurrent()) return;
       setMemories(mems);
       setSkills(sks);
     } catch (err) {
+      if (!isCurrent()) return;
       setError(err instanceof Error ? err.message : String(err));
     } finally {
-      setLoading(false);
+      if (isCurrent()) {
+        setLoading(false);
+      }
     }
   }, [client, agent]);
 
@@ -81,97 +133,132 @@ export function AgentInspectorModal({ visible, agent, client, onClose }: AgentIn
   }, [visible, agent, client, loadData]);
 
   const handleAddMemory = async () => {
-    if (!client || !agent || !newMemory.trim() || savingMem) return;
+    const content = newMemory.trim();
+    const session = sessionRef.current;
+    if (!client || !agent || !content || savingMem || savingMemSessionRef.current === session) return;
+    const isCurrent = () => mountedRef.current && sessionRef.current === session;
+    savingMemSessionRef.current = session;
     setSavingMem(true);
     setError(null);
     try {
       await client.createMemory({
         agentId: agent.id,
-        content: newMemory.trim(),
+        content,
         tags: ["mobile"],
       });
+      if (!isCurrent()) return;
       setNewMemory("");
       setImpactPreview(null);
       await loadData();
     } catch (err) {
+      if (!isCurrent()) return;
       setError(err instanceof Error ? err.message : String(err));
     } finally {
-      setSavingMem(false);
+      if (savingMemSessionRef.current === session) {
+        savingMemSessionRef.current = null;
+      }
+      if (isCurrent()) {
+        setSavingMem(false);
+      }
     }
   };
 
   const handlePreviewCorrectionImpact = async () => {
-    if (!client || !agent || !newMemory.trim() || loadingImpact) return;
+    const content = newMemory.trim();
+    const session = sessionRef.current;
+    if (!client || !agent || !content || loadingImpact) return;
     const request = ++previewRequest.current;
+    const isCurrent = () =>
+      mountedRef.current && sessionRef.current === session && previewRequest.current === request;
     setImpactPreview(null);
     setLoadingImpact(true);
     setError(null);
     try {
       const preview = await client.previewMemoryCorrectionImpact({
         agentId: agent.id,
-        newContent: newMemory.trim(),
+        newContent: content,
         mode: correctionMode,
         scope: "private",
       });
-      if (request !== previewRequest.current) return;
+      if (!isCurrent()) return;
       if (!preview.revision)
         throw new Error(
           tr("Update the host to preview corrections.", "Perbarui host untuk meninjau koreksi."),
         );
       setImpactPreview(preview);
     } catch (err) {
-      if (request !== previewRequest.current) return;
+      if (!isCurrent()) return;
       setError(err instanceof Error ? err.message : String(err));
     } finally {
-      if (request === previewRequest.current) setLoadingImpact(false);
+      if (isCurrent()) setLoadingImpact(false);
     }
   };
 
   const handleApplyScopedCorrection = async (mode: MemoryCorrectionApplyMode) => {
-    if (!client || !agent || !newMemory.trim() || applyingImpact) return;
+    const content = newMemory.trim();
+    const session = sessionRef.current;
+    if (!client || !agent || !content || applyingImpact || applyingSessionRef.current === session) return;
     if (!impactPreview?.revision) return;
     const expectedRevision = impactPreview.revision;
     resetPreview();
     const request = previewRequest.current;
+    const isCurrent = () =>
+      mountedRef.current && sessionRef.current === session && previewRequest.current === request;
+    applyingSessionRef.current = session;
     setApplyingImpact(true);
     setError(null);
     try {
       const result = await client.applyMemoryCorrectionWithScope({
         expectedRevision,
         agentId: agent.id,
-        newContent: newMemory.trim(),
+        newContent: content,
         mode,
         tags: ["mobile", "corrected"],
         scope: "private",
       });
-      if (request !== previewRequest.current) return;
+      if (!isCurrent()) return;
       if (!result.applied) throw new Error(tr("Correction was not applied.", "Koreksi tidak diterapkan."));
       setCorrectionMode("project-only");
       setNewMemory("");
       setImpactPreview(null);
       await loadData();
     } catch (err) {
+      if (!isCurrent()) return;
       setError(err instanceof Error ? err.message : String(err));
     } finally {
-      setApplyingImpact(false);
+      if (applyingSessionRef.current === session) {
+        applyingSessionRef.current = null;
+      }
+      if (mountedRef.current && sessionRef.current === session) {
+        setApplyingImpact(false);
+      }
     }
   };
 
   const handleDeleteMemory = async (memId: string) => {
     if (!client) return;
+    const session = sessionRef.current;
+    const isCurrent = () => mountedRef.current && sessionRef.current === session;
     try {
       await client.deleteMemory(memId);
+      if (!isCurrent()) return;
       setMemories((prev) => prev.filter((m) => m.id !== memId));
     } catch (err) {
+      if (!isCurrent()) return;
       setError(err instanceof Error ? err.message : String(err));
     }
   };
 
   const handleToggleSkillDetail = async (skillPath: string) => {
     if (!client) return;
+    const session = sessionRef.current;
+    const request = ++skillDetailRequestRef.current;
+    const isCurrent = () =>
+      mountedRef.current && sessionRef.current === session && skillDetailRequestRef.current === request;
     if (selectedSkillPath === skillPath) {
       setSelectedSkillPath(null);
       setSelectedSkillDetail(null);
+      setLoadingSkillDetail(false);
       return;
     }
     setSelectedSkillPath(skillPath);
@@ -180,41 +267,62 @@ export function AgentInspectorModal({ visible, agent, client, onClose }: AgentIn
     setError(null);
     try {
       const detail = await client.getSkillStudioDetail(skillPath);
+      if (!isCurrent()) return;
       setSelectedSkillDetail(detail);
     } catch (err) {
+      if (!isCurrent()) return;
       setError(err instanceof Error ? err.message : String(err));
     } finally {
-      setLoadingSkillDetail(false);
+      if (isCurrent()) {
+        setLoadingSkillDetail(false);
+      }
     }
   };
 
   const handleDeleteSkill = async (skillPath: string) => {
     if (!client) return;
+    const session = sessionRef.current;
+    const isCurrent = () => mountedRef.current && sessionRef.current === session;
     setError(null);
     try {
       await client.deleteSkill(skillPath);
+      if (!isCurrent()) return;
       setSkills((prev) => prev.filter((s) => s.path !== skillPath));
       if (selectedSkillPath === skillPath) {
+        skillDetailRequestRef.current += 1;
         setSelectedSkillPath(null);
         setSelectedSkillDetail(null);
+        setLoadingSkillDetail(false);
       }
     } catch (err) {
+      if (!isCurrent()) return;
       setError(err instanceof Error ? err.message : String(err));
     }
   };
 
   const handleInstallSkillFromUrl = async () => {
-    if (!client || !agent || !skillUrlInput.trim() || installingSkill) return;
+    const url = skillUrlInput.trim();
+    const session = sessionRef.current;
+    if (!client || !agent || !url || installingSkill || installingSkillSessionRef.current === session) return;
+    const isCurrent = () => mountedRef.current && sessionRef.current === session;
+    installingSkillSessionRef.current = session;
     setInstallingSkill(true);
     setError(null);
     try {
-      await client.installSkillFromUrl(skillUrlInput.trim(), agent.id);
+      await client.installSkillFromUrl(url, agent.id);
+      if (!isCurrent()) return;
       setSkillUrlInput("");
       await loadData();
     } catch (err) {
+      if (!isCurrent()) return;
       setError(err instanceof Error ? err.message : String(err));
     } finally {
-      setInstallingSkill(false);
+      if (installingSkillSessionRef.current === session) {
+        installingSkillSessionRef.current = null;
+      }
+      if (isCurrent()) {
+        setInstallingSkill(false);
+      }
     }
   };
 
