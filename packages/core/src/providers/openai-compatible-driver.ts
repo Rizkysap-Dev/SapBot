@@ -54,6 +54,7 @@ export class OpenAiCompatibleDriver implements ProviderDriver {
         modelLabels: synced.labels,
         modelBadges: synced.badges,
         modelSource: synced.source,
+        detectedModels: synced.detectedModels,
         modelsUpdatedAt: synced.updatedAt,
         note:
           synced.detail ??

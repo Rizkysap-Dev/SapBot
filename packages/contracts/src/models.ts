@@ -549,6 +549,7 @@ export const ProviderAvailabilitySchema = z.object({
   modelLabels: z.record(z.string(), z.string()).optional(),
   modelBadges: z.record(z.string(), z.enum(["new"])).optional(),
   modelSource: z.enum(["live", "cache", "catalog"]).optional(),
+  detectedModels: z.array(z.string()).optional(),
   modelsUpdatedAt: z.string().nullable().optional(),
   note: z.string().nullable(),
   compatibilityStatus: z.enum(["supported", "graceful", "unsupported", "broken", "unknown"]).optional(),

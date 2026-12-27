@@ -56,6 +56,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { providerGuidance } from "../../../../shared/chat-recovery.js";
 import {
   createChatAutoScrollState,
   handleScrollUpdate,
@@ -333,6 +334,12 @@ export const ChatWorkspaceView = memo(function ChatWorkspaceView({
   const scrollStateRef = useRef(createChatAutoScrollState(true));
   const touchStartYRef = useRef<number | null>(null);
   const activeAgentId = selectedAgent?.id ?? null;
+  const agentProvider = providers.find((item) => item.id === selectedAgent?.providerId);
+  const guidance =
+    selectedAgent && providers.length
+      ? providerGuidance(agentProvider, selectedAgent.providerId, selectedAgent.model, t)
+      : null;
+  const isLocalProvider = selectedAgent?.providerId === "ollama" || selectedAgent?.providerId === "lmstudio";
   const hiddenThreads = threads.filter((th) => th.isHidden);
   const [isDraggingFiles, setIsDraggingFiles] = useState(false);
   const [confirmDeleteThreadInMenu, setConfirmDeleteThreadInMenu] = useState(false);
@@ -1325,7 +1332,9 @@ export const ChatWorkspaceView = memo(function ChatWorkspaceView({
                             `No messages matching "${chatSearchQuery}"`,
                             `Tidak ada pesan yang cocok dengan "${chatSearchQuery}"`,
                           )
-                        : t(`${selectedAgent.name} is ready`, `${selectedAgent.name} siap`)}
+                        : guidance || !agentProvider
+                          ? t(`${selectedAgent.name} created`, `${selectedAgent.name} sudah dibuat`)
+                          : t(`Chat with ${selectedAgent.name}`, `Mengobrol dengan ${selectedAgent.name}`)}
                   </h2>
                   <p className="mx-auto mt-1 max-w-md text-xs leading-relaxed text-[color:var(--k3-text-secondary)]">
                     {selectedAgent.role || t("Workspace-isolated AI agent.", "Agen AI terisolasi workspace.")}{" "}
@@ -1682,7 +1691,7 @@ export const ChatWorkspaceView = memo(function ChatWorkspaceView({
 
           <div className="relative px-4 pt-1.5 pb-3.5">
             <AnimatePresence>
-              {showScrollToBottom && (
+              {visibleMessages.length > 0 && showScrollToBottom && (
                 <motion.button
                   type="button"
                   initial={{ opacity: 0, y: 8, scale: 0.95 }}
@@ -1843,28 +1852,27 @@ export const ChatWorkspaceView = memo(function ChatWorkspaceView({
                 </div>
               )}
 
-              {(() => {
-                const agentProv = providers.find((p) => p.id === selectedAgent.providerId);
-                const provReady = Boolean(agentProv?.configured || agentProv?.available);
-                if (providers.length === 0 || provReady) return null;
-                return (
-                  <div className="mb-2 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
-                    <span>
-                      {t(
-                        `Provider "${agentProv?.displayName ?? selectedAgent.providerId}" is not connected yet. Add an API key or sign in before sending a message.`,
-                        `Penyedia "${agentProv?.displayName ?? selectedAgent.providerId}" belum terhubung. Tambahkan Kunci API atau masuk terlebih dahulu sebelum mengirim pesan.`,
-                      )}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={onOpenManageProviders}
-                      className="k3-cta-primary shrink-0 rounded-lg px-2.5 py-1 text-[11px] font-semibold"
-                    >
-                      {t("Connect Provider →", "Hubungkan Penyedia →")}
-                    </button>
-                  </div>
-                );
-              })()}
+              {guidance && (
+                <div
+                  role="status"
+                  className="mb-2 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-xs text-[color:var(--k3-text-primary)]"
+                >
+                  <span>{guidance}</span>
+                  <button
+                    type="button"
+                    onClick={
+                      isLocalProvider || agentProvider?.configured
+                        ? () => void onRefreshProviders(true)
+                        : onOpenManageProviders
+                    }
+                    className="k3-cta-primary shrink-0 rounded-lg px-2.5 py-1 text-[11px] font-semibold"
+                  >
+                    {isLocalProvider || agentProvider?.configured
+                      ? t("Check again", "Periksa lagi")
+                      : t("Connect provider", "Hubungkan penyedia")}
+                  </button>
+                </div>
+              )}
               {retryNotice}
               <ChatComposer
                 key={serverId}
