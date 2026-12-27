@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { readdir, stat, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import {
@@ -53,7 +53,7 @@ import { estimateModelCostUsd } from "../storage/account-pool-store.js";
 import type { SapBotDatabase } from "../storage/database.js";
 import { resolveAgentByIdOrName } from "../tools/builtin-collab-tools.js";
 import type { SapBotToolEngine } from "../tools/builtin-tools.js";
-import type { DelegateToAgentInput, DelegateToAgentResult } from "../tools/builtin-types.js";
+import type { DelegateToAgentInput, DelegateToAgentResult, DelegationTrace } from "../tools/builtin-types.js";
 import type { ShadowCheckpointManager } from "../tools/checkpoint-manager.js";
 import type { InteractionManager } from "../tools/interaction-manager.js";
 import type { McpBridgeServer } from "../tools/mcp-bridge-server.js";
@@ -90,6 +90,7 @@ const QueuedContext = SendMessageInputSchema.pick({
   overrideReasoningEffort: true,
 }).extend({
   userMessageId: z.string().min(1),
+  trace: z.object({ rootId: z.string().min(1), chain: z.array(z.string().min(1)).min(1).max(3) }).optional(),
   nonInteractive: z.boolean().optional(),
   triggerOrigin: z.enum(["owner", "bridge", "webhook", "routine", "workflow", "remote-desktop"]).optional(),
 });
@@ -200,7 +201,7 @@ export interface TurnRunnerDeps {
   runQuickPrompt: TurnRunner["runQuickPrompt"];
   sendAgentMail: (
     input: SendAgentMailInput,
-    options?: { triggerOrigin?: MacNodeTriggerOrigin },
+    options?: { triggerOrigin?: MacNodeTriggerOrigin; trace?: DelegationTrace },
   ) => Promise<AgentMailItem>;
 }
 
@@ -428,6 +429,7 @@ export class TurnRunner {
     string,
     {
       userMessageId?: string;
+      trace?: DelegationTrace;
       voiceTurn?: boolean;
       overrideProviderId?: string | null;
       overrideModel?: string | null;
@@ -584,6 +586,9 @@ export class TurnRunner {
         const context = QueuedContext.parse(JSON.parse(row.context));
         const message = this.deps.db.getMessage(context.userMessageId);
         if (
+          (context.trace &&
+            (context.trace.chain.at(-1) !== row.agentId ||
+              new Set(context.trace.chain).size !== context.trace.chain.length)) ||
           !message ||
           message.threadId !== row.threadId ||
           message.agentId !== row.agentId ||
@@ -820,7 +825,7 @@ export class TurnRunner {
 
   async sendMessage(
     input: SendMessageInput,
-    options?: { nonInteractive?: boolean; triggerOrigin?: MacNodeTriggerOrigin },
+    options?: { nonInteractive?: boolean; triggerOrigin?: MacNodeTriggerOrigin; trace?: DelegationTrace },
   ): Promise<SendMessageResult> {
     if (this.deps.isDisposed()) {
       throw new Error("Orchestrator is disposed.");
@@ -833,14 +838,43 @@ export class TurnRunner {
       throw new Error(`Agent "${input.agentId}" does not exist`);
     }
 
+    const { operationId } = input;
+    const digest = operationId
+      ? createHash("sha256")
+          .update(
+            JSON.stringify([
+              input.agentId,
+              input.threadId,
+              input.prompt,
+              input.attachmentPaths ?? [],
+              input.overrideProviderId,
+              input.overrideModel,
+              input.overrideReasoningEffort,
+              Boolean(input.voiceTurn),
+            ]),
+          )
+          .digest("hex")
+      : "";
+    const replay = (userMessage: Message) => {
+      const originalThread = this.deps.db.getThread(userMessage.threadId);
+      if (!originalThread || originalThread.agentId !== agent.id)
+        throw new Error("Original thread unavailable.");
+      return { agent, thread: originalThread, userMessage, queued: false };
+    };
+    if (operationId) {
+      const existing = this.deps.db.getAcceptedMessage(operationId, digest);
+      if (existing) return replay(existing);
+    }
     const requestedThread = input.threadId ? this.deps.db.getThread(input.threadId) : null;
+    if (operationId && input.threadId && requestedThread?.agentId !== agent.id)
+      throw new Error("Original thread unavailable.");
     let thread =
       (requestedThread && requestedThread.agentId === agent.id ? requestedThread : null) ??
       (agent.activeThreadId ? this.deps.db.getThread(agent.activeThreadId) : null);
 
     if (!thread) {
       thread = this.deps.createThread(agent.id, "Main Thread");
-    } else if (agent.activeThreadId !== thread.id) {
+    } else if (!operationId && agent.activeThreadId !== thread.id) {
       this.deps.db.setActiveThread(agent.id, thread.id);
     }
 
@@ -851,14 +885,40 @@ export class TurnRunner {
     const attachments = await resolveAttachments(validatedAttachmentPaths);
     if (this.deps.isDisposed() || this.deps.isEstopEngaged?.())
       throw new Error("Execution stopped before enqueue.");
-    const userMessage = this.deps.db.createMessage({
-      threadId: thread.id,
-      agentId: agent.id,
-      role: "user",
-      content: input.prompt,
-      attachments,
-      status: "completed",
-    });
+    const createUserMessage = () =>
+      this.deps.db.createMessage({
+        threadId: thread.id,
+        agentId: agent.id,
+        role: "user",
+        content: input.prompt,
+        attachments,
+        status: "completed",
+      });
+    const enqueue = (userMessage: Message) =>
+      this.deps.db.enqueueMessage({
+        agentId: agent.id,
+        threadId: thread.id,
+        prompt: input.prompt,
+        attachments,
+        context: {
+          trace: options?.trace,
+          userMessageId: userMessage.id,
+          voiceTurn: input.voiceTurn,
+          overrideProviderId: input.overrideProviderId,
+          overrideModel: input.overrideModel,
+          overrideReasoningEffort: input.overrideReasoningEffort,
+          nonInteractive: options?.nonInteractive,
+          triggerOrigin: options?.triggerOrigin,
+        },
+      });
+    const accepted = operationId
+      ? this.deps.db.acceptClientMessage(operationId, digest, () => {
+          const userMessage = createUserMessage();
+          return { userMessage, enqueued: enqueue(userMessage) };
+        })
+      : null;
+    if (accepted && !accepted.enqueued) return replay(accepted.userMessage);
+    const userMessage = accepted?.userMessage ?? createUserMessage();
     this.deps.emit({ type: "message.created", message: userMessage });
 
     const canLiveSteer =
@@ -880,7 +940,7 @@ export class TurnRunner {
         ? agent.busyMessageMode
         : this.deps.db.getPersonalSettings().busyMessageMode;
 
-    if (!input.separateTurn && canLiveSteer && effectiveBusyMode === "steer") {
+    if (!accepted && !input.separateTurn && canLiveSteer && effectiveBusyMode === "steer") {
       const steers = this.pendingSteers.get(agent.id) ?? [];
       const attachmentSuffix =
         attachments.length > 0 ? `\n[Attached: ${attachments.map((a) => a.name).join(", ")}]` : "";
@@ -906,21 +966,7 @@ export class TurnRunner {
       };
     }
 
-    const enqueued = this.deps.db.enqueueMessage({
-      agentId: agent.id,
-      threadId: thread.id,
-      prompt: input.prompt,
-      attachments,
-      context: {
-        userMessageId: userMessage.id,
-        voiceTurn: input.voiceTurn,
-        overrideProviderId: input.overrideProviderId,
-        overrideModel: input.overrideModel,
-        overrideReasoningEffort: input.overrideReasoningEffort,
-        nonInteractive: options?.nonInteractive,
-        triggerOrigin: options?.triggerOrigin,
-      },
-    });
+    const enqueued = accepted?.enqueued ?? enqueue(userMessage);
     if (options?.nonInteractive) {
       this.nonInteractiveQueueItemIds.add(enqueued.id);
     }
@@ -930,6 +976,7 @@ export class TurnRunner {
       this.queueItemOrigins.set(enqueued.id, "bridge");
     }
     this.queueItemOverrides.set(enqueued.id, {
+      trace: options?.trace,
       userMessageId: userMessage.id,
       voiceTurn: input.voiceTurn,
       overrideProviderId: input.overrideProviderId,
@@ -1569,7 +1616,8 @@ export class TurnRunner {
       serverSettings,
       nonInteractive,
       triggerOrigin,
-      delegationChain: [agent.id],
+      delegationChain: turnOverrides?.trace?.chain ?? [agent.id],
+      delegationRootId: turnOverrides?.trace?.rootId ?? assistantMessage.id,
       emitBlock: (block: MessageBlock) => {
         blocks.push(block);
         if (this.deps.isDisposed() || !this.deps.db.getMessage(assistantMessage.id)) return;
@@ -1651,19 +1699,26 @@ export class TurnRunner {
         for (let acctAttempt = 0; acctAttempt < maxAccountAttempts; acctAttempt += 1) {
           if (controller.signal.aborted) break;
           turnError = null;
-          if (
-            (candidate.isBackup || acctAttempt > 0) &&
-            textContent.length > 0 &&
-            !textContent.endsWith("\n\n")
-          ) {
-            const divider = textContent.endsWith("\n") ? "\n" : "\n\n";
-            textContent += divider;
+          if (textContent || blocks.length || generatedAttachments.length) {
+            // The next attempt owns the visible answer. Retain tool history for review.
+            textContent = "";
+            blocks.length = 0;
+            generatedAttachments.length = 0;
+            const notice = "\n[Previous attempt failed. Discarded its unfinished reply.]\n";
+            reasoningContent += notice;
+            this.deps.db.updateMessage(assistantMessage.id, {
+              content: "",
+              reasoning: reasoningContent,
+              blocks,
+              attachments: generatedAttachments,
+            });
             this.deps.emit({
               type: "message.delta",
               agentId: agent.id,
               threadId: item.threadId,
               messageId: assistantMessage.id,
-              textDelta: divider,
+              resetText: true,
+              reasoningDelta: notice,
             });
           }
           if (candidate.isBackup && acctAttempt === 0) {
@@ -2374,6 +2429,7 @@ export class TurnRunner {
       nonInteractive?: boolean;
       triggerOrigin?: MacNodeTriggerOrigin;
       delegationChain?: readonly string[];
+      delegationRootId?: string;
       onAttachment?: (attachment: AttachmentRef) => void;
       attachments?: AttachmentRef[];
       minimalContext?: boolean;
@@ -2603,6 +2659,7 @@ export class TurnRunner {
             nonInteractive: overrides?.nonInteractive,
             triggerOrigin: overrides?.triggerOrigin ?? (overrides?.nonInteractive ? "bridge" : "owner"),
             delegationChain: overrides?.delegationChain ?? [agent.id],
+            delegationRootId: overrides?.delegationRootId ?? quickRunKey,
             emitBlock: () => {},
             addAttachment: (att: AttachmentRef) => {
               overrides?.onAttachment?.(att);
@@ -2947,7 +3004,10 @@ export class TurnRunner {
           attachmentPaths: [],
           autoTriggerTurn: true,
         },
-        { triggerOrigin: input.triggerOrigin ?? "bridge" },
+        {
+          triggerOrigin: input.triggerOrigin ?? "bridge",
+          trace: { chain, rootId: input.delegationRootId ?? randomUUID() },
+        },
       );
       return {
         ok: true,
@@ -3029,6 +3089,7 @@ export class TurnRunner {
         threadId: targetThread.id,
         signal: timeoutController.signal,
         delegationChain: [...chain, target.id],
+        delegationRootId: input.delegationRootId,
         nonInteractive: input.nonInteractive,
         triggerOrigin: input.triggerOrigin,
         checkpointRunKey: syncCheckpointRunKey,

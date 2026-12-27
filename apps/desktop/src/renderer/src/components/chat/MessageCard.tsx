@@ -506,6 +506,64 @@ export function StepsDrawerCard({
   );
 }
 
+function ArtifactResult({ id, version, title }: { id: string; version: number; title: string }) {
+  const { t } = useI18n();
+  const [open, setOpen] = useState(false);
+  const [content, setContent] = useState<string | null>(null);
+  const [unavailable, setUnavailable] = useState(false);
+  useEffect(() => {
+    if (!open) return;
+    let active = true;
+    setContent(null);
+    setUnavailable(false);
+    window.sapbot
+      .listArtifactVersions(id)
+      .then((rows) => {
+        if (!active) return;
+        const match = rows.find((row) => row.artifactId === id && row.version === version);
+        if (match) setContent(match.content);
+        else setUnavailable(true);
+      })
+      .catch(() => {
+        if (active) setUnavailable(true);
+      });
+    return () => {
+      active = false;
+    };
+  }, [open, id, version]);
+  return (
+    <>
+      <button
+        type="button"
+        onClick={() => setOpen(true)}
+        className="inline-flex max-w-[14rem] items-center gap-1 rounded-full border border-violet-500/30 bg-violet-500/10 px-2 py-0.5 text-[10.5px] text-[color:var(--k3-text-primary)]"
+      >
+        <span className="truncate">{title}</span> v{version}
+      </button>
+      <MotionDialog
+        open={open}
+        onClose={() => setOpen(false)}
+        ariaLabel={title}
+        panelClassName="k3-pane flex max-h-[85vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl shadow-2xl"
+      >
+        <div className="flex items-center justify-between gap-3 p-4">
+          <h3 className="truncate font-semibold">
+            {title} · v{version}
+          </h3>
+          <button type="button" className="k3-cta-secondary px-3 py-1" onClick={() => setOpen(false)}>
+            {t("Close", "Tutup")}
+          </button>
+        </div>
+        <pre className="overflow-auto whitespace-pre-wrap break-words p-4 text-sm">
+          {unavailable
+            ? t("This version is unavailable.", "Versi ini tidak tersedia.")
+            : (content ?? t("Loading…", "Memuat…"))}
+        </pre>
+      </MotionDialog>
+    </>
+  );
+}
+
 export interface MessageCardProps {
   message: Message;
   isSuperseded?: boolean;
@@ -1060,7 +1118,7 @@ export function MessageCard({
         >
           {deliverables.length > 0 && !isStreamingMessage ? (
             <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-emerald-500/25 bg-emerald-500/8 px-2.5 py-1.5 text-[11px]">
-              <span className="inline-flex items-center gap-1 font-semibold text-emerald-300">
+              <span className="inline-flex items-center gap-1 font-semibold text-[color:var(--k3-status-safe)]">
                 <Sparkles className="h-3 w-3" />
                 {t("Deliverables", "Hasil Kerja")}:
               </span>
@@ -1082,18 +1140,20 @@ export function MessageCard({
                     type="button"
                     onClick={() => onOpenExternalLink(item.target)}
                     title={item.target}
-                    className="inline-flex max-w-[14rem] items-center gap-1 rounded-full border border-sky-500/30 bg-[var(--k3-bg-elevated)] px-2 py-0.5 text-[10.5px] text-sky-300 transition hover:border-sky-400"
+                    className="inline-flex max-w-[14rem] items-center gap-1 rounded-full border border-sky-500/30 bg-[var(--k3-bg-elevated)] px-2 py-0.5 text-[10.5px] text-[color:var(--k3-text-primary)] transition hover:border-sky-400"
                   >
                     <ExternalLink className="h-3 w-3 shrink-0" />
                     <span className="truncate">{item.label}</span>
                   </button>
                 ) : (
-                  <span
-                    key={`${item.kind}:${item.target}`}
-                    className="inline-flex max-w-[14rem] items-center gap-1 rounded-full border border-violet-500/30 bg-violet-500/10 px-2 py-0.5 text-[10.5px] text-violet-200"
-                  >
-                    <span className="truncate">{item.label}</span>
-                  </span>
+                  item.version && (
+                    <ArtifactResult
+                      key={JSON.stringify([item.target, item.version])}
+                      id={item.target}
+                      title={item.label}
+                      version={item.version}
+                    />
+                  )
                 ),
               )}
             </div>

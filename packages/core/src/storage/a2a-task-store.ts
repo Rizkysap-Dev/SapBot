@@ -71,7 +71,8 @@ export class A2ATaskStore {
            history_json = excluded.history_json,
            artifacts_json = excluded.artifacts_json,
            metadata_json = excluded.metadata_json,
-           updated_at = excluded.updated_at`,
+           updated_at = excluded.updated_at
+         WHERE a2a_tasks.state IN ('submitted','working')`,
       )
       .run(
         task.id,
@@ -91,7 +92,7 @@ export class A2ATaskStore {
       this.#db
         .prepare(
           `DELETE FROM a2a_tasks
-           WHERE id NOT IN (
+           WHERE state IN ('completed','failed','canceled') AND id NOT IN (
              SELECT id FROM a2a_tasks ORDER BY updated_at DESC, rowid DESC LIMIT ?
            )`,
         )

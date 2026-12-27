@@ -742,7 +742,7 @@ export function TransferBackupSection({
                   "Otomatiskan agen, kanal, alur kerja, dan situs hosted SapBot langsung dari terminal, skrip, atau Raycast/Alfred:",
                 )}
           </p>
-          <pre className="k3-surface overflow-x-auto rounded-xl p-3 font-mono text-[11px] text-emerald-300">
+          <pre className="k3-surface whitespace-pre-wrap [overflow-wrap:anywhere] rounded-xl p-3 font-mono text-[11px] text-emerald-300">
             {isRemote
               ? `SAPBOT_BRIDGE_URL=${remoteState?.activeUrl ?? "https://vps.example.com"} SAPBOT_BRIDGE_TOKEN=<token> node sapbot-cli.mjs status\n# Or directly on the VPS host:\nSAPBOT_DATA_DIR=${appInfo?.dbPath ? appInfo.dbPath.replace(/\/sapbot\.db$/, "") : "/data/sapbot"} node sapbot-cli.mjs agents send <agentId> "Summarize today's changes"`
               : `node "${getCliDefaultPath(appInfo?.platform)}" status\nnode "${getCliDefaultPath(appInfo?.platform)}" agents send <agentId> "Summarize today's changes"`}

@@ -195,6 +195,7 @@ export const WsServerEventSchema = z
       agentId: z.string(),
       threadId: z.string(),
       messageId: z.string(),
+      resetText: z.boolean().optional(),
       textDelta: z.string().optional(),
       reasoningDelta: z.string().optional(),
       toolCall: ToolCallRecordSchema.optional(),

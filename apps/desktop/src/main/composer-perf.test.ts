@@ -67,6 +67,14 @@ describe("Desktop Composer & Stream Performance Helpers", () => {
     assert.equal(store.has("k1"), false);
   });
 
+  it("replaces a failed draft even when the next attempt arrives in the same batch", () => {
+    const pending = new Map<string, AccumulatedMessageDelta>();
+    accumulateMessageDelta(pending, { messageId: "m", textDelta: " failed" });
+    accumulateMessageDelta(pending, { messageId: "m", resetText: true });
+    accumulateMessageDelta(pending, { messageId: "m", textDelta: "retry" });
+    assert.equal(applyAccumulatedMessageDeltas([makeMessage("m", "old")], pending)[0]?.content, "retry");
+  });
+
   it("accumulates and applies message.delta batches while preserving referential identity of unchanged messages", () => {
     const msg1 = makeMessage("m1", "Static previous reply");
     const msg2 = makeMessage("m2", "Hello");

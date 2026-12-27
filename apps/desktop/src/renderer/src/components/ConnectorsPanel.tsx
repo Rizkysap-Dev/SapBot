@@ -730,7 +730,7 @@ export function ConnectorsPanel({
                     setBwBusy(false);
                   }
                 }}
-                className="sapbot-solid-accent shrink-0 rounded-lg bg-violet-500 px-3 py-1.5 text-xs font-semibold text-white hover:bg-violet-400 disabled:opacity-60"
+                className="sapbot-solid-accent shrink-0 rounded-lg bg-violet-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-violet-700 disabled:opacity-60"
               >
                 {bwBusy ? t("Unlocking...", "Membuka...") : t("Login & Unlock", "Login & Buka")}
               </button>

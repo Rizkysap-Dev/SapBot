@@ -265,7 +265,7 @@ export class SwarmAndByoaStore {
              error = COALESCE(?, error),
              started_at = COALESCE(?, started_at),
              completed_at = COALESCE(?, completed_at)
-         WHERE id = ?`,
+         WHERE id = ? AND (status IN ('queued', 'running') OR ? IS NULL)`,
       )
       .run(
         patch.status ?? null,
@@ -278,6 +278,7 @@ export class SwarmAndByoaStore {
         patch.startedAt ?? null,
         patch.completedAt ?? null,
         workerId,
+        patch.status ?? null,
       );
   }
 

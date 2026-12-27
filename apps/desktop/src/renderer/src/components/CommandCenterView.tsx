@@ -42,7 +42,7 @@ export function CommandCenterView({
   const [overview, setOverview] = useState<CommandCenterOverview | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [confirmEngageEstop, setConfirmEngageEstop] = useState(false);
+  const [confirmRelease, setConfirmRelease] = useState(false);
   const [autoRefresh, setAutoRefresh] = useState(true);
   const [isVisible, setIsVisible] = useState(() =>
     typeof document !== "undefined" ? !document.hidden : true,
@@ -85,15 +85,20 @@ export function CommandCenterView({
     return () => window.clearInterval(timer);
   }, [autoRefresh, activeTab, isVisible, loadOverview]);
 
+  useEffect(() => setConfirmRelease(false), [overview?.estop.engagedAt, activeTab]);
   const handleToggleEstop = async () => {
     if (!overview || busyEstop) return;
     setBusyEstop(true);
     try {
       if (overview.estop.engaged) {
-        await window.sapbot.releaseEmergencyStop();
+        if (!confirmRelease) return;
+        setConfirmRelease(false);
+        const status = await window.sapbot.releaseEmergencyStop();
+        if (status.engaged)
+          throw new Error(t("Emergency Stop is still active.", "Penghentian darurat masih aktif."));
         onFlash(t("Emergency Stop released.", "Emergency Stop dinonaktifkan."));
       } else {
-        setConfirmEngageEstop(false);
+        setConfirmRelease(false);
         await window.sapbot.engageEmergencyStop({
           reason: "Triggered from Command Center",
           abortActiveRuns: true,
@@ -185,17 +190,17 @@ export function CommandCenterView({
               <span>{t("Refresh", "Muat Ulang")}</span>
             </button>
 
-            {overview?.estop.engaged ? (
+            {overview?.estop.engaged && !confirmRelease ? (
               <button
                 type="button"
-                onClick={() => void handleToggleEstop()}
+                onClick={() => setConfirmRelease(true)}
                 disabled={busyEstop || !overview}
                 className="k3-cta-primary inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold transition"
               >
                 <ShieldCheck className="h-3.5 w-3.5" />
                 <span>{t("Release ESTOP", "Lepas ESTOP")}</span>
               </button>
-            ) : confirmEngageEstop ? (
+            ) : overview?.estop.engaged && confirmRelease ? (
               <div className="inline-flex items-center gap-1.5">
                 <button
                   type="button"
@@ -204,11 +209,11 @@ export function CommandCenterView({
                   className="k3-cta-danger inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold transition"
                 >
                   <ShieldAlert className="h-3.5 w-3.5" />
-                  <span>{t("Confirm ESTOP", "Konfirmasi ESTOP")}</span>
+                  <span>{t("Confirm release", "Konfirmasi pelepasan")}</span>
                 </button>
                 <button
                   type="button"
-                  onClick={() => setConfirmEngageEstop(false)}
+                  onClick={() => setConfirmRelease(false)}
                   className="k3-cta-secondary px-2.5 py-1.5 text-xs"
                 >
                   {t("Cancel", "Batal")}
@@ -217,7 +222,7 @@ export function CommandCenterView({
             ) : (
               <button
                 type="button"
-                onClick={() => setConfirmEngageEstop(true)}
+                onClick={() => void handleToggleEstop()}
                 disabled={busyEstop || !overview}
                 className="k3-cta-danger inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold transition"
               >
@@ -405,7 +410,7 @@ export function CommandCenterView({
             <section className="k3-pane overflow-hidden">
               <div className="flex items-center justify-between border-b border-[var(--k3-border-subtle)] px-4 py-3">
                 <div className="flex items-center gap-2">
-                  <Lock className="h-3.5 w-3.5 text-[#3B9EFF]" />
+                  <Lock className="h-3.5 w-3.5 text-[color:var(--k3-status-accent)]" />
                   <h2 className="text-xs font-semibold text-[var(--k3-text-primary)]">
                     {t("Task Leases & Concurrency", "Task Lease & Konkurensi")}
                   </h2>
@@ -488,7 +493,7 @@ export function CommandCenterView({
                   {overview.recentAuditLogs.map((log) => (
                     <div key={log.id} className="px-4 py-2.5 text-xs">
                       <div className="flex items-center justify-between gap-2">
-                        <span className="font-mono text-[10.5px] font-semibold uppercase text-[#3B9EFF]">
+                        <span className="font-mono text-[10.5px] font-semibold uppercase text-[color:var(--k3-status-accent)]">
                           {log.category}
                         </span>
                         <span className="font-mono text-[10px] text-[var(--k3-text-tertiary)]">

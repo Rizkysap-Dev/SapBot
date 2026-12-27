@@ -152,7 +152,7 @@ describe("Desktop Productivity — Spotlight Quick Actions, Kanban Auto-Triage &
           name: "canvas_create_artifact",
           status: "completed",
           input: JSON.stringify({ title: "Q4 Architecture Plan" }),
-          output: "ok",
+          output: JSON.stringify({ id: "plan", title: "Q4 Architecture Plan", version: 1 }),
         },
       ],
     };
@@ -187,4 +187,36 @@ it("resets a provider-specific model only when the credential target changes", (
     providerId: "primary",
     model: "model-a",
   });
+});
+
+it("identifies artifact versions by tool result and ignores interrupted file writes", () => {
+  const msg: Pick<Message, "role" | "status" | "content" | "toolCalls"> = {
+    role: "assistant",
+    status: "completed",
+    content: "",
+    toolCalls: [
+      ["one", 1],
+      ["two", 1],
+      ["one", 2],
+    ].map(([id, version]) => ({
+      id: `${id}-${version}`,
+      name: "update_artifact",
+      status: "completed",
+      input: "{}",
+      output: JSON.stringify({ id, title: "Report", version }),
+    })),
+  };
+  assert.deepEqual(
+    extractMessageDeliverables(msg).map((x) => [x.target, x.version]),
+    [
+      ["one", 1],
+      ["two", 1],
+      ["one", 2],
+    ],
+  );
+  msg.toolCalls = [
+    { id: "write", name: "write_file", status: "running", input: JSON.stringify({ path: "report.md" }) },
+  ];
+  assert.deepEqual(extractMessageDeliverables(msg), []);
+  assert.deepEqual(extractMessageDeliverables({ ...msg, status: "interrupted" }), []);
 });

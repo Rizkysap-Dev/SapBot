@@ -1155,6 +1155,11 @@ export class MessagingStore {
       this.#db
         .prepare("DELETE FROM outbound_deliveries WHERE target_type = 'channel' AND target_id = ?")
         .run(id);
+      this.#db
+        .prepare(
+          "UPDATE routines SET enabled=0, last_status='error', last_output_preview='Target channel deleted. Choose a new destination.' WHERE target_channel_id=?",
+        )
+        .run(id);
       const changed = this.#db.prepare("DELETE FROM channels WHERE id = ?").run(id).changes > 0;
       if (changed) {
         this.#db

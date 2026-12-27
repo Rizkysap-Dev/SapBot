@@ -266,6 +266,12 @@ export interface ConfigImportBatchRecord {
 const CONFIG_IMPORT_BATCHES_SETTING = "setup_config_import_batches";
 const MAX_STORED_IMPORT_BATCHES = 20;
 
+export class MessageOperationConflict extends Error {
+  constructor() {
+    super("This operation was already accepted with different data or its message has been removed.");
+  }
+}
+
 export class SapBotDatabase {
   #db: DatabaseSync;
   #auditStore!: AuditStore;
@@ -623,6 +629,24 @@ export class SapBotDatabase {
   recoverInterruptedState(): void {
     const now = nowIso();
     this.#withTransaction(() => {
+      // These executions are owned by the local orchestrator. Leave submitted requests
+      // and separately managed external agents alone. Never replay an uncertain effect.
+      const reason = "Host stopped during execution. Verify results before retrying.";
+      this.#db
+        .prepare(
+          "UPDATE swarm_workers SET status='failed', error=?, completed_at=? WHERE status IN ('queued','running')",
+        )
+        .run(reason, now);
+      this.#db
+        .prepare(
+          "UPDATE swarm_sessions SET status='failed', summary=?, completed_at=? WHERE status='running'",
+        )
+        .run(reason, now);
+      this.#db
+        .prepare(
+          "UPDATE a2a_tasks SET state='failed', status_message=?, status_timestamp=?, updated_at=? WHERE state='working' AND agent_id IN (SELECT id FROM agents)",
+        )
+        .run(reason, now, now);
       this.#db.prepare("UPDATE agents SET status = 'idle', updated_at = ? WHERE status = 'running'").run(now);
       this.#db
         .prepare(
@@ -1460,6 +1484,38 @@ export class SapBotDatabase {
     attachmentId: string,
   ): { updated: Message | null; deleted: boolean } {
     return this.#messagingStore.removeMessageAttachment(messageId, attachmentId);
+  }
+
+  getAcceptedMessage(operationId: string, digest: string): Message | null {
+    const receipt = this.#db
+      .prepare("SELECT request_digest, message_id FROM client_message_receipts WHERE operation_id=?")
+      .get(operationId);
+    if (!receipt) return null;
+    if (receipt.request_digest !== digest || typeof receipt.message_id !== "string")
+      throw new MessageOperationConflict();
+    const message = this.getMessage(receipt.message_id);
+    if (!message) throw new MessageOperationConflict();
+    return message;
+  }
+
+  // The receipt, visible message and queue entry have one commit point. A cleared
+  // message leaves only an opaque operation ID, preventing a delayed retry from restoring it.
+  acceptClientMessage(
+    operationId: string,
+    digest: string,
+    create: () => { userMessage: Message; enqueued: QueueItem },
+  ) {
+    return this.#withTransaction(() => {
+      const existing = this.getAcceptedMessage(operationId, digest);
+      if (existing) return { userMessage: existing, enqueued: null };
+      const result = create();
+      this.#db
+        .prepare(
+          "INSERT INTO client_message_receipts(operation_id, request_digest, message_id) VALUES (?, ?, ?)",
+        )
+        .run(operationId, digest, result.userMessage.id);
+      return result;
+    });
   }
 
   enqueueMessage(params: {
@@ -2447,6 +2503,7 @@ export class SapBotDatabase {
         .prepare(
           `SELECT * FROM memories
            WHERE agent_id = ?
+             AND superseded_by_id IS NULL
              AND LOWER(TRIM(content)) = LOWER(?)
              AND scope = ?
              AND COALESCE(channel_id, '') = COALESCE(?, '')

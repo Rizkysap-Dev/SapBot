@@ -158,7 +158,8 @@ export function App() {
   const [usageSummary, setUsageSummary] = useState<UsageSummary | null>(null);
   const [bridgeInfo, setBridgeInfo] = useState<HostBridgeInfo | null>(null);
   const [estopStatus, setEstopStatus] = useState<EstopStatus | null>(null);
-  const [confirmHeaderEstop, setConfirmHeaderEstop] = useState(false);
+  const [confirmRelease, setConfirmRelease] = useState(false);
+  const [estopBusy, setEstopBusy] = useState(false);
   const [appInfo, setAppInfo] = useState<AppInfo | null>(null);
 
   const [themes, setThemes] = useState<ThemePalette[]>([]);
@@ -815,23 +816,34 @@ export function App() {
     };
   }, [remoteState?.status, refreshAutomationData, activeServerId]);
 
-  const handleToggleEstop = useCallback(async () => {
-    try {
-      const next = estopStatus?.engaged
-        ? await window.sapbot.releaseEmergencyStop()
-        : await window.sapbot.engageEmergencyStop({
-            reason: "Emergency Stop triggered from Desktop header.",
-            abortActiveRuns: true,
-          });
-      setEstopStatus(next);
-    } catch (err) {
-      setBannerError(
-        err instanceof Error
-          ? err.message
-          : t("Failed to update Emergency Stop state", "Gagal mengubah status Emergency Stop"),
-      );
-    }
-  }, [estopStatus?.engaged, t]);
+  useEffect(() => setConfirmRelease(false), [activeServerId, estopStatus?.engagedAt]);
+  const handleEstop = useCallback(
+    async (release: boolean) => {
+      if (estopBusy || (release && (!confirmRelease || !estopStatus?.engaged))) return;
+      setEstopBusy(true);
+      setConfirmRelease(false);
+      try {
+        const next = release
+          ? await window.sapbot.releaseEmergencyStop()
+          : await window.sapbot.engageEmergencyStop({
+              reason: "Emergency Stop triggered from Desktop header.",
+              abortActiveRuns: true,
+            });
+        setEstopStatus(next);
+        if (next.engaged === release)
+          setBannerError(t("The host did not confirm the change.", "Host belum mengonfirmasi perubahan."));
+      } catch (err) {
+        setBannerError(
+          err instanceof Error
+            ? err.message
+            : t("Failed to update Emergency Stop state", "Gagal mengubah status Emergency Stop"),
+        );
+      } finally {
+        setEstopBusy(false);
+      }
+    },
+    [estopStatus?.engaged, confirmRelease, estopBusy, t],
+  );
 
   const channelActivities = useChannelActivities(activeServerId);
   const messagesRef = useRef<Message[]>(messages);
@@ -2665,21 +2677,19 @@ export function App() {
                   </div>
                 );
               })()}
-              {confirmHeaderEstop && !estopStatus?.engaged ? (
+              {confirmRelease && estopStatus?.engaged ? (
                 <div className="flex items-center gap-1">
                   <button
                     type="button"
-                    onClick={() => {
-                      setConfirmHeaderEstop(false);
-                      void handleToggleEstop();
-                    }}
-                    className="flex h-8 items-center gap-1 rounded-full border border-rose-400/70 bg-rose-500/25 px-2.5 text-[11px] font-semibold text-rose-100 transition hover:bg-rose-500/35"
+                    disabled={estopBusy}
+                    onClick={() => void handleEstop(true)}
+                    className="k3-cta-danger px-3 py-1.5 text-xs"
                   >
-                    <span>{t("Confirm ESTOP?", "Yakin ESTOP?")}</span>
+                    {t("Confirm release", "Konfirmasi pelepasan")}
                   </button>
                   <button
                     type="button"
-                    onClick={() => setConfirmHeaderEstop(false)}
+                    onClick={() => setConfirmRelease(false)}
                     className="k3-cta-secondary flex h-8 items-center rounded-full px-2 text-[11px]"
                   >
                     {t("Cancel", "Batal")}
@@ -2688,14 +2698,9 @@ export function App() {
               ) : (
                 <button
                   type="button"
-                  onClick={() => {
-                    if (estopStatus?.engaged) {
-                      void handleToggleEstop();
-                    } else {
-                      setConfirmHeaderEstop(true);
-                      window.setTimeout(() => setConfirmHeaderEstop(false), 5000);
-                    }
-                  }}
+                  disabled={estopBusy}
+                  aria-busy={estopBusy}
+                  onClick={() => (estopStatus?.engaged ? setConfirmRelease(true) : void handleEstop(false))}
                   title={
                     estopStatus?.engaged
                       ? t("Release Emergency Stop (Resume)", "Nonaktifkan Emergency Stop (Lanjutkan)")
@@ -2704,7 +2709,11 @@ export function App() {
                           "Emergency Stop (Hentikan Semua Agen & Otomasi)",
                         )
                   }
-                  aria-label={t("Emergency Stop", "Emergency Stop")}
+                  aria-label={
+                    estopStatus?.engaged
+                      ? t("Release Emergency Stop", "Lepas penghentian darurat")
+                      : t("Emergency Stop", "Penghentian darurat")
+                  }
                   className={`flex h-8 items-center gap-1.5 rounded-full border px-2.5 text-[11px] font-semibold transition ${
                     estopStatus?.engaged
                       ? "border-rose-400/70 bg-rose-500/20 text-rose-200 hover:bg-rose-500/30"
@@ -2716,7 +2725,13 @@ export function App() {
                       estopStatus?.engaged ? "animate-pulse bg-rose-400" : "bg-rose-500/70"
                     }`}
                   />
-                  <span>{estopStatus?.engaged ? t("ESTOP ON", "ESTOP AKTIF") : "ESTOP"}</span>
+                  <span>
+                    {estopBusy
+                      ? t("Updating…", "Memproses…")
+                      : estopStatus?.engaged
+                        ? t("ESTOP ON", "ESTOP AKTIF")
+                        : "ESTOP"}
+                  </span>
                 </button>
               )}
               <button
@@ -2948,21 +2963,26 @@ export function App() {
           </header>
 
           {estopStatus?.engaged && (
-            <div className="flex items-center justify-between gap-3 rounded-2xl border border-rose-500/40 bg-rose-950/50 px-4 py-2 text-xs text-rose-100">
+            <div
+              role="status"
+              className="flex items-center justify-between gap-3 rounded-2xl border border-rose-400/40 bg-rose-950 px-4 py-2 text-xs text-rose-100"
+            >
               <span>
                 {t(
-                  `Emergency Stop (ESTOP) is active — all agent turns, routines, workflows, and bridges are paused.${estopStatus.reason ? ` (${estopStatus.reason})` : ""}`,
-                  `Emergency Stop (ESTOP) aktif — seluruh eksekusi agen, rutinitas, workflow, dan bridge dijeda.${estopStatus.reason ? ` (${estopStatus.reason})` : ""}`,
+                  "Emergency Stop is active. Releasing it allows queued work to start. Cancelled runs stay cancelled.",
+                  "Penghentian darurat aktif. Setelah dilepas, antrean dapat berjalan. Pekerjaan yang dibatalkan tetap batal.",
                 )}
+                {estopStatus.reason ? ` (${estopStatus.reason})` : ""}
               </span>
               <button
                 type="button"
-                onClick={() => {
-                  void handleToggleEstop();
-                }}
+                disabled={estopBusy}
+                onClick={() => (confirmRelease ? void handleEstop(true) : setConfirmRelease(true))}
                 className="shrink-0 rounded-lg border border-rose-400/60 bg-rose-500/25 px-2.5 py-1 text-[11px] font-semibold text-white transition hover:bg-rose-500/40"
               >
-                {t("Resume", "Lanjutkan")}
+                {confirmRelease
+                  ? t("Confirm release", "Konfirmasi pelepasan")
+                  : t("Release ESTOP", "Lepas ESTOP")}
               </button>
             </div>
           )}

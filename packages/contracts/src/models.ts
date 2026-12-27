@@ -521,6 +521,10 @@ export const QueueItemSchema = z.object({
 export type QueueItem = z.infer<typeof QueueItemSchema>;
 
 export const SendMessageInputSchema = z.object({
+  operationId: z
+    .string()
+    .regex(/^[a-zA-Z0-9_-]{8,128}$/)
+    .optional(),
   separateTurn: z.boolean().optional(),
   agentId: z.string().min(1),
   threadId: z.string().min(1).optional(),

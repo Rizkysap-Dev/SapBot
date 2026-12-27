@@ -146,6 +146,7 @@ export function QuickSpotlightHud() {
         setReplyText(event.message.content ?? "");
         setReplyStatus("streaming");
       } else if (event.type === "message.delta" && event.threadId === tid) {
+        if (event.resetText) setReplyText("");
         if (event.textDelta) {
           setReplyText((prev) => prev + event.textDelta);
           setReplyStatus("streaming");
@@ -986,18 +987,12 @@ export function NonFocusStatusPillHud() {
             <button
               type="button"
               onClick={() => {
-                void window.sapbot
-                  .releaseEmergencyStop()
-                  .then(() => sync())
-                  .catch(() => {
-                    // Release failed (e.g. Admin PIN required on VPS): focus main window for PIN entry
-                    void window.sapbot.focusMainWindow(primaryRunning?.id).catch(() => {});
-                  });
+                void window.sapbot.focusMainWindow(primaryRunning?.id).catch(() => {});
               }}
               className="inline-flex items-center gap-1 rounded-full bg-rose-500/20 px-2 py-0.5 text-[10px] font-semibold text-rose-200 hover:bg-rose-500/35"
             >
               <Play className="h-2.5 w-2.5" />
-              {isId ? "Lanjutkan" : "Resume"}
+              {isId ? "Kelola ESTOP" : "Manage ESTOP"}
             </button>
           ) : (
             <>

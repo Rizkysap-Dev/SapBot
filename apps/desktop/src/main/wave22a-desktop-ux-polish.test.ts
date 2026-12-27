@@ -49,14 +49,14 @@ describe("Wave 22A — Desktop UX Polish, Kanban DnD/Edit, Canvas Resize/Preview
     );
   });
 
-  it("22A-3: enforces 2-step inline confirmations on ESTOP, Discard Worktree, and Cancel Swarm", () => {
+  it("22A-3: enforces 2-step inline confirmations on ESTOP release, Discard Worktree, and Cancel Swarm", () => {
     const cmdCenter = readRenderer("components/CommandCenterView.tsx");
     const filesSubPage = readRenderer("components/inspector/FilesSubPage.tsx");
     const swarm = readRenderer("components/SwarmMissionControlPanel.tsx");
 
     assert.ok(
-      cmdCenter.includes("confirmEngageEstop") && cmdCenter.includes("Confirm ESTOP"),
-      "CommandCenterView should require 2-step confirmation before engaging ESTOP",
+      cmdCenter.includes("confirmRelease") && cmdCenter.includes("Confirm release"),
+      "CommandCenterView should require 2-step confirmation before releasing ESTOP",
     );
     assert.ok(
       filesSubPage.includes("confirmDiscardBranch") && filesSubPage.includes("Confirm Discard"),

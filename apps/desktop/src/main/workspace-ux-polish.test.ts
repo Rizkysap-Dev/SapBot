@@ -20,10 +20,12 @@ describe("Stage 3 — Daily Workspace Polish, Lazy Vault, Error Tone & Humanized
     assert.ok(pinModal.includes("Configure AI Provider"));
   });
 
-  it("guards header ESTOP with confirmation, unifies Host Pill, and wires Set Admin PIN & Manage Providers CTAs", () => {
+  it("requires confirmation only for releasing ESTOP, unifies Host Pill, and wires Set Admin PIN & Manage Providers CTAs", () => {
     const app = readRepoFile("apps/desktop/src/renderer/src/App.tsx");
-    assert.ok(app.includes("confirmHeaderEstop"));
-    assert.ok(app.includes("Confirm ESTOP?"));
+    assert.ok(app.includes("confirmRelease"));
+    assert.ok(app.includes("Confirm release"));
+    assert.ok(app.includes("void handleEstop(false)"));
+    assert.ok(!app.includes("setTimeout(() => setConfirmRelease"));
     assert.ok(app.includes("Set Admin PIN →"));
     assert.ok(app.includes("onOpenManageProviders={() => setProvidersModalOpen(true)}"));
 

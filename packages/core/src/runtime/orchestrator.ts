@@ -350,7 +350,7 @@ import {
 } from "../storage/governance-draft-store.js";
 import { AgentDataDatabase } from "../tools/agent-data-db.js";
 import { SapBotToolEngine } from "../tools/builtin-tools.js";
-import type { DelegateToAgentInput, DelegateToAgentResult } from "../tools/builtin-types.js";
+import type { DelegateToAgentInput, DelegateToAgentResult, DelegationTrace } from "../tools/builtin-types.js";
 import { ShadowCheckpointManager } from "../tools/checkpoint-manager.js";
 import { InteractionManager } from "../tools/interaction-manager.js";
 import { McpBridgeServer } from "../tools/mcp-bridge-server.js";
@@ -643,7 +643,7 @@ export class SapBotOrchestrator {
       listGovernanceDrafts: (agentId) => this.listGovernanceDrafts(agentId),
       proposeGovernanceDraft: (input) => this.proposeGovernanceDraft(input),
       sendChannelMessage: (input) => this.sendChannelMessage(input),
-      sendAgentMail: (input) => this.sendAgentMail(input),
+      sendAgentMail: (input, options) => this.sendAgentMail(input, options),
       delegateToAgent: (input) => this.delegateToAgent(input),
       runWorkflow: (workflowId, input) => this.runWorkflow(workflowId, input),
       runRoutineNow: (routineId) => this.runRoutineNow(routineId),
@@ -924,10 +924,7 @@ export class SapBotOrchestrator {
         }),
       listAgents: () => this.db.listAgents(),
       isEstopEngaged: () => this.estop.isEngaged(),
-      executeAgentPrompt: (agentId, prompt) => this.runQuickPrompt(agentId, prompt),
-      abortAgent: (agentId) => {
-        this.abortAgent(agentId);
-      },
+      executeAgentPrompt: (agentId, prompt, signal) => this.runQuickPrompt(agentId, prompt, [], { signal }),
       store: this.db.a2aTasks,
     });
 
@@ -2448,7 +2445,7 @@ export class SapBotOrchestrator {
 
   sendMessage(
     input: SendMessageInput,
-    options?: { nonInteractive?: boolean; triggerOrigin?: MacNodeTriggerOrigin },
+    options?: { nonInteractive?: boolean; triggerOrigin?: MacNodeTriggerOrigin; trace?: DelegationTrace },
   ): Promise<SendMessageResult> {
     return this.turnRunner.sendMessage(input, options);
   }
@@ -2481,6 +2478,7 @@ export class SapBotOrchestrator {
       nonInteractive?: boolean;
       triggerOrigin?: MacNodeTriggerOrigin;
       delegationChain?: readonly string[];
+      delegationRootId?: string;
       onAttachment?: (attachment: AttachmentRef) => void;
       attachments?: AttachmentRef[];
       minimalContext?: boolean;
@@ -3188,7 +3186,7 @@ export class SapBotOrchestrator {
 
   sendAgentMail(
     input: SendAgentMailInput,
-    options?: { triggerOrigin?: MacNodeTriggerOrigin },
+    options?: { triggerOrigin?: MacNodeTriggerOrigin; trace?: DelegationTrace },
   ): Promise<AgentMailItem> {
     return this.channelDispatch.sendAgentMail(input, options);
   }

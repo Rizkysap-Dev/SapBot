@@ -38,10 +38,10 @@ describe("UI Audit Phase 3 — AI Slop Cleanup, Error Recovery & Inspector Ergon
     assert.ok(!switcher.includes("⇄"));
   });
 
-  it("adds loadError retry state + 2-step ESTOP confirm in CommandCenterView and Library/Usage fixes", () => {
+  it("adds loadError retry state + 2-step ESTOP release in CommandCenterView and Library/Usage fixes", () => {
     const cmdCenter = readRenderer("components/CommandCenterView.tsx");
     assert.ok(cmdCenter.includes("loadError"));
-    assert.ok(cmdCenter.includes("confirmEngageEstop"));
+    assert.ok(cmdCenter.includes("confirmRelease"));
     assert.ok(cmdCenter.includes('t("Retry", "Coba Lagi")'));
 
     const windowPages = readRenderer("components/WindowPagesView.tsx");

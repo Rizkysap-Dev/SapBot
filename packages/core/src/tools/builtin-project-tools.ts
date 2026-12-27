@@ -268,23 +268,31 @@ export function createProjectIssueTools(deps: BuiltinToolDeps): BuiltinTool[] {
 
         let mailSent = false;
         if (args.notify !== false && targetId !== ctx.agent.id && deps.sendAgentMail) {
-          deps.sendAgentMail({
-            fromAgentId: ctx.agent.id,
-            fromName: ctx.agent.name,
-            toAgentId: targetId,
-            subject: `[Issue Assigned] ${refreshed.title}`,
-            body: [
-              `Issue ID: ${refreshed.id}`,
-              `Priority: ${refreshed.priority} · Status: ${refreshed.status}`,
-              refreshed.description ? `\n${refreshed.description}` : "",
-              refreshed.acceptanceCriteria ? `\nAcceptance Criteria:\n${refreshed.acceptanceCriteria}` : "",
-              note ? `\nHandoff Note from ${ctx.agent.name}:\n${note}` : "",
-            ]
-              .filter(Boolean)
-              .join("\n"),
-            attachmentPaths: [],
-            autoTriggerTurn: true,
-          });
+          await deps.sendAgentMail(
+            {
+              fromAgentId: ctx.agent.id,
+              fromName: ctx.agent.name,
+              toAgentId: targetId,
+              subject: `[Issue Assigned] ${refreshed.title}`,
+              body: [
+                `Issue ID: ${refreshed.id}`,
+                `Priority: ${refreshed.priority} · Status: ${refreshed.status}`,
+                refreshed.description ? `\n${refreshed.description}` : "",
+                refreshed.acceptanceCriteria ? `\nAcceptance Criteria:\n${refreshed.acceptanceCriteria}` : "",
+                note ? `\nHandoff Note from ${ctx.agent.name}:\n${note}` : "",
+              ]
+                .filter(Boolean)
+                .join("\n"),
+              attachmentPaths: [],
+              autoTriggerTurn: true,
+            },
+            {
+              trace: {
+                rootId: ctx.delegationRootId ?? ctx.messageId,
+                chain: [...(ctx.delegationChain ?? [ctx.agent.id])],
+              },
+            },
+          );
           mailSent = true;
         }
         return JSON.stringify({ issue: refreshed, assignedToAgentId: targetId, mailSent }, null, 2);

@@ -35,6 +35,7 @@ import {
   UpdatePromptTemplateInputSchema,
 } from "@sapbot/contracts";
 import { z } from "zod";
+import { MessageOperationConflict } from "../../storage/database.js";
 import { isWithinDir } from "../../tools/tool-security.js";
 import {
   decodeRouteParam,
@@ -480,8 +481,13 @@ export async function handleAgentsThreadsRoutes(ctx: RouteContext): Promise<bool
     if (!validateAuthorizedAttachmentPaths(orchestrator, res, parsed.attachmentPaths, targetAgent)) {
       return true;
     }
-    const result = await orchestrator.sendMessage(parsed);
-    writeJson(res, 202, result);
+    try {
+      const result = await orchestrator.sendMessage(parsed);
+      writeJson(res, 202, parsed.operationId ? { ...result, operationId: parsed.operationId } : result);
+    } catch (error) {
+      if (!(error instanceof MessageOperationConflict)) throw error;
+      writeJson(res, 409, { error: error.message });
+    }
     return true;
   }
 

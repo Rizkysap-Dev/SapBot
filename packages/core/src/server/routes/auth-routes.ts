@@ -37,6 +37,7 @@ function buildInfoPayload(
 ): Record<string, unknown> {
   return {
     hostName: info.hostName,
+    messageOperationReceipts: true,
     port: info.port,
     lanUrls: info.lanUrls,
     primaryUrl: info.publicUrl ?? info.lanUrls[0] ?? `http://127.0.0.1:${info.port}`,

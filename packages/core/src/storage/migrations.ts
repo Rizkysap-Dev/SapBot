@@ -1495,4 +1495,20 @@ export const MIGRATIONS: readonly Migration[] = [
       `);
     },
   },
+  {
+    version: 43,
+    name: "client_message_receipts",
+    sql: `
+      CREATE TABLE IF NOT EXISTS client_message_receipts (
+        operation_id TEXT PRIMARY KEY,
+        request_digest TEXT,
+        message_id TEXT REFERENCES messages(id) ON DELETE SET NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_client_receipts_message ON client_message_receipts(message_id);
+      CREATE TRIGGER IF NOT EXISTS clear_client_receipt_digest AFTER UPDATE OF message_id ON client_message_receipts
+        WHEN NEW.message_id IS NULL BEGIN
+          UPDATE client_message_receipts SET request_digest=NULL WHERE operation_id=NEW.operation_id;
+        END;
+    `,
+  },
 ];

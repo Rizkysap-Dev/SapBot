@@ -176,6 +176,7 @@ export function createRafScrollScheduler() {
 }
 
 export interface AccumulatedMessageDelta {
+  resetText?: boolean;
   textDelta: string;
   reasoningDelta: string;
   toolCalls: StreamToolCall[];
@@ -183,16 +184,27 @@ export interface AccumulatedMessageDelta {
 
 export function accumulateMessageDelta(
   pendingByMessageId: Map<string, AccumulatedMessageDelta>,
-  delta: { messageId: string; textDelta?: string; reasoningDelta?: string; toolCall?: StreamToolCall },
+  delta: {
+    messageId: string;
+    resetText?: boolean;
+    textDelta?: string;
+    reasoningDelta?: string;
+    toolCall?: StreamToolCall;
+  },
 ): void {
   const existing = pendingByMessageId.get(delta.messageId);
   if (!existing) {
     pendingByMessageId.set(delta.messageId, {
+      ...(delta.resetText ? { resetText: true } : {}),
       textDelta: delta.textDelta ?? "",
       reasoningDelta: delta.reasoningDelta ?? "",
       toolCalls: delta.toolCall ? [delta.toolCall] : [],
     });
     return;
+  }
+  if (delta.resetText) {
+    existing.resetText = true;
+    existing.textDelta = "";
   }
   if (delta.textDelta) existing.textDelta += delta.textDelta;
   if (delta.reasoningDelta) existing.reasoningDelta += delta.reasoningDelta;
@@ -230,7 +242,12 @@ export function applyAccumulatedMessageDeltas(
     changed = true;
     return {
       ...msg,
-      content: delta.textDelta ? msg.content + delta.textDelta : msg.content,
+      ...(delta.resetText ? { blocks: [], attachments: [] } : {}),
+      content: delta.resetText
+        ? (delta.textDelta ?? "")
+        : delta.textDelta
+          ? msg.content + delta.textDelta
+          : msg.content,
       reasoning: delta.reasoningDelta ? msg.reasoning + delta.reasoningDelta : msg.reasoning,
       toolCalls: nextToolCalls,
     };
