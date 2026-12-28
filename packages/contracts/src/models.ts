@@ -1286,10 +1286,20 @@ export const ComputerUseActionInputSchema = z.object({
 });
 export type ComputerUseActionInput = z.infer<typeof ComputerUseActionInputSchema>;
 
+export const ComputerUseReadinessReasonSchema = z.enum([
+  "ready",
+  "disabled",
+  "platform_unsupported",
+  "driver_missing",
+  "display_unavailable",
+]);
+export type ComputerUseReadinessReason = z.infer<typeof ComputerUseReadinessReasonSchema>;
+
 export const ComputerUseResultSchema = z.object({
   ok: z.boolean(),
   action: z.string(),
   summary: z.string(),
+  reason: ComputerUseReadinessReasonSchema.optional(),
   screenshotDataUrl: z.string().nullable().default(null),
   screenshotPath: z.string().nullable().default(null),
   data: z.string().nullable().default(null),

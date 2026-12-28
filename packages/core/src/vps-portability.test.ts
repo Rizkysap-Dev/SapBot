@@ -182,23 +182,97 @@ describe("VPS Portability, Descriptor & Linux Fallbacks", () => {
   });
 
   it("provides graceful non-macOS fallbacks in ComputerUseController", async () => {
-    const cua = new ComputerUseController(true, "linux");
+    // 1. Unsupported platform (e.g. Windows) returns explicit platform_unsupported readiness without spawning host binaries
+    const winCua = new ComputerUseController(true, "win32");
+    const winStatus = await winCua.execute({ action: "status" });
+    assert.equal(winStatus.ok, true);
+    assert.equal(winStatus.reason, "platform_unsupported");
+    const winStatusData = JSON.parse(winStatus.data ?? "{}") as {
+      enabled: boolean;
+      ready: boolean;
+      reason: string;
+    };
+    assert.equal(winStatusData.enabled, true);
+    assert.equal(winStatusData.ready, false);
+    assert.equal(winStatusData.reason, "platform_unsupported");
 
-    const status = await cua.execute({ action: "status" });
+    const winApps = await winCua.execute({ action: "list_apps" });
+    assert.equal(winApps.ok, true);
+    assert.equal(winApps.data, "[]");
+
+    const winClick = await winCua.execute({ action: "click", x: 10, y: 20 });
+    assert.equal(winClick.ok, false);
+    assert.equal(winClick.reason, "platform_unsupported");
+
+    // 2. Linux with missing driver (mocked ENOENT — never touches live DISPLAY or user desktop)
+    const missingDriverRunner = async (file: string) => {
+      const err = new Error(`spawn ${file} ENOENT`) as NodeJS.ErrnoException;
+      err.code = "ENOENT";
+      throw err;
+    };
+    const missingCua = new ComputerUseController(true, "linux", missingDriverRunner, undefined, undefined, {
+      linuxDisplay: ":9928",
+    });
+
+    const status = await missingCua.execute({ action: "status" });
     assert.equal(status.ok, true);
     assert.ok(status.summary.includes("linux"));
+    assert.equal(status.reason, "driver_missing");
+    const statusData = JSON.parse(status.data ?? "{}") as {
+      enabled: boolean;
+      ready: boolean;
+      reason: string;
+      driverAvailable: boolean;
+    };
+    assert.equal(statusData.enabled, true);
+    assert.equal(statusData.ready, false);
+    assert.equal(statusData.reason, "driver_missing");
+    assert.equal(statusData.driverAvailable, false);
 
-    const apps = await cua.execute({ action: "list_apps" });
-    assert.equal(apps.ok, true);
-    assert.equal(apps.data, "[]");
+    const apps = await missingCua.execute({ action: "list_apps" });
+    assert.equal(apps.ok, false);
+    assert.equal(apps.reason, "driver_missing");
 
-    const shot = await cua.execute({ action: "screenshot" });
+    const shot = await missingCua.execute({ action: "screenshot" });
     assert.equal(shot.ok, false);
-    assert.ok(shot.summary.includes("requires macOS"));
+    assert.equal(shot.reason, "driver_missing");
 
-    const click = await cua.execute({ action: "click", x: 10, y: 20 });
+    const click = await missingCua.execute({ action: "click", x: 10, y: 20 });
     assert.equal(click.ok, false);
-    assert.ok(click.summary.includes("requires macOS"));
+    assert.equal(click.reason, "driver_missing");
+
+    // 3. Linux with driver installed but DISPLAY unavailable (mocked Can't open display)
+    const noDisplayRunner = async (file: string) => {
+      const err = new Error(`Command failed: ${file}`) as Error & { stderr?: string };
+      err.stderr = "Error: Can't open display: :9928\nFailed creating new xdo instance";
+      throw err;
+    };
+    const noDisplayCua = new ComputerUseController(true, "linux", noDisplayRunner, undefined, undefined, {
+      linuxDisplay: ":9928",
+    });
+
+    const noDispStatus = await noDisplayCua.execute({ action: "status" });
+    assert.equal(noDispStatus.ok, true);
+    assert.equal(noDispStatus.reason, "display_unavailable");
+    const noDispData = JSON.parse(noDispStatus.data ?? "{}") as {
+      enabled: boolean;
+      ready: boolean;
+      reason: string;
+      driverAvailable: boolean;
+      displayAvailable: boolean;
+    };
+    assert.equal(noDispData.enabled, true);
+    assert.equal(noDispData.ready, false);
+    assert.equal(noDispData.driverAvailable, true);
+    assert.equal(noDispData.displayAvailable, false);
+
+    const noDispApps = await noDisplayCua.execute({ action: "list_apps" });
+    assert.equal(noDispApps.ok, false);
+    assert.equal(noDispApps.reason, "display_unavailable");
+
+    const noDispClick = await noDisplayCua.execute({ action: "click", x: 10, y: 20 });
+    assert.equal(noDispClick.ok, false);
+    assert.equal(noDispClick.reason, "display_unavailable");
   });
 
   it("exposes /api/descriptor, publicUrl info, and proxy-safe route checks in HostBridgeServer", async () => {

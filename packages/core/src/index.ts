@@ -141,6 +141,8 @@ export {
 } from "./services/cli-importer.js";
 export {
   ComputerUseController,
+  type ComputerUseControllerOptions,
+  type ComputerUseStatusData,
   MacOsJxaInputWorker,
   type MacOsJxaPipeFactory,
 } from "./services/computer-use.js";

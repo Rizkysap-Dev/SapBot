@@ -850,6 +850,7 @@ export function SettingsPage({
 
           {mode === "server" && serverSection === "browser-profiles" ? (
             <BrowserProfilesSection
+              hostKey={remoteState?.activeServerId ?? "local"}
               serverSettings={serverSettings}
               vaultItems={vaultItems}
               onUpdateServer={onUpdateServer}
