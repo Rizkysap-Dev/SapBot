@@ -261,6 +261,7 @@ import {
   recordConfirmedProviderAuth,
 } from "../providers/auth-confirmation-store.js";
 import {
+  clearCommandVersionCache,
   probeOllamaEndpoint,
   probeOpenAiModelsEndpoint,
   signOutProviderCli,
@@ -1864,12 +1865,14 @@ export class SapBotOrchestrator {
 
   async installCli(providerId: string): Promise<{ ok: boolean; output: string }> {
     const res = await installOrUpdateCliProvider(providerId);
+    clearCommandVersionCache();
     clearModelSyncCache(providerId);
     return res;
   }
 
   async removeCli(providerId: string): Promise<{ ok: boolean; output: string }> {
     const res = await removeCliProvider(providerId);
+    clearCommandVersionCache();
     clearModelSyncCache(providerId);
     this.db.appendAuditLog({
       actor: "Owner",

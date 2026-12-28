@@ -190,28 +190,75 @@ export async function resolveExecutable(binaryName: string): Promise<string | nu
   return null;
 }
 
-/** Read a single-line CLI version string with a tight timeout. */
+const COMMAND_VERSION_TTL_MS = 60_000;
+const COMMAND_VERSION_NEGATIVE_TTL_MS = 10_000;
+const commandVersionCache = new Map<string, { value: string | null; expiresAt: number }>();
+const commandVersionInFlight = new Map<string, Promise<string | null>>();
+
+/** Clear cached CLI version probe results (used after CLI install/remove and in tests). */
+export function clearCommandVersionCache(): void {
+  commandVersionCache.clear();
+  commandVersionInFlight.clear();
+}
+
+/** Read a single-line CLI version string with a tight timeout, TTL cache, and in-flight coalescing. */
 export async function readCommandVersion(
   executablePath: string,
   args: string[] = ["--version"],
   timeoutMs = 3500,
+  options?: { forceRefresh?: boolean },
 ): Promise<string | null> {
-  try {
-    const { stdout, stderr } = await execFileAsync(executablePath, args, {
-      timeout: timeoutMs,
-      env: buildAugmentedEnv(),
-      maxBuffer: 64 * 1024,
-    });
-    const combined = `${stdout}\n${stderr}`.trim();
-    if (!combined) return null;
-    const firstLine = combined
-      .split(/\r?\n/)
-      .map((line) => line.trim())
-      .find((line) => line.length > 0);
-    return firstLine ? firstLine.slice(0, 80) : null;
-  } catch {
-    return null;
+  const cacheKey = `${executablePath}\0${args.join("\0")}`;
+  const now = Date.now();
+  if (!options?.forceRefresh) {
+    const cached = commandVersionCache.get(cacheKey);
+    if (cached && cached.expiresAt > now) {
+      return cached.value;
+    }
   }
+  const existing = commandVersionInFlight.get(cacheKey);
+  if (existing) {
+    return existing;
+  }
+
+  const probe = (async (): Promise<string | null> => {
+    try {
+      const { stdout, stderr } = await execFileAsync(executablePath, args, {
+        timeout: timeoutMs,
+        env: buildAugmentedEnv(),
+        maxBuffer: 64 * 1024,
+      });
+      const combined = `${stdout}\n${stderr}`.trim();
+      if (!combined) {
+        commandVersionCache.set(cacheKey, {
+          value: null,
+          expiresAt: Date.now() + COMMAND_VERSION_NEGATIVE_TTL_MS,
+        });
+        return null;
+      }
+      const firstLine = combined
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .find((line) => line.length > 0);
+      const value = firstLine ? firstLine.slice(0, 80) : null;
+      commandVersionCache.set(cacheKey, {
+        value,
+        expiresAt: Date.now() + (value ? COMMAND_VERSION_TTL_MS : COMMAND_VERSION_NEGATIVE_TTL_MS),
+      });
+      return value;
+    } catch {
+      commandVersionCache.set(cacheKey, {
+        value: null,
+        expiresAt: Date.now() + COMMAND_VERSION_NEGATIVE_TTL_MS,
+      });
+      return null;
+    } finally {
+      commandVersionInFlight.delete(cacheKey);
+    }
+  })();
+
+  commandVersionInFlight.set(cacheKey, probe);
+  return probe;
 }
 
 /** Read live model IDs cached on disk by Codex or Grok. */

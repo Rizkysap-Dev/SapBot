@@ -121,7 +121,9 @@ export class OpenCodeCliDriver implements ProviderDriver {
     const binary = descriptor.cliBinary ?? "opencode";
     const resolved = await resolveExecutable(binary);
     const sub = detectProviderSubscriptionStatus(descriptor.id);
-    const version = resolved ? await readCommandVersion(resolved) : null;
+    const version = resolved
+      ? await readCommandVersion(resolved, ["--version"], 3500, { forceRefresh: options?.forceRefresh })
+      : null;
     const synced = await syncProviderModels(descriptor, {
       credential,
       binaryPath: resolved,

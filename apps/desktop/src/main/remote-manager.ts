@@ -353,6 +353,7 @@ export class DesktopRemoteManager {
   };
   readonly #sessionAdminPins = new Map<string, string>();
   #remotePersonalSettings: PersonalSettings | null = null;
+  #remotePersonalSettingsKey: string | null = null;
   readonly #defaultWorkspaceRoot: string;
 
   constructor(userDataDir: string, localOrchestrator?: SapBotOrchestrator, defaultWorkspaceRoot?: string) {
@@ -502,6 +503,16 @@ export class DesktopRemoteManager {
       } catch {
         // Ignore listener errors
       }
+    }
+  }
+
+  #setRemotePersonalSettings(settings: PersonalSettings | null, options?: { forceEmit?: boolean }): void {
+    const nextKey = settings ? JSON.stringify(settings) : null;
+    const changed = nextKey !== this.#remotePersonalSettingsKey;
+    this.#remotePersonalSettings = settings;
+    this.#remotePersonalSettingsKey = nextKey;
+    if (changed || options?.forceEmit) {
+      this.#emitRemotePersonalSettings(settings);
     }
   }
 
@@ -733,6 +744,7 @@ export class DesktopRemoteManager {
     };
     this.#sessionAdminPins.clear();
     this.#remotePersonalSettings = null;
+    this.#remotePersonalSettingsKey = null;
   }
 
   getRemotePersonalSettings(): PersonalSettings | null {
@@ -750,14 +762,7 @@ export class DesktopRemoteManager {
       body: patch,
     })) as { settings: PersonalSettings };
     if (res?.settings) {
-      this.#remotePersonalSettings = res.settings;
-      for (const listener of this.#remotePersonalListeners) {
-        try {
-          listener(res.settings);
-        } catch {
-          // Ignore subscriber errors
-        }
-      }
+      this.#setRemotePersonalSettings(res.settings);
       return res.settings;
     }
     throw new Error("Remote host returned invalid personal settings payload.");
@@ -1467,6 +1472,7 @@ export class DesktopRemoteManager {
       filePath: null,
     };
     this.#remotePersonalSettings = null;
+    this.#remotePersonalSettingsKey = null;
     this.#sessionAdminPins.clear();
 
     if (serverId === "local") {
@@ -1476,7 +1482,7 @@ export class DesktopRemoteManager {
       this.#lastError = null;
       this.#descriptor = null;
       this.#saveState();
-      this.#emitRemotePersonalSettings(null);
+      this.#setRemotePersonalSettings(null, { forceEmit: true });
       const state = this.getConnectionState();
       this.#emitState();
       return state;
@@ -1626,8 +1632,7 @@ export class DesktopRemoteManager {
       }
       const settings = (res.data as { settings?: PersonalSettings }).settings;
       if (!settings || typeof settings !== "object") return;
-      this.#remotePersonalSettings = settings;
-      this.#emitRemotePersonalSettings(settings);
+      this.#setRemotePersonalSettings(settings);
     } catch {
       // Non-fatal: renderer getPersonalSettings() will also sync when fetched
     }
@@ -2313,8 +2318,7 @@ export class DesktopRemoteManager {
         typeof payload.settings === "object"
       ) {
         if (this.#state.activeServerId === profile.id) {
-          this.#remotePersonalSettings = payload.settings as PersonalSettings;
-          this.#emitRemotePersonalSettings(this.#remotePersonalSettings);
+          this.#setRemotePersonalSettings(payload.settings as PersonalSettings);
         }
       } else if (targetPath === "/api/bridge/rotate-token") {
         if (

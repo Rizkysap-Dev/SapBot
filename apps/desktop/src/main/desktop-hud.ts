@@ -87,6 +87,7 @@ export class DesktopHudManager {
   private pendingCuaOverlayBounds: DisplayBoundsLike | null = null;
   private voiceHudWin: BrowserWindow | null = null;
   private voiceHudReady = false;
+  private lastVoiceHudSyncKey: string | null = null;
   private pendingVoiceTrigger: VoiceHudTriggerSource | null = null;
   private spotlightWin: BrowserWindow | null = null;
   private spotlightReady = false;
@@ -447,6 +448,7 @@ export class DesktopHudManager {
     );
 
     this.voiceHudReady = false;
+    this.lastVoiceHudSyncKey = null;
     const win = new BrowserWindow({
       x,
       y,
@@ -504,6 +506,7 @@ export class DesktopHudManager {
     win.on("closed", () => {
       this.voiceHudWin = null;
       this.voiceHudReady = false;
+      this.lastVoiceHudSyncKey = null;
     });
 
     this.#loadSurface(win, "voice-hud");
@@ -990,10 +993,15 @@ export class DesktopHudManager {
       this.standbyError = null;
     }
     if (this.voiceHudWin && !this.voiceHudWin.isDestroyed() && this.voiceHudReady) {
-      this.voiceHudWin.webContents.send(IPC_CHANNELS.voiceHudSettingsSyncEvent, {
+      const payload = {
         voiceAssistantEnabled: settings.voiceAssistantEnabled !== false,
         voiceWakeWordEnabled: Boolean(settings.voiceWakeWordEnabled),
-      });
+      };
+      const syncKey = JSON.stringify(payload);
+      if (syncKey !== this.lastVoiceHudSyncKey) {
+        this.lastVoiceHudSyncKey = syncKey;
+        this.voiceHudWin.webContents.send(IPC_CHANNELS.voiceHudSettingsSyncEvent, payload);
+      }
     }
     this.refreshTrayMenu();
     this.#syncStatusPillVisibility();

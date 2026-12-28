@@ -100,6 +100,7 @@ export class ProviderRegistry {
   private readonly openaiCompatible = new OpenAiCompatibleDriver();
   private readonly anthropic = new AnthropicApiDriver();
   private readonly acp = new AcpDriver();
+  private readonly availabilityInFlight = new Map<string, Promise<ProviderAvailability[]>>();
 
   constructor(overrides: Partial<Record<string, ProviderDriver>> = {}) {
     this.overrides = overrides;
@@ -154,183 +155,224 @@ export class ProviderRegistry {
     const customProviders = serverSettings?.customProviders ?? [];
     const customAcpAgents = serverSettings?.customAcpAgents ?? [];
 
-    const builtinResults = await Promise.all(
-      PROVIDER_IDS.map(async (providerId) => {
-        const descriptor = this.getDescriptor(providerId, serverSettings);
-        const caps = getProviderCapabilities(providerId);
-        const driver = this.getDriver(providerId, serverSettings);
-        const credential = getCredential(providerId);
-        const stats = options?.getAccountStats?.(providerId);
-        const accountProfileDir = options?.getActiveProfileDir?.(providerId) ?? null;
-        try {
-          const avail = await driver.checkAvailability(descriptor, credential, {
-            forceRefresh: options?.forceRefresh,
-            accountProfileDir,
-          });
-          const filteredModels = filterHiddenModels(providerId, avail.models, hiddenModels);
-          const resolvedDefaultModel =
-            credential?.defaultModel?.trim() ||
-            (avail.modelSource === "live" &&
-            filteredModels.length > 0 &&
-            !filteredModels.includes(descriptor.defaultModel)
-              ? filteredModels[0]
-              : null) ||
-            descriptor.defaultModel;
-          return {
-            ...avail,
-            models: filteredModels,
-            defaultModel: resolvedDefaultModel,
-            defaultBaseUrl: descriptor.defaultBaseUrl,
-            envKeyName: descriptor.envKeyName,
-            supportsCustomBaseUrl: descriptor.supportsCustomBaseUrl,
-            activeAccountId: stats?.activeId ?? null,
-            activeAccountEmail: stats?.activeEmail ?? null,
-            activeAccountLabel: stats?.activeLabel ?? null,
-            accountCount: stats?.count ?? 0,
-            supportsManagedInstall: caps.supportsManagedInstall,
-            supportsMultiAccountOAuth: caps.supportsMultiAccountOAuth,
-            headlessAuthSupported: caps.headlessAuthSupported,
-            authStrategy: caps.authStrategy,
-            noAuthRequired: caps.noAuthRequired,
-          } satisfies ProviderAvailability;
-        } catch (err) {
-          return {
-            id: providerId,
-            displayName: descriptor.displayName,
-            transport: descriptor.transport,
-            available: false,
-            configured: false,
-            binaryPath: null,
-            version: null,
-            models: filterHiddenModels(providerId, [descriptor.defaultModel], hiddenModels),
-            note: err instanceof Error ? err.message : "Probe failed",
-            defaultModel: descriptor.defaultModel,
-            defaultBaseUrl: descriptor.defaultBaseUrl,
-            envKeyName: descriptor.envKeyName,
-            supportsCustomBaseUrl: descriptor.supportsCustomBaseUrl,
-            activeAccountId: stats?.activeId ?? null,
-            activeAccountEmail: stats?.activeEmail ?? null,
-            activeAccountLabel: stats?.activeLabel ?? null,
-            accountCount: stats?.count ?? 0,
-            supportsManagedInstall: caps.supportsManagedInstall,
-            supportsMultiAccountOAuth: caps.supportsMultiAccountOAuth,
-            headlessAuthSupported: caps.headlessAuthSupported,
-            authStrategy: caps.authStrategy,
-            noAuthRequired: caps.noAuthRequired,
-          } satisfies ProviderAvailability;
-        }
-      }),
-    );
+    const inFlightKey = options?.forceRefresh
+      ? null
+      : JSON.stringify({
+          hiddenModels,
+          customProviders: customProviders.map((p) => [p.id, p.baseUrl, p.defaultModel]),
+          customAcpAgents: customAcpAgents.map((a) => [a.id, a.command]),
+          providers: PROVIDER_IDS.map((providerId) => {
+            const cred = getCredential(providerId);
+            const stats = options?.getAccountStats?.(providerId);
+            return [
+              providerId,
+              Boolean(cred?.apiKey),
+              cred?.baseUrl ?? null,
+              cred?.defaultModel ?? null,
+              options?.getActiveProfileDir?.(providerId) ?? null,
+              stats?.count ?? 0,
+              stats?.activeId ?? null,
+            ];
+          }),
+        });
 
-    const customOpenAiResults = await Promise.all(
-      customProviders.map(async (custom) => {
-        const descriptor = buildCustomOpenAiDescriptor(custom);
-        const storedCred = getCredential(custom.id);
-        const effectiveCred: StoredProviderCredential = {
-          providerId: custom.id,
-          apiKey: storedCred?.apiKey ?? null,
-          baseUrl: storedCred?.baseUrl ?? custom.baseUrl,
-          defaultModel: storedCred?.defaultModel ?? custom.defaultModel,
-        };
-        const stats = options?.getAccountStats?.(custom.id);
-        try {
-          const avail = await this.openaiCompatible.checkAvailability(descriptor, effectiveCred, {
-            forceRefresh: options?.forceRefresh,
-          });
-          return {
-            ...avail,
-            models: filterHiddenModels(custom.id, avail.models, hiddenModels),
-            isCustom: true,
-            customKind: "openai-compatible" as const,
-            defaultModel: custom.defaultModel || "default",
-            defaultBaseUrl: custom.baseUrl,
-            envKeyName: null,
-            supportsCustomBaseUrl: true,
-            activeAccountId: stats?.activeId ?? null,
-            activeAccountEmail: stats?.activeEmail ?? null,
-            activeAccountLabel: stats?.activeLabel ?? null,
-            accountCount: stats?.count ?? 0,
-          } satisfies ProviderAvailability;
-        } catch (err) {
-          return {
-            id: custom.id,
-            displayName: custom.name,
-            transport: "openai-api" as const,
-            available: false,
-            configured: false,
-            binaryPath: null,
-            version: null,
-            models: filterHiddenModels(custom.id, [custom.defaultModel || "default"], hiddenModels),
-            note: err instanceof Error ? err.message : "Probe failed",
-            isCustom: true,
-            customKind: "openai-compatible" as const,
-            defaultModel: custom.defaultModel || "default",
-            defaultBaseUrl: custom.baseUrl,
-            envKeyName: null,
-            supportsCustomBaseUrl: true,
-            activeAccountId: stats?.activeId ?? null,
-            activeAccountEmail: stats?.activeEmail ?? null,
-            activeAccountLabel: stats?.activeLabel ?? null,
-            accountCount: stats?.count ?? 0,
-          } satisfies ProviderAvailability;
-        }
-      }),
-    );
+    if (inFlightKey) {
+      const existing = this.availabilityInFlight.get(inFlightKey);
+      if (existing) {
+        return existing;
+      }
+    }
 
-    const customAcpResults = await Promise.all(
-      customAcpAgents.map(async (custom) => {
-        const descriptor = buildCustomAcpDescriptor(custom);
-        const stats = options?.getAccountStats?.(custom.id);
-        const accountProfileDir = options?.getActiveProfileDir?.(custom.id) ?? null;
-        try {
-          const avail = await this.acp.checkAvailability(descriptor, getCredential(custom.id), {
-            forceRefresh: options?.forceRefresh,
-            accountProfileDir,
-          });
-          return {
-            ...avail,
-            models: filterHiddenModels(custom.id, avail.models, hiddenModels),
-            note: avail.available ? avail.note : `Command not found: ${custom.command}`,
-            accountLabel: avail.accountLabel ?? custom.command,
-            isCustom: true,
-            customKind: "acp" as const,
-            defaultModel: avail.models[0] || "default",
-            defaultBaseUrl: null,
-            envKeyName: null,
-            supportsCustomBaseUrl: false,
-            activeAccountId: stats?.activeId ?? null,
-            activeAccountEmail: stats?.activeEmail ?? null,
-            activeAccountLabel: stats?.activeLabel ?? null,
-            accountCount: stats?.count ?? 0,
-          } satisfies ProviderAvailability;
-        } catch (err) {
-          return {
-            id: custom.id,
-            displayName: custom.name,
-            transport: "acp" as const,
-            available: false,
-            configured: false,
-            binaryPath: null,
-            version: null,
-            models: [],
-            note: err instanceof Error ? err.message : "Probe failed",
-            authMethod: "none" as const,
-            accountLabel: custom.command,
-            isCustom: true,
-            customKind: "acp" as const,
-            defaultModel: "default",
-            defaultBaseUrl: null,
-            envKeyName: null,
-            supportsCustomBaseUrl: false,
-            activeAccountId: stats?.activeId ?? null,
-            activeAccountEmail: stats?.activeEmail ?? null,
-            activeAccountLabel: stats?.activeLabel ?? null,
-            accountCount: stats?.count ?? 0,
-          } satisfies ProviderAvailability;
-        }
-      }),
-    );
+    const run = (async (): Promise<ProviderAvailability[]> => {
+      const builtinResults = await Promise.all(
+        PROVIDER_IDS.map(async (providerId) => {
+          const descriptor = this.getDescriptor(providerId, serverSettings);
+          const caps = getProviderCapabilities(providerId);
+          const driver = this.getDriver(providerId, serverSettings);
+          const credential = getCredential(providerId);
+          const stats = options?.getAccountStats?.(providerId);
+          const accountProfileDir = options?.getActiveProfileDir?.(providerId) ?? null;
+          try {
+            const avail = await driver.checkAvailability(descriptor, credential, {
+              forceRefresh: options?.forceRefresh,
+              accountProfileDir,
+            });
+            const filteredModels = filterHiddenModels(providerId, avail.models, hiddenModels);
+            const resolvedDefaultModel =
+              credential?.defaultModel?.trim() ||
+              (avail.modelSource === "live" &&
+              filteredModels.length > 0 &&
+              !filteredModels.includes(descriptor.defaultModel)
+                ? filteredModels[0]
+                : null) ||
+              descriptor.defaultModel;
+            return {
+              ...avail,
+              models: filteredModels,
+              defaultModel: resolvedDefaultModel,
+              defaultBaseUrl: descriptor.defaultBaseUrl,
+              envKeyName: descriptor.envKeyName,
+              supportsCustomBaseUrl: descriptor.supportsCustomBaseUrl,
+              activeAccountId: stats?.activeId ?? null,
+              activeAccountEmail: stats?.activeEmail ?? null,
+              activeAccountLabel: stats?.activeLabel ?? null,
+              accountCount: stats?.count ?? 0,
+              supportsManagedInstall: caps.supportsManagedInstall,
+              supportsMultiAccountOAuth: caps.supportsMultiAccountOAuth,
+              headlessAuthSupported: caps.headlessAuthSupported,
+              authStrategy: caps.authStrategy,
+              noAuthRequired: caps.noAuthRequired,
+            } satisfies ProviderAvailability;
+          } catch (err) {
+            return {
+              id: providerId,
+              displayName: descriptor.displayName,
+              transport: descriptor.transport,
+              available: false,
+              configured: false,
+              binaryPath: null,
+              version: null,
+              models: filterHiddenModels(providerId, [descriptor.defaultModel], hiddenModels),
+              note: err instanceof Error ? err.message : "Probe failed",
+              defaultModel: descriptor.defaultModel,
+              defaultBaseUrl: descriptor.defaultBaseUrl,
+              envKeyName: descriptor.envKeyName,
+              supportsCustomBaseUrl: descriptor.supportsCustomBaseUrl,
+              activeAccountId: stats?.activeId ?? null,
+              activeAccountEmail: stats?.activeEmail ?? null,
+              activeAccountLabel: stats?.activeLabel ?? null,
+              accountCount: stats?.count ?? 0,
+              supportsManagedInstall: caps.supportsManagedInstall,
+              supportsMultiAccountOAuth: caps.supportsMultiAccountOAuth,
+              headlessAuthSupported: caps.headlessAuthSupported,
+              authStrategy: caps.authStrategy,
+              noAuthRequired: caps.noAuthRequired,
+            } satisfies ProviderAvailability;
+          }
+        }),
+      );
 
-    return [...builtinResults, ...customOpenAiResults, ...customAcpResults];
+      const customOpenAiResults = await Promise.all(
+        customProviders.map(async (custom) => {
+          const descriptor = buildCustomOpenAiDescriptor(custom);
+          const storedCred = getCredential(custom.id);
+          const effectiveCred: StoredProviderCredential = {
+            providerId: custom.id,
+            apiKey: storedCred?.apiKey ?? null,
+            baseUrl: storedCred?.baseUrl ?? custom.baseUrl,
+            defaultModel: storedCred?.defaultModel ?? custom.defaultModel,
+          };
+          const stats = options?.getAccountStats?.(custom.id);
+          try {
+            const avail = await this.openaiCompatible.checkAvailability(descriptor, effectiveCred, {
+              forceRefresh: options?.forceRefresh,
+            });
+            return {
+              ...avail,
+              models: filterHiddenModels(custom.id, avail.models, hiddenModels),
+              isCustom: true,
+              customKind: "openai-compatible" as const,
+              defaultModel: custom.defaultModel || "default",
+              defaultBaseUrl: custom.baseUrl,
+              envKeyName: null,
+              supportsCustomBaseUrl: true,
+              activeAccountId: stats?.activeId ?? null,
+              activeAccountEmail: stats?.activeEmail ?? null,
+              activeAccountLabel: stats?.activeLabel ?? null,
+              accountCount: stats?.count ?? 0,
+            } satisfies ProviderAvailability;
+          } catch (err) {
+            return {
+              id: custom.id,
+              displayName: custom.name,
+              transport: "openai-api" as const,
+              available: false,
+              configured: false,
+              binaryPath: null,
+              version: null,
+              models: filterHiddenModels(custom.id, [custom.defaultModel || "default"], hiddenModels),
+              note: err instanceof Error ? err.message : "Probe failed",
+              isCustom: true,
+              customKind: "openai-compatible" as const,
+              defaultModel: custom.defaultModel || "default",
+              defaultBaseUrl: custom.baseUrl,
+              envKeyName: null,
+              supportsCustomBaseUrl: true,
+              activeAccountId: stats?.activeId ?? null,
+              activeAccountEmail: stats?.activeEmail ?? null,
+              activeAccountLabel: stats?.activeLabel ?? null,
+              accountCount: stats?.count ?? 0,
+            } satisfies ProviderAvailability;
+          }
+        }),
+      );
+
+      const customAcpResults = await Promise.all(
+        customAcpAgents.map(async (custom) => {
+          const descriptor = buildCustomAcpDescriptor(custom);
+          const stats = options?.getAccountStats?.(custom.id);
+          const accountProfileDir = options?.getActiveProfileDir?.(custom.id) ?? null;
+          try {
+            const avail = await this.acp.checkAvailability(descriptor, getCredential(custom.id), {
+              forceRefresh: options?.forceRefresh,
+              accountProfileDir,
+            });
+            return {
+              ...avail,
+              models: filterHiddenModels(custom.id, avail.models, hiddenModels),
+              note: avail.available ? avail.note : `Command not found: ${custom.command}`,
+              accountLabel: avail.accountLabel ?? custom.command,
+              isCustom: true,
+              customKind: "acp" as const,
+              defaultModel: avail.models[0] || "default",
+              defaultBaseUrl: null,
+              envKeyName: null,
+              supportsCustomBaseUrl: false,
+              activeAccountId: stats?.activeId ?? null,
+              activeAccountEmail: stats?.activeEmail ?? null,
+              activeAccountLabel: stats?.activeLabel ?? null,
+              accountCount: stats?.count ?? 0,
+            } satisfies ProviderAvailability;
+          } catch (err) {
+            return {
+              id: custom.id,
+              displayName: custom.name,
+              transport: "acp" as const,
+              available: false,
+              configured: false,
+              binaryPath: null,
+              version: null,
+              models: [],
+              note: err instanceof Error ? err.message : "Probe failed",
+              authMethod: "none" as const,
+              accountLabel: custom.command,
+              isCustom: true,
+              customKind: "acp" as const,
+              defaultModel: "default",
+              defaultBaseUrl: null,
+              envKeyName: null,
+              supportsCustomBaseUrl: false,
+              activeAccountId: stats?.activeId ?? null,
+              activeAccountEmail: stats?.activeEmail ?? null,
+              activeAccountLabel: stats?.activeLabel ?? null,
+              accountCount: stats?.count ?? 0,
+            } satisfies ProviderAvailability;
+          }
+        }),
+      );
+
+      return [...builtinResults, ...customOpenAiResults, ...customAcpResults];
+    })();
+
+    if (inFlightKey) {
+      this.availabilityInFlight.set(inFlightKey, run);
+      void run.finally(() => {
+        if (this.availabilityInFlight.get(inFlightKey) === run) {
+          this.availabilityInFlight.delete(inFlightKey);
+        }
+      });
+    }
+
+    return run;
   }
 }
