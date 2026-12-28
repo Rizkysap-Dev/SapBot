@@ -9,7 +9,6 @@ import type {
   ProviderAvailability,
   QueueItem,
   ReasoningEffort,
-  ResolveInteractionInput,
   Thread,
   ToolCallRecord,
   TurnCheckpoint,
@@ -39,7 +38,6 @@ import { BridgeHttpError } from "../../src/client";
 import { useAppPinLock } from "../../src/components/AppPinLockGate";
 import { isAdminPinRequiredError, isAdminPinUnconfiguredError } from "../../src/components/agents/shared";
 import { WorkspaceHubTabView } from "../../src/components/agents/WorkspaceHubTabView";
-import { BiometricRemotePinButton } from "../../src/components/BiometricRemotePinButton";
 import { AgentInspectorModal } from "../../src/components/chat/AgentInspectorModal";
 import { ChatComposer } from "../../src/components/chat/ChatComposer";
 import { ChatMessageBubble } from "../../src/components/chat/ChatMessageBubble";
@@ -63,6 +61,7 @@ import { MotionEntrance, MotionPressable } from "../../src/components/MobileMoti
 import { HorizonShell } from "../../src/components/MobileShell";
 import { confirmTurboModeEnable } from "../../src/components/turboWarning";
 import { useHost } from "../../src/context/HostContext";
+import { useChatApprovals } from "../../src/hooks/useChatApprovals";
 import { useChatAttachments } from "../../src/hooks/useChatAttachments";
 import { useChatVoice } from "../../src/hooks/useChatVoice";
 import { useThreadDraft } from "../../src/hooks/useThreadDraft";
@@ -74,7 +73,6 @@ import { createChatStyles } from "../../src/styles/chatStyles";
 import { MOBILE_ACCENT_HEX, useHorizonPalette } from "../../src/theme";
 import {
   buildQuotedMessagePrompt,
-  confirmDestructiveAction,
   EARLIER_MESSAGE_PAGE_SIZE,
   formatReplyQuoteSnippet,
   INITIAL_MESSAGE_WINDOW_LIMIT,
@@ -115,12 +113,10 @@ function AgentChatWorkspace({ requestedThread }: { requestedThread: string | nul
     client,
     wsConnectedEpoch,
     agents,
-    pendingInteractions,
     sessionAdminPin,
     setSessionAdminPin,
     setActiveAgentId,
     refreshAgents,
-    resolveInteraction,
     subscribeEvents,
     setChatVoiceActive,
     enqueueOfflineMessage,
@@ -175,7 +171,6 @@ function AgentChatWorkspace({ requestedThread }: { requestedThread: string | nul
   const [draft, setDraft] = useThreadDraft(threadId, "");
   const [sending, setSending] = useState(false);
   const sendInFlight = useRef(false);
-  const previewingCheckpointRef = useRef(false);
   const [sendError, setSendError] = useState<string | null>(null);
   const [actionNotice, setActionNotice] = useState<string | null>(null);
   const [modelPickerOpen, setModelPickerOpen] = useState(false);
@@ -197,31 +192,9 @@ function AgentChatWorkspace({ requestedThread }: { requestedThread: string | nul
   } | null>(null);
   const [adminPinConfigured, setAdminPinConfigured] = useState<boolean | null>(null);
   const [savingPrivilege, setSavingPrivilege] = useState(false);
-  const [pendingAdminPinAction, setPendingAdminPinAction] = useState<
-    | {
-        kind: "interaction";
-        input: ResolveInteractionInput;
-        label: string;
-        error: string | null;
-        busy: boolean;
-        configured: boolean | null;
-      }
-    | {
-        kind: "checkpoint";
-        checkpoint: TurnCheckpoint;
-        tree: string;
-        count: number;
-        label: string;
-        error: string | null;
-        busy: boolean;
-        configured: boolean | null;
-      }
-    | null
-  >(null);
   const [replyTarget, setReplyTarget] = useThreadDraft<ReplyQuoteTarget | null>(threadId, null);
   const [threadCheckpoints, setThreadCheckpoints] = useState<TurnCheckpoint[]>([]);
   const [checkpointsModalOpen, setCheckpointsModalOpen] = useState(false);
-  const [restoringCheckpointId, setRestoringCheckpointId] = useState<string | null>(null);
   const [contextMessage, setContextMessage] = useState<Message | null>(null);
   const [lightboxUrl, setLightboxUrl] = useState<string | null>(null);
   const [expandedReasoningIds, setExpandedReasoningIds] = useState<Record<string, boolean>>({});
@@ -355,10 +328,12 @@ function AgentChatWorkspace({ requestedThread }: { requestedThread: string | nul
     };
   }, [scrollMessagesToEnd]);
 
-  const agentInteractions = useMemo(
-    () => pendingInteractions.filter((item) => item.agentId === agentId),
-    [pendingInteractions, agentId],
-  );
+  const {
+    agentInteractions,
+    handleResolveChatInteraction,
+    handleRequestRestoreCheckpoint,
+    restoringCheckpointId,
+  } = useChatApprovals({ agentId, threadId, setThreadCheckpoints, setSendError, showActionNotice });
 
   const mergeIncomingMessages = useCallback((prev: Message[], incoming: Message[]): Message[] => {
     if (!incoming.length) return [];
@@ -1198,148 +1173,6 @@ function AgentChatWorkspace({ requestedThread }: { requestedThread: string | nul
     }
   };
 
-  const handleResolveChatInteraction = async (input: ResolveInteractionInput) => {
-    try {
-      await resolveInteraction(input);
-    } catch (err) {
-      if (isAdminPinRequiredError(err)) {
-        const target = agentInteractions.find((item) => item.id === input.interactionId);
-        const label = target
-          ? "actionSummary" in target
-            ? target.actionSummary
-            : "title" in target
-              ? target.title
-              : target.keyName
-          : input.interactionId;
-        if (sessionAdminPin.trim()) {
-          setSessionAdminPin("");
-        }
-        const status = await client.getAdminPinStatus().catch(() => null);
-        setPendingAdminPinAction({
-          kind: "interaction",
-          input,
-          label,
-          error: err instanceof Error ? err.message : strings.chatAdminPinRejected,
-          busy: false,
-          configured: status ? status.configured : null,
-        });
-        return;
-      }
-      throw err;
-    }
-  };
-
-  const executeRestoreCheckpoint = async (
-    checkpoint: TurnCheckpoint,
-    tree: string,
-    count: number,
-    adminPin?: string,
-    fromPinModal = false,
-  ): Promise<boolean> => {
-    setRestoringCheckpointId(checkpoint.id);
-    setSendError(null);
-    try {
-      const result = await client.restoreCheckpoint(
-        checkpoint.restoredSafetyCheckpointId ?? checkpoint.id,
-        adminPin,
-        tree,
-      );
-      if (!mountedRef.current) return true;
-      if (adminPin) {
-        setSessionAdminPin(adminPin);
-      }
-      if (threadIdRef.current === result.checkpoint.threadId)
-        setThreadCheckpoints((prev) => [
-          { ...result.checkpoint, filesChanged: result.restoredFiles },
-          ...prev.filter((cp) => cp.messageId !== result.checkpoint.messageId),
-        ]);
-      showActionNotice(t("chatCheckpointUndoSuccess", { count: result.restoredFiles.length }));
-      return true;
-    } catch (err) {
-      if (isAdminPinRequiredError(err)) {
-        if (!fromPinModal) {
-          if (sessionAdminPin.trim()) {
-            setSessionAdminPin("");
-          }
-          const status = await client.getAdminPinStatus().catch(() => null);
-          setPendingAdminPinAction({
-            kind: "checkpoint",
-            checkpoint,
-            tree,
-            count,
-            label: t("chatCheckpointRestorePinLabel", { count }),
-            error: err instanceof Error ? err.message : strings.chatAdminPinRejected,
-            busy: false,
-            configured: status ? status.configured : null,
-          });
-          return false;
-        }
-        throw err;
-      }
-      setSendError(err instanceof Error ? err.message : strings.chatCheckpointUndoFailed);
-      return false;
-    } finally {
-      if (mountedRef.current) {
-        setRestoringCheckpointId(null);
-      }
-    }
-  };
-
-  const handleRequestRestoreCheckpoint = async (checkpoint: TurnCheckpoint) => {
-    if (previewingCheckpointRef.current || restoringCheckpointId) return;
-    previewingCheckpointRef.current = true;
-    try {
-      const { tree, count } = await client.previewCheckpoint(
-        checkpoint.restoredSafetyCheckpointId ?? checkpoint.id,
-      );
-      if (!mountedRef.current || threadIdRef.current !== checkpoint.threadId) return;
-      confirmDestructiveAction(
-        strings.chatCheckpointUndoConfirmTitle,
-        t("chatCheckpointUndoConfirmBody", { count }),
-        strings,
-        () => {
-          void executeRestoreCheckpoint(checkpoint, tree, count, sessionAdminPin.trim() || undefined);
-        },
-        checkpoint.restoredSafetyCheckpointId
-          ? strings.chatCheckpointUndoRestore
-          : strings.chatCheckpointUndoBtn,
-      );
-    } catch (e) {
-      setSendError(e instanceof Error ? e.message : strings.chatCheckpointUndoFailed);
-    } finally {
-      previewingCheckpointRef.current = false;
-    }
-  };
-  const handleConfirmAdminPinAction = async (overridePin?: string) => {
-    if (!pendingAdminPinAction || pendingAdminPinAction.busy) return;
-    const pin = (overridePin ?? sessionAdminPin).trim();
-    if (!pin) return;
-    setPendingAdminPinAction((prev) => (prev ? { ...prev, busy: true, error: null } : null));
-    try {
-      if (pendingAdminPinAction.kind === "interaction") {
-        await resolveInteraction(pendingAdminPinAction.input, pin);
-        setSessionAdminPin(pin);
-        setPendingAdminPinAction(null);
-      } else {
-        const ok = await executeRestoreCheckpoint(
-          pendingAdminPinAction.checkpoint,
-          pendingAdminPinAction.tree,
-          pendingAdminPinAction.count,
-          pin,
-          true,
-        );
-        if (ok) {
-          setPendingAdminPinAction(null);
-        } else {
-          setPendingAdminPinAction((prev) => (prev ? { ...prev, busy: false } : null));
-        }
-      }
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : strings.chatAdminPinRejected;
-      setPendingAdminPinAction((prev) => (prev ? { ...prev, busy: false, error: msg } : null));
-    }
-  };
-
   const handleSelectPermissionMode = async (mode: PermissionMode) => {
     if (!agentId || !agent || agent.permissionMode === mode) return;
     setModelError(null);
@@ -2157,84 +1990,6 @@ function AgentChatWorkspace({ requestedThread }: { requestedThread: string | nul
         onDownloadOrShare={(file) => void handleDownloadOrShareFile(file)}
       />
 
-      <KeyboardSheetModal
-        visible={pendingAdminPinAction !== null}
-        onClose={() => setPendingAdminPinAction(null)}
-        header={
-          <View style={styles.modalHeader}>
-            <Text style={styles.modalTitle}>{strings.chatAdminPinRequiredTitle}</Text>
-            <Pressable hitSlop={10} onPress={() => setPendingAdminPinAction(null)} style={styles.mchPill}>
-              <Text style={styles.mchPillText}>{strings.close}</Text>
-            </Pressable>
-          </View>
-        }
-      >
-        <Text style={styles.pinGateSub}>{pendingAdminPinAction?.label ?? ""}</Text>
-        {pendingAdminPinAction?.configured === false ? (
-          <Text style={styles.pinGateWarn}>
-            {isVpsHost ? strings.chatAdminPinUnsetVps : strings.chatAdminPinUnsetMac}
-          </Text>
-        ) : (
-          <View style={{ gap: 8 }}>
-            <BiometricRemotePinButton
-              disabled={Boolean(pendingAdminPinAction?.busy)}
-              onUnlocked={(pin) => {
-                setSessionAdminPin(pin);
-                setPendingAdminPinAction((prev) => (prev ? { ...prev, error: null } : null));
-                void handleConfirmAdminPinAction(pin);
-              }}
-            />
-            <TextInput
-              value={sessionAdminPin}
-              onChangeText={(txt) => {
-                setSessionAdminPin(txt);
-                setPendingAdminPinAction((prev) => (prev ? { ...prev, error: null } : null));
-              }}
-              secureTextEntry
-              keyboardType="default"
-              autoCapitalize="none"
-              autoCorrect={false}
-              maxLength={32}
-              autoFocus
-              placeholder={t("chatAdminPinPlaceholder", { host: hostBadgeName })}
-              placeholderTextColor={palette.textSubtle}
-              onSubmitEditing={() => void handleConfirmAdminPinAction()}
-              style={styles.modalInput}
-            />
-          </View>
-        )}
-        {pendingAdminPinAction?.error ? (
-          <Text style={styles.errorLine}>{pendingAdminPinAction.error}</Text>
-        ) : null}
-        <View style={{ flexDirection: "row", gap: 8 }}>
-          <Pressable
-            onPress={() => setPendingAdminPinAction(null)}
-            style={[styles.inlineDenyBtn, { flex: 1, alignItems: "center", paddingVertical: 10 }]}
-          >
-            <Text style={styles.inlineDenyText}>{strings.cancel}</Text>
-          </Pressable>
-          <Pressable
-            disabled={
-              Boolean(pendingAdminPinAction?.busy) ||
-              pendingAdminPinAction?.configured === false ||
-              !sessionAdminPin.trim()
-            }
-            onPress={() => void handleConfirmAdminPinAction()}
-            style={[
-              styles.modalPrimaryBtn,
-              { flex: 1, marginTop: 0 },
-              (Boolean(pendingAdminPinAction?.busy) ||
-                pendingAdminPinAction?.configured === false ||
-                !sessionAdminPin.trim()) &&
-                styles.disabled,
-            ]}
-          >
-            <Text style={styles.sendBtnText}>
-              {pendingAdminPinAction?.busy ? strings.chatVerifying : strings.chatAuthorize}
-            </Text>
-          </Pressable>
-        </View>
-      </KeyboardSheetModal>
       <KeyboardSheetModal
         visible={agentQuickSheetOpen}
         onClose={() => setAgentQuickSheetOpen(false)}

@@ -354,6 +354,11 @@ export function GlobalAdminUnlockModal() {
           </View>
 
           <Text style={styles.title}>{actionTitle}</Text>
+          {pendingAdminPinChallenge.prompt?.label ? (
+            <Text style={styles.subtitle} numberOfLines={3}>
+              {pendingAdminPinChallenge.prompt.label}
+            </Text>
+          ) : null}
           <Text style={styles.subtitle}>
             {isCritical
               ? language === "en"

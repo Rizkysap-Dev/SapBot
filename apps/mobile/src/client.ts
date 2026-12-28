@@ -262,7 +262,15 @@ export class BridgeHttpError extends Error {
   }
 }
 
+// Only the prompt and its retry are cancellable. An already submitted decision
+// may still complete on the host.
+export interface AdminPinPrompt {
+  signal: AbortSignal;
+  label: string;
+}
+
 export interface AdminPinChallenge {
+  prompt?: AdminPinPrompt;
   path: string;
   method: string;
   error: string;
@@ -355,13 +363,14 @@ export class SapBotMobileClient {
 
   private async request<T>(
     path: string,
-    init?: RequestInit & { timeoutMs?: number; skipAdminPinPrompt?: boolean },
+    init?: RequestInit & { timeoutMs?: number; skipAdminPinPrompt?: boolean; adminPrompt?: AdminPinPrompt },
   ): Promise<T> {
     assertAllowedEndpointTransport(this.baseUrl);
     const {
       timeoutMs = DEFAULT_REQUEST_TIMEOUT_MS,
       signal: externalSignal,
       skipAdminPinPrompt = false,
+      adminPrompt,
       ...fetchInit
     } = init ?? {};
 
@@ -459,7 +468,9 @@ export class SapBotMobileClient {
         (err.code === "ADMIN_PIN_REQUIRED" || /admin pin/i.test(err.message));
 
       if (!skipAdminPinPrompt && !isBypassPath && isPinChallenge && this.adminPinChallengeHandler) {
+        if (adminPrompt?.signal.aborted) throw err;
         const resolution = await this.adminPinChallengeHandler({
+          prompt: adminPrompt,
           path,
           method: (fetchInit.method ?? "GET").toUpperCase(),
           error: err.message,
@@ -468,7 +479,7 @@ export class SapBotMobileClient {
           comfortLevel: err.comfortLevel,
           adminPinConfigured: err.adminPinConfigured,
         });
-        if (resolution?.pin) {
+        if (resolution?.pin && !adminPrompt?.signal.aborted) {
           return await executeOnce(resolution.pin);
         }
       }
@@ -845,9 +856,10 @@ export class SapBotMobileClient {
     return Array.isArray(res.checkpoints) ? res.checkpoints : [];
   }
 
-  previewCheckpoint(id: string) {
+  previewCheckpoint(id: string, adminPrompt?: AdminPinPrompt) {
     return this.request<{ tree: string; count: number }>(
       `/api/checkpoints/${encodeURIComponent(id)}/preview`,
+      { adminPrompt },
     );
   }
 
@@ -908,11 +920,13 @@ export class SapBotMobileClient {
     checkpointId: string,
     adminPin?: string | null,
     tree?: string,
+    adminPrompt?: AdminPinPrompt,
   ): Promise<RestoreCheckpointResult> {
     const res = await this.request<{ result: RestoreCheckpointResult }>(
       `/api/checkpoints/${encodeURIComponent(checkpointId)}/restore${tree ? `?expectedTree=${encodeURIComponent(tree)}` : ""}`,
       {
         method: "POST",
+        adminPrompt,
         headers: this.adminHeaders(adminPin),
         body: JSON.stringify({}),
       },
@@ -1670,9 +1684,11 @@ export class SapBotMobileClient {
   async resolveInteraction(
     input: ResolveInteractionInput,
     adminPin?: string | null,
+    adminPrompt?: AdminPinPrompt,
   ): Promise<InteractionRequest | null> {
     const data = await this.request<{ interaction: InteractionRequest | null }>("/api/interactions/resolve", {
       method: "POST",
+      adminPrompt,
       headers: this.adminHeaders(adminPin),
       body: JSON.stringify(input),
     });
