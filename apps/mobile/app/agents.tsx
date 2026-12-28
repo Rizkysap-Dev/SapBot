@@ -59,6 +59,7 @@ import { MotionEntrance, MotionPressable } from "../src/components/MobileMotion"
 import { HorizonShell, type MobileDockTab } from "../src/components/MobileShell";
 import { useHost } from "../src/context/HostContext";
 import { useChannelAttachments } from "../src/hooks/useChannelAttachments";
+import { useLiveList } from "../src/hooks/useLiveList";
 import { useI18n } from "../src/i18n";
 import { getPairedHostKey } from "../src/pairing";
 import { notificationHostKey } from "../src/push/notificationRouting";
@@ -128,6 +129,7 @@ function AgentsWorkspace() {
     resolveGovernanceDraft,
     sessionAdminPin,
     setSessionAdminPin,
+    addCreatedAgent,
     refreshAgents,
     refreshInteractions,
     resolveInteraction,
@@ -159,8 +161,9 @@ function AgentsWorkspace() {
   }));
 
   const [refreshing, setRefreshing] = useState(false);
+  const refreshRequest = useRef(0);
   const [usage, setUsage] = useState<UsageSummary | null>(null);
-  const [channels, setChannels] = useState<Channel[]>([]);
+  const [channels, channelList] = useLiveList<Channel>();
   const [selectedChannelId, setSelectedChannelId] = useState<string | null>(null);
   const [editingAgentItem, setEditingAgentItem] = useState<Agent | null>(null);
   const [editHubAgentName, setEditHubAgentName] = useState("");
@@ -337,12 +340,15 @@ function AgentsWorkspace() {
   }, [client]);
 
   const loadExtras = useCallback(async () => {
-    if (!client) return;
+    if (!client || !mountedRef.current || client !== activeClientRef.current) return;
     const activeClient = client;
     const marker = ++extrasRequest.current;
     try {
-      const [ch, rt, rfLinks, wfData, prov, usg, autoHealth] = await Promise.all([
-        activeClient.listChannels(),
+      const [, rt, rfLinks, wfData, prov, usg, autoHealth] = await Promise.all([
+        channelList.refresh(
+          () => activeClient.listChannels(),
+          () => mountedRef.current && activeClient === activeClientRef.current,
+        ),
         activeClient.listRoutines().catch(() => []),
         activeClient.listRoutineFlowLinks().catch(() => []),
         activeClient.listWorkflowsWithRuns(),
@@ -351,7 +357,6 @@ function AgentsWorkspace() {
         activeClient.getAutomationHealthSummary().catch(() => null),
       ]);
       if (marker !== extrasRequest.current || activeClient !== activeClientRef.current) return;
-      setChannels(ch);
       setRoutines(rt);
       setRoutineFlowLinks(rfLinks);
       setWorkflows(wfData.workflows);
@@ -368,11 +373,13 @@ function AgentsWorkspace() {
           : labels.current.t("hubHostDataLoadFailed", { host: labels.current.hostShortLabel }),
       );
     }
-  }, [client]);
+  }, [client, channelList]);
 
   useEffect(() => {
+    refreshRequest.current++;
+    setRefreshing(false);
     setUsage(null);
-    setChannels([]);
+    channelList.reset();
 
     loadedChannels.current.clear();
     channelRequests.current.clear();
@@ -397,7 +404,7 @@ function AgentsWorkspace() {
     setStatusMessage(null);
     setLoadError(null);
     void loadExtras();
-  }, [loadExtras, resetChannelAttachments]);
+  }, [channelList, loadExtras, resetChannelAttachments]);
 
   useEffect(() => {
     if (!expandedChannelId) return;
@@ -437,9 +444,7 @@ function AgentsWorkspace() {
           return { ...prev, [msg.channelId]: [...current, msg] };
         });
         if (event.unreadCount !== undefined)
-          setChannels((prev) =>
-            prev.map((c) => (c.id === msg.channelId ? { ...c, unreadCount: event.unreadCount ?? 0 } : c)),
-          );
+          channelList.update(msg.channelId, { unreadCount: event.unreadCount });
         if (
           event.change !== "updated" &&
           loadedChannels.current.has(msg.channelId) &&
@@ -450,9 +455,7 @@ function AgentsWorkspace() {
         }
       } else if (event.type === "channel.message.deleted") {
         if (event.unreadCount !== undefined)
-          setChannels((prev) =>
-            prev.map((c) => (c.id === event.channelId ? { ...c, unreadCount: event.unreadCount ?? 0 } : c)),
-          );
+          channelList.update(event.channelId, { unreadCount: event.unreadCount });
         setChannelMessagesById((prev) => {
           const current = prev[event.channelId];
           if (!current) return prev;
@@ -503,12 +506,7 @@ function AgentsWorkspace() {
         }
       } else if (event.type === "channel.upserted") {
         const nextChannel = event.channel;
-        setChannels((prev) => {
-          const exists = prev.some((c) => c.id === nextChannel.id);
-          return exists
-            ? prev.map((c) => (c.id === nextChannel.id ? nextChannel : c))
-            : [...prev, nextChannel];
-        });
+        channelList.upsert(nextChannel);
         if (event.historyChanged) {
           const id = nextChannel.id;
           loadedChannels.current.delete(id);
@@ -517,7 +515,11 @@ function AgentsWorkspace() {
           if (expandedChannelIdRef.current === id) void fetchChannelMessages(id, undefined, true);
         }
       } else if (event.type === "channel.deleted") {
-        setChannels((prev) => prev.filter((c) => c.id !== event.channelId));
+        channelList.remove(event.channelId);
+        loadedChannels.current.delete(event.channelId);
+        channelRequests.current.delete(event.channelId);
+        setLoadingChannelId((id) => (id === event.channelId ? null : id));
+        setSelectedChannelId((id) => (id === event.channelId ? null : id));
         setChannelMessagesById((prev) => {
           if (!(event.channelId in prev)) return prev;
           const copy = { ...prev };
@@ -553,7 +555,7 @@ function AgentsWorkspace() {
           .catch(() => {});
       }
     });
-  }, [subscribeEvents, client, fetchChannelMessages]);
+  }, [subscribeEvents, client, channelList, fetchChannelMessages]);
 
   if (booting) {
     return (
@@ -570,17 +572,26 @@ function AgentsWorkspace() {
   }
 
   const handleRefresh = async () => {
+    if (!client || !mountedRef.current || activeClientRef.current !== client) return;
+    const request = ++refreshRequest.current;
     setRefreshing(true);
-    try {
-      await Promise.all([
-        refreshAgents(),
-        refreshInteractions(),
-        loadExtras(),
-        ...(expandedChannelId ? [fetchChannelMessages(expandedChannelId)] : []),
-      ]);
-    } finally {
-      setRefreshing(false);
+    const results = await Promise.allSettled([
+      refreshAgents(),
+      refreshInteractions(),
+      loadExtras(),
+      ...(expandedChannelId ? [fetchChannelMessages(expandedChannelId)] : []),
+    ]);
+    if (!mountedRef.current || activeClientRef.current !== client || refreshRequest.current !== request)
+      return;
+    const failure = results.find((result) => result.status === "rejected");
+    if (failure) {
+      setLoadError(
+        failure.reason instanceof Error
+          ? failure.reason.message
+          : t("hubHostDataLoadFailed", { host: hostShortLabel }),
+      );
     }
+    setRefreshing(false);
   };
 
   const handleAutomationError = (
@@ -1697,8 +1708,8 @@ function AgentsWorkspace() {
         hostShortLabel={hostShortLabel}
         onClose={() => setCreateModalOpen(false)}
         onProvidersUpdated={setProviders}
-        onCreated={async (created) => {
-          await refreshAgents();
+        onCreated={(created) => {
+          addCreatedAgent(created);
           setStatusMessage(t("hubBotCreatedNotice", { name: created.name }));
         }}
       />
@@ -1709,11 +1720,7 @@ function AgentsWorkspace() {
         agents={agents}
         onClose={() => setCreateChannelModalOpen(false)}
         onCreated={(created) => {
-          setChannels((prev) =>
-            prev.some((c) => c.id === created.id)
-              ? prev.map((c) => (c.id === created.id ? created : c))
-              : [...prev, created],
-          );
+          channelList.insert(created);
           setChannelMessagesById((prev) => (prev[created.id] ? prev : { ...prev, [created.id]: [] }));
           setSelectedChannelId(created.id);
           setStatusMessage(t("hubChannelCreatedNotice", { name: created.name }));

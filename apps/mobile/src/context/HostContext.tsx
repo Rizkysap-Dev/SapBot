@@ -29,6 +29,7 @@ import {
   SapBotMobileClient,
   type WsConnectionState,
 } from "../client";
+import { useLiveList } from "../hooks/useLiveList";
 import { useI18n } from "../i18n";
 import {
   enqueueOfflineOutboxItem,
@@ -145,6 +146,7 @@ interface HostContextValue {
   isChatVoiceActive: () => boolean;
   setChatVoiceActive: (busy: boolean) => void;
   dismissDeepLinkPair: () => void;
+  addCreatedAgent: (agent: Agent) => void;
   refreshAgents: () => Promise<void>;
   refreshEstopStatus: () => Promise<void>;
   engageEmergencyStop: (reason?: string, adminPin?: string | null) => Promise<EstopStatus | null>;
@@ -208,7 +210,7 @@ export function HostProvider({ children }: PropsWithChildren) {
   const [wsConnectedEpoch, setWsConnectedEpoch] = useState(0);
   const [authError, setAuthError] = useState<string | null>(null);
   const [lastRouteSwitchNote, setLastRouteSwitchNote] = useState<string | null>(null);
-  const [agents, setAgents] = useState<Agent[]>([]);
+  const [agents, agentList] = useLiveList<Agent>();
   const [activeAgentId, setActiveAgentId] = useState<string | null>(null);
   const [estopStatus, setEstopStatus] = useState<EstopStatus | null>(null);
   const [pendingInteractions, setPendingInteractions] = useState<InteractionRequest[]>([]);
@@ -482,15 +484,19 @@ export function HostProvider({ children }: PropsWithChildren) {
     setPendingDeepLinkPair(null);
   }, []);
 
+  const addCreatedAgent = useCallback(
+    (created: Agent) => {
+      if (isCurrentHost()) agentList.insert(created);
+    },
+    [agentList, isCurrentHost],
+  );
+
   const refreshAgents = useCallback(async () => {
-    const activeClient = client;
-    if (!activeClient) return;
+    if (!client || !isCurrentHost()) return;
     try {
-      const list = await activeClient.listAgents();
-      if (clientRef.current !== activeClient) return;
-      setAgents(list);
+      await agentList.refresh(() => client.listAgents(), isCurrentHost);
     } catch (err) {
-      if (clientRef.current === activeClient && err instanceof BridgeHttpError) {
+      if (isCurrentHost() && err instanceof BridgeHttpError) {
         if (err.status === 401 || (err.status === 403 && /revoked|paused/i.test(err.message))) {
           setAuthError(err.message);
           if (err.status === 401 || /revoked/i.test(err.message)) {
@@ -500,7 +506,7 @@ export function HostProvider({ children }: PropsWithChildren) {
       }
       throw err;
     }
-  }, [client]);
+  }, [agentList, client, isCurrentHost]);
 
   const refreshInteractions = useCallback(async () => {
     const activeClient = client;
@@ -531,13 +537,12 @@ export function HostProvider({ children }: PropsWithChildren) {
       if (clientRef.current === activeClient) {
         setGovernanceDrafts((prev) => prev.map((d) => (d.id === res.draft.id ? res.draft : d)));
         if (res.agent) {
-          const updatedAgent = res.agent;
-          setAgents((prev) => prev.map((a) => (a.id === updatedAgent.id ? updatedAgent : a)));
+          agentList.update(res.agent.id, res.agent);
         }
       }
       return res;
     },
-    [client, sessionAdminPin, setSessionAdminPin],
+    [agentList, client, sessionAdminPin, setSessionAdminPin],
   );
 
   const dismissBlockedPermissionNotice = useCallback((agentId: string, toolName: string) => {
@@ -721,7 +726,7 @@ export function HostProvider({ children }: PropsWithChildren) {
 
   useEffect(() => {
     if (!client) {
-      setAgents([]);
+      agentList.reset();
       setEstopStatus(null);
       setPendingInteractions([]);
       setBlockedPermissionNotices([]);
@@ -773,14 +778,9 @@ export function HostProvider({ children }: PropsWithChildren) {
         (event) => {
           if (isStale()) return;
           if (event.type === "agent.upserted") {
-            setAgents((prev) => {
-              const exists = prev.some((a) => a.id === event.agent.id);
-              return exists
-                ? prev.map((a) => (a.id === event.agent.id ? event.agent : a))
-                : [...prev, event.agent];
-            });
+            agentList.upsert(event.agent);
           } else if (event.type === "agent.deleted") {
-            setAgents((prev) => prev.filter((a) => a.id !== event.agentId));
+            agentList.remove(event.agentId);
           } else if (event.type === "interaction.requested") {
             setPendingInteractions((prev) => {
               const exists = prev.some((i) => i.id === event.interaction.id);
@@ -849,6 +849,7 @@ export function HostProvider({ children }: PropsWithChildren) {
     };
   }, [
     client,
+    agentList,
     refreshAgents,
     refreshInteractions,
     refreshGovernanceDrafts,
@@ -866,7 +867,7 @@ export function HostProvider({ children }: PropsWithChildren) {
     setWsConnectedEpoch(0);
     setAdminUnlockStatus(null);
     setEstopStatus(null);
-    setAgents([]);
+    agentList.reset();
     setActiveAgentId(null);
     setPendingInteractions([]);
     setPersonalSettings(null);
@@ -874,7 +875,7 @@ export function HostProvider({ children }: PropsWithChildren) {
     setGovernanceDrafts([]);
     setUnreadNotificationCount(0);
     setPushRegistration(null);
-  }, []);
+  }, [agentList]);
 
   const pairWithHost = useCallback(
     async (config: PairedHostConfig) => {
@@ -1288,6 +1289,7 @@ export function HostProvider({ children }: PropsWithChildren) {
       isChatVoiceActive,
       setChatVoiceActive,
       dismissDeepLinkPair,
+      addCreatedAgent,
       refreshAgents,
       refreshEstopStatus,
       engageEmergencyStop,
@@ -1358,6 +1360,7 @@ export function HostProvider({ children }: PropsWithChildren) {
       isChatVoiceActive,
       setChatVoiceActive,
       dismissDeepLinkPair,
+      addCreatedAgent,
       refreshAgents,
       refreshEstopStatus,
       engageEmergencyStop,
