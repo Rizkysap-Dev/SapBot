@@ -30,7 +30,12 @@ export type MobileIconName =
   | "refresh-cw"
   | "bell"
   | "layers"
-  | "database";
+  | "database"
+  | "search"
+  | "shield"
+  | "sliders"
+  | "key"
+  | "plug";
 
 interface MobileIconProps {
   name: MobileIconName;
@@ -565,6 +570,85 @@ export function MobileIcon({ name, size = 18, color = "#FFFFFF", strokeWidth = 1
           />
           <Path
             d="M4 6v12c0 1.66 3.58 3 8 3s8-1.34 8-3V6"
+            stroke={color}
+            strokeWidth={strokeWidth}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </Svg>
+      );
+    case "search":
+      return (
+        <Svg {...common}>
+          <Circle cx="11" cy="11" r="7.5" stroke={color} strokeWidth={strokeWidth} />
+          <Line
+            x1="20.5"
+            y1="20.5"
+            x2="16.4"
+            y2="16.4"
+            stroke={color}
+            strokeWidth={strokeWidth}
+            strokeLinecap="round"
+          />
+        </Svg>
+      );
+    case "shield":
+      return (
+        <Svg {...common}>
+          <Path
+            d="M12 2.8 4.5 6v5.7c0 4.9 3.2 8.9 7.5 10.3 4.3-1.4 7.5-5.4 7.5-10.3V6L12 2.8Z"
+            stroke={color}
+            strokeWidth={strokeWidth}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </Svg>
+      );
+    case "sliders":
+      return (
+        <Svg {...common}>
+          <Line x1="4" y1="6" x2="20" y2="6" stroke={color} strokeWidth={strokeWidth} strokeLinecap="round" />
+          <Circle cx="9" cy="6" r="2" fill={color} />
+          <Line
+            x1="4"
+            y1="12"
+            x2="20"
+            y2="12"
+            stroke={color}
+            strokeWidth={strokeWidth}
+            strokeLinecap="round"
+          />
+          <Circle cx="15" cy="12" r="2" fill={color} />
+          <Line
+            x1="4"
+            y1="18"
+            x2="20"
+            y2="18"
+            stroke={color}
+            strokeWidth={strokeWidth}
+            strokeLinecap="round"
+          />
+          <Circle cx="10" cy="18" r="2" fill={color} />
+        </Svg>
+      );
+    case "key":
+      return (
+        <Svg {...common}>
+          <Circle cx="8" cy="15" r="4.5" stroke={color} strokeWidth={strokeWidth} />
+          <Path
+            d="M11.3 11.7 19.5 3.5M16.5 6.5l2.5 2.5M14 9l2.2 2.2"
+            stroke={color}
+            strokeWidth={strokeWidth}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </Svg>
+      );
+    case "plug":
+      return (
+        <Svg {...common}>
+          <Path
+            d="M9 3v5M15 3v5M6 8h12v3a6 6 0 0 1-12 0V8ZM12 17v4"
             stroke={color}
             strokeWidth={strokeWidth}
             strokeLinecap="round"

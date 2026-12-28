@@ -30,6 +30,7 @@ interface EstopAndMeetingsSectionProps {
   onSetSessionAdminPin: (pin: string) => void;
   onEngageEstop: (reason?: string, adminPin?: string | null) => Promise<EstopStatus | null>;
   onReleaseEstop: (adminPin?: string | null) => Promise<EstopStatus | null>;
+  sectionMode?: "all" | "estop" | "meetings";
 }
 
 const MAX_MEETING_DURATION_MS = 15 * 60 * 1000;
@@ -46,7 +47,10 @@ export function EstopAndMeetingsSection({
   onSetSessionAdminPin,
   onEngageEstop,
   onReleaseEstop,
+  sectionMode = "all",
 }: EstopAndMeetingsSectionProps) {
+  const showEstop = sectionMode === "all" || sectionMode === "estop";
+  const showMeetings = sectionMode === "all" || sectionMode === "meetings";
   const { language } = useI18n();
   const { setChatVoiceActive } = useHost();
   const isEn = language === "en";
@@ -219,8 +223,9 @@ export function EstopAndMeetingsSection({
   }, [client]);
 
   useEffect(() => {
+    if (!showMeetings) return;
     void loadNotes();
-  }, [loadNotes]);
+  }, [loadNotes, showMeetings]);
 
   const handleToggleEstop = async (pinOverride?: string) => {
     const hostSession = hostSessionRef.current;
@@ -502,210 +507,226 @@ export function EstopAndMeetingsSection({
   return (
     <MotionEntrance offsetY={8}>
       <View style={styles.card}>
-        {/* Emergency Stop Card Section */}
-        <Text style={styles.cardEyebrow}>{strings.estopSectionTitle.toUpperCase()}</Text>
-        <View style={styles.rowBetween}>
-          <Text
-            numberOfLines={1}
-            style={[
-              styles.kvTitle,
-              { flex: 1, minWidth: 0, color: engaged ? palette.danger : palette.emerald },
-            ]}
-          >
-            {engaged ? strings.estopEngagedBanner : isEn ? "Normal · Ready" : "Normal · Siap"}
-          </Text>
-          <MotionPressable
-            haptic="warning"
-            disabled={estopBusy || !client}
-            onPress={() => void handleToggleEstop()}
-            style={[
-              styles.pillBtn,
-              {
-                flexShrink: 0,
-                borderColor: engaged ? palette.emerald : palette.danger,
-                backgroundColor: engaged ? palette.emerald : palette.danger,
-              },
-              (estopBusy || !client) && styles.disabled,
-            ]}
-          >
-            <Text
-              style={[
-                styles.pillBtnText,
-                { color: engaged && palette.mode !== "light" ? "#05060A" : "#FFFFFF" },
-              ]}
-            >
-              {estopBusy
-                ? "..."
-                : engaged
-                  ? confirmRelease
-                    ? isEn
-                      ? "Confirm release"
-                      : "Konfirmasi pelepasan"
-                    : strings.estopReleaseBtn
-                  : strings.estopEngageBtn}
-            </Text>
-          </MotionPressable>
-        </View>
+        {showEstop ? (
+          <>
+            {/* Emergency Stop Card Section */}
+            <Text style={styles.cardEyebrow}>{strings.estopSectionTitle.toUpperCase()}</Text>
+            <View style={styles.rowBetween}>
+              <Text
+                numberOfLines={1}
+                style={[
+                  styles.kvTitle,
+                  { flex: 1, minWidth: 0, color: engaged ? palette.danger : palette.emerald },
+                ]}
+              >
+                {engaged ? strings.estopEngagedBanner : isEn ? "Normal · Ready" : "Normal · Siap"}
+              </Text>
+              <MotionPressable
+                haptic="warning"
+                disabled={estopBusy || !client}
+                onPress={() => void handleToggleEstop()}
+                style={[
+                  styles.pillBtn,
+                  {
+                    flexShrink: 0,
+                    borderColor: engaged ? palette.emerald : palette.danger,
+                    backgroundColor: engaged ? palette.emerald : palette.danger,
+                  },
+                  (estopBusy || !client) && styles.disabled,
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.pillBtnText,
+                    { color: engaged && palette.mode !== "light" ? "#05060A" : "#FFFFFF" },
+                  ]}
+                >
+                  {estopBusy
+                    ? "..."
+                    : engaged
+                      ? confirmRelease
+                        ? isEn
+                          ? "Confirm release"
+                          : "Konfirmasi pelepasan"
+                        : strings.estopReleaseBtn
+                      : strings.estopEngageBtn}
+                </Text>
+              </MotionPressable>
+            </View>
 
-        {needsPinPrompt ? (
-          <View style={{ gap: 6 }}>
-            <BiometricRemotePinButton
-              disabled={estopBusy}
-              onUnlocked={(pin) => {
-                setEstopPinDraft(pin);
-                void handleToggleEstop(pin);
-              }}
-            />
+            {needsPinPrompt ? (
+              <View style={{ gap: 6 }}>
+                <BiometricRemotePinButton
+                  disabled={estopBusy}
+                  onUnlocked={(pin) => {
+                    setEstopPinDraft(pin);
+                    void handleToggleEstop(pin);
+                  }}
+                />
+                <TextInput
+                  value={estopPinDraft}
+                  onChangeText={setEstopPinDraft}
+                  secureTextEntry
+                  placeholder="Owner Admin PIN"
+                  placeholderTextColor={palette.textMuted}
+                  style={{
+                    borderRadius: 10,
+                    borderWidth: 1,
+                    borderColor: palette.borderStrong,
+                    paddingHorizontal: 10,
+                    paddingVertical: 6,
+                    color: palette.text,
+                    fontSize: 12,
+                  }}
+                />
+                <MotionPressable
+                  haptic="light"
+                  onPress={() => void handleToggleEstop(estopPinDraft)}
+                  style={styles.pillBtn}
+                >
+                  <Text style={styles.pillBtnText}>
+                    {isEn ? "Confirm ESTOP with PIN" : "Konfirmasi ESTOP dengan PIN"}
+                  </Text>
+                </MotionPressable>
+              </View>
+            ) : null}
+
+            {engaged && confirmRelease && (
+              <MotionPressable onPress={() => setConfirmRelease(false)}>
+                <Text style={{ color: palette.danger }}>
+                  {isEn ? "Cancel release" : "Batalkan pelepasan"}
+                </Text>
+              </MotionPressable>
+            )}
+            {estopError ? <Text style={{ color: palette.danger, fontSize: 11 }}>{estopError}</Text> : null}
+          </>
+        ) : null}
+
+        {showEstop && showMeetings ? <View style={styles.divider} /> : null}
+
+        {showMeetings ? (
+          <>
+            {/* Meeting Notes Recorder Section */}
+            <View style={styles.rowBetween}>
+              <Text style={styles.cardEyebrow}>{strings.meetingsSectionTitle.toUpperCase()}</Text>
+              {loadingNotes ? <ActivityIndicator size="small" color={palette.accent} /> : null}
+            </View>
+
             <TextInput
-              value={estopPinDraft}
-              onChangeText={setEstopPinDraft}
-              secureTextEntry
-              placeholder="Owner Admin PIN"
+              value={meetingTitle}
+              onChangeText={setMeetingTitle}
+              placeholder={isEn ? "Meeting title (optional)" : "Judul rapat (opsional)"}
               placeholderTextColor={palette.textMuted}
               style={{
                 borderRadius: 10,
                 borderWidth: 1,
                 borderColor: palette.borderStrong,
                 paddingHorizontal: 10,
-                paddingVertical: 6,
+                paddingVertical: 7,
                 color: palette.text,
                 fontSize: 12,
               }}
             />
-            <MotionPressable
-              haptic="light"
-              onPress={() => void handleToggleEstop(estopPinDraft)}
-              style={styles.pillBtn}
-            >
-              <Text style={styles.pillBtnText}>
-                {isEn ? "Confirm ESTOP with PIN" : "Konfirmasi ESTOP dengan PIN"}
-              </Text>
-            </MotionPressable>
-          </View>
-        ) : null}
 
-        {engaged && confirmRelease && (
-          <MotionPressable onPress={() => setConfirmRelease(false)}>
-            <Text style={{ color: palette.danger }}>{isEn ? "Cancel release" : "Batalkan pelepasan"}</Text>
-          </MotionPressable>
-        )}
-        {estopError ? <Text style={{ color: palette.danger, fontSize: 11 }}>{estopError}</Text> : null}
-
-        <View style={styles.divider} />
-
-        {/* Meeting Notes Recorder Section */}
-        <View style={styles.rowBetween}>
-          <Text style={styles.cardEyebrow}>{strings.meetingsSectionTitle.toUpperCase()}</Text>
-          {loadingNotes ? <ActivityIndicator size="small" color={palette.accent} /> : null}
-        </View>
-
-        <TextInput
-          value={meetingTitle}
-          onChangeText={setMeetingTitle}
-          placeholder={isEn ? "Meeting title (optional)" : "Judul rapat (opsional)"}
-          placeholderTextColor={palette.textMuted}
-          style={{
-            borderRadius: 10,
-            borderWidth: 1,
-            borderColor: palette.borderStrong,
-            paddingHorizontal: 10,
-            paddingVertical: 7,
-            color: palette.text,
-            fontSize: 12,
-          }}
-        />
-
-        <View style={{ flexDirection: "row", gap: 8 }}>
-          <MotionPressable
-            haptic="light"
-            disabled={!client || summarizing}
-            onPress={() => void handleRecordMeeting()}
-            style={[
-              styles.pillBtn,
-              {
-                flex: 1,
-                alignItems: "center",
-                borderColor: recording ? palette.dangerSolid : palette.accent,
-                backgroundColor: recording ? palette.dangerSolid : palette.surface,
-              },
-              (!client || summarizing) && styles.disabled,
-            ]}
-          >
-            <Text style={[styles.pillBtnText, recording && { color: palette.onDanger }]}>
-              {summarizing
-                ? isEn
-                  ? "Summarizing..."
-                  : "Meringkas..."
-                : recording
-                  ? isEn
-                    ? "Stop & Summarize Audio"
-                    : "Stop & Ringkas Audio"
-                  : isEn
-                    ? "Record Meeting Audio"
-                    : "Rekam Audio Rapat"}
-            </Text>
-          </MotionPressable>
-        </View>
-
-        <ExpandableTextArea
-          label={isEn ? "Meeting transcript" : "Transkrip rapat"}
-          modalTitle={isEn ? "Meeting Transcript" : "Transkrip Rapat"}
-          minHeight={68}
-          value={manualTranscript}
-          onChangeText={setManualTranscript}
-          placeholder={
-            isEn
-              ? "Or paste a meeting transcript to summarize..."
-              : "Atau tempel transkrip rapat untuk diringkas..."
-          }
-        />
-
-        {manualTranscript.trim().length > 0 ? (
-          <MotionPressable
-            haptic="light"
-            disabled={!client || summarizing}
-            onPress={() => void handleSummarizeTranscript()}
-            style={[styles.pillBtn, { alignItems: "center" }, (!client || summarizing) && styles.disabled]}
-          >
-            <Text style={styles.pillBtnText}>
-              {isEn ? "Summarize Text to Memory" : "Ringkas Teks ke Memori"}
-            </Text>
-          </MotionPressable>
-        ) : null}
-
-        {meetingError ? <Text style={{ color: palette.danger, fontSize: 11 }}>{meetingError}</Text> : null}
-
-        {notes.slice(0, 5).map((note) => (
-          <View
-            key={note.id}
-            style={{
-              borderRadius: 10,
-              borderWidth: 1,
-              borderColor: palette.border,
-              padding: 9,
-              gap: 4,
-            }}
-          >
-            <View style={styles.rowBetween}>
-              <Text style={[styles.kvTitle, { flex: 1 }]} numberOfLines={1}>
-                {note.title}
-              </Text>
-              <MotionPressable haptic="warning" onPress={() => void handleDeleteNote(note.id)}>
-                <Text style={{ color: palette.danger, fontSize: 11, fontWeight: "600" }}>
-                  {strings.deleteText}
+            <View style={{ flexDirection: "row", gap: 8 }}>
+              <MotionPressable
+                haptic="light"
+                disabled={!client || summarizing}
+                onPress={() => void handleRecordMeeting()}
+                style={[
+                  styles.pillBtn,
+                  {
+                    flex: 1,
+                    alignItems: "center",
+                    borderColor: recording ? palette.dangerSolid : palette.accent,
+                    backgroundColor: recording ? palette.dangerSolid : palette.surface,
+                  },
+                  (!client || summarizing) && styles.disabled,
+                ]}
+              >
+                <Text style={[styles.pillBtnText, recording && { color: palette.onDanger }]}>
+                  {summarizing
+                    ? isEn
+                      ? "Summarizing..."
+                      : "Meringkas..."
+                    : recording
+                      ? isEn
+                        ? "Stop & Summarize Audio"
+                        : "Stop & Ringkas Audio"
+                      : isEn
+                        ? "Record Meeting Audio"
+                        : "Rekam Audio Rapat"}
                 </Text>
               </MotionPressable>
             </View>
-            <Text style={styles.muted} numberOfLines={3}>
-              {note.summary}
-            </Text>
-            {note.actionItems.slice(0, 3).map((item, idx) => (
-              <Text key={`${note.id}-${idx}`} style={{ color: palette.emerald, fontSize: 11 }}>
-                • {item}
-              </Text>
+
+            <ExpandableTextArea
+              label={isEn ? "Meeting transcript" : "Transkrip rapat"}
+              modalTitle={isEn ? "Meeting Transcript" : "Transkrip Rapat"}
+              minHeight={68}
+              value={manualTranscript}
+              onChangeText={setManualTranscript}
+              placeholder={
+                isEn
+                  ? "Or paste a meeting transcript to summarize..."
+                  : "Atau tempel transkrip rapat untuk diringkas..."
+              }
+            />
+
+            {manualTranscript.trim().length > 0 ? (
+              <MotionPressable
+                haptic="light"
+                disabled={!client || summarizing}
+                onPress={() => void handleSummarizeTranscript()}
+                style={[
+                  styles.pillBtn,
+                  { alignItems: "center" },
+                  (!client || summarizing) && styles.disabled,
+                ]}
+              >
+                <Text style={styles.pillBtnText}>
+                  {isEn ? "Summarize Text to Memory" : "Ringkas Teks ke Memori"}
+                </Text>
+              </MotionPressable>
+            ) : null}
+
+            {meetingError ? (
+              <Text style={{ color: palette.danger, fontSize: 11 }}>{meetingError}</Text>
+            ) : null}
+
+            {notes.slice(0, 5).map((note) => (
+              <View
+                key={note.id}
+                style={{
+                  borderRadius: 10,
+                  borderWidth: 1,
+                  borderColor: palette.border,
+                  padding: 9,
+                  gap: 4,
+                }}
+              >
+                <View style={styles.rowBetween}>
+                  <Text style={[styles.kvTitle, { flex: 1 }]} numberOfLines={1}>
+                    {note.title}
+                  </Text>
+                  <MotionPressable haptic="warning" onPress={() => void handleDeleteNote(note.id)}>
+                    <Text style={{ color: palette.danger, fontSize: 11, fontWeight: "600" }}>
+                      {strings.deleteText}
+                    </Text>
+                  </MotionPressable>
+                </View>
+                <Text style={styles.muted} numberOfLines={3}>
+                  {note.summary}
+                </Text>
+                {note.actionItems.slice(0, 3).map((item, idx) => (
+                  <Text key={`${note.id}-${idx}`} style={{ color: palette.emerald, fontSize: 11 }}>
+                    • {item}
+                  </Text>
+                ))}
+              </View>
             ))}
-          </View>
-        ))}
+          </>
+        ) : null}
       </View>
     </MotionEntrance>
   );
