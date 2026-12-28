@@ -4,6 +4,25 @@ All notable changes to **SapBot** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.10.1] - 2026-12-28
+
+### Fixed & Hardened
+- **Data Integrity, Restore Drills, Memory Corrections & Daily Briefs (`#223`, `#258`)**:
+  - Verified staged vault key decryption in `RestoreDrillService` so mismatched `.vault-key` files from unrelated backups are rejected instead of reported valid.
+  - Isolated Hosted Web Console memory correction drafts and previews across agent/session switches, aligned `global-preference` previews with applied scopes, and preserved explicit readers on private memory replacements.
+  - Separated partial-update schemas from initialization defaults so updating a single DND, Knowledge Sync, or Daily Brief setting never overwrites unrelated fields.
+  - Fixed Delta Daily Brief issue snapshots beyond 200 items, distinguished deleted/unavailable issues from completions, deduplicated same-name messaging bridges by permanent ID, eliminated duplicate LLM synthesis on scheduled briefs, rebuilt stale pending retries when content filters change, and isolated morning and evening schedule slots so morning delivery failures cannot block evening briefs.
+  - Broadcast `channel.upserted` and `agent.upserted` alongside `agent.deleted` from `SapBotOrchestrator.deleteAgent()` so connected clients keep channel ownership, memberships, and re-parented subordinates synchronized.
+- **Mobile Multi-Host Isolation, Confirmation Guards & Chat Editor Parity (`#225`–`#257`, `#259`)**:
+  - Isolated Mobile settings, notification routing, offline outbox queues, chat and channel attachment drafts, voice dictation/TTS, Voice HUD, Remote Desktop sessions, Agent Inspector, Workspace Hub, ESTOP, Providers Vault, Audit Log, Bridges/Webhooks, MCP/OAuth/Connectors, Admin PIN/Keychain/Global Turbo toggles, device approvals, interaction cards, shell/inbox modals, and routine/workflow editors across host switches, app lock cycles, and rapid double taps.
+  - Replaced local secondary PIN dialogs with named, cancellable global Admin PIN confirmations across Mobile Hub approvals, automations (with required impact preview validation before enabling routines), channel actions/settings, agent/channel creation, Hub agent actions (including cross-lock in-flight guards), and 1:1 chat agent quick-edit & model/permission/Computer Use controls (`useChatAgentEditor`).
+  - Added defensive Mobile channel cache cleanup on `agent.deleted` for compatibility with older hosts, and cleared the remaining unused type lint warning (`FakeNode`).
+- **Dependencies & Zero-Advisory Posture (`#224`)**:
+  - Resolved all remaining workspace and staged production dependency advisories (`0` vulnerabilities across workspace `bun audit` and staged server `npm audit`).
+
+### Upgrade
+- No new SQLite schema migrations (`v44` unchanged from `0.10.0`). Mode Turbo (`permissionMode === "turbo"` / `globalTurboModeEnabled`) and Hosted Web Console strict CSP remain intact.
+
 ## [0.10.0] - 2026-12-27
 
 ### Added & Improved

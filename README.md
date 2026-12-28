@@ -11,7 +11,7 @@
   </p>
 
   <p>
-    <img src="https://img.shields.io/badge/Release-v0.10.0-0D241C?style=flat-square&color=2CE58B" alt="Release v0.10.0" />
+    <img src="https://img.shields.io/badge/Release-v0.10.1-0D241C?style=flat-square&color=2CE58B" alt="Release v0.10.1" />
     <img src="https://img.shields.io/badge/License-AGPL--3.0%20%2B%20Commercial-14161D?style=flat-square&color=3B9EFF" alt="AGPL-3.0 + Commercial License" />
     <img src="https://img.shields.io/badge/Desktop-Electron%2045%20(macOS%20%2F%20Win)-0D0E12?style=flat-square&logo=apple&logoColor=white" alt="Electron 45" />
     <img src="https://img.shields.io/badge/Mobile-Expo%20SDK%2058%20(iOS%20%2F%20Android)-0D0E12?style=flat-square&logo=expo&logoColor=white" alt="Expo SDK 58" />
@@ -32,7 +32,7 @@ Whether running locally on your Mac/Windows desktop, hosted 24/7 on a Linux VPS 
 
 ---
 
-## Core Capabilities (`v0.10.0`)
+## Core Capabilities (`v0.10.1`)
 
 <p align="center">
   <img src="docs/images/features-bento.png" alt="SapBot Core Features: Team Channels, Workflow DAG, AES-256 Vault, Embedded Browser & Mac Control" width="100%" />

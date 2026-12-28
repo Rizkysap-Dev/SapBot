@@ -2,7 +2,7 @@
 
 ## Supported Versions
 
-Support status (reviewed December 27, 2026):
+Support status (reviewed December 28, 2026):
 
 | Version Line | Status | Notes |
 | --- | --- | --- |
