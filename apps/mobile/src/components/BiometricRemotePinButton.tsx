@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { StyleSheet, Text, View } from "react-native";
 import { useHost } from "../context/HostContext";
 import { useI18n } from "../i18n";
@@ -28,6 +28,8 @@ export function BiometricRemotePinButton({
   const { language } = useI18n();
   const styles = useMemo(() => createStyles(palette), [palette]);
   const {
+    host,
+    client,
     biometricAdminPinAvailable,
     hasStoredBiometricAdminPin,
     unlockBiometricAdminPin,
@@ -36,6 +38,29 @@ export function BiometricRemotePinButton({
   const pinLock = useOptionalAppPinLock();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const mountedRef = useRef(true);
+  const sessionRef = useRef(0);
+  const busySessionRef = useRef<number | null>(null);
+  const onUnlockedRef = useRef(onUnlocked);
+  onUnlockedRef.current = onUnlocked;
+  const languageRef = useRef(language);
+  languageRef.current = language;
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      sessionRef.current += 1;
+      busySessionRef.current = null;
+    };
+  }, []);
+
+  useLayoutEffect(() => {
+    sessionRef.current += 1;
+    busySessionRef.current = null;
+    setBusy(false);
+    setError(null);
+  }, [client, host?.id]);
 
   if (
     !biometricAdminPinAvailable.supported ||
@@ -51,22 +76,39 @@ export function BiometricRemotePinButton({
       : `Buka dengan ${biometricAdminPinAvailable.label}`;
 
   const handlePress = async () => {
-    if (busy || disabled) return;
+    const session = sessionRef.current;
+    if (busy || disabled || busySessionRef.current === session) return;
+    const isCurrentSession = () => mountedRef.current && sessionRef.current === session;
+    const activeUnlockBiometric = unlockBiometricAdminPin;
+    const activeUnlockAdminSession = unlockAdminSession;
+    busySessionRef.current = session;
     setBusy(true);
     setError(null);
     try {
-      const runUnlock = () => unlockBiometricAdminPin(promptMessage || label);
+      const runUnlock = () => activeUnlockBiometric(promptMessage || label);
       const res = pinLock ? await pinLock.runWithPickerGuard(runUnlock) : await runUnlock();
+      if (!isCurrentSession()) return;
       if (res.ok) {
         triggerHaptic("success");
-        void unlockAdminSession(res.pin).catch(() => {});
-        onUnlocked(res.pin);
+        void activeUnlockAdminSession(res.pin).catch(() => {});
+        onUnlockedRef.current(res.pin);
       } else {
         setError(res.error);
         triggerHaptic("warning");
       }
+    } catch (err) {
+      if (!isCurrentSession()) return;
+      setError(
+        err instanceof Error && err.message
+          ? err.message
+          : languageRef.current === "en"
+            ? "Biometric verification failed."
+            : "Verifikasi biometrik gagal.",
+      );
+      triggerHaptic("warning");
     } finally {
-      setBusy(false);
+      if (busySessionRef.current === session) busySessionRef.current = null;
+      if (isCurrentSession()) setBusy(false);
     }
   };
 
