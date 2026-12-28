@@ -125,6 +125,7 @@ interface HostContextValue {
   refreshGovernanceDrafts: () => Promise<void>;
   resolveGovernanceDraft: (
     input: ResolveGovernanceDraftInput,
+    prompt?: AdminPinPrompt,
   ) => Promise<{ draft: AgentGovernanceDraft; agent: Agent | null } | null>;
   pendingDeepLinkPair: DeepLinkPairProposal | null;
   sessionAdminPin: string;
@@ -359,7 +360,7 @@ export function HostProvider({ children }: PropsWithChildren) {
       if (!isCurrentHost() || signal?.aborted) return Promise.resolve(null);
       return new Promise((resolve) => {
         const queue = unlockQueue.current;
-        // Ordinary session unlocks can share a response. Each chat decision
+        // Ordinary session unlocks can share a response. Each pending decision
         // needs its own confirmation and must be independently cancellable.
         const shared = !signal && queue.find((entry) => !entry.challenge.prompt);
         if (shared) {
@@ -553,20 +554,16 @@ export function HostProvider({ children }: PropsWithChildren) {
   }, [client, draftList, isCurrentHost]);
 
   const resolveGovernanceDraft = useCallback(
-    async (input: ResolveGovernanceDraftInput) => {
-      if (!client || !isCurrentHost()) return null;
-      const effectivePin = (input.adminPin ?? sessionAdminPin).trim() || undefined;
-      const res = await client.resolveGovernanceDraft({
-        ...input,
-        ...(effectivePin ? { adminPin: effectivePin } : {}),
-      });
+    async (input: ResolveGovernanceDraftInput, prompt?: AdminPinPrompt) => {
+      if (!client || !isCurrentHost() || prompt?.signal.aborted) return null;
+      const res = await client.resolveGovernanceDraft(input, prompt);
       if (!isCurrentHost()) return null;
-      if (effectivePin) setSessionAdminPin(effectivePin);
+      // The global unlock dialog owns the session PIN, including any replacement used on retry.
       draftList.update(res.draft.id, res.draft);
       if (res.agent) agentList.update(res.agent.id, res.agent);
       return res;
     },
-    [agentList, client, draftList, isCurrentHost, sessionAdminPin, setSessionAdminPin],
+    [agentList, client, draftList, isCurrentHost],
   );
 
   const dismissBlockedPermissionNotice = useCallback((agentId: string, toolName: string) => {

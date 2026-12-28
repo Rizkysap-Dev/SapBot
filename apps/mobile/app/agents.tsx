@@ -4,7 +4,6 @@ import type {
   Channel,
   ChannelMessage,
   ProviderAvailability,
-  ResolveInteractionInput,
   RoutineFlowLink,
   RoutineItem,
   UsageSummary,
@@ -60,6 +59,7 @@ import { HorizonShell, type MobileDockTab } from "../src/components/MobileShell"
 import { useHost } from "../src/context/HostContext";
 import { useChannelAttachments } from "../src/hooks/useChannelAttachments";
 import { useLiveList } from "../src/hooks/useLiveList";
+import { useInteractionApprovals, usePendingDecision } from "../src/hooks/usePendingDecision";
 import { useI18n } from "../src/i18n";
 import { getPairedHostKey } from "../src/pairing";
 import { notificationHostKey } from "../src/push/notificationRouting";
@@ -83,17 +83,10 @@ type PendingAutomationAction =
       replyToId?: string | null;
       label: string;
     }
-  | { kind: "resolve-interaction"; input: ResolveInteractionInput; label: string }
   | {
       kind: "grant-tool-permission";
       agentId: string;
       toolName: string;
-      label: string;
-    }
-  | {
-      kind: "resolve-governance";
-      draftId: string;
-      decision: "approve" | "reject";
       label: string;
     };
 
@@ -133,7 +126,7 @@ function AgentsWorkspace() {
     addCreatedAgent,
     refreshAgents,
     refreshInteractions,
-    resolveInteraction,
+    requestAdminUnlock,
     subscribeEvents,
   } = useHost();
   const isVpsHost = host?.mode === "vps" || hostPlatform === "linux";
@@ -226,19 +219,46 @@ function AgentsWorkspace() {
   const [automationPinError, setAutomationPinError] = useState<string | null>(null);
   const [automationPinBusy, setAutomationPinBusy] = useState(false);
 
-  useEffect(() => {
-    const action = pendingAutomationPinAction;
-    if (action?.kind === "resolve-interaction") {
-      if (pendingInteractions.some((row) => row.id === action.input.interactionId)) return;
-    } else if (action?.kind === "resolve-governance") {
-      if (governanceDrafts.some((row) => row.id === action.draftId && row.status === "pending")) return;
-    } else {
-      return;
-    }
-    setPendingAutomationPinAction(null);
-    setAutomationAdminPin("");
-    setAutomationPinError(null);
-  }, [pendingAutomationPinAction, pendingInteractions, governanceDrafts]);
+  const handleResolveInteraction = useInteractionApprovals(pendingInteractions, client);
+  const handleResolveGovernanceDraft = usePendingDecision(
+    governanceDrafts,
+    client,
+    async (draft, decision: "approve" | "reject", signal) => {
+      const approve = decision === "approve";
+      const label =
+        language === "id"
+          ? `${approve ? "Setujui" : "Tolak"} usulan tata kelola dari ${draft.proposedByAgentName}`
+          : `${approve ? "Approve" : "Reject"} governance proposal from ${draft.proposedByAgentName}`;
+      const prompt = { signal, label };
+      // Governance requires a PIN even when the host has a timed unlock session.
+      const adminPin =
+        sessionAdminPin.trim() ||
+        (
+          await requestAdminUnlock({
+            path: "/api/governance-drafts/resolve",
+            method: "POST",
+            prompt,
+          })
+        )?.pin;
+      if (!adminPin || signal.aborted) return;
+      try {
+        const result = await resolveGovernanceDraft({ draftId: draft.id, decision, adminPin }, prompt);
+        if (!result || signal.aborted) return;
+        setStatusMessage(
+          language === "id"
+            ? approve
+              ? "Usulan tata kelola disetujui."
+              : "Usulan tata kelola ditolak."
+            : approve
+              ? "Governance proposal approved."
+              : "Governance proposal rejected.",
+        );
+      } catch (err) {
+        if (!signal.aborted)
+          setStatusMessage(err instanceof Error ? err.message : strings.chatAdminPinRejected);
+      }
+    },
+  );
 
   const isIntendedHost =
     !params.notificationHost || (host && notificationHostKey(host) === params.notificationHost);
@@ -820,45 +840,6 @@ function AgentsWorkspace() {
     }
   };
 
-  const handleResolveInteractionWithPin = async (
-    input: ResolveInteractionInput,
-    pinOverride?: string,
-  ): Promise<boolean> => {
-    const target = pendingInteractions.find((item) => item.id === input.interactionId);
-    const label = target
-      ? "actionSummary" in target
-        ? target.actionSummary
-        : "title" in target
-          ? target.title
-          : target.keyName
-      : input.interactionId;
-    const effectivePin = (pinOverride ?? sessionAdminPin).trim() || undefined;
-    try {
-      await resolveInteraction(input, effectivePin);
-      if (activeClientRef.current !== client) return false;
-      if (pinOverride?.trim()) {
-        setSessionAdminPin(pinOverride.trim());
-      }
-      return true;
-    } catch (err) {
-      if (activeClientRef.current !== client) return false;
-      if (isAdminPinRequiredError(err)) {
-        handleAutomationError(
-          err,
-          strings.chatAdminPinRejected,
-          { kind: "resolve-interaction", input, label },
-          Boolean(pinOverride?.trim()),
-        );
-        return false;
-      }
-      if (pinOverride?.trim()) {
-        setAutomationPinError(err instanceof Error ? err.message : strings.chatAdminPinRejected);
-        return false;
-      }
-      throw err;
-    }
-  };
-
   const handleGrantBlockedToolPermission = async (
     agentId: string,
     toolName: string,
@@ -884,45 +865,6 @@ function AgentsWorkspace() {
           toolName,
           label: `${toolName}`,
         },
-        Boolean(pinOverride?.trim()),
-      );
-      return false;
-    }
-  };
-
-  const handleResolveGovernanceDraftWithPin = async (
-    draftId: string,
-    decision: "approve" | "reject",
-    pinOverride?: string,
-  ): Promise<boolean> => {
-    const draft = governanceDrafts.find((d) => d.id === draftId);
-    const label = draft ? `Governance: ${draft.proposedByAgentName}` : draftId;
-    const effectivePin = (pinOverride ?? sessionAdminPin).trim();
-    if (!effectivePin) {
-      setPendingAutomationPinAction({ kind: "resolve-governance", draftId, decision, label });
-      setAutomationPinError(null);
-      setAutomationAdminPin("");
-      return false;
-    }
-    try {
-      const result = await resolveGovernanceDraft({ draftId, decision, adminPin: effectivePin });
-      if (!result || activeClientRef.current !== client) return false;
-      setStatusMessage(
-        language === "id"
-          ? decision === "approve"
-            ? "Usulan tata kelola disetujui."
-            : "Usulan tata kelola ditolak."
-          : decision === "approve"
-            ? "Governance proposal approved."
-            : "Governance proposal rejected.",
-      );
-      return true;
-    } catch (err) {
-      if (activeClientRef.current !== client) return false;
-      handleAutomationError(
-        err,
-        strings.hubAutomationPinRequired,
-        { kind: "resolve-governance", draftId, decision, label },
         Boolean(pinOverride?.trim()),
       );
       return false;
@@ -1064,12 +1006,8 @@ function AgentsWorkspace() {
           action.attachmentPaths,
           action.replyToId,
         );
-      } else if (action.kind === "resolve-interaction") {
-        ok = await handleResolveInteractionWithPin(action.input, trimmedPin);
       } else if (action.kind === "grant-tool-permission") {
         ok = await handleGrantBlockedToolPermission(action.agentId, action.toolName, trimmedPin);
-      } else if (action.kind === "resolve-governance") {
-        ok = await handleResolveGovernanceDraftWithPin(action.draftId, action.decision, trimmedPin);
       }
       if (ok && activeClientRef.current === client) {
         setPendingAutomationPinAction(null);
@@ -1132,11 +1070,7 @@ function AgentsWorkspace() {
         ? language === "id"
           ? "kanal grup"
           : "group channel"
-        : pendingAutomationPinAction?.kind === "resolve-interaction"
-          ? language === "id"
-            ? "persetujuan"
-            : "approval"
-          : strings.hubAutomationKindRoutine;
+        : strings.hubAutomationKindRoutine;
 
   return (
     <HorizonShell activeDock={activeTab === "channels" ? "channels" : "hub"} onSelectDock={handleDockSelect}>
@@ -1291,13 +1225,7 @@ function AgentsWorkspace() {
               {pendingInteractions.length > 0 ? (
                 <View style={styles.approvalSection}>
                   {pendingInteractions.map((req) => (
-                    <MobileInteractionCard
-                      key={req.id}
-                      request={req}
-                      onResolve={async (input) => {
-                        await handleResolveInteractionWithPin(input);
-                      }}
-                    />
+                    <MobileInteractionCard key={req.id} request={req} onResolve={handleResolveInteraction} />
                   ))}
                 </View>
               ) : null}
@@ -1376,7 +1304,7 @@ function AgentsWorkspace() {
                           <View style={styles.govActions}>
                             <MotionPressable
                               haptic="light"
-                              onPress={() => void handleResolveGovernanceDraftWithPin(draft.id, "reject")}
+                              onPress={() => void handleResolveGovernanceDraft(draft.id, "reject")}
                               style={styles.govRejectBtn}
                             >
                               <Text style={styles.govRejectText}>
@@ -1385,7 +1313,7 @@ function AgentsWorkspace() {
                             </MotionPressable>
                             <MotionPressable
                               haptic="success"
-                              onPress={() => void handleResolveGovernanceDraftWithPin(draft.id, "approve")}
+                              onPress={() => void handleResolveGovernanceDraft(draft.id, "approve")}
                               style={styles.govApproveBtn}
                             >
                               <Text style={styles.govApproveText}>
@@ -1650,9 +1578,7 @@ function AgentsWorkspace() {
             void handleSendChannelPost(channelId, undefined, undefined, undefined, replyToId)
           }
           pendingInteractions={pendingInteractions}
-          onResolveInteraction={async (input) => {
-            await handleResolveInteractionWithPin(input);
-          }}
+          onResolveInteraction={handleResolveInteraction}
         />
       )}
 

@@ -243,14 +243,13 @@ describe("Fail-Closed Agent Governance Proposal Drafts", () => {
       assert.equal(orchestrator.getAgent(storedCreated.id)?.mandatePolicy, "");
       assert.equal(orchestrator.getAgent(storedCreated.id)?.systemPromptLocked, false);
 
-      // 6. Interactive Owner UI + valid Admin PIN approves & activates policy + lock, single-use
+      // 6. Mobile sends the Owner PIN only in the header, including on retry.
       const approveRes = await fetch(`${baseUrl}/api/governance-drafts/resolve`, {
         method: "POST",
         headers: { ...authHeaders, "X-SapBot-Admin-Pin": "9988" },
         body: JSON.stringify({
           draftId: parsedCreate.governanceDraft.id,
           decision: "approve",
-          adminPin: "9988",
           uiOrigin: "owner-ui",
           reason: "Verified ledger policy.",
         }),

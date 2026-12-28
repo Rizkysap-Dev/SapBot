@@ -9,6 +9,11 @@ let changeAppState: (state: string) => void;
 let changeConnection: (state: string) => void;
 let pinVisible = false;
 let approveDraft: () => void;
+let rejectDraft: () => void;
+let resolveCard: (input: { interactionId: string }) => Promise<void>;
+const draftScreen = scenario?.startsWith("approval-draft-");
+const agentScreen = draftScreen || scenario === "approval-agent";
+
 const noop = () => {};
 const empty = () => null;
 const children = (props) => props.children;
@@ -22,6 +27,7 @@ Object.assign(globalThis, {
 const root = createRoot({ nodeType: 1, tagName: "DIV", ownerDocument, addEventListener: noop });
 mock.module("react-native", () => ({
   View: children,
+  Alert: {},
   Text: ({ children }) => {
     if (children === "Agent reload failed" || children === "Draft reload failed") sawError = true;
     return null;
@@ -47,7 +53,7 @@ mock.module("expo-linking", () => ({
 mock.module("expo-router", () => ({
   router: {},
   Redirect: empty,
-  useLocalSearchParams: () => ({ tab: scenario === "approval-draft-pin" ? "agents" : "channels" }),
+  useLocalSearchParams: () => ({ tab: agentScreen ? "agents" : "channels" }),
 }));
 mock.module("react-native-reanimated", () => ({
   default: { View: empty },
@@ -64,13 +70,20 @@ local("components/MobileShell.tsx", { HorizonShell: children });
 local("components/MobileMotion.tsx", {
   MotionPressable: ({ children, onPress }) => {
     if (children?.props?.children === "Approve") approveDraft = onPress;
+    if (children?.props?.children === "Reject") rejectDraft = onPress;
     return null;
   },
   MotionEntrance: empty,
 });
 local("components/MobileBotAvatar.tsx", { MobileBotAvatar: empty, MobileChannelCluster: empty });
 local("components/MobileIcons.tsx", { MobileIcon: empty });
-for (const name of ["BiometricRemotePinButton", "ExpandableTextArea", "MobileInteractionCard"]) {
+local("components/MobileInteractionCard.tsx", {
+  MobileInteractionCard: ({ onResolve }) => {
+    resolveCard = onResolve;
+    return null;
+  },
+});
+for (const name of ["BiometricRemotePinButton", "ExpandableTextArea"]) {
   local(`components/${name}.tsx`, { [name]: empty });
 }
 for (const name of [
@@ -91,7 +104,7 @@ local("components/KeyboardSheetModal.tsx", {
 local("components/agents/shared.ts", {
   createAgentsSharedStyles: () => ({}),
   confirmDestructiveAction: noop,
-  isAdminPinRequiredError: (error) => error.message === "PIN required",
+  isAdminPinRequiredError: (error) => error.status === 403,
 });
 local("hooks/useChannelAttachments.ts", { useChannelAttachments: () => ({ resetChannelAttachments: noop }) });
 local("push/notificationRouting.ts", { notificationHostKey: noop });
@@ -173,18 +186,23 @@ const approvals = scenario?.startsWith("approval-");
 let interactionReads = 0;
 let draftReads = 0;
 let submissions = 0;
-const request = { id: "item", agentId: "item", title: "Request" };
-const draft = { id: "item", agentId: "item", status: "pending", proposedMandatePolicy: "Policy" };
+const request = { id: "item", agentId: "item", title: "Request", status: "pending" };
+const draft = {
+  id: "item",
+  agentId: "item",
+  status: "pending",
+  proposedMandatePolicy: "Policy",
+  proposedByAgentName: "Planner",
+};
 async function approvalRows(row: typeof request | typeof draft, read: number) {
   if (!approvals) return [];
-  if (row === draft && scenario === "approval-legacy")
-    throw Object.assign(new Error("Draft reload failed"), { status: 404 });
+  if (row === draft && scenario === "approval-legacy") throw new BridgeHttpError(404, "Draft reload failed");
   if (row === draft && scenario === "approval-unavailable" && read > 1)
-    throw Object.assign(new Error("Draft reload failed"), { status: 503 });
+    throw new BridgeHttpError(503, "Draft reload failed");
   if (read === 1) {
     await pending.promise;
-    if (scenario === "approval-draft-pin") return [row];
-    return [row, { ...row, id: "other" }];
+    if (agentScreen) return [row];
+    return [row, { ...row, id: "other", title: "Other" }];
   }
   if (read === 2 && scenario === "approval-error") {
     await latest.promise;
@@ -192,11 +210,37 @@ async function approvalRows(row: typeof request | typeof draft, read: number) {
   }
   return [{ ...row, id: "latest" }];
 }
-class Client {
+const { SapBotMobileClient, BridgeHttpError } = await import("../src/client");
+const attempts: string[] = [];
+const retries: string[] = [];
+let pinInBody = false;
+globalThis.fetch = async (url, init) => {
+  const body = JSON.parse(init.body);
+  const id = body.interactionId ?? body.decision;
+  attempts.push(id);
+  pinInBody ||= "adminPin" in body;
+  if (scenario === "approval-late") await latest.promise;
+  if (scenario === "approval-denied") return Response.json({ error: "Host only" }, { status: 403 });
+  if (
+    body.draftId &&
+    (body.uiOrigin !== "owner-ui" || !String(url).endsWith("/api/governance-drafts/resolve"))
+  )
+    throw new Error("Missing governance origin");
+  const pin = body.adminPin || init.headers["X-SapBot-Admin-Pin"];
+  if (pin !== "valid") return Response.json({ error: "Invalid Admin PIN." }, { status: 403 });
+  retries.push(id);
+  return Response.json({
+    interaction: {},
+    draft: { ...draft, status: id === "reject" ? "rejected" : "approved" },
+    agent: rows("approved")[0],
+  });
+};
+
+class Client extends SapBotMobileClient {
   constructor(host) {
+    super(host);
     this.id = host.id;
   }
-  setAdminPinChallengeHandler = noop;
   nudgeWebSocket = noop;
   connectWebSocket = (handler, onState) => {
     changeConnection = onState;
@@ -206,15 +250,16 @@ class Client {
   getAdminUnlockStatus = async () => null;
   listInteractions = () => approvalRows(request, ++interactionReads);
   listGovernanceDrafts = () => approvalRows(draft, ++draftReads);
-  resolveInteraction = async () => {
+  async resolveInteraction(...args) {
     submissions++;
-    if (scenario === "approval-pin") throw new Error("PIN required");
-  };
-  resolveGovernanceDraft = async () => {
+    if (scenario !== "approval-local") return super.resolveInteraction(...args);
+  }
+  async resolveGovernanceDraft(...args) {
     submissions++;
     if (scenario === "approval-inflight") await latest.promise;
+    else if (scenario !== "approval-local") return super.resolveGovernanceDraft(...args);
     return { draft: { ...draft, status: "approved" }, agent: rows("approved")[0] };
-  };
+  }
   getPersonalSettings = async () => ({});
   getEstopStatus = async () => null;
   getDescriptor = async () => ({ version: "1" });
@@ -224,8 +269,7 @@ class Client {
     if (scenario === "created-offline" && n > 1) throw new Error("Offline");
     if (n === 1) {
       await pending.promise;
-      if (scenario === "late-auth" || scenario === "current-auth")
-        throw Object.assign(new Error("Revoked"), { status: 401 });
+      if (scenario === "late-auth" || scenario === "current-auth") throw new BridgeHttpError(401, "Revoked");
     }
     return rows(n === 1 ? "old" : "latest");
   };
@@ -254,7 +298,7 @@ class Client {
   };
   markChannelRead = async () => {};
 }
-local("client.ts", { SapBotMobileClient: Client, BridgeHttpError: Error });
+local("client.ts", { SapBotMobileClient: Client, BridgeHttpError });
 const { HostProvider, useHost } = await import("../src/context/HostContext");
 const { default: AgentsScreen } = await import("../app/agents");
 let current: ReturnType<typeof useHost>;
@@ -275,6 +319,23 @@ if (approvals) {
   const resolved = () => event({ type: "interaction.resolved", interactionId: request.id });
   const update = (id: string, status: string) =>
     event({ type: "governance.draft.updated", draft: { ...draft, id, status } });
+  const labels: Array<string | null> = [];
+  const retryCounts: number[] = [];
+  const snapshot = () => {
+    labels.push(current.pendingAdminPinChallenge?.prompt?.label ?? null);
+    retryCounts.push(retries.length);
+  };
+  const confirm = () =>
+    act(async () => {
+      if (!current.pendingAdminPinChallenge) return;
+      current.setSessionAdminPin("valid");
+      current.resolveAdminPinChallenge({ pin: "valid" });
+    });
+  const errors: string[] = [];
+  const submit = (interactionId = "item") => {
+    const resolve = agentScreen ? resolveCard : view.onResolveInteraction;
+    void resolve({ interactionId, approved: true }).catch((err) => errors.push(err.message));
+  };
   let prompted = false;
   let staleResult = false;
   let failures = 0;
@@ -343,18 +404,48 @@ if (approvals) {
       });
       break;
     }
-    case "approval-draft-pin":
+    default: {
       await act(async () => pending.resolve());
-      await act(async () => approveDraft());
-      prompted = pinVisible;
-      await act(async () => update("item", "invalidated"));
-      break;
-    case "approval-pin":
-      await act(async () => pending.resolve());
-      await act(async () => view.onResolveInteraction(input));
-      prompted = pinVisible;
-      await act(async () => resolved());
-      break;
+      if (scenario === "approval-draft-retry" || scenario === "approval-draft-expire") {
+        await act(async () => current.setSessionAdminPin("expired"));
+      }
+      if (scenario === "approval-draft-lock" || scenario === "approval-draft-cached")
+        await act(async () => current.setSessionAdminPin("valid"));
+      const approve = approveDraft;
+      if (scenario === "approval-draft-lock") await act(async () => current.clearSessionAdminPins());
+      await act(async () => {
+        if (draftScreen) {
+          if (scenario === "approval-draft-reject") rejectDraft();
+          else approve();
+          if (scenario === "approval-draft-double") rejectDraft();
+        } else {
+          submit();
+          if (scenario === "approval-double") submit();
+        }
+      });
+      prompted = Boolean(current.pendingAdminPinChallenge) || pinVisible;
+      snapshot();
+      if (scenario === "approval-queue" || scenario === "approval-next")
+        await act(async () => submit("other"));
+      const previous = current.resolveAdminPinChallenge;
+      if (["approval-pin", "approval-late", "approval-next"].includes(scenario))
+        await act(async () => resolved());
+      if (scenario === "approval-refresh") await act(async () => current.refreshInteractions());
+      if (scenario === "approval-next") await act(async () => previous({ pin: "valid" }));
+      if (scenario === "approval-draft-pin" || scenario === "approval-draft-expire")
+        await act(async () => update("item", "invalidated"));
+      if (["approval-cancel", "approval-draft-cancel", "approval-draft-lock"].includes(scenario))
+        await act(async () => current.resolveAdminPinChallenge(null));
+      if (scenario === "approval-host") {
+        await act(async () => current.switchHost("B"));
+        await act(async () => current.switchHost("A"));
+      }
+      await act(async () => latest.resolve());
+      snapshot();
+      await confirm();
+      snapshot();
+      await confirm();
+    }
   }
   await act(async () => pending.resolve());
   console.log(
@@ -368,7 +459,14 @@ if (approvals) {
       failures,
       prompted,
       sawError,
-      pinVisible,
+      pinVisible: pinVisible || Boolean(current.pendingAdminPinChallenge),
+      labels,
+      attempts,
+      retries,
+      retryCounts,
+      errors,
+      pinInBody,
+      sessionUpdated: current.sessionAdminPin === "valid",
       staleResult,
     }),
   );
