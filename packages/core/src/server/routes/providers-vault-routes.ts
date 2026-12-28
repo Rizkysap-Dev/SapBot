@@ -54,9 +54,9 @@ export async function handleProvidersVaultRoutes(ctx: RouteContext): Promise<boo
     const providerId = AnyProviderIdSchema.parse(decodeRouteParam(credMatch[1], "providerId"));
     const body = PutCredentialBodySchema.parse(await readJsonBody(req));
     if (
-      !auth.requireAdminPinHttp(req, res, `Update credential for provider ${providerId}`, {
+      !(await auth.requireAdminPinHttp(req, res, `Update credential for provider ${providerId}`, {
         tier: "sensitive",
-      })
+      }))
     ) {
       return true;
     }
@@ -78,9 +78,9 @@ export async function handleProvidersVaultRoutes(ctx: RouteContext): Promise<boo
     if (method === "POST") {
       const parsed = ProviderCredentialInputSchema.parse(await readJsonBody(req));
       if (
-        !auth.requireAdminPinHttp(req, res, `Save credential for provider ${parsed.providerId}`, {
+        !(await auth.requireAdminPinHttp(req, res, `Save credential for provider ${parsed.providerId}`, {
           tier: "sensitive",
-        })
+        }))
       ) {
         return true;
       }
@@ -125,7 +125,9 @@ export async function handleProvidersVaultRoutes(ctx: RouteContext): Promise<boo
 
   if (pathname === "/api/providers/install-cli" && method === "POST") {
     const body = z.object({ providerId: AnyProviderIdSchema }).parse(await readJsonBody(req));
-    if (!auth.requireAdminPinHttp(req, res, `Install CLI for ${body.providerId}`, { tier: "standard" })) {
+    if (
+      !(await auth.requireAdminPinHttp(req, res, `Install CLI for ${body.providerId}`, { tier: "standard" }))
+    ) {
       return true;
     }
     const result = await orchestrator.installCli(body.providerId);
@@ -135,7 +137,9 @@ export async function handleProvidersVaultRoutes(ctx: RouteContext): Promise<boo
 
   if (pathname === "/api/providers/remove-cli" && method === "POST") {
     const body = z.object({ providerId: AnyProviderIdSchema }).parse(await readJsonBody(req));
-    if (!auth.requireAdminPinHttp(req, res, `Remove CLI for ${body.providerId}`, { tier: "standard" })) {
+    if (
+      !(await auth.requireAdminPinHttp(req, res, `Remove CLI for ${body.providerId}`, { tier: "standard" }))
+    ) {
       return true;
     }
     const result = await orchestrator.removeCli(body.providerId);
@@ -152,12 +156,12 @@ export async function handleProvidersVaultRoutes(ctx: RouteContext): Promise<boo
   if (pathname === "/api/accounts" && method === "POST") {
     const parsed = CreateProviderAccountInputSchema.parse(await readJsonBody(req));
     if (
-      !auth.requireAdminPinHttp(
+      !(await auth.requireAdminPinHttp(
         req,
         res,
         `Create provider account "${parsed.label}" (${parsed.providerId})`,
         { tier: "sensitive" },
-      )
+      ))
     ) {
       return true;
     }
@@ -167,7 +171,7 @@ export async function handleProvidersVaultRoutes(ctx: RouteContext): Promise<boo
   }
 
   if (pathname === "/api/accounts/sync" && method === "POST") {
-    if (!auth.requireAdminPinHttp(req, res, "Sync discovered CLI accounts", { tier: "daily" })) {
+    if (!(await auth.requireAdminPinHttp(req, res, "Sync discovered CLI accounts", { tier: "daily" }))) {
       return true;
     }
     orchestrator.syncDiscoveredCliAccounts();
@@ -179,7 +183,11 @@ export async function handleProvidersVaultRoutes(ctx: RouteContext): Promise<boo
   if (pathname === "/api/providers/sign-in" && method === "POST") {
     const body = SignInBodySchema.parse(await readJsonBody(req));
     const options = SignInProviderOptionsPatchSchema.parse(body.options ?? body);
-    if (!auth.requireAdminPinHttp(req, res, `Sign in provider ${body.providerId}`, { tier: "sensitive" })) {
+    if (
+      !(await auth.requireAdminPinHttp(req, res, `Sign in provider ${body.providerId}`, {
+        tier: "sensitive",
+      }))
+    ) {
       return true;
     }
     const result = await orchestrator.signInProvider(body.providerId, options);
@@ -200,9 +208,14 @@ export async function handleProvidersVaultRoutes(ctx: RouteContext): Promise<boo
   if (pathname === "/api/providers/auth-callback" && method === "POST") {
     const parsed = SubmitProviderAuthCallbackInputSchema.parse(await readJsonBody(req));
     if (
-      !auth.requireAdminPinHttp(req, res, `Submit provider auth callback "${parsed.providerIdOrFlowId}"`, {
-        tier: "sensitive",
-      })
+      !(await auth.requireAdminPinHttp(
+        req,
+        res,
+        `Submit provider auth callback "${parsed.providerIdOrFlowId}"`,
+        {
+          tier: "sensitive",
+        },
+      ))
     ) {
       return true;
     }
@@ -219,9 +232,9 @@ export async function handleProvidersVaultRoutes(ctx: RouteContext): Promise<boo
       .object({ providerIdOrFlowId: z.string().trim().min(1).max(160) })
       .parse(await readJsonBody(req));
     if (
-      !auth.requireAdminPinHttp(req, res, `Cancel provider auth flow "${body.providerIdOrFlowId}"`, {
+      !(await auth.requireAdminPinHttp(req, res, `Cancel provider auth flow "${body.providerIdOrFlowId}"`, {
         tier: "sensitive",
-      })
+      }))
     ) {
       return true;
     }
@@ -232,7 +245,11 @@ export async function handleProvidersVaultRoutes(ctx: RouteContext): Promise<boo
 
   if (pathname === "/api/providers/sign-out" && method === "POST") {
     const body = SignOutBodySchema.parse(await readJsonBody(req));
-    if (!auth.requireAdminPinHttp(req, res, `Sign out provider ${body.providerId}`, { tier: "sensitive" })) {
+    if (
+      !(await auth.requireAdminPinHttp(req, res, `Sign out provider ${body.providerId}`, {
+        tier: "sensitive",
+      }))
+    ) {
       return true;
     }
     const result = await orchestrator.signOutProvider(body.providerId, body.accountId);
@@ -243,7 +260,7 @@ export async function handleProvidersVaultRoutes(ctx: RouteContext): Promise<boo
   const acctActivateMatch = pathname.match(/^\/api\/accounts\/([^/]+)\/activate$/);
   if (acctActivateMatch && method === "POST") {
     const id = decodeRouteParam(acctActivateMatch[1], "accountId");
-    if (!auth.requireAdminPinHttp(req, res, `Activate provider account "${id}"`, { tier: "daily" })) {
+    if (!(await auth.requireAdminPinHttp(req, res, `Activate provider account "${id}"`, { tier: "daily" }))) {
       return true;
     }
     const account = orchestrator.activateProviderAccount(id);
@@ -254,7 +271,9 @@ export async function handleProvidersVaultRoutes(ctx: RouteContext): Promise<boo
   const acctDeleteMatch = pathname.match(/^\/api\/accounts\/([^/]+)$/);
   if (acctDeleteMatch && method === "DELETE") {
     const id = decodeRouteParam(acctDeleteMatch[1], "accountId");
-    if (!auth.requireAdminPinHttp(req, res, `Delete provider account "${id}"`, { tier: "sensitive" })) {
+    if (
+      !(await auth.requireAdminPinHttp(req, res, `Delete provider account "${id}"`, { tier: "sensitive" }))
+    ) {
       return true;
     }
     const deleted = orchestrator.deleteProviderAccount(id);
@@ -277,12 +296,12 @@ export async function handleProvidersVaultRoutes(ctx: RouteContext): Promise<boo
         patch.mobileNetworkRoute !== undefined && patch.mobileNetworkRoute !== current.mobileNetworkRoute;
       if (
         (changesUpdatePolicy || changesNetworkRoute) &&
-        !auth.requireAdminPinHttp(
+        !(await auth.requireAdminPinHttp(
           req,
           res,
           changesNetworkRoute ? "Update mobile network route policy" : "Update remote software update policy",
           { tier: "sensitive" },
-        )
+        ))
       ) {
         return true;
       }
@@ -307,9 +326,9 @@ export async function handleProvidersVaultRoutes(ctx: RouteContext): Promise<boo
           patch.adminUnlockTtlMinutes !== current.adminUnlockTtlMinutes)
       ) {
         if (
-          !auth.requireAdminPinHttp(req, res, `Update ${hostLabel} Admin security policy`, {
+          !(await auth.requireAdminPinHttp(req, res, `Update ${hostLabel} Admin security policy`, {
             tier: "critical",
-          })
+          }))
         ) {
           return true;
         }
@@ -319,25 +338,27 @@ export async function handleProvidersVaultRoutes(ctx: RouteContext): Promise<boo
         patch.remoteControlRequireApproval !== current.remoteControlRequireApproval
       ) {
         if (
-          !auth.requireAdminPinHttp(req, res, `Update ${hostLabel} Remote Control approval policy`, {
+          !(await auth.requireAdminPinHttp(req, res, `Update ${hostLabel} Remote Control approval policy`, {
             tier: "critical",
-          })
+          }))
         ) {
           return true;
         }
       }
       if (patch.remoteDesktopEnabled === true && !current.remoteDesktopEnabled) {
         if (
-          !auth.requireAdminPinHttp(req, res, `Enable Remote Desktop on ${hostLabel}`, { tier: "sensitive" })
+          !(await auth.requireAdminPinHttp(req, res, `Enable Remote Desktop on ${hostLabel}`, {
+            tier: "sensitive",
+          }))
         ) {
           return true;
         }
       }
       if (patch.globalTurboModeEnabled === true && !current.globalTurboModeEnabled) {
         if (
-          !auth.requireAdminPinHttp(req, res, `Enable Global Turbo Mode on ${hostLabel}`, {
+          !(await auth.requireAdminPinHttp(req, res, `Enable Global Turbo Mode on ${hostLabel}`, {
             tier: "critical",
-          })
+          }))
         ) {
           return true;
         }
@@ -346,9 +367,9 @@ export async function handleProvidersVaultRoutes(ctx: RouteContext): Promise<boo
         patch.hostPersonality !== undefined && patch.hostPersonality !== current.hostPersonality;
       if (
         changesHostPersonality &&
-        !auth.requireAdminPinHttp(req, res, `Update ${hostLabel} host-wide personality instructions`, {
+        !(await auth.requireAdminPinHttp(req, res, `Update ${hostLabel} host-wide personality instructions`, {
           tier: "sensitive",
-        })
+        }))
       ) {
         return true;
       }
@@ -376,7 +397,9 @@ export async function handleProvidersVaultRoutes(ctx: RouteContext): Promise<boo
         (patch.budgetHardStopEnabled === false && current.budgetHardStopEnabled);
       if (
         changesPrivilegedServerConfig &&
-        !auth.requireAdminPinHttp(req, res, "Update privileged server settings", { tier: "sensitive" })
+        !(await auth.requireAdminPinHttp(req, res, "Update privileged server settings", {
+          tier: "sensitive",
+        }))
       ) {
         return true;
       }
@@ -432,7 +455,7 @@ export async function handleProvidersVaultRoutes(ctx: RouteContext): Promise<boo
       return true;
     }
     if (method === "DELETE") {
-      if (!auth.requireAdminPinHttp(req, res, "Clear security audit logs", { tier: "sensitive" })) {
+      if (!(await auth.requireAdminPinHttp(req, res, "Clear security audit logs", { tier: "sensitive" }))) {
         return true;
       }
       const actor = ctx.authContext.deviceId ? `Device ${ctx.authContext.deviceId}` : "Owner";
@@ -458,7 +481,7 @@ export async function handleProvidersVaultRoutes(ctx: RouteContext): Promise<boo
   }
 
   if (pathname === "/api/usage" && method === "DELETE") {
-    if (!auth.requireAdminPinHttp(req, res, "Clear token usage history", { tier: "daily" })) {
+    if (!(await auth.requireAdminPinHttp(req, res, "Clear token usage history", { tier: "daily" }))) {
       return true;
     }
     orchestrator.clearUsageEvents();
@@ -511,7 +534,11 @@ export async function handleProvidersVaultRoutes(ctx: RouteContext): Promise<boo
 
   if (pathname === "/api/vault" && method === "POST") {
     const parsed = CreateVaultItemInputSchema.parse(await readJsonBody(req));
-    if (!auth.requireAdminPinHttp(req, res, `Create vault item "${parsed.label}"`, { tier: "sensitive" })) {
+    if (
+      !(await auth.requireAdminPinHttp(req, res, `Create vault item "${parsed.label}"`, {
+        tier: "sensitive",
+      }))
+    ) {
       return true;
     }
     const item = orchestrator.createVaultItem(parsed);
@@ -520,7 +547,7 @@ export async function handleProvidersVaultRoutes(ctx: RouteContext): Promise<boo
   }
 
   if (pathname === "/api/vault/combined-logins" && method === "GET") {
-    if (!auth.requireAdminPinHttp(req, res, "List combined vault logins", { tier: "sensitive" })) {
+    if (!(await auth.requireAdminPinHttp(req, res, "List combined vault logins", { tier: "sensitive" }))) {
       return true;
     }
     const logins = await orchestrator.listCombinedVaultLogins();
@@ -531,7 +558,7 @@ export async function handleProvidersVaultRoutes(ctx: RouteContext): Promise<boo
   const vaultItemMatch = pathname.match(/^\/api\/vault\/([^/]+)$/);
   if (vaultItemMatch && method === "DELETE") {
     const id = decodeRouteParam(vaultItemMatch[1], "vaultId");
-    if (!auth.requireAdminPinHttp(req, res, `Delete vault item "${id}"`, { tier: "sensitive" })) {
+    if (!(await auth.requireAdminPinHttp(req, res, `Delete vault item "${id}"`, { tier: "sensitive" }))) {
       return true;
     }
     const deleted = orchestrator.deleteVaultItem(id);
@@ -543,7 +570,7 @@ export async function handleProvidersVaultRoutes(ctx: RouteContext): Promise<boo
     const id = decodeRouteParam(vaultItemMatch[1], "vaultId");
     const body = JsonRecordSchema.parse(await readJsonBody(req));
     const parsed = UpdateVaultItemInputSchema.parse({ ...body, id });
-    if (!auth.requireAdminPinHttp(req, res, `Update vault item "${id}"`, { tier: "sensitive" })) {
+    if (!(await auth.requireAdminPinHttp(req, res, `Update vault item "${id}"`, { tier: "sensitive" }))) {
       return true;
     }
     const item = orchestrator.updateVaultItem(parsed);
@@ -555,7 +582,9 @@ export async function handleProvidersVaultRoutes(ctx: RouteContext): Promise<boo
   if (vaultTotpMatch && method === "GET") {
     const vaultId = decodeRouteParam(vaultTotpMatch[1], "vaultId");
     if (
-      !auth.requireAdminPinHttp(req, res, `Read TOTP code for vault item "${vaultId}"`, { tier: "sensitive" })
+      !(await auth.requireAdminPinHttp(req, res, `Read TOTP code for vault item "${vaultId}"`, {
+        tier: "sensitive",
+      }))
     ) {
       return true;
     }

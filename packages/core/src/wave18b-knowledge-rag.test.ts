@@ -87,7 +87,7 @@ describe("Wave 18B — Document & Knowledge Base RAG Indexing (Obsidian + Shared
       writeFileSync(path.join(sharedDir, "private.pem"), "PRIVATE_KEY_NEVER_INDEX_888\n", "utf8");
 
       // Direct PDF extraction check
-      const extractedPdf = extractTextFromPdfFile(sharedPdf);
+      const extractedPdf = await extractTextFromPdfFile(sharedPdf);
       assert.ok(extractedPdf.includes("Q4 Marketing Budget Cap is 450 USD"));
 
       // First incremental index pass

@@ -10,6 +10,7 @@ import {
   InitOwnerAccountInputSchema,
 } from "@sapbot/contracts";
 import { ZodError, z } from "zod";
+import { runTransfer } from "../../services/transfer-client.js";
 import {
   expandHome,
   isProtectedInternalPath,
@@ -70,19 +71,9 @@ function buildInfoPayload(
   };
 }
 
-/** Handle unauthenticated/bootstrap health, descriptor, setup, and login endpoints. */
+/** Handle unauthenticated/bootstrap descriptor, setup, and login endpoints. */
 export async function handlePublicAuthRoutes(ctx: PreAuthRouteContext): Promise<boolean> {
   const { req, res, pathname, method, orchestrator, auth } = ctx;
-
-  if (method === "GET" && pathname === "/health") {
-    writeJson(res, 200, {
-      ok: true,
-      service: "sapbot-host-bridge",
-      version: ctx.getDescriptor().version,
-      paused: ctx.isPaused(),
-    });
-    return true;
-  }
 
   if (method === "GET" && pathname === "/api/mcp/oauth/callback") {
     const code = ctx.url.searchParams.get("code")?.trim() || undefined;
@@ -519,6 +510,21 @@ export async function handlePublicAuthRoutes(ctx: PreAuthRouteContext): Promise<
   return false;
 }
 
+const activeTransfers = new WeakSet<RouteContext["orchestrator"]>();
+
+async function withTransferLock(ctx: RouteContext, action: () => Promise<boolean>): Promise<boolean> {
+  if (activeTransfers.has(ctx.orchestrator)) {
+    writeJson(ctx.res, 409, { error: "A backup or bundle operation is already in progress." });
+    return true;
+  }
+  activeTransfers.add(ctx.orchestrator);
+  try {
+    return await action();
+  } finally {
+    activeTransfers.delete(ctx.orchestrator);
+  }
+}
+
 /** Handle authenticated auth, pairing, admin PIN, filesystem browse, diagnostics, and backup/bundle routes. */
 export async function handleAuthRoutes(ctx: RouteContext): Promise<boolean> {
   const { req, res, url, pathname, method, orchestrator, auth, authContext, wsHub } = ctx;
@@ -535,7 +541,9 @@ export async function handleAuthRoutes(ctx: RouteContext): Promise<boolean> {
       return true;
     }
     if (auth.hasAdminPin()) {
-      if (!auth.requireAdminPinHttp(req, res, "Initialize Owner login account", { tier: "critical" })) {
+      if (
+        !(await auth.requireAdminPinHttp(req, res, "Initialize Owner login account", { tier: "critical" }))
+      ) {
         return true;
       }
     } else if (authContext.kind !== "master") {
@@ -574,7 +582,9 @@ export async function handleAuthRoutes(ctx: RouteContext): Promise<boolean> {
   }
 
   if (method === "POST" && pathname === "/api/bridge/rotate-token") {
-    if (!auth.requireAdminPinHttp(req, res, "Rotate host bridge pairing token", { tier: "critical" })) {
+    if (
+      !(await auth.requireAdminPinHttp(req, res, "Rotate host bridge pairing token", { tier: "critical" }))
+    ) {
       return true;
     }
     const freshToken = ctx.rotateToken();
@@ -605,7 +615,11 @@ export async function handleAuthRoutes(ctx: RouteContext): Promise<boolean> {
   }
 
   if (method === "POST" && pathname === "/api/bridge/pause") {
-    if (!auth.requireAdminPinHttp(req, res, "Update host mobile bridge pause state", { tier: "sensitive" })) {
+    if (
+      !(await auth.requireAdminPinHttp(req, res, "Update host mobile bridge pause state", {
+        tier: "sensitive",
+      }))
+    ) {
       return true;
     }
     const body = z.object({ paused: z.boolean() }).parse(await readJsonBody(req));
@@ -616,7 +630,9 @@ export async function handleAuthRoutes(ctx: RouteContext): Promise<boolean> {
   }
 
   if (method === "GET" && pathname === "/api/fs/dirs") {
-    if (!auth.requireAdminPinHttp(req, res, "Browse host filesystem directories", { tier: "daily" })) {
+    if (
+      !(await auth.requireAdminPinHttp(req, res, "Browse host filesystem directories", { tier: "daily" }))
+    ) {
       return true;
     }
     const requested = url.searchParams.get("path")?.trim() || orchestrator.workspaceManager.baseRoot;
@@ -706,7 +722,7 @@ export async function handleAuthRoutes(ctx: RouteContext): Promise<boolean> {
   }
 
   if (method === "PATCH" && pathname === "/api/auth/devices/policy") {
-    if (!auth.requireAdminPinHttp(req, res, "Update device approval policy", { tier: "critical" })) {
+    if (!(await auth.requireAdminPinHttp(req, res, "Update device approval policy", { tier: "critical" }))) {
       return true;
     }
     const body = DeviceApprovalPolicyBodySchema.parse(await readJsonBody(req));
@@ -718,7 +734,7 @@ export async function handleAuthRoutes(ctx: RouteContext): Promise<boolean> {
   const deviceApproveMatch = pathname.match(/^\/api\/auth\/devices\/([^/]+)\/approve$/);
   if (deviceApproveMatch && method === "POST") {
     const deviceId = decodeRouteParam(deviceApproveMatch[1], "deviceId");
-    if (!auth.requireAdminPinHttp(req, res, `Approve device "${deviceId}"`, { tier: "critical" })) {
+    if (!(await auth.requireAdminPinHttp(req, res, `Approve device "${deviceId}"`, { tier: "critical" }))) {
       return true;
     }
     const device = orchestrator.db.approveAuthDevice(deviceId);
@@ -739,7 +755,7 @@ export async function handleAuthRoutes(ctx: RouteContext): Promise<boolean> {
   const deviceDeleteMatch = pathname.match(/^\/api\/auth\/devices\/([^/]+)$/);
   if (deviceDeleteMatch && method === "DELETE") {
     const deviceId = decodeRouteParam(deviceDeleteMatch[1], "deviceId");
-    if (!auth.requireAdminPinHttp(req, res, `Revoke device "${deviceId}"`, { tier: "critical" })) {
+    if (!(await auth.requireAdminPinHttp(req, res, `Revoke device "${deviceId}"`, { tier: "critical" }))) {
       return true;
     }
     const device = orchestrator.db.revokeAuthDevice(deviceId);
@@ -779,7 +795,7 @@ export async function handleAuthRoutes(ctx: RouteContext): Promise<boolean> {
     const headerPin =
       typeof req.headers["x-sapbot-admin-pin"] === "string" ? req.headers["x-sapbot-admin-pin"].trim() : "";
     const presentedPin = (body.pin ?? headerPin).trim();
-    const result = auth.unlockAdminSession(req, presentedPin, authContext, body.ttlMinutes);
+    const result = await auth.unlockAdminSession(req, presentedPin, authContext, body.ttlMinutes);
     if (!result.ok) {
       if (result.retryAfterSeconds) {
         res.setHeader("Retry-After", String(result.retryAfterSeconds));
@@ -820,7 +836,7 @@ export async function handleAuthRoutes(ctx: RouteContext): Promise<boolean> {
 
   if (method === "POST" && pathname === "/api/auth/passkeys/register/options") {
     if (auth.hasAdminPin()) {
-      if (!auth.requireAdminPinHttp(req, res, "Register Passkey credential", { tier: "critical" })) {
+      if (!(await auth.requireAdminPinHttp(req, res, "Register Passkey credential", { tier: "critical" }))) {
         return true;
       }
     }
@@ -922,7 +938,7 @@ export async function handleAuthRoutes(ctx: RouteContext): Promise<boolean> {
   const passkeyDeleteMatch = pathname.match(/^\/api\/auth\/passkeys\/([^/]+)$/);
   if (passkeyDeleteMatch && method === "DELETE") {
     const passkeyId = decodeRouteParam(passkeyDeleteMatch[1], "passkeyId");
-    if (!auth.requireAdminPinHttp(req, res, `Delete Passkey "${passkeyId}"`, { tier: "critical" })) {
+    if (!(await auth.requireAdminPinHttp(req, res, `Delete Passkey "${passkeyId}"`, { tier: "critical" }))) {
       return true;
     }
     const deleted = orchestrator.db.deleteAuthPasskey(passkeyId);
@@ -1141,7 +1157,7 @@ export async function handleAuthRoutes(ctx: RouteContext): Promise<boolean> {
           writeJson(res, 200, { configured: true });
           return true;
         }
-        const check = auth.verifyAdminPinValue(
+        const check = await auth.verifyAdminPinValue(
           req,
           suppliedCurrentPin,
           `Update Remote Admin PIN on ${hostLabel}`,
@@ -1197,7 +1213,11 @@ export async function handleAuthRoutes(ctx: RouteContext): Promise<boolean> {
       writeJson(res, 200, { configured: true });
       return true;
     }
-    if (!auth.requireAdminPinHttp(req, res, `Clear Remote Admin PIN on ${hostLabel}`, { tier: "critical" })) {
+    if (
+      !(await auth.requireAdminPinHttp(req, res, `Clear Remote Admin PIN on ${hostLabel}`, {
+        tier: "critical",
+      }))
+    ) {
       return true;
     }
     auth.clearAdminPin();
@@ -1211,7 +1231,7 @@ export async function handleAuthRoutes(ctx: RouteContext): Promise<boolean> {
   }
 
   if (method === "GET" && pathname === "/api/diagnostics") {
-    if (!auth.requireAdminPinHttp(req, res, "Export host diagnostics", { tier: "daily" })) {
+    if (!(await auth.requireAdminPinHttp(req, res, "Export host diagnostics", { tier: "daily" }))) {
       return true;
     }
     writeJson(res, 200, orchestrator.exportDiagnostics());
@@ -1224,7 +1244,7 @@ export async function handleAuthRoutes(ctx: RouteContext): Promise<boolean> {
   }
 
   if (method === "POST" && pathname === "/api/estop") {
-    if (!auth.requireAdminPinHttp(req, res, "Engage Emergency Stop (ESTOP)", { tier: "daily" })) {
+    if (!(await auth.requireAdminPinHttp(req, res, "Engage Emergency Stop (ESTOP)", { tier: "daily" }))) {
       return true;
     }
     const body = (await readJsonBody(req).catch(() => ({}))) as {
@@ -1242,7 +1262,7 @@ export async function handleAuthRoutes(ctx: RouteContext): Promise<boolean> {
   }
 
   if (method === "DELETE" && pathname === "/api/estop") {
-    if (!auth.requireAdminPinHttp(req, res, "Release Emergency Stop (ESTOP)", { tier: "critical" })) {
+    if (!(await auth.requireAdminPinHttp(req, res, "Release Emergency Stop (ESTOP)", { tier: "critical" }))) {
       return true;
     }
     const actor = ctx.authContext.deviceId ?? ctx.authContext.userId ?? ctx.authContext.kind;
@@ -1252,239 +1272,245 @@ export async function handleAuthRoutes(ctx: RouteContext): Promise<boolean> {
   }
 
   if (pathname === "/api/backup/full" && method === "GET") {
-    if (!auth.requireAdminPinHttp(req, res, "Download full portable backup", { tier: "critical" })) {
+    if (!(await auth.requireAdminPinHttp(req, res, "Download full portable backup", { tier: "critical" }))) {
       return true;
     }
-    const headerPassphraseRaw = req.headers["x-sapbot-backup-passphrase"];
-    const hasPassphraseHeader = headerPassphraseRaw !== undefined;
-    const headerPassphrase =
-      typeof headerPassphraseRaw === "string"
-        ? headerPassphraseRaw.trim()
-        : Array.isArray(headerPassphraseRaw)
-          ? (headerPassphraseRaw[0]?.trim() ?? "")
-          : "";
-    if (hasPassphraseHeader && headerPassphrase.length < 8) {
-      writeJson(res, 400, {
-        error: "Portable backup passphrase must be at least 8 characters when provided.",
-      });
-      return true;
-    }
-    const exported = await orchestrator.exportFullPortableBackupZipFile(ctx.mode, {
-      ...(headerPassphrase ? { passphrase: headerPassphrase } : {}),
-    });
-    try {
-      const stamp = new Date().toISOString().slice(0, 10);
-      if (exported.byteLength > 128 * 1024 * 1024) {
-        exported.cleanup();
-        const msg =
-          "Backup exceeds the 128 MiB HTTP restore limit. Use a local export or reduce the workspace.";
-        writeJson(res, 413, {
-          ok: false,
-          error: msg,
-          message: msg,
+    return withTransferLock(ctx, async () => {
+      const headerPassphraseRaw = req.headers["x-sapbot-backup-passphrase"];
+      const hasPassphraseHeader = headerPassphraseRaw !== undefined;
+      const headerPassphrase =
+        typeof headerPassphraseRaw === "string"
+          ? headerPassphraseRaw.trim()
+          : Array.isArray(headerPassphraseRaw)
+            ? (headerPassphraseRaw[0]?.trim() ?? "")
+            : "";
+      if (hasPassphraseHeader && headerPassphrase.length < 8) {
+        writeJson(res, 400, {
+          error: "Portable backup passphrase must be at least 8 characters when provided.",
         });
+        return true;
+      }
+      const exported = await orchestrator.exportFullPortableBackupZipFile(ctx.mode, {
+        ...(headerPassphrase ? { passphrase: headerPassphrase } : {}),
+      });
+      try {
+        const stamp = new Date().toISOString().slice(0, 10);
+        if (exported.byteLength > 128 * 1024 * 1024) {
+          exported.cleanup();
+          const msg =
+            "Backup exceeds the 128 MiB HTTP restore limit. Use a local export or reduce the workspace.";
+          writeJson(res, 413, {
+            ok: false,
+            error: msg,
+            message: msg,
+          });
+          return true;
+        }
+        res.writeHead(200, {
+          "Content-Type": "application/zip",
+          "Content-Length": String(exported.byteLength),
+          "Content-Disposition": `attachment; filename="sapbot-full-backup-${stamp}.zip"`,
+          "Cache-Control": "no-store",
+          "X-Content-Type-Options": "nosniff",
+          "X-SapBot-Backup-Encrypted": headerPassphrase ? "aes-256-gcm" : "plaintext-unencrypted",
+          ...(!headerPassphrase
+            ? {
+                "X-SapBot-Backup-Warning":
+                  "Archive was exported without encryption passphrase and includes database and vault key.",
+              }
+            : {}),
+        });
+        const stream = createReadStream(exported.filePath);
+        stream.once("error", () => {
+          exported.cleanup();
+          if (!res.destroyed) res.destroy();
+        });
+        res.once("close", exported.cleanup);
+        res.once("finish", exported.cleanup);
+        stream.pipe(res);
+      } catch (err) {
+        exported.cleanup();
+        throw err;
+      }
+      return true;
+    });
+  }
+
+  if (pathname === "/api/backup/full/restore" && method === "POST") {
+    if (!(await auth.requireAdminPinHttp(req, res, "Restore full portable backup", { tier: "critical" }))) {
+      return true;
+    }
+    return withTransferLock(ctx, async () => {
+      const headerPassphraseRaw = req.headers["x-sapbot-backup-passphrase"];
+      const headerPassphrase =
+        typeof headerPassphraseRaw === "string"
+          ? headerPassphraseRaw.trim()
+          : Array.isArray(headerPassphraseRaw)
+            ? (headerPassphraseRaw[0]?.trim() ?? "")
+            : "";
+      const rawBuf = await readBinaryBody(req, 128 * 1024 * 1024);
+      const isZip = rawBuf.length >= 2 && rawBuf[0] === 0x50 && rawBuf[1] === 0x4b;
+      let zipBuffer = rawBuf;
+      let passphrase = headerPassphrase || undefined;
+      let allowLegacyUnencrypted: boolean | undefined;
+      if (!isZip) {
+        const body = z
+          .object({
+            zipBase64: z.string().min(1),
+            passphrase: z.string().optional(),
+            allowLegacyUnencrypted: z.boolean().optional(),
+          })
+          .parse(JSON.parse(rawBuf.toString("utf8")));
+        zipBuffer = Buffer.from(body.zipBase64, "base64");
+        passphrase = body.passphrase?.trim() || passphrase;
+        allowLegacyUnencrypted = body.allowLegacyUnencrypted;
+      }
+      const result = await orchestrator.restoreFullPortableBackupZipAsync(zipBuffer, {
+        ...(passphrase ? { passphrase } : {}),
+        ...(allowLegacyUnencrypted !== undefined ? { allowLegacyUnencrypted } : {}),
+      });
+      writeJson(res, 200, { result });
+      return true;
+    });
+  }
+
+  if (pathname === "/api/backup/drill" && method === "POST") {
+    if (
+      !(await auth.requireAdminPinHttp(req, res, "Run isolated backup restore drill", { tier: "sensitive" }))
+    ) {
+      return true;
+    }
+    return withTransferLock(ctx, async () => {
+      const headerPassphraseRaw = req.headers["x-sapbot-backup-passphrase"];
+      const headerPassphrase =
+        typeof headerPassphraseRaw === "string"
+          ? headerPassphraseRaw.trim()
+          : Array.isArray(headerPassphraseRaw)
+            ? (headerPassphraseRaw[0]?.trim() ?? "")
+            : "";
+      const contentType = String(req.headers["content-type"] ?? "").toLowerCase();
+      const rawBuf = await readBinaryBody(req, 128 * 1024 * 1024);
+      const isBinaryZipOrEnvelope =
+        contentType.includes("application/zip") ||
+        contentType.includes("application/octet-stream") ||
+        (rawBuf.length >= 2 && rawBuf[0] === 0x50 && rawBuf[1] === 0x4b) ||
+        (rawBuf.length >= 4 && rawBuf.subarray(0, 4).toString("utf8") === "SBK1");
+
+      if (isBinaryZipOrEnvelope && rawBuf.length > 0) {
+        const report = await runTransfer({
+          type: "drill",
+          zipBuffer: rawBuf,
+          workspaceRoot: orchestrator.workspaceManager.baseRoot,
+          ...(headerPassphrase ? { passphrase: headerPassphrase } : {}),
+        });
+        writeJson(res, 200, { report });
+        return true;
+      }
+
+      const parsedBody =
+        rawBuf.length === 0
+          ? { target: "live" as const }
+          : z
+              .object({
+                target: z.enum(["live", "zip"]).optional(),
+                zipBase64: z.string().min(1).optional(),
+                passphrase: z.string().optional(),
+              })
+              .parse(JSON.parse(rawBuf.toString("utf8")));
+
+      if (parsedBody.zipBase64) {
+        const zipBuffer = Buffer.from(parsedBody.zipBase64, "base64");
+        const passphrase = parsedBody.passphrase?.trim() || headerPassphrase || undefined;
+        const report = await runTransfer({
+          type: "drill",
+          zipBuffer,
+          workspaceRoot: orchestrator.workspaceManager.baseRoot,
+          ...(passphrase ? { passphrase } : {}),
+        });
+        writeJson(res, 200, { report });
+        return true;
+      }
+
+      if (parsedBody.target === "zip") {
+        writeJson(res, 400, { error: "Missing zipBase64 payload for portable zip restore drill." });
+        return true;
+      }
+
+      const report = await orchestrator.db.drillLiveSnapshot(orchestrator.workspaceManager.baseRoot);
+      writeJson(res, 200, { report });
+      return true;
+    });
+  }
+
+  if (pathname === "/api/bundle/export" && method === "GET") {
+    if (!(await auth.requireAdminPinHttp(req, res, "Export instance bundle", { tier: "sensitive" }))) {
+      return true;
+    }
+    return withTransferLock(ctx, async () => {
+      const format = url.searchParams.get("format") === "json" ? "json" : "zip";
+      const zipBuf = await runTransfer({
+        type: "export",
+        bundle: orchestrator.exportInstanceBundle(ctx.version),
+        json: format === "json",
+      });
+      if (format === "json") {
+        res.writeHead(200, {
+          "Content-Type": "application/json; charset=utf-8",
+          "Cache-Control": "no-store",
+        });
+        res.end(zipBuf);
         return true;
       }
       res.writeHead(200, {
         "Content-Type": "application/zip",
-        "Content-Length": String(exported.byteLength),
-        "Content-Disposition": `attachment; filename="sapbot-full-backup-${stamp}.zip"`,
+        "Content-Length": String(zipBuf.byteLength),
+        "Content-Disposition": `attachment; filename="sapbot-bundle-${new Date().toISOString().slice(0, 10)}.zip"`,
         "Cache-Control": "no-store",
         "X-Content-Type-Options": "nosniff",
-        "X-SapBot-Backup-Encrypted": headerPassphrase ? "aes-256-gcm" : "plaintext-unencrypted",
-        ...(!headerPassphrase
-          ? {
-              "X-SapBot-Backup-Warning":
-                "Archive was exported without encryption passphrase and includes database and vault key.",
-            }
-          : {}),
       });
-      const stream = createReadStream(exported.filePath);
-      stream.once("error", () => {
-        exported.cleanup();
-        if (!res.destroyed) res.destroy();
-      });
-      res.once("close", exported.cleanup);
-      res.once("finish", exported.cleanup);
-      stream.pipe(res);
-    } catch (err) {
-      exported.cleanup();
-      throw err;
-    }
-    return true;
-  }
-
-  if (pathname === "/api/backup/full/restore" && method === "POST") {
-    if (!auth.requireAdminPinHttp(req, res, "Restore full portable backup", { tier: "critical" })) {
+      res.end(zipBuf);
       return true;
-    }
-    const headerPassphraseRaw = req.headers["x-sapbot-backup-passphrase"];
-    const headerPassphrase =
-      typeof headerPassphraseRaw === "string"
-        ? headerPassphraseRaw.trim()
-        : Array.isArray(headerPassphraseRaw)
-          ? (headerPassphraseRaw[0]?.trim() ?? "")
-          : "";
-    const rawBuf = await readBinaryBody(req, 128 * 1024 * 1024);
-    const isZip = rawBuf.length >= 2 && rawBuf[0] === 0x50 && rawBuf[1] === 0x4b;
-    let zipBuffer = rawBuf;
-    let passphrase = headerPassphrase || undefined;
-    let allowLegacyUnencrypted: boolean | undefined;
-    if (!isZip) {
-      const body = z
-        .object({
-          zipBase64: z.string().min(1),
-          passphrase: z.string().optional(),
-          allowLegacyUnencrypted: z.boolean().optional(),
-        })
-        .parse(JSON.parse(rawBuf.toString("utf8")));
-      zipBuffer = Buffer.from(body.zipBase64, "base64");
-      passphrase = body.passphrase?.trim() || passphrase;
-      allowLegacyUnencrypted = body.allowLegacyUnencrypted;
-    }
-    const result = orchestrator.restoreFullPortableBackupZip(zipBuffer, {
-      ...(passphrase ? { passphrase } : {}),
-      ...(allowLegacyUnencrypted !== undefined ? { allowLegacyUnencrypted } : {}),
     });
-    writeJson(res, 200, { result });
-    return true;
-  }
-
-  if (pathname === "/api/backup/drill" && method === "POST") {
-    if (!auth.requireAdminPinHttp(req, res, "Run isolated backup restore drill", { tier: "sensitive" })) {
-      return true;
-    }
-    const headerPassphraseRaw = req.headers["x-sapbot-backup-passphrase"];
-    const headerPassphrase =
-      typeof headerPassphraseRaw === "string"
-        ? headerPassphraseRaw.trim()
-        : Array.isArray(headerPassphraseRaw)
-          ? (headerPassphraseRaw[0]?.trim() ?? "")
-          : "";
-    const contentType = String(req.headers["content-type"] ?? "").toLowerCase();
-    const rawBuf = await readBinaryBody(req, 128 * 1024 * 1024);
-    const isBinaryZipOrEnvelope =
-      contentType.includes("application/zip") ||
-      contentType.includes("application/octet-stream") ||
-      (rawBuf.length >= 2 && rawBuf[0] === 0x50 && rawBuf[1] === 0x4b) ||
-      (rawBuf.length >= 4 && rawBuf.subarray(0, 4).toString("utf8") === "SBK1");
-
-    if (isBinaryZipOrEnvelope && rawBuf.length > 0) {
-      const report = orchestrator.runPortableBackupZipDrill(rawBuf, {
-        ...(headerPassphrase ? { passphrase: headerPassphrase } : {}),
-      });
-      writeJson(res, 200, { report });
-      return true;
-    }
-
-    const parsedBody =
-      rawBuf.length === 0
-        ? { target: "live" as const }
-        : z
-            .object({
-              target: z.enum(["live", "zip"]).optional(),
-              zipBase64: z.string().min(1).optional(),
-              passphrase: z.string().optional(),
-            })
-            .parse(JSON.parse(rawBuf.toString("utf8")));
-
-    if (parsedBody.zipBase64) {
-      const zipBuffer = Buffer.from(parsedBody.zipBase64, "base64");
-      const passphrase = parsedBody.passphrase?.trim() || headerPassphrase || undefined;
-      const report = orchestrator.runPortableBackupZipDrill(zipBuffer, {
-        ...(passphrase ? { passphrase } : {}),
-      });
-      writeJson(res, 200, { report });
-      return true;
-    }
-
-    if (parsedBody.target === "zip") {
-      writeJson(res, 400, { error: "Missing zipBase64 payload for portable zip restore drill." });
-      return true;
-    }
-
-    const report = orchestrator.runLiveBackupDrill();
-    writeJson(res, 200, { report });
-    return true;
-  }
-
-  if (pathname === "/api/bundle/export" && method === "GET") {
-    if (!auth.requireAdminPinHttp(req, res, "Export instance bundle", { tier: "sensitive" })) {
-      return true;
-    }
-    const format = url.searchParams.get("format") === "json" ? "json" : "zip";
-    if (format === "json") {
-      const bundle = orchestrator.exportInstanceBundle(ctx.version);
-      writeJson(res, 200, { bundle });
-      return true;
-    }
-    const zipBuf = orchestrator.exportInstanceZip(ctx.version);
-    res.writeHead(200, {
-      "Content-Type": "application/zip",
-      "Content-Length": String(zipBuf.byteLength),
-      "Content-Disposition": `attachment; filename="sapbot-bundle-${new Date().toISOString().slice(0, 10)}.zip"`,
-      "Cache-Control": "no-store",
-      "X-Content-Type-Options": "nosniff",
-    });
-    res.end(zipBuf);
-    return true;
   }
 
   if (pathname === "/api/bundle/preview" && method === "POST") {
-    if (!auth.requireAdminPinHttp(req, res, "Preview instance bundle", { tier: "daily" })) {
+    if (!(await auth.requireAdminPinHttp(req, res, "Preview instance bundle", { tier: "daily" }))) {
       return true;
     }
-    const rawBuf = await readBinaryBody(req, 64 * 1024 * 1024);
-    const isZip = rawBuf.length >= 2 && rawBuf[0] === 0x50 && rawBuf[1] === 0x4b;
-    if (isZip) {
-      const preview = orchestrator.previewInstanceZip(rawBuf, { stagedActivation: true });
+    return withTransferLock(ctx, async () => {
+      const raw = await readBinaryBody(req, 64 * 1024 * 1024);
+      const { bundle, options } = await runTransfer({ type: "decode", raw });
+      const parsedOptions = BundleImportOptionsSchema.optional().parse(options);
+      const effectiveOptions: BundleImportOptions = {
+        ...parsedOptions,
+        stagedActivation: parsedOptions?.stagedActivation ?? true,
+      };
+      const preview = orchestrator.previewInstanceBundle(bundle, effectiveOptions);
       writeJson(res, 200, { preview });
       return true;
-    }
-    const body = JSON.parse(rawBuf.toString("utf8")) as Record<string, unknown>;
-    const parsedOptions = BundleImportOptionsSchema.optional().parse(body.options);
-    const effectiveOptions: BundleImportOptions = {
-      ...parsedOptions,
-      stagedActivation: parsedOptions?.stagedActivation ?? true,
-    };
-    const rawBundle =
-      typeof body.zipBase64 === "string"
-        ? orchestrator.previewInstanceZip(Buffer.from(body.zipBase64, "base64"), effectiveOptions)
-        : orchestrator.previewInstanceBundle(
-            body.bundle !== undefined ? body.bundle : body,
-            effectiveOptions,
-          );
-    writeJson(res, 200, { preview: rawBundle });
-    return true;
+    });
   }
 
   if (pathname === "/api/bundle/import" && method === "POST") {
-    if (!auth.requireAdminPinHttp(req, res, "Import instance bundle", { tier: "sensitive" })) {
+    if (!(await auth.requireAdminPinHttp(req, res, "Import instance bundle", { tier: "sensitive" }))) {
       return true;
     }
-    const rawBuf = await readBinaryBody(req, 64 * 1024 * 1024);
-    const isZip = rawBuf.length >= 2 && rawBuf[0] === 0x50 && rawBuf[1] === 0x4b;
-    if (isZip) {
-      const result = orchestrator.importInstanceZip(rawBuf, { stagedActivation: true });
+    return withTransferLock(ctx, async () => {
+      const raw = await readBinaryBody(req, 64 * 1024 * 1024);
+      const { bundle, options } = await runTransfer({ type: "decode", raw });
+      const parsedOptions = BundleImportOptionsSchema.optional().parse(options);
+      const effectiveOptions: BundleImportOptions = {
+        ...parsedOptions,
+        stagedActivation: parsedOptions?.stagedActivation ?? true,
+      };
+      const result = orchestrator.importInstanceBundle(bundle, effectiveOptions);
       writeJson(res, 200, { result });
       return true;
-    }
-    const body = JSON.parse(rawBuf.toString("utf8")) as Record<string, unknown>;
-    const parsedOptions = BundleImportOptionsSchema.optional().parse(body.options);
-    const effectiveOptions: BundleImportOptions = {
-      ...parsedOptions,
-      stagedActivation: parsedOptions?.stagedActivation ?? true,
-    };
-    const result =
-      typeof body.zipBase64 === "string"
-        ? orchestrator.importInstanceZip(Buffer.from(body.zipBase64, "base64"), effectiveOptions)
-        : orchestrator.importInstanceBundle(body.bundle !== undefined ? body.bundle : body, effectiveOptions);
-    writeJson(res, 200, { result });
-    return true;
+    });
   }
 
   if (pathname === "/api/bundle/batches" && method === "GET") {
-    if (!auth.requireAdminPinHttp(req, res, "List bundle import batches", { tier: "daily" })) {
+    if (!(await auth.requireAdminPinHttp(req, res, "List bundle import batches", { tier: "daily" }))) {
       return true;
     }
     writeJson(res, 200, { batches: orchestrator.listBundleImportBatches() });
@@ -1492,13 +1518,15 @@ export async function handleAuthRoutes(ctx: RouteContext): Promise<boolean> {
   }
 
   if (pathname === "/api/bundle/rollback" && method === "POST") {
-    if (!auth.requireAdminPinHttp(req, res, "Rollback bundle import", { tier: "sensitive" })) {
+    if (!(await auth.requireAdminPinHttp(req, res, "Rollback bundle import", { tier: "sensitive" }))) {
       return true;
     }
-    const parsed = z.object({ batchId: z.string().min(1) }).parse(await readJsonBody(req));
-    const rollback = orchestrator.rollbackBundleImportBatch(parsed.batchId);
-    writeJson(res, 200, { rollback });
-    return true;
+    return withTransferLock(ctx, async () => {
+      const parsed = z.object({ batchId: z.string().min(1) }).parse(await readJsonBody(req));
+      const rollback = orchestrator.rollbackBundleImportBatch(parsed.batchId);
+      writeJson(res, 200, { rollback });
+      return true;
+    });
   }
 
   return false;

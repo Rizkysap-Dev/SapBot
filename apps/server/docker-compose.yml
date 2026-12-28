@@ -13,6 +13,9 @@ services:
     container_name: sapbot-server
     restart: unless-stopped
     shm_size: "1gb"
+    mem_limit: ${SAPBOT_MEM_LIMIT:-2g}
+    memswap_limit: ${SAPBOT_MEMSWAP_LIMIT:-3g}
+    pids_limit: ${SAPBOT_PIDS_LIMIT:-512}
     env_file:
       - path: .env
         required: false
@@ -32,6 +35,7 @@ services:
       SAPBOT_A2A_ENABLED: ${SAPBOT_A2A_ENABLED:-1}
       SAPBOT_A2A_PUBLIC_SKILLS: ${SAPBOT_A2A_PUBLIC_SKILLS:-0}
       SAPBOT_PLUGINS_DIR: ${SAPBOT_PLUGINS_DIR:-/data/sapbot/plugins}
+      SAPBOT_BROWSER_PREWARM: ${SAPBOT_BROWSER_PREWARM:-0}
       SAPBOT_CHROMIUM_PATH: ${SAPBOT_CHROMIUM_PATH:-}
       SAPBOT_DESKTOP_BROWSER_PROXY: ${SAPBOT_DESKTOP_BROWSER_PROXY:-}
       # Browser sandbox is ENABLED by default (container runs as non-root `sapbot`).
@@ -70,6 +74,7 @@ services:
       - "${SAPBOT_BIND_HOST:-127.0.0.1}:80:80"
       - "${SAPBOT_BIND_HOST:-127.0.0.1}:443:443"
     environment:
+      # With TLS terminated by cloudflared, use :80 on the private origin.
       SAPBOT_DOMAIN: ${SAPBOT_DOMAIN:-:80}
       SAPBOT_UPSTREAM: ${SAPBOT_UPSTREAM:-sapbot:4820}
     volumes:

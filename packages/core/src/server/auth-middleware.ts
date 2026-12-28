@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { AdminActionTier, AdminUnlockStatus, SecurityComfortLevel } from "@sapbot/contracts";
 import type { SapBotOrchestrator } from "../runtime/orchestrator.js";
+import { TaskPool } from "../runtime/resource-guards.js";
 import {
   ADMIN_PIN_MAX_LENGTH,
   ADMIN_PIN_MIN_LENGTH,
@@ -398,12 +399,32 @@ export class BridgeAuthMiddleware {
     return { ok: true };
   }
 
-  verifyAdminPinForActor(
+  // Serialize attempts so parallel requests cannot pass the lockout check together.
+  private readonly pinChecks = new TaskPool(1);
+  private pendingPinChecks = 0;
+  async verifyAdminPinForActor(
     clientKey: string,
     actorLabel: string,
     presentedPin: string,
     actionLabel: string,
-  ): AdminPinCheckResult {
+  ): Promise<AdminPinCheckResult> {
+    if (this.pendingPinChecks >= 12) {
+      return { ok: false, status: 429, retryAfterSeconds: 1, error: "Too many pending PIN checks." };
+    }
+    this.pendingPinChecks++;
+    try {
+      return await this.pinChecks.run(() => this.checkPin(clientKey, actorLabel, presentedPin, actionLabel));
+    } finally {
+      this.pendingPinChecks--;
+    }
+  }
+
+  private async checkPin(
+    clientKey: string,
+    actorLabel: string,
+    presentedPin: string,
+    actionLabel: string,
+  ): Promise<AdminPinCheckResult> {
     const storedHash = this.orchestrator.db.getSetting(BRIDGE_ADMIN_PIN_HASH_KEY)?.trim() ?? "";
     if (!storedHash) {
       const hostLabel = this.mode === "vps" ? "VPS host" : "host Mac";
@@ -439,7 +460,11 @@ export class BridgeAuthMiddleware {
       };
     }
 
-    if (!verifyStoredAdminPin(cleanPin, storedHash)) {
+    const valid = await verifyStoredAdminPin(cleanPin, storedHash);
+    if (this.orchestrator.db.getSetting(BRIDGE_ADMIN_PIN_HASH_KEY)?.trim() !== storedHash) {
+      return { ok: false, status: 403, error: "Admin PIN changed. Please retry." };
+    }
+    if (!valid) {
       const failure = this.#recordAdminPinResultByKey(
         clientKey,
         actorLabel,
@@ -468,7 +493,11 @@ export class BridgeAuthMiddleware {
     return { ok: true };
   }
 
-  verifyAdminPinValue(req: IncomingMessage, presentedPin: string, actionLabel: string): AdminPinCheckResult {
+  verifyAdminPinValue(
+    req: IncomingMessage,
+    presentedPin: string,
+    actionLabel: string,
+  ): Promise<AdminPinCheckResult> {
     return this.verifyAdminPinForActor(
       this.getClientIp(req),
       this.#resolveActorLabel(req),
@@ -477,7 +506,7 @@ export class BridgeAuthMiddleware {
     );
   }
 
-  verifyAdminPinForRequest(req: IncomingMessage, actionLabel: string): AdminPinCheckResult {
+  verifyAdminPinForRequest(req: IncomingMessage, actionLabel: string): Promise<AdminPinCheckResult> {
     const rawHeader = req.headers["x-sapbot-admin-pin"];
     const presentedPin = (typeof rawHeader === "string" ? rawHeader : "").trim();
     return this.verifyAdminPinValue(req, presentedPin, actionLabel);
@@ -556,13 +585,13 @@ export class BridgeAuthMiddleware {
     };
   }
 
-  unlockAdminSession(
+  async unlockAdminSession(
     req: IncomingMessage,
     presentedPin: string,
     authCtx?: BridgeAuthContext | null,
     ttlMinutesOverride?: number,
-  ): AdminUnlockResult {
-    const check = this.verifyAdminPinValue(req, presentedPin, "Unlock timed admin session");
+  ): Promise<AdminUnlockResult> {
+    const check = await this.verifyAdminPinValue(req, presentedPin, "Unlock timed admin session");
     if (!check.ok) {
       return check;
     }
@@ -712,12 +741,12 @@ export class BridgeAuthMiddleware {
     this.criticalPasskeyProofs.clear();
   }
 
-  requireAdminPinHttp(
+  async requireAdminPinHttp(
     req: IncomingMessage,
     res: ServerResponse,
     actionLabel: string,
     options?: RequireAdminPinOptions,
-  ): boolean {
+  ): Promise<boolean> {
     const tier: AdminActionTier = options?.tier ?? "sensitive";
     const comfortLevel = this.getSecurityComfortLevel();
 
@@ -738,7 +767,7 @@ export class BridgeAuthMiddleware {
       return true;
     }
 
-    const check = this.verifyAdminPinForRequest(req, actionLabel);
+    const check = await this.verifyAdminPinForRequest(req, actionLabel);
     if (!check.ok) {
       if (check.retryAfterSeconds) {
         res.setHeader("Retry-After", String(check.retryAfterSeconds));

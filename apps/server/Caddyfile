@@ -1,3 +1,5 @@
+# With cloudflared or another external TLS terminator, set SAPBOT_DOMAIN=:80
+# and restrict access to the private origin so Caddy does not request certificates.
 # Set SAPBOT_DOMAIN to your public domain (e.g. bot.example.com) for automatic TLS/HTTPS.
 # The default `:80` (plain HTTP) is ONLY for loopback, private LAN, or an encrypted overlay tunnel.
 # Never expose plain HTTP (:80) directly on a public IP; Desktop and Mobile clients block unencrypted public HTTP.

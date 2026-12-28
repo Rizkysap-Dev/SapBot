@@ -117,6 +117,20 @@ if [ -f "$ENV_FILE" ]; then
   PUBLIC_URL="$(read_env_value "SAPBOT_PUBLIC_URL")"
   BIND_HOST="$(read_env_value "SAPBOT_BIND_HOST")"
   DOMAIN="$(read_env_value "SAPBOT_DOMAIN")"
+  TUNNEL="$(read_env_value "SAPBOT_CLOUDFLARED")"
+  TUNNEL_ACTIVE=0
+  if [ "${TUNNEL:-0}" = "1" ] || [ -n "$(read_env_value "TUNNEL_TOKEN")" ]; then
+    TUNNEL_ACTIVE=1
+  fi
+  # A local daemon may serve a different site. Only explicit settings suppress direct TLS diagnostics.
+  if [ "$TUNNEL_ACTIVE" = "1" ] || pgrep -x cloudflared >/dev/null 2>&1; then
+    if [ "${DOMAIN:-:80}" != ":80" ]; then
+      record_check "warn" "env.cloudflared_tls" "Detected cloudflared with Caddy automatic TLS." \
+        "If the tunnel terminates TLS, keep the origin private and set SAPBOT_DOMAIN=:80 to avoid repeated ACME requests."
+    else
+      record_check "pass" "env.cloudflared_tls" "Caddy uses a private HTTP origin for external TLS."
+    fi
+  fi
   TRUST_PROXY="$(read_env_value "SAPBOT_TRUST_PROXY")"
   DOCKER_CLI="$(read_env_value "SAPBOT_INSTALL_DOCKER_CLI")"
   A2A_PUBLIC_SKILLS="$(read_env_value "SAPBOT_A2A_PUBLIC_SKILLS")"
@@ -129,7 +143,7 @@ if [ -f "$ENV_FILE" ]; then
 
   EFFECTIVE_BIND="${BIND_HOST:-127.0.0.1}"
   if [ -n "$PUBLIC_URL" ]; then
-    if [[ ! "$PUBLIC_URL" =~ ^https?://(localhost|127\.0\.0\.1)(:|/|$) ]] && [ "$EFFECTIVE_BIND" = "127.0.0.1" ]; then
+    if [ "$TUNNEL_ACTIVE" = "0" ] && [[ ! "$PUBLIC_URL" =~ ^https?://(localhost|127\.0\.0\.1)(:|/|$) ]] && [ "$EFFECTIVE_BIND" = "127.0.0.1" ]; then
       record_check "warn" "env.bind_mismatch" \
         "SAPBOT_PUBLIC_URL (${PUBLIC_URL}) is public while SAPBOT_BIND_HOST defaults/binds to 127.0.0.1." \
         "Set SAPBOT_BIND_HOST=0.0.0.0 if exposing Caddy directly on ports 80/443 (keep 127.0.0.1 only behind Cloudflare Tunnel, Tailscale Serve, or host Nginx)."
@@ -138,7 +152,7 @@ if [ -f "$ENV_FILE" ]; then
     fi
 
     PUBLIC_HOST="$(printf '%s' "$PUBLIC_URL" | sed -E 's#^https?://([^/:]+).*$#\1#')"
-    if [ -n "$DOMAIN" ] && [ "$DOMAIN" != ":80" ] && [ "$DOMAIN" != "$PUBLIC_HOST" ]; then
+    if [ "$TUNNEL_ACTIVE" = "0" ] && [ -n "$DOMAIN" ] && [ "$DOMAIN" != ":80" ] && [ "$DOMAIN" != "$PUBLIC_HOST" ]; then
       record_check "warn" "env.domain_mismatch" \
         "SAPBOT_DOMAIN (${DOMAIN}) does not match host in SAPBOT_PUBLIC_URL (${PUBLIC_HOST})." \
         "Set SAPBOT_DOMAIN=${PUBLIC_HOST} so Caddy issues TLS for the exact public URL."
@@ -186,7 +200,7 @@ if [ -z "$DATA_DIR" ] && command -v docker >/dev/null 2>&1; then
       record_check "fail" "docker.container" "Container ${CONTAINER_NAME} health status is '${HEALTH_STATUS}'." "Inspect 'docker logs ${CONTAINER_NAME}'."
     fi
 
-    if docker exec "$CONTAINER_NAME" node -e "fetch('http://127.0.0.1:' + (process.env.SAPBOT_BRIDGE_PORT || 4820) + '/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))" >/dev/null 2>&1; then
+    if docker exec "$CONTAINER_NAME" sh -c 'curl -fsS --max-time 3 "http://127.0.0.1:${SAPBOT_BRIDGE_PORT:-4820}/health"' >/dev/null 2>&1; then
       record_check "pass" "server.health" "Internal /health endpoint responded 200 OK."
     else
       record_check "fail" "server.health" "Internal /health endpoint did not respond 200 OK." "Check 'docker logs ${CONTAINER_NAME}' for startup errors."

@@ -166,3 +166,56 @@ describe("Wave 13A — Playwright closeAllSessions, profile isolation, and takeo
     }
   });
 });
+
+describe("Playwright resource limits", () => {
+  it("limits tab allocation, preserves protected tabs, and reaps only idle sessions", async () => {
+    const manager = createFakeManager(makeTempDir("sapbot-lru-"));
+    try {
+      const first = await manager.executeAction({ action: "new_tab" });
+      const protectedId = String(first.activeTabId);
+      await manager.setTakeover(true, protectedId);
+      const second = await manager.executeAction({ action: "new_tab" });
+      const recording = String(second.activeTabId);
+      await manager.startRecorder(recording);
+      const oldest = await manager.executeAction({ action: "new_tab" });
+      for (let i = 0; i < 6; i++) assert.equal((await manager.executeAction({ action: "new_tab" })).ok, true);
+      const state = await manager.getState();
+      assert.equal(state.tabs?.length, 8);
+      assert.ok(!state.tabs?.some((tab) => tab.tabId === oldest.activeTabId));
+      await manager.reapIdleSessions(Date.now() + 31 * 60_000);
+      assert.deepEqual(
+        (await manager.getState()).tabs?.map((tab) => tab.tabId),
+        [protectedId, recording],
+      );
+      await manager.stopRecorder(recording);
+      await manager.setTakeover(false, protectedId);
+      await manager.reapIdleSessions(Date.now() + 31 * 60_000);
+      assert.equal((await manager.getState()).tabs?.length, 0);
+    } finally {
+      await manager.close();
+    }
+  });
+
+  it("caps concurrent context launches and refuses to evict two protected profiles", async () => {
+    const manager = createFakeManager(makeTempDir("sapbot-contexts-"));
+    try {
+      const a = await manager.executeAction({ action: "new_tab", profileId: "a" });
+      await manager.setTakeover(true, String(a.activeTabId));
+      const b = await manager.executeAction({ action: "new_tab", profileId: "b" });
+      await manager.setTakeover(true, String(b.activeTabId));
+      assert.equal(await manager.warmUp("c"), false);
+      await manager.setTakeover(false, String(b.activeTabId));
+      assert.deepEqual(await Promise.all(["c", "d", "e"].map((id) => manager.warmUp(id))), [
+        true,
+        true,
+        true,
+      ]);
+      assert.deepEqual(
+        (await manager.getState()).tabs?.map((t) => t.profileId),
+        ["a"],
+      );
+    } finally {
+      await manager.close();
+    }
+  });
+});

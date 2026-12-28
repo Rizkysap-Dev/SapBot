@@ -2385,7 +2385,10 @@ export function exportInstanceZipBuffer(
   workspaceManager: WorkspaceManager,
   appVersion = "0.11.0",
 ): Buffer {
-  const bundle = buildInstanceBundle(db, workspaceManager, appVersion);
+  return archiveInstanceBundle(buildInstanceBundle(db, workspaceManager, appVersion));
+}
+
+export function archiveInstanceBundle(bundle: InstanceBundle): Buffer {
   const entries: Array<{ name: string; data: Buffer | string }> = [
     { name: "bundle.json", data: JSON.stringify(bundle, null, 2) },
     {
@@ -3113,7 +3116,7 @@ export function decryptPortableBackupPayload(envelopeBuffer: Buffer, passphrase?
   if (
     !Number.isInteger(N) ||
     N < 1024 ||
-    N > 1_048_576 ||
+    N > 65_536 ||
     (N & (N - 1)) !== 0 ||
     !Number.isInteger(r) ||
     r < 1 ||
@@ -3410,6 +3413,10 @@ export interface ApplyFullBackupResult {
 }
 
 export function applyFullPortableBackupZip(params: ApplyFullBackupParams): ApplyFullBackupResult {
+  return commitStagedBackup(params, stagePortableBackup(params));
+}
+
+export function stagePortableBackup(params: ApplyFullBackupParams) {
   const outerBuffer = isEncryptedPortableBackupEnvelope(params.zipBuffer)
     ? decryptPortableBackupPayload(params.zipBuffer, params.passphrase)
     : params.zipBuffer;
@@ -3490,7 +3497,6 @@ export function applyFullPortableBackupZip(params: ApplyFullBackupParams): Apply
   mkdirSync(stageTmpDir, { recursive: true });
   mkdirSync(origTmpDir, { recursive: true });
 
-  let keepRollback = false;
   try {
     // Stage database and all workspace payloads into temp files before mutating live disk
     const stagedDbPath = path.join(stageTmpDir, "sapbot.db");
@@ -3513,10 +3519,45 @@ export function applyFullPortableBackupZip(params: ApplyFullBackupParams): Apply
       stagedFiles.push({ destPath: item.destPath, stagedPath });
     }
 
+    return {
+      rollbackTmpDir,
+      origTmpDir,
+      stagedDbPath,
+      stagedFiles,
+      resolvedDbPath,
+      resolvedWorkspaceRoot,
+      keyHex,
+      manifest,
+      wasEncrypted,
+    };
+  } catch (err) {
+    rmSync(rollbackTmpDir, { recursive: true, force: true });
+    throw err;
+  }
+}
+
+// Keep the live database swap and rollback synchronous. No other request can use a closed handle.
+export function commitStagedBackup(
+  params: Pick<ApplyFullBackupParams, "beforeApply" | "verifyApplied">,
+  staged: ReturnType<typeof stagePortableBackup>,
+): ApplyFullBackupResult {
+  const {
+    rollbackTmpDir,
+    origTmpDir,
+    stagedDbPath,
+    stagedFiles,
+    resolvedDbPath,
+    resolvedWorkspaceRoot,
+    keyHex,
+    manifest,
+    wasEncrypted,
+  } = staged;
+  let keepRollback = false;
+  try {
     mkdirSync(path.dirname(resolvedDbPath), { recursive: true });
     mkdirSync(resolvedWorkspaceRoot, { recursive: true });
 
-    for (const item of validatedWorkspaceWrites) {
+    for (const item of stagedFiles) {
       assertNoSymlinkPathComponents(resolvedWorkspaceRoot, item.destPath);
     }
 

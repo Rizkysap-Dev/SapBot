@@ -1,14 +1,18 @@
-import { execFileSync } from "node:child_process";
+import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { type Dirent, existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { type Dirent, existsSync } from "node:fs";
+import { access, stat as fileStat, readdir, readFile } from "node:fs/promises";
 import path from "node:path";
-import { inflateSync } from "node:zlib";
+import { setImmediate as yieldToLoop } from "node:timers/promises";
+import { promisify } from "node:util";
+import { inflate } from "node:zlib";
 import type {
   KnowledgeRagIndexResult,
   KnowledgeRagStatus,
   KnowledgeSearchHit,
   KnowledgeSourceKind,
 } from "@sapbot/contracts";
+import { TaskPool } from "../runtime/resource-guards.js";
 import type { SapBotDatabase } from "../storage/database.js";
 import type { KnowledgeChunkDraft } from "../storage/knowledge-rag-store.js";
 import { isProtectedInternalPath, isProtectedSapBotSystemFile, isWithinDir } from "../tools/tool-security.js";
@@ -176,17 +180,29 @@ function extractPdfStringsFromStream(streamText: string): string[] {
   return parts;
 }
 
+const pdfPool = new TaskPool(2);
+const execFileAsync = promisify(execFile);
+const inflateAsync = promisify(inflate);
+const exists = (file: string) =>
+  access(file).then(
+    () => true,
+    () => false,
+  );
+
 /**
  * Extracts readable text from a PDF file using `pdftotext` when installed on the host,
  * with a built-in zero-dependency pure-TS PDF stream & FlateDecode extractor fallback.
  */
-export function extractTextFromPdfFile(filePath: string, rawBuffer?: Buffer): string {
+export function extractTextFromPdfFile(filePath: string, rawBuffer?: Buffer): Promise<string> {
+  return pdfPool.run(() => extractPdf(filePath, rawBuffer));
+}
+async function extractPdf(filePath: string, rawBuffer?: Buffer): Promise<string> {
   try {
-    const out = execFileSync("pdftotext", ["-layout", filePath, "-"], {
+    const { stdout: out } = await execFileAsync("pdftotext", ["-layout", filePath, "-"], {
       timeout: 8_000,
       maxBuffer: 4 * 1024 * 1024,
       encoding: "utf8",
-      stdio: ["ignore", "pipe", "ignore"],
+      killSignal: "SIGKILL",
     });
     if (out.trim().length > 0) {
       return out.trim();
@@ -195,7 +211,7 @@ export function extractTextFromPdfFile(filePath: string, rawBuffer?: Buffer): st
     // pdftotext unavailable or unreadable — use pure-TS fallback
   }
 
-  const buf = rawBuffer ?? readFileSync(filePath);
+  const buf = rawBuffer ?? (await readFile(filePath));
   const latin = buf.toString("latin1");
   const chunks: string[] = [];
 
@@ -211,7 +227,9 @@ export function extractTextFromPdfFile(filePath: string, rawBuffer?: Buffer): st
     const body = match[1];
     if (!body || body.length < 4 || body.length > 512 * 1024) continue;
     try {
-      const inflated = inflateSync(Buffer.from(body, "latin1")).toString("latin1");
+      const inflated = (
+        await inflateAsync(Buffer.from(body, "latin1"), { maxOutputLength: 4 * 1024 * 1024 })
+      ).toString("latin1");
       chunks.push(...extractPdfStringsFromStream(inflated));
     } catch {
       // Non-deflate or image stream — skip safely
@@ -357,14 +375,14 @@ interface DiscoverRootResult {
 
 const MAX_OVERFLOW_COUNT = 5_000;
 
-export function discoverFilesInRoot(params: {
+export async function discoverFilesInRoot(params: {
   rootDir: string;
   sourceKind: KnowledgeSourceKind;
   sharedRoot: string;
   maxFiles: number;
-}): DiscoverRootResult {
+}): Promise<DiscoverRootResult> {
   const { rootDir, sourceKind, sharedRoot, maxFiles } = params;
-  if (!existsSync(rootDir)) {
+  if (!(await exists(rootDir))) {
     return {
       files: [],
       truncated: false,
@@ -380,11 +398,11 @@ export function discoverFilesInRoot(params: {
   let skippedUnsupportedCount = 0;
   const skippedUnsupportedByExt: Record<string, number> = {};
 
-  const walk = (dir: string) => {
+  const walk = async (dir: string): Promise<void> => {
     if (skippedOverflowFiles >= MAX_OVERFLOW_COUNT) return;
     let entries: Dirent[];
     try {
-      entries = readdirSync(dir, { withFileTypes: true });
+      entries = await readdir(dir, { withFileTypes: true });
     } catch {
       return;
     }
@@ -394,7 +412,7 @@ export function discoverFilesInRoot(params: {
       const name = String(entry.name);
       if (entry.isDirectory()) {
         if (SKIP_DIR_NAMES.has(name) || name.startsWith(".")) continue;
-        walk(path.join(dir, name));
+        await walk(path.join(dir, name));
         continue;
       }
       if (!entry.isFile()) continue;
@@ -419,7 +437,7 @@ export function discoverFilesInRoot(params: {
       }
 
       try {
-        const st = statSync(absPath);
+        const st = await fileStat(absPath);
         if (st.size <= 0 || st.size > MAX_FILE_BYTES) continue;
         const rel = path.relative(rootDir, absPath).replaceAll("\\", "/");
         if (rel.includes(".conflict-")) continue;
@@ -443,7 +461,7 @@ export function discoverFilesInRoot(params: {
     }
   };
 
-  walk(rootDir);
+  await walk(rootDir);
   return {
     files: out,
     truncated,
@@ -461,13 +479,23 @@ function sha256Buffer(buf: Buffer): string {
  * Incrementally indexes Obsidian Vault + `Shared/` documents (Markdown, text, CSV, code, PDF)
  * using SHA-256 change detection so unchanged files are skipped in milliseconds.
  */
-export async function reindexKnowledgeBase(params: {
+interface ReindexParams {
   db: SapBotDatabase;
   workspaceManager: WorkspaceManager;
   force?: boolean;
   embeddingConfig?: EmbeddingProviderConfig;
   maxFilesPerScan?: number;
-}): Promise<KnowledgeRagIndexResult> {
+}
+const reindexInFlight = new WeakMap<SapBotDatabase, Promise<KnowledgeRagIndexResult>>();
+export function reindexKnowledgeBase(params: ReindexParams): Promise<KnowledgeRagIndexResult> {
+  const running = reindexInFlight.get(params.db);
+  if (running) return running;
+  const work = indexDocuments(params).finally(() => reindexInFlight.delete(params.db));
+  reindexInFlight.set(params.db, work);
+  return work;
+}
+
+async function indexDocuments(params: ReindexParams): Promise<KnowledgeRagIndexResult> {
   const startedAt = Date.now();
   const { db, workspaceManager, force = false } = params;
   const scanLimit = Math.max(1, params.maxFilesPerScan ?? MAX_FILES_PER_SCAN);
@@ -487,10 +515,10 @@ export async function reindexKnowledgeBase(params: {
   };
 
   const obsidianConfiguredAndPresent = Boolean(
-    config.obsidianVaultPath && existsSync(config.obsidianVaultPath),
+    config.obsidianVaultPath && (await exists(config.obsidianVaultPath)),
   );
   if (obsidianConfiguredAndPresent && config.obsidianVaultPath) {
-    const obsRes = discoverFilesInRoot({
+    const obsRes = await discoverFilesInRoot({
       rootDir: config.obsidianVaultPath,
       sourceKind: "obsidian",
       sharedRoot: workspaceManager.sharedRoot,
@@ -502,8 +530,8 @@ export async function reindexKnowledgeBase(params: {
     mergeUnsupported(obsRes.skippedUnsupportedByExt, obsRes.skippedUnsupportedCount);
   }
   const sharedDocsDir = path.join(workspaceManager.sharedRoot, "Shared");
-  const effectiveSharedRoot = existsSync(sharedDocsDir) ? sharedDocsDir : workspaceManager.sharedRoot;
-  const sharedRes = discoverFilesInRoot({
+  const effectiveSharedRoot = (await exists(sharedDocsDir)) ? sharedDocsDir : workspaceManager.sharedRoot;
+  const sharedRes = await discoverFilesInRoot({
     rootDir: effectiveSharedRoot,
     sourceKind: "shared",
     sharedRoot: workspaceManager.sharedRoot,
@@ -547,8 +575,9 @@ export async function reindexKnowledgeBase(params: {
   const useRemoteEmbeddings = hasRemoteEmbeddingProvider(params.embeddingConfig);
 
   for (const file of uniqueByPath.values()) {
+    await yieldToLoop();
     try {
-      const buf = readFileSync(file.absPath);
+      const buf = await readFile(file.absPath);
       const hash = sha256Buffer(buf);
       const prev = existingByPath.get(file.absPath);
       if (!force && prev && prev.contentSha256 === hash && prev.sourceKind === file.sourceKind) {
@@ -557,7 +586,7 @@ export async function reindexKnowledgeBase(params: {
       }
 
       const extractedText =
-        file.ext === ".pdf" ? extractTextFromPdfFile(file.absPath, buf) : buf.toString("utf8");
+        file.ext === ".pdf" ? await extractTextFromPdfFile(file.absPath, buf) : buf.toString("utf8");
       const textChunks = chunkDocumentText(extractedText, file.ext);
       if (textChunks.length === 0) {
         unchangedFiles += 1;
@@ -650,7 +679,7 @@ export async function reindexKnowledgeBase(params: {
         (doc.sourceKind === "obsidian" &&
           config.obsidianVaultPath &&
           !isWithinDir(doc.filePath, config.obsidianVaultPath));
-      if (!sourceRevoked && existsSync(doc.filePath)) {
+      if (!sourceRevoked && (await exists(doc.filePath))) {
         continue;
       }
     }
@@ -686,14 +715,14 @@ export function getKnowledgeRagStatus(params: {
   });
 }
 
-function isIndexedDocumentFreshOnDisk(
+async function isIndexedDocumentFreshOnDisk(
   doc: { filePath: string; mtimeIso: string; byteSize: number } | undefined,
   fallbackFilePath: string,
-): "fresh" | "changed" | "missing" {
+): Promise<"fresh" | "changed" | "missing"> {
   const targetPath = doc?.filePath || fallbackFilePath;
   if (!targetPath) return "missing";
   try {
-    const stat = statSync(targetPath);
+    const stat = await fileStat(targetPath);
     if (!stat.isFile()) return "missing";
     if (!doc) return "fresh";
     if (stat.size !== doc.byteSize || stat.mtime.toISOString() !== doc.mtimeIso) {
@@ -833,7 +862,7 @@ export async function searchKnowledgeBase(params: {
     const freshnessCache = new Map<string, "fresh" | "changed" | "missing">();
     let driftDetected = false;
     for (const doc of docs) {
-      const state = isIndexedDocumentFreshOnDisk(doc, doc.filePath);
+      const state = await isIndexedDocumentFreshOnDisk(doc, doc.filePath);
       freshnessCache.set(doc.id, state);
       if (state !== "fresh") {
         driftDetected = true;
@@ -856,7 +885,7 @@ export async function searchKnowledgeBase(params: {
       const doc = docById.get(ch.documentId);
       let state = freshnessCache.get(ch.documentId);
       if (!state) {
-        state = isIndexedDocumentFreshOnDisk(doc, ch.filePath);
+        state = await isIndexedDocumentFreshOnDisk(doc, ch.filePath);
         freshnessCache.set(ch.documentId, state);
       }
       if (state !== "fresh") continue;

@@ -184,7 +184,9 @@ export async function handleRemoteDesktopRoutes(ctx: RouteContext): Promise<bool
   if (pathname === "/api/browser/action" && method === "POST") {
     const parsed = BrowserActionInputSchema.parse(await readJsonBody(req));
     if (
-      !auth.requireAdminPinHttp(req, res, `Execute browser action ${parsed.action}`, { tier: "standard" })
+      !(await auth.requireAdminPinHttp(req, res, `Execute browser action ${parsed.action}`, {
+        tier: "standard",
+      }))
     ) {
       return true;
     }
@@ -196,9 +198,9 @@ export async function handleRemoteDesktopRoutes(ctx: RouteContext): Promise<bool
   if (pathname === "/api/browser/takeover" && method === "POST") {
     const parsed = BrowserTakeoverBodySchema.parse(await readJsonBody(req));
     if (
-      !auth.requireAdminPinHttp(req, res, `Set browser takeover enabled=${parsed.enabled}`, {
+      !(await auth.requireAdminPinHttp(req, res, `Set browser takeover enabled=${parsed.enabled}`, {
         tier: "standard",
-      })
+      }))
     ) {
       return true;
     }
@@ -209,7 +211,7 @@ export async function handleRemoteDesktopRoutes(ctx: RouteContext): Promise<bool
 
   if (pathname === "/api/browser/recorder/start" && method === "POST") {
     const parsed = BrowserTabBodySchema.parse(await readJsonBody(req));
-    if (!auth.requireAdminPinHttp(req, res, "Start browser recorder", { tier: "daily" })) {
+    if (!(await auth.requireAdminPinHttp(req, res, "Start browser recorder", { tier: "daily" }))) {
       return true;
     }
     const state = await orchestrator.startBrowserRecorder(parsed.tabId);
@@ -219,7 +221,7 @@ export async function handleRemoteDesktopRoutes(ctx: RouteContext): Promise<bool
 
   if (pathname === "/api/browser/recorder/stop" && method === "POST") {
     const parsed = BrowserTabBodySchema.parse(await readJsonBody(req));
-    if (!auth.requireAdminPinHttp(req, res, "Stop browser recorder", { tier: "daily" })) {
+    if (!(await auth.requireAdminPinHttp(req, res, "Stop browser recorder", { tier: "daily" }))) {
       return true;
     }
     const result = await orchestrator.stopBrowserRecorder(parsed.tabId);
@@ -245,7 +247,9 @@ export async function handleRemoteDesktopRoutes(ctx: RouteContext): Promise<bool
   if (pathname === "/api/browser/input" && method === "POST") {
     const parsed = BrowserViewerInputSchema.parse(await readJsonBody(req));
     if (
-      !auth.requireAdminPinHttp(req, res, `Dispatch browser viewer ${parsed.type} input`, { tier: "daily" })
+      !(await auth.requireAdminPinHttp(req, res, `Dispatch browser viewer ${parsed.type} input`, {
+        tier: "daily",
+      }))
     ) {
       return true;
     }
@@ -262,7 +266,9 @@ export async function handleRemoteDesktopRoutes(ctx: RouteContext): Promise<bool
     if (method === "POST") {
       const parsed = CreateBrowserProxyInputSchema.parse(await readJsonBody(req));
       if (
-        !auth.requireAdminPinHttp(req, res, `Create browser proxy "${parsed.name}"`, { tier: "standard" })
+        !(await auth.requireAdminPinHttp(req, res, `Create browser proxy "${parsed.name}"`, {
+          tier: "standard",
+        }))
       ) {
         return true;
       }
@@ -276,7 +282,7 @@ export async function handleRemoteDesktopRoutes(ctx: RouteContext): Promise<bool
   if (browserProxyToggleMatch && method === "PATCH") {
     const id = decodeRouteParam(browserProxyToggleMatch[1], "proxyId");
     const body = ToggleEnabledBodySchema.parse(await readJsonBody(req));
-    if (!auth.requireAdminPinHttp(req, res, `Toggle browser proxy "${id}"`, { tier: "standard" })) {
+    if (!(await auth.requireAdminPinHttp(req, res, `Toggle browser proxy "${id}"`, { tier: "standard" }))) {
       return true;
     }
     const proxy = orchestrator.toggleBrowserProxy(id, body.enabled);
@@ -287,7 +293,7 @@ export async function handleRemoteDesktopRoutes(ctx: RouteContext): Promise<bool
   const browserProxyDeleteMatch = pathname.match(/^\/api\/browser\/proxies\/([^/]+)$/);
   if (browserProxyDeleteMatch && method === "DELETE") {
     const id = decodeRouteParam(browserProxyDeleteMatch[1], "proxyId");
-    if (!auth.requireAdminPinHttp(req, res, `Delete browser proxy "${id}"`, { tier: "standard" })) {
+    if (!(await auth.requireAdminPinHttp(req, res, `Delete browser proxy "${id}"`, { tier: "standard" }))) {
       return true;
     }
     const deleted = orchestrator.deleteBrowserProxy(id);
@@ -386,7 +392,7 @@ export async function handleRemoteDesktopRoutes(ctx: RouteContext): Promise<bool
   }
 
   if (pathname === "/api/sites" && method === "POST") {
-    if (!auth.requireAdminPinHttp(req, res, "Publish hosted site", { tier: "standard" })) {
+    if (!(await auth.requireAdminPinHttp(req, res, "Publish hosted site", { tier: "standard" }))) {
       return true;
     }
     const parsed = CreateHostedSiteInputSchema.parse(await readJsonBody(req));
@@ -413,7 +419,7 @@ export async function handleRemoteDesktopRoutes(ctx: RouteContext): Promise<bool
   const siteStartMatch = pathname.match(/^\/api\/sites\/([^/]+)\/start$/);
   if (siteStartMatch && method === "POST") {
     const id = decodeRouteParam(siteStartMatch[1], "siteId");
-    if (!auth.requireAdminPinHttp(req, res, `Start hosted site "${id}"`, { tier: "standard" })) {
+    if (!(await auth.requireAdminPinHttp(req, res, `Start hosted site "${id}"`, { tier: "standard" }))) {
       return true;
     }
     const site = await orchestrator.startHostedSite(id);
@@ -424,7 +430,7 @@ export async function handleRemoteDesktopRoutes(ctx: RouteContext): Promise<bool
   const siteStopMatch = pathname.match(/^\/api\/sites\/([^/]+)\/stop$/);
   if (siteStopMatch && method === "POST") {
     const id = decodeRouteParam(siteStopMatch[1], "siteId");
-    if (!auth.requireAdminPinHttp(req, res, `Stop hosted site "${id}"`, { tier: "standard" })) {
+    if (!(await auth.requireAdminPinHttp(req, res, `Stop hosted site "${id}"`, { tier: "standard" }))) {
       return true;
     }
     const site = await orchestrator.stopHostedSite(id);
@@ -454,7 +460,7 @@ export async function handleRemoteDesktopRoutes(ctx: RouteContext): Promise<bool
   const siteDelMatch = pathname.match(/^\/api\/sites\/([^/]+)$/);
   if (siteDelMatch && method === "DELETE") {
     const id = decodeRouteParam(siteDelMatch[1], "siteId");
-    if (!auth.requireAdminPinHttp(req, res, `Delete hosted site "${id}"`, { tier: "standard" })) {
+    if (!(await auth.requireAdminPinHttp(req, res, `Delete hosted site "${id}"`, { tier: "standard" }))) {
       return true;
     }
     const deleted = await orchestrator.deleteHostedSite(id);
@@ -463,7 +469,7 @@ export async function handleRemoteDesktopRoutes(ctx: RouteContext): Promise<bool
   }
 
   if (pathname === "/api/remote-desktop/status" && method === "GET") {
-    if (!auth.requireAdminPinHttp(req, res, "Inspect Remote Desktop status", { tier: "daily" })) {
+    if (!(await auth.requireAdminPinHttp(req, res, "Inspect Remote Desktop status", { tier: "daily" }))) {
       return true;
     }
     const rawTarget = url.searchParams.get("target") ?? undefined;
@@ -474,7 +480,7 @@ export async function handleRemoteDesktopRoutes(ctx: RouteContext): Promise<bool
   }
 
   if (pathname === "/api/remote-desktop/sessions" && method === "POST") {
-    if (!auth.requireAdminPinHttp(req, res, "Create Remote Desktop session", { tier: "standard" })) {
+    if (!(await auth.requireAdminPinHttp(req, res, "Create Remote Desktop session", { tier: "standard" }))) {
       return true;
     }
     const releaseSlot = orchestrator.remoteDesktop.reserveSessionSlot(MAX_RD_SESSIONS);
@@ -502,9 +508,9 @@ export async function handleRemoteDesktopRoutes(ctx: RouteContext): Promise<bool
   if (rdDisplayMatch && method === "POST") {
     const id = decodeRouteParam(rdDisplayMatch[1], "sessionId");
     if (
-      !auth.requireAdminPinHttp(req, res, `Select Remote Desktop display on session "${id}"`, {
+      !(await auth.requireAdminPinHttp(req, res, `Select Remote Desktop display on session "${id}"`, {
         tier: "daily",
-      })
+      }))
     ) {
       return true;
     }
@@ -517,7 +523,9 @@ export async function handleRemoteDesktopRoutes(ctx: RouteContext): Promise<bool
   const rdSessionDelMatch = pathname.match(/^\/api\/remote-desktop\/sessions\/([^/]+)$/);
   if (rdSessionDelMatch && method === "DELETE") {
     const id = decodeRouteParam(rdSessionDelMatch[1], "sessionId");
-    if (!auth.requireAdminPinHttp(req, res, `Close Remote Desktop session "${id}"`, { tier: "daily" })) {
+    if (
+      !(await auth.requireAdminPinHttp(req, res, `Close Remote Desktop session "${id}"`, { tier: "daily" }))
+    ) {
       return true;
     }
     wsHub.clearOrphanCleanupTimer(id);
@@ -527,7 +535,7 @@ export async function handleRemoteDesktopRoutes(ctx: RouteContext): Promise<bool
   }
 
   if (pathname === "/api/remote-desktop/frame" && method === "GET") {
-    if (!auth.requireAdminPinHttp(req, res, "Capture Remote Desktop frame", { tier: "daily" })) {
+    if (!(await auth.requireAdminPinHttp(req, res, "Capture Remote Desktop frame", { tier: "daily" }))) {
       return true;
     }
     const sessionId = url.searchParams.get("sessionId") ?? undefined;
@@ -563,7 +571,7 @@ export async function handleRemoteDesktopRoutes(ctx: RouteContext): Promise<bool
   }
 
   if (pathname === "/api/remote-desktop/input" && method === "POST") {
-    if (!auth.requireAdminPinHttp(req, res, "Dispatch Remote Desktop input", { tier: "daily" })) {
+    if (!(await auth.requireAdminPinHttp(req, res, "Dispatch Remote Desktop input", { tier: "daily" }))) {
       return true;
     }
     const parsed = RemoteDesktopInputSchema.parse(await readJsonBody(req));
@@ -580,7 +588,9 @@ export async function handleRemoteDesktopRoutes(ctx: RouteContext): Promise<bool
     if (method === "PATCH") {
       const body = ToggleEnabledBodySchema.parse(await readJsonBody(req));
       if (
-        !auth.requireAdminPinHttp(req, res, `Set Computer Use enabled=${body.enabled}`, { tier: "sensitive" })
+        !(await auth.requireAdminPinHttp(req, res, `Set Computer Use enabled=${body.enabled}`, {
+          tier: "sensitive",
+        }))
       ) {
         return true;
       }
@@ -590,7 +600,7 @@ export async function handleRemoteDesktopRoutes(ctx: RouteContext): Promise<bool
   }
 
   if (pathname === "/api/computer-use/action" && method === "POST") {
-    if (!auth.requireAdminPinHttp(req, res, "Execute Computer Use action", { tier: "sensitive" })) {
+    if (!(await auth.requireAdminPinHttp(req, res, "Execute Computer Use action", { tier: "sensitive" }))) {
       return true;
     }
     const parsed = ComputerUseActionInputSchema.parse(await readJsonBody(req));

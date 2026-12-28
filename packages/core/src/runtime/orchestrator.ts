@@ -287,9 +287,12 @@ import { HeartbeatWatchdogService } from "../services/heartbeat-watchdog-service
 import { HostedSitesManager } from "../services/hosted-sites.js";
 import { ensureMemoryEmbedding, type HybridMemorySearchOptions } from "../services/hybrid-memory-service.js";
 import {
+  type ApplyFullBackupParams,
+  type ApplyFullBackupResult,
   applyFullPortableBackupZip,
   buildInstanceBundle,
   cleanupStaleSapBotTempDirs,
+  commitStagedBackup,
   exportFullPortableBackupZip,
   exportFullPortableBackupZipToFile,
   exportInstanceZipBuffer,
@@ -352,6 +355,7 @@ import {
 } from "../services/skill-studio.js";
 import { SwarmService } from "../services/swarm-service.js";
 import { ThemeManager } from "../services/theme-manager.js";
+import { runTransfer } from "../services/transfer-client.js";
 import { checkGitHubReleasesUpdate } from "../services/updater-service.js";
 import { VoiceService } from "../services/voice-service.js";
 import type { SapBotDatabase } from "../storage/database.js";
@@ -388,6 +392,7 @@ import {
   selectLightweightUtilityModel,
 } from "./compaction-and-review.js";
 import { EstopManager } from "./estop.js";
+import { KeyedQueue, ProbeCache } from "./resource-guards.js";
 import { RoutineWorkflowService } from "./routine-workflow-service.js";
 import { ThreadApplicationService } from "./thread-service.js";
 import { type SendMessageResult, TurnRunner } from "./turn-runner.js";
@@ -1346,7 +1351,11 @@ export class SapBotOrchestrator {
     return updated;
   }
 
+  private readonly localProbes = new ProbeCache<LocalServerProbeResult[]>(7500);
   async probeLocalServers(): Promise<LocalServerProbeResult[]> {
+    return this.localProbes.get("local", () => this.scanLocalServers());
+  }
+  private async scanLocalServers(): Promise<LocalServerProbeResult[]> {
     const targets = [
       {
         id: "ollama",
@@ -1429,9 +1438,11 @@ export class SapBotOrchestrator {
 
   async listProviders(options?: { forceRefresh?: boolean }): Promise<ProviderAvailability[]> {
     const serverSettings = this.db.getServerSettings();
+    const profiles = new Map<string, string | null>();
     return this.registry.listAvailability(
       (providerId) => {
         const picked = this.db.pickAvailableAccount(providerId);
+        profiles.set(providerId, picked.profileDir ?? null);
         return picked.apiKey || picked.baseUrl || picked.defaultModel
           ? {
               providerId,
@@ -1444,14 +1455,27 @@ export class SapBotOrchestrator {
       {
         serverSettings,
         forceRefresh: options?.forceRefresh,
-        getActiveProfileDir: (providerId) => this.db.pickAvailableAccount(providerId).profileDir ?? null,
+        getActiveProfileDir: (providerId) => profiles.get(providerId) ?? null,
         getAccountStats: (providerId) => this.db.getProviderAccountStats(providerId),
       },
     );
   }
 
   /** Verify real auth/connectivity for a provider with optional 1-turn live probe. */
+  private readonly providerTests = new ProbeCache<ProviderConnectionTestResult>(0);
+  private readonly providerTestSlots = new KeyedQueue();
   async testProviderConnection(input: {
+    providerId: string;
+    model?: string;
+    liveTurn?: boolean;
+  }): Promise<ProviderConnectionTestResult> {
+    const key = JSON.stringify([input.providerId, input.model, Boolean(input.liveTurn)]);
+    return this.providerTests.get(key, () =>
+      this.providerTestSlots.run(input.providerId, () => this.runProviderConnectionTest(input)),
+    );
+  }
+
+  private async runProviderConnectionTest(input: {
     providerId: string;
     model?: string;
     liveTurn?: boolean;
@@ -2139,7 +2163,7 @@ export class SapBotOrchestrator {
     return draft;
   }
 
-  resolveGovernanceDraft(input: {
+  async resolveGovernanceDraft(input: {
     draftId: string;
     decision: "approve" | "reject";
     adminPin: string;
@@ -2147,9 +2171,11 @@ export class SapBotOrchestrator {
     interactiveUi?: boolean;
     nonInteractive?: boolean;
     triggerOrigin?: MacNodeTriggerOrigin;
-    verifyAdminPin: (pin: string) => { ok: boolean; error?: string };
+    verifyAdminPin: (
+      pin: string,
+    ) => { ok: boolean; error?: string } | Promise<{ ok: boolean; error?: string }>;
     resolvedBy?: string;
-  }): { draft: AgentGovernanceDraft; agent: Agent | null } {
+  }): Promise<{ draft: AgentGovernanceDraft; agent: Agent | null }> {
     if (
       !input.interactiveUi ||
       input.nonInteractive ||
@@ -2166,7 +2192,7 @@ export class SapBotOrchestrator {
       );
     }
 
-    const pinCheck = input.verifyAdminPin(input.adminPin);
+    const pinCheck = await input.verifyAdminPin(input.adminPin);
     if (!pinCheck.ok) {
       throw new Error(pinCheck.error || "Invalid Admin PIN.");
     }
@@ -2301,22 +2327,22 @@ export class SapBotOrchestrator {
 
   // ---- Subagent Git Worktrees UI & Operations (Wave 17B) ----
 
-  listAgentWorktrees(agentId: string): SubagentWorktreeSummary[] {
+  async listAgentWorktrees(agentId: string): Promise<SubagentWorktreeSummary[]> {
     const agent = this.db.getAgent(agentId);
     if (!agent) return [];
-    return listSubagentWorktrees(agent.workspacePath);
+    return await listSubagentWorktrees(agent.workspacePath);
   }
 
-  getAgentWorktreeDiff(agentId: string, branchName: string): SubagentWorktreeDiffResult {
+  async getAgentWorktreeDiff(agentId: string, branchName: string): Promise<SubagentWorktreeDiffResult> {
     const agent = this.db.getAgent(agentId);
     if (!agent) throw new Error(`Agent not found: "${agentId}"`);
-    return getSubagentWorktreeDiff(agent.workspacePath, branchName);
+    return await getSubagentWorktreeDiff(agent.workspacePath, branchName);
   }
 
-  mergeAgentWorktree(agentId: string, branchName: string): SubagentWorktreeMergeResult {
+  async mergeAgentWorktree(agentId: string, branchName: string): Promise<SubagentWorktreeMergeResult> {
     const agent = this.db.getAgent(agentId);
     if (!agent) throw new Error(`Agent not found: "${agentId}"`);
-    const result = mergeSubagentWorktree(agent.workspacePath, branchName);
+    const result = await mergeSubagentWorktree(agent.workspacePath, branchName);
     this.db.appendAuditLog({
       actor: "Owner",
       category: "tool",
@@ -2326,10 +2352,10 @@ export class SapBotOrchestrator {
     return result;
   }
 
-  discardAgentWorktree(agentId: string, branchName: string): boolean {
+  async discardAgentWorktree(agentId: string, branchName: string): Promise<boolean> {
     const agent = this.db.getAgent(agentId);
     if (!agent) return false;
-    const ok = discardSubagentWorktree(agent.workspacePath, branchName);
+    const ok = await discardSubagentWorktree(agent.workspacePath, branchName);
     if (ok) {
       this.db.appendAuditLog({
         actor: "Owner",
@@ -4614,17 +4640,40 @@ export class SapBotOrchestrator {
     zipBuffer: Buffer,
     options?: { passphrase?: string; allowLegacyUnencrypted?: boolean },
   ): PullBackupResult {
-    let applied: ReturnType<typeof applyFullPortableBackupZip>;
+    return this.applyBackup((callbacks) =>
+      applyFullPortableBackupZip({
+        zipBuffer,
+        targetDbPath: this.db.path,
+        targetWorkspaceRoot: this.workspaceManager.baseRoot,
+        ...options,
+        ...callbacks,
+      }),
+    );
+  }
+
+  async restoreFullPortableBackupZipAsync(
+    zipBuffer: Buffer,
+    options?: { passphrase?: string; allowLegacyUnencrypted?: boolean },
+  ) {
+    const staged = await runTransfer({
+      type: "stage",
+      zipBuffer,
+      targetDbPath: this.db.path,
+      targetWorkspaceRoot: this.workspaceManager.baseRoot,
+      ...options,
+    });
+    return this.applyBackup((callbacks) => commitStagedBackup(callbacks, staged));
+  }
+
+  private applyBackup(
+    apply: (callbacks: Pick<ApplyFullBackupParams, "beforeApply" | "verifyApplied">) => ApplyFullBackupResult,
+  ): PullBackupResult {
+    let applied: ApplyFullBackupResult;
     let stopped = false;
     let reopened = false;
     let stoppingSites: Promise<void> | undefined;
     try {
-      applied = applyFullPortableBackupZip({
-        zipBuffer,
-        targetDbPath: this.db.path,
-        targetWorkspaceRoot: this.workspaceManager.baseRoot,
-        passphrase: options?.passphrase,
-        allowLegacyUnencrypted: options?.allowLegacyUnencrypted,
+      applied = apply({
         beforeApply: () => {
           if (this.turnRunner.busy || this.routineWorkflows.busy || this.channelDispatch.busy)
             throw new Error("Wait for running tasks and deliveries to finish before restoring.");
@@ -4679,6 +4728,7 @@ export class SapBotOrchestrator {
         }
       }
     }
+    this.connectors.invalidateProbes();
     this.recoverOpenAgentWaits();
     this.turnRunner.resumeQueuedTurns();
     const agents = this.listAgents();

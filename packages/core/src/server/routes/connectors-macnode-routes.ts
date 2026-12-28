@@ -32,7 +32,9 @@ export async function handleConnectorsMacNodeRoutes(ctx: RouteContext): Promise<
 
   if (pathname === "/api/mcp/servers" && method === "POST") {
     const parsed = CreateMcpServerInputSchema.parse(await readJsonBody(req));
-    if (!auth.requireAdminPinHttp(req, res, `Create MCP server "${parsed.name}"`, { tier: "standard" })) {
+    if (
+      !(await auth.requireAdminPinHttp(req, res, `Create MCP server "${parsed.name}"`, { tier: "standard" }))
+    ) {
       return true;
     }
     const server = await orchestrator.createMcpServer(parsed);
@@ -43,9 +45,9 @@ export async function handleConnectorsMacNodeRoutes(ctx: RouteContext): Promise<
   if (pathname === "/api/mcp/call" && method === "POST") {
     const parsed = CallMcpToolInputSchema.parse(await readJsonBody(req));
     if (
-      !auth.requireAdminPinHttp(req, res, `Call MCP tool ${parsed.serverId}/${parsed.toolName}`, {
+      !(await auth.requireAdminPinHttp(req, res, `Call MCP tool ${parsed.serverId}/${parsed.toolName}`, {
         tier: "standard",
-      })
+      }))
     ) {
       return true;
     }
@@ -75,7 +77,9 @@ export async function handleConnectorsMacNodeRoutes(ctx: RouteContext): Promise<
       .object({ toolName: z.string().min(1), enabled: z.boolean() })
       .parse(await readJsonBody(req));
     if (
-      !auth.requireAdminPinHttp(req, res, `Toggle MCP tool "${body.toolName}" on "${id}"`, { tier: "daily" })
+      !(await auth.requireAdminPinHttp(req, res, `Toggle MCP tool "${body.toolName}" on "${id}"`, {
+        tier: "daily",
+      }))
     ) {
       return true;
     }
@@ -88,7 +92,7 @@ export async function handleConnectorsMacNodeRoutes(ctx: RouteContext): Promise<
   if (mcpToggleMatch && method === "PATCH") {
     const id = decodeRouteParam(mcpToggleMatch[1], "serverId");
     const body = ToggleEnabledBodySchema.parse(await readJsonBody(req));
-    if (!auth.requireAdminPinHttp(req, res, `Toggle MCP server "${id}"`, { tier: "daily" })) {
+    if (!(await auth.requireAdminPinHttp(req, res, `Toggle MCP server "${id}"`, { tier: "daily" }))) {
       return true;
     }
     const server = await orchestrator.toggleMcpServer(id, body.enabled);
@@ -105,7 +109,7 @@ export async function handleConnectorsMacNodeRoutes(ctx: RouteContext): Promise<
         ? (rawBody as Record<string, unknown>)
         : {};
     const parsed = UpdateMcpServerInputSchema.parse({ ...bodyObj, id });
-    if (!auth.requireAdminPinHttp(req, res, `Update MCP server "${id}"`, { tier: "standard" })) {
+    if (!(await auth.requireAdminPinHttp(req, res, `Update MCP server "${id}"`, { tier: "standard" }))) {
       return true;
     }
     const server = await orchestrator.updateMcpServer(parsed);
@@ -116,7 +120,7 @@ export async function handleConnectorsMacNodeRoutes(ctx: RouteContext): Promise<
   const mcpProbeMatch = pathname.match(/^\/api\/mcp\/servers\/([^/]+)\/probe$/);
   if (mcpProbeMatch && method === "POST") {
     const id = decodeRouteParam(mcpProbeMatch[1], "serverId");
-    if (!auth.requireAdminPinHttp(req, res, `Probe MCP server "${id}"`, { tier: "daily" })) {
+    if (!(await auth.requireAdminPinHttp(req, res, `Probe MCP server "${id}"`, { tier: "daily" }))) {
       return true;
     }
     const server = await orchestrator.probeMcpServer(id);
@@ -127,7 +131,9 @@ export async function handleConnectorsMacNodeRoutes(ctx: RouteContext): Promise<
   const mcpOAuthStartMatch = pathname.match(/^\/api\/mcp\/servers\/([^/]+)\/oauth\/start$/);
   if (mcpOAuthStartMatch && method === "POST") {
     const id = decodeRouteParam(mcpOAuthStartMatch[1], "serverId");
-    if (!auth.requireAdminPinHttp(req, res, `Start OAuth for MCP server "${id}"`, { tier: "standard" })) {
+    if (
+      !(await auth.requireAdminPinHttp(req, res, `Start OAuth for MCP server "${id}"`, { tier: "standard" }))
+    ) {
       return true;
     }
     let rawBody: Record<string, unknown> = {};
@@ -169,7 +175,7 @@ export async function handleConnectorsMacNodeRoutes(ctx: RouteContext): Promise<
   }
 
   if (pathname === "/api/mcp/oauth/complete" && method === "POST") {
-    if (!auth.requireAdminPinHttp(req, res, "Complete MCP OAuth sign-in", { tier: "standard" })) {
+    if (!(await auth.requireAdminPinHttp(req, res, "Complete MCP OAuth sign-in", { tier: "standard" }))) {
       return true;
     }
     const parsed = CompleteMcpOAuthInputSchema.parse(await readJsonBody(req));
@@ -182,7 +188,9 @@ export async function handleConnectorsMacNodeRoutes(ctx: RouteContext): Promise<
   if (mcpOAuthDisconnectMatch && method === "POST") {
     const id = decodeRouteParam(mcpOAuthDisconnectMatch[1], "serverId");
     if (
-      !auth.requireAdminPinHttp(req, res, `Disconnect OAuth for MCP server "${id}"`, { tier: "standard" })
+      !(await auth.requireAdminPinHttp(req, res, `Disconnect OAuth for MCP server "${id}"`, {
+        tier: "standard",
+      }))
     ) {
       return true;
     }
@@ -194,7 +202,7 @@ export async function handleConnectorsMacNodeRoutes(ctx: RouteContext): Promise<
   const mcpDeleteMatch = pathname.match(/^\/api\/mcp\/servers\/([^/]+)$/);
   if (mcpDeleteMatch && method === "DELETE") {
     const id = decodeRouteParam(mcpDeleteMatch[1], "serverId");
-    if (!auth.requireAdminPinHttp(req, res, `Delete MCP server "${id}"`, { tier: "standard" })) {
+    if (!(await auth.requireAdminPinHttp(req, res, `Delete MCP server "${id}"`, { tier: "standard" }))) {
       return true;
     }
     const deleted = orchestrator.deleteMcpServer(id);
@@ -211,9 +219,9 @@ export async function handleConnectorsMacNodeRoutes(ctx: RouteContext): Promise<
   if (pathname === "/api/capabilities/catalog" && method === "PUT") {
     const parsed = UpsertCapabilityGovernanceInputSchema.parse(await readJsonBody(req));
     if (
-      !auth.requireAdminPinHttp(req, res, `Update governance for ${parsed.kind}:${parsed.key}`, {
+      !(await auth.requireAdminPinHttp(req, res, `Update governance for ${parsed.kind}:${parsed.key}`, {
         tier: "standard",
-      })
+      }))
     ) {
       return true;
     }
@@ -226,7 +234,9 @@ export async function handleConnectorsMacNodeRoutes(ctx: RouteContext): Promise<
   if (capDeleteMatch && method === "DELETE") {
     const kind = CapabilityKindSchema.parse(capDeleteMatch[1]);
     const key = decodeRouteParam(capDeleteMatch[2], "capabilityKey");
-    if (!auth.requireAdminPinHttp(req, res, `Reset governance for ${kind}:${key}`, { tier: "standard" })) {
+    if (
+      !(await auth.requireAdminPinHttp(req, res, `Reset governance for ${kind}:${key}`, { tier: "standard" }))
+    ) {
       return true;
     }
     const deleted = orchestrator.deleteCapabilityGovernance(kind, key);
@@ -242,7 +252,9 @@ export async function handleConnectorsMacNodeRoutes(ctx: RouteContext): Promise<
   if (pathname === "/api/bridges" && method === "POST") {
     const parsed = CreateMessagingBridgeInputSchema.parse(await readJsonBody(req));
     if (
-      !auth.requireAdminPinHttp(req, res, `Create messaging bridge "${parsed.name}"`, { tier: "standard" })
+      !(await auth.requireAdminPinHttp(req, res, `Create messaging bridge "${parsed.name}"`, {
+        tier: "standard",
+      }))
     ) {
       return true;
     }
@@ -255,7 +267,9 @@ export async function handleConnectorsMacNodeRoutes(ctx: RouteContext): Promise<
   if (bridgeToggleMatch && method === "PATCH") {
     const id = decodeRouteParam(bridgeToggleMatch[1], "bridgeId");
     const body = ToggleEnabledBodySchema.parse(await readJsonBody(req));
-    if (!auth.requireAdminPinHttp(req, res, `Toggle messaging bridge "${id}"`, { tier: "standard" })) {
+    if (
+      !(await auth.requireAdminPinHttp(req, res, `Toggle messaging bridge "${id}"`, { tier: "standard" }))
+    ) {
       return true;
     }
     const bridge = orchestrator.toggleMessagingBridge(id, body.enabled);
@@ -266,7 +280,7 @@ export async function handleConnectorsMacNodeRoutes(ctx: RouteContext): Promise<
   const bridgeTestMatch = pathname.match(/^\/api\/bridges\/([^/]+)\/test$/);
   if (bridgeTestMatch && method === "POST") {
     const id = decodeRouteParam(bridgeTestMatch[1], "bridgeId");
-    if (!auth.requireAdminPinHttp(req, res, `Test messaging bridge "${id}"`, { tier: "daily" })) {
+    if (!(await auth.requireAdminPinHttp(req, res, `Test messaging bridge "${id}"`, { tier: "daily" }))) {
       return true;
     }
     const body = TestBridgeBodySchema.parse(await readJsonBody(req));
@@ -278,7 +292,9 @@ export async function handleConnectorsMacNodeRoutes(ctx: RouteContext): Promise<
   const bridgeDelMatch = pathname.match(/^\/api\/bridges\/([^/]+)$/);
   if (bridgeDelMatch && method === "DELETE") {
     const id = decodeRouteParam(bridgeDelMatch[1], "bridgeId");
-    if (!auth.requireAdminPinHttp(req, res, `Delete messaging bridge "${id}"`, { tier: "standard" })) {
+    if (
+      !(await auth.requireAdminPinHttp(req, res, `Delete messaging bridge "${id}"`, { tier: "standard" }))
+    ) {
       return true;
     }
     const deleted = orchestrator.deleteMessagingBridge(id);
@@ -289,7 +305,9 @@ export async function handleConnectorsMacNodeRoutes(ctx: RouteContext): Promise<
   const waConnectMatch = pathname.match(/^\/api\/bridges\/([^/]+)\/whatsapp\/connect$/);
   if (waConnectMatch && method === "POST") {
     const id = decodeRouteParam(waConnectMatch[1], "bridgeId");
-    if (!auth.requireAdminPinHttp(req, res, `Connect WhatsApp bridge "${id}"`, { tier: "standard" })) {
+    if (
+      !(await auth.requireAdminPinHttp(req, res, `Connect WhatsApp bridge "${id}"`, { tier: "standard" }))
+    ) {
       return true;
     }
     const result = await orchestrator.connectWhatsAppBridge(id);
@@ -300,7 +318,9 @@ export async function handleConnectorsMacNodeRoutes(ctx: RouteContext): Promise<
   const waDisconnectMatch = pathname.match(/^\/api\/bridges\/([^/]+)\/whatsapp\/disconnect$/);
   if (waDisconnectMatch && method === "POST") {
     const id = decodeRouteParam(waDisconnectMatch[1], "bridgeId");
-    if (!auth.requireAdminPinHttp(req, res, `Disconnect WhatsApp bridge "${id}"`, { tier: "standard" })) {
+    if (
+      !(await auth.requireAdminPinHttp(req, res, `Disconnect WhatsApp bridge "${id}"`, { tier: "standard" }))
+    ) {
       return true;
     }
     await orchestrator.disconnectWhatsAppBridge(id);
@@ -340,7 +360,9 @@ export async function handleConnectorsMacNodeRoutes(ctx: RouteContext): Promise<
   }
 
   if (pathname === "/api/mac/automation" && method === "POST") {
-    if (!auth.requireAdminPinHttp(req, res, "Request Mac automation permission", { tier: "sensitive" })) {
+    if (
+      !(await auth.requireAdminPinHttp(req, res, "Request Mac automation permission", { tier: "sensitive" }))
+    ) {
       return true;
     }
     const body = z.object({ targets: z.array(MacAutomationTargetSchema) }).parse(await readJsonBody(req));
@@ -350,7 +372,7 @@ export async function handleConnectorsMacNodeRoutes(ctx: RouteContext): Promise<
   }
 
   if (pathname === "/api/connectors/github/connect" && method === "POST") {
-    if (!auth.requireAdminPinHttp(req, res, "Connect GitHub connector", { tier: "standard" })) {
+    if (!(await auth.requireAdminPinHttp(req, res, "Connect GitHub connector", { tier: "standard" }))) {
       return true;
     }
     const body = z.object({ token: z.string().min(1) }).parse(await readJsonBody(req));
@@ -359,7 +381,7 @@ export async function handleConnectorsMacNodeRoutes(ctx: RouteContext): Promise<
   }
 
   if (pathname === "/api/connectors/github/disconnect" && method === "POST") {
-    if (!auth.requireAdminPinHttp(req, res, "Disconnect GitHub connector", { tier: "standard" })) {
+    if (!(await auth.requireAdminPinHttp(req, res, "Disconnect GitHub connector", { tier: "standard" }))) {
       return true;
     }
     writeJson(res, 200, await orchestrator.disconnectGitHubConnector());
@@ -367,7 +389,7 @@ export async function handleConnectorsMacNodeRoutes(ctx: RouteContext): Promise<
   }
 
   if (pathname === "/api/connectors/github/device-flow/start" && method === "POST") {
-    if (!auth.requireAdminPinHttp(req, res, "Start GitHub browser sign-in", { tier: "standard" })) {
+    if (!(await auth.requireAdminPinHttp(req, res, "Start GitHub browser sign-in", { tier: "standard" }))) {
       return true;
     }
     const flow = await orchestrator.startGitHubDeviceFlow();
@@ -407,7 +429,7 @@ export async function handleConnectorsMacNodeRoutes(ctx: RouteContext): Promise<
   }
 
   if (pathname === "/api/connectors/onepassword/connect" && method === "POST") {
-    if (!auth.requireAdminPinHttp(req, res, "Connect 1Password connector", { tier: "sensitive" })) {
+    if (!(await auth.requireAdminPinHttp(req, res, "Connect 1Password connector", { tier: "sensitive" }))) {
       return true;
     }
     const body = z.object({ token: z.string().min(1) }).parse(await readJsonBody(req));
@@ -416,7 +438,9 @@ export async function handleConnectorsMacNodeRoutes(ctx: RouteContext): Promise<
   }
 
   if (pathname === "/api/connectors/onepassword/disconnect" && method === "POST") {
-    if (!auth.requireAdminPinHttp(req, res, "Disconnect 1Password connector", { tier: "sensitive" })) {
+    if (
+      !(await auth.requireAdminPinHttp(req, res, "Disconnect 1Password connector", { tier: "sensitive" }))
+    ) {
       return true;
     }
     writeJson(res, 200, await orchestrator.disconnectOnePassword());
@@ -424,7 +448,7 @@ export async function handleConnectorsMacNodeRoutes(ctx: RouteContext): Promise<
   }
 
   if (pathname === "/api/connectors/onepassword/logins" && method === "GET") {
-    if (!auth.requireAdminPinHttp(req, res, "List 1Password logins", { tier: "sensitive" })) {
+    if (!(await auth.requireAdminPinHttp(req, res, "List 1Password logins", { tier: "sensitive" }))) {
       return true;
     }
     writeJson(res, 200, { logins: await orchestrator.listOnePasswordLogins() });
@@ -432,7 +456,7 @@ export async function handleConnectorsMacNodeRoutes(ctx: RouteContext): Promise<
   }
 
   if (pathname === "/api/connectors/bitwarden/connect" && method === "POST") {
-    if (!auth.requireAdminPinHttp(req, res, "Connect Bitwarden connector", { tier: "sensitive" })) {
+    if (!(await auth.requireAdminPinHttp(req, res, "Connect Bitwarden connector", { tier: "sensitive" }))) {
       return true;
     }
     const body = z
@@ -447,7 +471,7 @@ export async function handleConnectorsMacNodeRoutes(ctx: RouteContext): Promise<
   }
 
   if (pathname === "/api/connectors/bitwarden/unlock" && method === "POST") {
-    if (!auth.requireAdminPinHttp(req, res, "Unlock Bitwarden connector", { tier: "sensitive" })) {
+    if (!(await auth.requireAdminPinHttp(req, res, "Unlock Bitwarden connector", { tier: "sensitive" }))) {
       return true;
     }
     const body = UnlockBitwardenInputSchema.parse(await readJsonBody(req));
@@ -456,7 +480,9 @@ export async function handleConnectorsMacNodeRoutes(ctx: RouteContext): Promise<
   }
 
   if (pathname === "/api/connectors/bitwarden/disconnect" && method === "POST") {
-    if (!auth.requireAdminPinHttp(req, res, "Disconnect Bitwarden connector", { tier: "sensitive" })) {
+    if (
+      !(await auth.requireAdminPinHttp(req, res, "Disconnect Bitwarden connector", { tier: "sensitive" }))
+    ) {
       return true;
     }
     writeJson(res, 200, await orchestrator.disconnectBitwarden());
@@ -464,7 +490,7 @@ export async function handleConnectorsMacNodeRoutes(ctx: RouteContext): Promise<
   }
 
   if (pathname === "/api/connectors/bitwarden/logins" && method === "GET") {
-    if (!auth.requireAdminPinHttp(req, res, "List Bitwarden logins", { tier: "sensitive" })) {
+    if (!(await auth.requireAdminPinHttp(req, res, "List Bitwarden logins", { tier: "sensitive" }))) {
       return true;
     }
     writeJson(res, 200, { logins: await orchestrator.listBitwardenLogins() });
@@ -472,7 +498,7 @@ export async function handleConnectorsMacNodeRoutes(ctx: RouteContext): Promise<
   }
 
   if (pathname === "/api/connectors/proton/logins" && method === "GET") {
-    if (!auth.requireAdminPinHttp(req, res, "List Proton Pass logins", { tier: "sensitive" })) {
+    if (!(await auth.requireAdminPinHttp(req, res, "List Proton Pass logins", { tier: "sensitive" }))) {
       return true;
     }
     writeJson(res, 200, { logins: await orchestrator.listProtonPassLogins() });
@@ -480,7 +506,7 @@ export async function handleConnectorsMacNodeRoutes(ctx: RouteContext): Promise<
   }
 
   if (pathname === "/api/connectors/apple/query" && method === "POST") {
-    if (!auth.requireAdminPinHttp(req, res, "Query Apple app connector", { tier: "daily" })) {
+    if (!(await auth.requireAdminPinHttp(req, res, "Query Apple app connector", { tier: "daily" }))) {
       return true;
     }
     const body = z
@@ -496,7 +522,7 @@ export async function handleConnectorsMacNodeRoutes(ctx: RouteContext): Promise<
   }
 
   if (pathname === "/api/connectors/composio/connect" && method === "POST") {
-    if (!auth.requireAdminPinHttp(req, res, "Connect Composio connector", { tier: "standard" })) {
+    if (!(await auth.requireAdminPinHttp(req, res, "Connect Composio connector", { tier: "standard" }))) {
       return true;
     }
     const body = z.object({ apiKey: z.string().min(1) }).parse(await readJsonBody(req));
@@ -505,7 +531,7 @@ export async function handleConnectorsMacNodeRoutes(ctx: RouteContext): Promise<
   }
 
   if (pathname === "/api/connectors/composio/disconnect" && method === "POST") {
-    if (!auth.requireAdminPinHttp(req, res, "Disconnect Composio connector", { tier: "standard" })) {
+    if (!(await auth.requireAdminPinHttp(req, res, "Disconnect Composio connector", { tier: "standard" }))) {
       return true;
     }
     writeJson(res, 200, orchestrator.disconnectComposio());
@@ -513,7 +539,7 @@ export async function handleConnectorsMacNodeRoutes(ctx: RouteContext): Promise<
   }
 
   if (pathname === "/api/connectors/composio/execute" && method === "POST") {
-    if (!auth.requireAdminPinHttp(req, res, "Execute Composio action", { tier: "standard" })) {
+    if (!(await auth.requireAdminPinHttp(req, res, "Execute Composio action", { tier: "standard" }))) {
       return true;
     }
     const body = z
@@ -527,7 +553,9 @@ export async function handleConnectorsMacNodeRoutes(ctx: RouteContext): Promise<
   }
 
   if (pathname === "/api/connectors/google/configure" && method === "POST") {
-    if (!auth.requireAdminPinHttp(req, res, "Configure Google Workspace OAuth", { tier: "standard" })) {
+    if (
+      !(await auth.requireAdminPinHttp(req, res, "Configure Google Workspace OAuth", { tier: "standard" }))
+    ) {
       return true;
     }
     const body = GoogleWorkspaceConfigInputSchema.parse(await readJsonBody(req));
@@ -536,7 +564,7 @@ export async function handleConnectorsMacNodeRoutes(ctx: RouteContext): Promise<
   }
 
   if (pathname === "/api/connectors/google/oauth/start" && method === "POST") {
-    if (!auth.requireAdminPinHttp(req, res, "Start Google Workspace OAuth", { tier: "standard" })) {
+    if (!(await auth.requireAdminPinHttp(req, res, "Start Google Workspace OAuth", { tier: "standard" }))) {
       return true;
     }
     const raw = await readJsonBody(req).catch(() => ({}));
@@ -557,7 +585,7 @@ export async function handleConnectorsMacNodeRoutes(ctx: RouteContext): Promise<
   }
 
   if (pathname === "/api/connectors/google/disconnect" && method === "POST") {
-    if (!auth.requireAdminPinHttp(req, res, "Disconnect Google Workspace", { tier: "standard" })) {
+    if (!(await auth.requireAdminPinHttp(req, res, "Disconnect Google Workspace", { tier: "standard" }))) {
       return true;
     }
     const raw = await readJsonBody(req).catch(() => ({}));
@@ -567,7 +595,7 @@ export async function handleConnectorsMacNodeRoutes(ctx: RouteContext): Promise<
   }
 
   if (pathname === "/api/connectors/linkedin/configure" && method === "POST") {
-    if (!auth.requireAdminPinHttp(req, res, "Configure LinkedIn OAuth", { tier: "standard" })) {
+    if (!(await auth.requireAdminPinHttp(req, res, "Configure LinkedIn OAuth", { tier: "standard" }))) {
       return true;
     }
     const body = LinkedInConfigInputSchema.parse(await readJsonBody(req));
@@ -576,7 +604,7 @@ export async function handleConnectorsMacNodeRoutes(ctx: RouteContext): Promise<
   }
 
   if (pathname === "/api/connectors/linkedin/oauth/start" && method === "POST") {
-    if (!auth.requireAdminPinHttp(req, res, "Start LinkedIn OAuth", { tier: "standard" })) {
+    if (!(await auth.requireAdminPinHttp(req, res, "Start LinkedIn OAuth", { tier: "standard" }))) {
       return true;
     }
     const raw = await readJsonBody(req).catch(() => ({}));
@@ -597,7 +625,7 @@ export async function handleConnectorsMacNodeRoutes(ctx: RouteContext): Promise<
   }
 
   if (pathname === "/api/connectors/linkedin/disconnect" && method === "POST") {
-    if (!auth.requireAdminPinHttp(req, res, "Disconnect LinkedIn", { tier: "standard" })) {
+    if (!(await auth.requireAdminPinHttp(req, res, "Disconnect LinkedIn", { tier: "standard" }))) {
       return true;
     }
     const raw = await readJsonBody(req).catch(() => ({}));
@@ -607,7 +635,7 @@ export async function handleConnectorsMacNodeRoutes(ctx: RouteContext): Promise<
   }
 
   if (pathname === "/api/connectors/oauth/complete" && method === "POST") {
-    if (!auth.requireAdminPinHttp(req, res, "Complete Connector OAuth", { tier: "standard" })) {
+    if (!(await auth.requireAdminPinHttp(req, res, "Complete Connector OAuth", { tier: "standard" }))) {
       return true;
     }
     const body = CompleteConnectorOAuthInputSchema.parse(await readJsonBody(req));
@@ -664,7 +692,7 @@ export async function handleConnectorsMacNodeRoutes(ctx: RouteContext): Promise<
   }
 
   if (pathname === "/api/mac-node/audit" && method === "DELETE") {
-    if (!auth.requireAdminPinHttp(req, res, "Clear Mac Node audit log", { tier: "sensitive" })) {
+    if (!(await auth.requireAdminPinHttp(req, res, "Clear Mac Node audit log", { tier: "sensitive" }))) {
       return true;
     }
     orchestrator.macNodeHub.clearAudit();

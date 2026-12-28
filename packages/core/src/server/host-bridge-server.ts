@@ -83,9 +83,11 @@ export class HostBridgeServer {
   private httpServer: http.Server | null = null;
   private runtimeBridgeFilePath: string | null = null;
   private boundPort = 0;
+  private healthPaused: boolean;
 
   constructor(options: HostBridgeOptions) {
     this.orchestrator = options.orchestrator;
+    this.healthPaused = this.isPaused();
     this.listenHost = options.host ?? "0.0.0.0";
     this.requestedPort = options.port ?? 4820;
     const normalized = normalizePublicUrl(options.publicUrl);
@@ -129,6 +131,7 @@ export class HostBridgeServer {
 
   setPaused(paused: boolean): boolean {
     this.orchestrator.db.setSetting(BRIDGE_PAUSED_KEY, paused ? "true" : "false");
+    this.healthPaused = paused;
     if (paused) {
       this.auth.clearTickets();
       this.sitePreview.tickets.clear();
@@ -159,8 +162,11 @@ export class HostBridgeServer {
     this.auth.clearAdminPin();
   }
 
-  verifyLocalAdminPin(presentedPin: string, actionLabel: string): { ok: boolean; error?: string } {
-    const check = this.auth.verifyAdminPinForActor(
+  async verifyLocalAdminPin(
+    presentedPin: string,
+    actionLabel: string,
+  ): Promise<{ ok: boolean; error?: string }> {
+    const check = await this.auth.verifyAdminPinForActor(
       "local-desktop",
       "Desktop Owner",
       presentedPin,
@@ -336,6 +342,16 @@ export class HostBridgeServer {
     const pathname = url.pathname;
     const method = req.method ?? "GET";
 
+    if (method === "GET" && pathname === "/health") {
+      writeJson(res, 200, {
+        ok: true,
+        service: "sapbot-host-bridge",
+        version: this.version,
+        paused: this.healthPaused,
+      });
+      return;
+    }
+
     const preAuthCtx: PreAuthRouteContext = {
       req,
       res,
@@ -374,7 +390,7 @@ export class HostBridgeServer {
           (method === "GET" &&
             pathname === "/api/info" &&
             hasAdminPinHeader &&
-            this.auth.requireAdminPinHttp(req, res, "Inspect paused bridge info"));
+            (await this.auth.requireAdminPinHttp(req, res, "Inspect paused bridge info")));
         if (!canBypassPause) {
           if (!res.writableEnded) {
             const hostLabel = this.mode === "vps" ? "VPS host" : "host Mac";
@@ -407,6 +423,8 @@ export class HostBridgeServer {
       ];
       for (const handler of handlers) {
         if (await handler(ctx)) {
+          if (pathname === "/api/backup/full/restore" && res.statusCode === 200)
+            this.healthPaused = this.isPaused();
           return;
         }
       }

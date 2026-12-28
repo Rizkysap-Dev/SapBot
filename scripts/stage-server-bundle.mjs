@@ -90,6 +90,10 @@ export function stageServerReleaseBundle(options = {}) {
   }
   mkdirSync(path.join(stageDir, "dist"), { recursive: true });
 
+  cpSync(
+    path.join(rootDir, "apps/server/dist/transfer-worker.mjs"),
+    path.join(stageDir, "dist/transfer-worker.mjs"),
+  );
   cpSync(path.join(rootDir, "apps/server/dist/index.mjs"), path.join(stageDir, "dist/index.mjs"));
   cpSync(path.join(rootDir, "apps/server/Dockerfile.bundle"), path.join(stageDir, "Dockerfile"));
   cpSync(path.join(rootDir, "apps/server/Caddyfile"), path.join(stageDir, "Caddyfile"));

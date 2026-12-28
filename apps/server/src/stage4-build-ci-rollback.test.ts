@@ -100,6 +100,7 @@ describe("Stage 4 — Build, CI/CD, Docker, Release & Rollback Hardening", () =>
       path.join(REPO_ROOT, "scripts/stage-server-bundle.mjs"),
       path.join(sandboxRoot, "scripts/stage-server-bundle.mjs"),
     );
+    writeFileSync(path.join(sandboxRoot, "apps/server/dist/transfer-worker.mjs"), "// worker\n");
     writeFileSync(path.join(sandboxRoot, "apps/server/dist/index.mjs"), "// built\n");
     writeFileSync(path.join(sandboxRoot, "package.json"), readFileSync(path.join(REPO_ROOT, "package.json")));
     writeFileSync(
@@ -131,6 +132,7 @@ describe("Stage 4 — Build, CI/CD, Docker, Release & Rollback Hardening", () =>
     });
     assert.equal(stageRes.status, 0, stageRes.stderr);
 
+    assert.ok(existsSync(path.join(stageOut, "dist/transfer-worker.mjs")));
     assert.ok(existsSync(path.join(stageOut, "Dockerfile")));
     assert.ok(existsSync(path.join(stageOut, ".env.example")));
     assert.ok(existsSync(path.join(stageOut, "docker-compose.yml")));

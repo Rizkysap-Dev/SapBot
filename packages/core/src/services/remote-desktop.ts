@@ -14,6 +14,7 @@ import type {
   RemoteDisplayInfo,
   ServerSettings,
 } from "@sapbot/contracts";
+import { ProbeCache, TaskPool } from "../runtime/resource-guards.js";
 import type { ComputerUseController } from "./computer-use.js";
 import {
   type LinuxCapturePacket,
@@ -36,6 +37,7 @@ function defaultRemoteDesktopExecRunner(
 ): Promise<{ stdout: string; stderr: string }> {
   return execFileAsync(file, [...args], {
     timeout: options?.timeout ?? 8000,
+    killSignal: "SIGKILL",
     ...(options?.env ? { env: { ...process.env, ...options.env } } : {}),
   }).then((res) => ({
     stdout: String(res.stdout ?? ""),
@@ -478,6 +480,7 @@ export class RemoteDesktopService {
   }
 
   closeAllSessions(): void {
+    this.recentFrames.clear();
     this.linuxStreams.disposeAll();
     for (const id of [...this.sessions.keys()]) {
       this.closeSession(id);
@@ -638,7 +641,18 @@ export class RemoteDesktopService {
     }
   }
 
-  private async captureLinuxFrame(display: RemoteDisplayInfo, maxWidth: number): Promise<RemoteDesktopFrame> {
+  private readonly capturePool = new TaskPool(1);
+  private readonly recentFrames = new ProbeCache<RemoteDesktopFrame>(150);
+  private captureLinuxFrame(display: RemoteDisplayInfo, maxWidth: number): Promise<RemoteDesktopFrame> {
+    const key = JSON.stringify([process.env.DISPLAY, display.id, display.width, display.height, maxWidth]);
+    return this.recentFrames.get(key, () =>
+      this.capturePool.run(() => this.captureLinuxFrameOnce(display, maxWidth)),
+    );
+  }
+  private async captureLinuxFrameOnce(
+    display: RemoteDisplayInfo,
+    maxWidth: number,
+  ): Promise<RemoteDesktopFrame> {
     // Reuse recent in-memory frame when a persistent MJPEG stream is already active at >= requested width.
     const cachedSnap = this.linuxStreams.getLatestJpegSnapshot(display.id);
     if (cachedSnap && cachedSnap.width >= maxWidth) {

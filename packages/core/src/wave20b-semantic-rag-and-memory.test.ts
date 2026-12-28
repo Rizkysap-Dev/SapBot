@@ -202,7 +202,7 @@ describe("Wave 20B — Real Semantic RAG Embeddings, user-profile LRU Protection
     }
   });
 
-  it("decodes PDF hex & UTF-16BE strings and splits minified single-line files cleanly", () => {
+  it("decodes PDF hex & UTF-16BE strings and splits minified single-line files cleanly", async () => {
     const dir = makeTempDir("sapbot-wave20b-pdf-");
     const pdfPath = path.join(dir, "hex-sample.pdf");
     // Synthetic PDF stream with ASCII hex <48656C6C6F> ("Hello") and UTF-16BE <FEFF0053006100700042006F0074> ("SapBot")
@@ -211,7 +211,7 @@ describe("Wave 20B — Real Semantic RAG Embeddings, user-profile LRU Protection
       "latin1",
     );
     writeFileSync(pdfPath, fakePdf);
-    const extracted = extractTextFromPdfFile(pdfPath, fakePdf);
+    const extracted = await extractTextFromPdfFile(pdfPath, fakePdf);
     assert.ok(extracted.includes("Hello"), `Expected ASCII hex text, got: ${extracted}`);
     assert.ok(extracted.includes("SapBot Docs"), `Expected UTF-16BE hex text, got: ${extracted}`);
 

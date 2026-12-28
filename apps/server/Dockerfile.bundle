@@ -100,8 +100,8 @@ ENV NODE_ENV=production \
 VOLUME ["/data/sapbot"]
 EXPOSE 4820
 
-HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
-  CMD node -e "fetch('http://127.0.0.1:' + (process.env.SAPBOT_BRIDGE_PORT || 4820) + '/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
+HEALTHCHECK --interval=30s --timeout=6s --start-period=20s --retries=3 \
+  CMD curl -fsS --max-time 3 "http://127.0.0.1:${SAPBOT_BRIDGE_PORT:-4820}/health" >/dev/null || exit 1
 
 ENTRYPOINT ["tini", "-g", "--", "/usr/local/bin/sapbot-entrypoint.sh"]
 CMD ["node", "apps/server/dist/index.mjs"]

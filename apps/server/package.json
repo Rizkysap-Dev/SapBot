@@ -7,7 +7,7 @@
   "scripts": {
     "dev": "bun --watch src/index.ts",
     "start": "node dist/index.mjs",
-    "build": "bun build src/index.ts --target=node --outfile=dist/index.mjs --external=baileys --external=pino --external=playwright-core --external=qrcode --external=ws --external=zod --external=node:sqlite",
+    "build": "bun build src/index.ts ../../packages/core/src/services/transfer-worker.ts --target=node --outdir=dist --entry-naming=[name].mjs --external=baileys --external=pino --external=playwright-core --external=qrcode --external=ws --external=zod --external=node:sqlite",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "bun test"
   },

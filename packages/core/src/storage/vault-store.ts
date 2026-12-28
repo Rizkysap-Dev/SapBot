@@ -396,14 +396,27 @@ export class VaultStore {
     destDbPath: string,
     options?: { passphrase?: string },
   ): { dbPath: string; keyFilePath: string; encryptedKey: boolean } {
+    return VaultStore.writePortableSnapshot(this.#db, destDbPath, this.snapshotCredentials(), options);
+  }
+
+  snapshotCredentials() {
+    return { masterKey: this.getMasterKey(), check: this.encryptSecret(BACKUP_KEY_CHECK) };
+  }
+
+  static writePortableSnapshot(
+    db: DatabaseSync,
+    destDbPath: string,
+    credentials: { masterKey: Uint8Array; check: string },
+    options?: { passphrase?: string },
+  ) {
     const resolvedDest = resolve(destDbPath);
     mkdirSync(dirname(resolvedDest), { recursive: true });
     if (existsSync(resolvedDest)) {
       unlinkSync(resolvedDest);
     }
-    const masterKey = this.getMasterKey();
+    const masterKey = Buffer.from(credentials.masterKey);
     const escaped = resolvedDest.replaceAll("'", "''");
-    this.#db.exec(`VACUUM INTO '${escaped}';`);
+    db.exec(`VACUUM INTO '${escaped}';`);
 
     const snapshotDb = new DatabaseSync(resolvedDest);
     try {
@@ -412,7 +425,7 @@ export class VaultStore {
       // Bind new snapshots to their key even when the user has no saved logins.
       snapshotDb
         .prepare("INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES (?, ?, ?)")
-        .run(BACKUP_KEY_CHECK, this.encryptSecret(BACKUP_KEY_CHECK), nowIso());
+        .run(BACKUP_KEY_CHECK, credentials.check, nowIso());
       for (const ftsTable of ["messages_fts", "memories_fts", "channel_messages_fts"]) {
         const exists = snapshotDb
           .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ? LIMIT 1")

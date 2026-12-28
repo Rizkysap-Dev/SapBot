@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import {
   type CustomAcpAgent,
   type CustomProviderEndpoint,
@@ -9,6 +10,7 @@ import {
   type ProviderId,
   type ServerSettings,
 } from "@sapbot/contracts";
+import { ProbeCache, TaskPool } from "../runtime/resource-guards.js";
 import { AcpDriver } from "./acp-driver.js";
 import { AnthropicApiDriver } from "./anthropic-driver.js";
 import { ClaudeCliDriver } from "./claude-cli-driver.js";
@@ -100,7 +102,9 @@ export class ProviderRegistry {
   private readonly openaiCompatible = new OpenAiCompatibleDriver();
   private readonly anthropic = new AnthropicApiDriver();
   private readonly acp = new AcpDriver();
-  private readonly availabilityInFlight = new Map<string, Promise<ProviderAvailability[]>>();
+  private readonly availabilityPool = new TaskPool(4);
+  private readonly availabilityInFlight = new ProbeCache<ProviderAvailability[]>(0);
+  private readonly forcedAvailability = new ProbeCache<ProviderAvailability[]>(4_000);
 
   constructor(overrides: Partial<Record<string, ProviderDriver>> = {}) {
     this.overrides = overrides;
@@ -155,43 +159,26 @@ export class ProviderRegistry {
     const customProviders = serverSettings?.customProviders ?? [];
     const customAcpAgents = serverSettings?.customAcpAgents ?? [];
 
-    const inFlightKey = options?.forceRefresh
-      ? null
-      : JSON.stringify({
-          hiddenModels,
-          customProviders: customProviders.map((p) => [p.id, p.baseUrl, p.defaultModel]),
-          customAcpAgents: customAcpAgents.map((a) => [a.id, a.command]),
-          providers: PROVIDER_IDS.map((providerId) => {
-            const cred = getCredential(providerId);
-            const stats = options?.getAccountStats?.(providerId);
-            return [
-              providerId,
-              Boolean(cred?.apiKey),
-              cred?.baseUrl ?? null,
-              cred?.defaultModel ?? null,
-              options?.getActiveProfileDir?.(providerId) ?? null,
-              stats?.count ?? 0,
-              stats?.activeId ?? null,
-            ];
-          }),
-        });
-
-    if (inFlightKey) {
-      const existing = this.availabilityInFlight.get(inFlightKey);
-      if (existing) {
-        return existing;
-      }
-    }
-
-    const run = (async (): Promise<ProviderAvailability[]> => {
-      const builtinResults = await Promise.all(
-        PROVIDER_IDS.map(async (providerId) => {
+    // Capture each account once so queued probes use exactly the inputs in the cache key.
+    const snapshot = (id: string) => ({
+      credential: getCredential(id),
+      stats: options?.getAccountStats?.(id),
+      accountProfileDir: options?.getActiveProfileDir?.(id) ?? null,
+    });
+    const builtin = PROVIDER_IDS.map((providerId) => ({ providerId, ...snapshot(providerId) }));
+    const endpoints = customProviders.map((custom) => ({ custom, ...snapshot(custom.id) }));
+    const acpAgents = customAcpAgents.map((custom) => ({ custom, ...snapshot(custom.id) }));
+    const inFlightKey = createHash("sha256")
+      .update(JSON.stringify({ hiddenModels, builtin, endpoints, acpAgents }))
+      .digest("hex");
+    const cache = options?.forceRefresh ? this.forcedAvailability : this.availabilityInFlight;
+    return cache.get(inFlightKey, async () => {
+      const builtinResults = await this.availabilityPool.map(
+        builtin,
+        async ({ providerId, credential, stats, accountProfileDir }) => {
           const descriptor = this.getDescriptor(providerId, serverSettings);
           const caps = getProviderCapabilities(providerId);
           const driver = this.getDriver(providerId, serverSettings);
-          const credential = getCredential(providerId);
-          const stats = options?.getAccountStats?.(providerId);
-          const accountProfileDir = options?.getActiveProfileDir?.(providerId) ?? null;
           try {
             const avail = await driver.checkAvailability(descriptor, credential, {
               forceRefresh: options?.forceRefresh,
@@ -249,20 +236,19 @@ export class ProviderRegistry {
               noAuthRequired: caps.noAuthRequired,
             } satisfies ProviderAvailability;
           }
-        }),
+        },
       );
 
-      const customOpenAiResults = await Promise.all(
-        customProviders.map(async (custom) => {
+      const customOpenAiResults = await this.availabilityPool.map(
+        endpoints,
+        async ({ custom, credential: storedCred, stats }) => {
           const descriptor = buildCustomOpenAiDescriptor(custom);
-          const storedCred = getCredential(custom.id);
           const effectiveCred: StoredProviderCredential = {
             providerId: custom.id,
             apiKey: storedCred?.apiKey ?? null,
             baseUrl: storedCred?.baseUrl ?? custom.baseUrl,
             defaultModel: storedCred?.defaultModel ?? custom.defaultModel,
           };
-          const stats = options?.getAccountStats?.(custom.id);
           try {
             const avail = await this.openaiCompatible.checkAvailability(descriptor, effectiveCred, {
               forceRefresh: options?.forceRefresh,
@@ -304,16 +290,15 @@ export class ProviderRegistry {
               accountCount: stats?.count ?? 0,
             } satisfies ProviderAvailability;
           }
-        }),
+        },
       );
 
-      const customAcpResults = await Promise.all(
-        customAcpAgents.map(async (custom) => {
+      const customAcpResults = await this.availabilityPool.map(
+        acpAgents,
+        async ({ custom, credential, stats, accountProfileDir }) => {
           const descriptor = buildCustomAcpDescriptor(custom);
-          const stats = options?.getAccountStats?.(custom.id);
-          const accountProfileDir = options?.getActiveProfileDir?.(custom.id) ?? null;
           try {
-            const avail = await this.acp.checkAvailability(descriptor, getCredential(custom.id), {
+            const avail = await this.acp.checkAvailability(descriptor, credential, {
               forceRefresh: options?.forceRefresh,
               accountProfileDir,
             });
@@ -358,21 +343,10 @@ export class ProviderRegistry {
               accountCount: stats?.count ?? 0,
             } satisfies ProviderAvailability;
           }
-        }),
+        },
       );
 
       return [...builtinResults, ...customOpenAiResults, ...customAcpResults];
-    })();
-
-    if (inFlightKey) {
-      this.availabilityInFlight.set(inFlightKey, run);
-      void run.finally(() => {
-        if (this.availabilityInFlight.get(inFlightKey) === run) {
-          this.availabilityInFlight.delete(inFlightKey);
-        }
-      });
-    }
-
-    return run;
+    });
   }
 }
