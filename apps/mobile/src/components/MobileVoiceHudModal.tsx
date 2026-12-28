@@ -16,6 +16,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -316,9 +317,15 @@ export function MobileVoiceHudProvider({ children }: PropsWithChildren) {
   const [errorText, setErrorText] = useState<string | null>(null);
 
   const mountedRef = useRef(true);
+  const hostSessionRef = useRef(0);
   const modalOpenRef = useRef(false);
   modalOpenRef.current = modalOpen;
   const hudSessionEpochRef = useRef(0);
+  const transcribeSeqRef = useRef(0);
+  const standbyToggleSeqRef = useRef(0);
+  const startingRecordingRef = useRef(false);
+  const dispatchingCommandRef = useRef(false);
+  const activeRecordingModeRef = useRef(false);
   const standbyEnabledRef = useRef(false);
   standbyEnabledRef.current = standbyEnabled;
   const recordingRef = useRef(false);
@@ -342,10 +349,15 @@ export function MobileVoiceHudProvider({ children }: PropsWithChildren) {
   nativePlayerRef.current = nativePlayer;
   const playerStatus = useAudioPlayerStatus(nativePlayer);
 
+  const openAutoRecordTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const commandTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const webRecorderRef = useRef<WebRecorderLike | null>(null);
   const webStreamRef = useRef<WebAudioStreamLike | null>(null);
-  const webAudioRef = useRef<{ pause: () => void } | null>(null);
+  const webAudioRef = useRef<{
+    pause: () => void;
+    onended: (() => void) | null;
+    onerror: (() => void) | null;
+  } | null>(null);
   const standbyBusyRef = useRef(false);
   const lastReplyCacheFileRef = useRef<ExpoFile | null>(null);
 
@@ -360,6 +372,77 @@ export function MobileVoiceHudProvider({ children }: PropsWithChildren) {
     }
   }, []);
 
+  const cleanupTimersAndMedia = useCallback(() => {
+    if (openAutoRecordTimerRef.current) {
+      clearTimeout(openAutoRecordTimerRef.current);
+      openAutoRecordTimerRef.current = null;
+    }
+    if (commandTimerRef.current) {
+      clearTimeout(commandTimerRef.current);
+      commandTimerRef.current = null;
+    }
+    cleanupReplyCacheFile();
+    if (Platform.OS === "web") {
+      const rec = webRecorderRef.current;
+      if (rec) {
+        rec.ondataavailable = null;
+        rec.onstop = null;
+        if (rec.state === "recording") {
+          try {
+            rec.stop();
+          } catch {
+            // Ignore stop error while cleaning up
+          }
+        }
+        webRecorderRef.current = null;
+      }
+      const stream = webStreamRef.current;
+      if (stream) {
+        for (const tr of stream.getTracks()) {
+          tr.stop();
+        }
+        webStreamRef.current = null;
+      }
+      const webGlobals = globalThis as unknown as WebHostGlobals;
+      try {
+        const audio = webAudioRef.current;
+        if (audio) {
+          audio.onended = null;
+          audio.onerror = null;
+          audio.pause();
+          webAudioRef.current = null;
+        }
+        webGlobals.speechSynthesis?.cancel();
+      } catch {
+        // Ignore web audio cleanup error
+      }
+    } else {
+      try {
+        nativePlayerRef.current.pause();
+      } catch {
+        // Ignore player pause error
+      }
+      const needsAudioModeReset = activeRecordingModeRef.current || nativeRecorderRef.current.isRecording;
+      activeRecordingModeRef.current = false;
+      if (nativeRecorderRef.current.isRecording) {
+        void nativeRecorderRef.current
+          .stop()
+          .catch(() => {})
+          .finally(() => {
+            void setAudioModeAsync({
+              allowsRecording: false,
+              playsInSilentMode: true,
+            }).catch(() => {});
+          });
+      } else if (needsAudioModeReset) {
+        void setAudioModeAsync({
+          allowsRecording: false,
+          playsInSilentMode: true,
+        }).catch(() => {});
+      }
+    }
+  }, [cleanupReplyCacheFile]);
+
   useEffect(() => {
     mountedRef.current = true;
     const sub = AppState.addEventListener("change", (next) => {
@@ -369,10 +452,42 @@ export function MobileVoiceHudProvider({ children }: PropsWithChildren) {
     });
     return () => {
       mountedRef.current = false;
+      hostSessionRef.current += 1;
+      hudSessionEpochRef.current += 1;
+      transcribeSeqRef.current += 1;
+      standbyToggleSeqRef.current += 1;
       sub.remove();
-      cleanupReplyCacheFile();
+      cleanupTimersAndMedia();
     };
-  }, [cleanupReplyCacheFile]);
+  }, [cleanupTimersAndMedia]);
+
+  useLayoutEffect(() => {
+    hostSessionRef.current += 1;
+    hudSessionEpochRef.current += 1;
+    transcribeSeqRef.current += 1;
+    standbyToggleSeqRef.current += 1;
+    startingRecordingRef.current = false;
+    dispatchingCommandRef.current = false;
+    thinkingRef.current = false;
+    recordingRef.current = false;
+    transcribingRef.current = false;
+    speakingRef.current = false;
+    activeCoordinatorIdRef.current = null;
+    activeMessageIdRef.current = null;
+    streamingRawContentRef.current = "";
+    cleanupTimersAndMedia();
+    setModalOpen(false);
+    setRecording(false);
+    setTranscribing(false);
+    setThinking(false);
+    setSpeaking(false);
+    setTranscript("");
+    setTextDraft("");
+    setQuickTextOpen(false);
+    setAnswerContent("");
+    setToolBadges([]);
+    setErrorText(null);
+  }, [cleanupTimersAndMedia, client]);
 
   // Keep speaking state synced with native player completion and delete played temp audio
   useEffect(() => {
@@ -427,6 +542,8 @@ export function MobileVoiceHudProvider({ children }: PropsWithChildren) {
 
   const toggleStandby = useCallback(() => {
     triggerHaptic("light");
+    const hostSession = hostSessionRef.current;
+    const seq = ++standbyToggleSeqRef.current;
     const next = !standbyEnabledRef.current;
     setStandbyEnabled(next);
     setSettings((cur) => (cur ? { ...cur, voiceWakeWordEnabled: next } : cur));
@@ -434,12 +551,24 @@ export function MobileVoiceHudProvider({ children }: PropsWithChildren) {
       void client
         .updatePersonalSettings({ voiceWakeWordEnabled: next })
         .then((updated) => {
-          if (!mountedRef.current) return;
+          if (
+            !mountedRef.current ||
+            hostSessionRef.current !== hostSession ||
+            standbyToggleSeqRef.current !== seq
+          ) {
+            return;
+          }
           setSettings(updated);
           setStandbyEnabled(Boolean(updated.voiceWakeWordEnabled));
         })
         .catch(() => {
-          if (!mountedRef.current) return;
+          if (
+            !mountedRef.current ||
+            hostSessionRef.current !== hostSession ||
+            standbyToggleSeqRef.current !== seq
+          ) {
+            return;
+          }
           const reverted = !next;
           setStandbyEnabled(reverted);
           setSettings((cur) => (cur ? { ...cur, voiceWakeWordEnabled: reverted } : cur));
@@ -481,15 +610,21 @@ export function MobileVoiceHudProvider({ children }: PropsWithChildren) {
     strings.voiceDefaultThinker,
   ]);
 
-  const stopSpeakingReply = useCallback(async () => {
-    hudSessionEpochRef.current += 1;
+  const stopSpeakingReply = useCallback(async (): Promise<number> => {
+    const nextEpoch = ++hudSessionEpochRef.current;
+    speakingRef.current = false;
     setSpeaking(false);
     cleanupReplyCacheFile();
     if (Platform.OS === "web") {
       const webGlobals = globalThis as unknown as WebHostGlobals;
       try {
-        webAudioRef.current?.pause();
-        webAudioRef.current = null;
+        const audio = webAudioRef.current;
+        if (audio) {
+          audio.onended = null;
+          audio.onerror = null;
+          audio.pause();
+          webAudioRef.current = null;
+        }
         webGlobals.speechSynthesis?.cancel();
       } catch {
         // Ignore
@@ -504,20 +639,49 @@ export function MobileVoiceHudProvider({ children }: PropsWithChildren) {
     if (client) {
       await client.stopVoice().catch(() => {});
     }
+    return nextEpoch;
   }, [cleanupReplyCacheFile, client]);
 
   const speakReplyAloud = useCallback(
     async (fullMessageContent: string, spokenSummary: string) => {
       if (!client || !spokenSummary.trim()) return;
       if (settings?.voiceAutoSpeak === false) return;
-      const sessionEpoch = hudSessionEpochRef.current;
       if (!modalOpenRef.current) return;
+      const hostSession = hostSessionRef.current;
+      const sessionEpoch = ++hudSessionEpochRef.current;
+      const isCurrentSpeech = () =>
+        mountedRef.current &&
+        modalOpenRef.current &&
+        hostSessionRef.current === hostSession &&
+        hudSessionEpochRef.current === sessionEpoch;
 
+      if (Platform.OS === "web") {
+        const webGlobals = globalThis as unknown as WebHostGlobals;
+        try {
+          const prevAudio = webAudioRef.current;
+          if (prevAudio) {
+            prevAudio.onended = null;
+            prevAudio.onerror = null;
+            prevAudio.pause();
+            webAudioRef.current = null;
+          }
+          webGlobals.speechSynthesis?.cancel();
+        } catch {
+          // Ignore
+        }
+      } else {
+        try {
+          nativePlayerRef.current.pause();
+        } catch {
+          // Ignore
+        }
+      }
+
+      speakingRef.current = true;
       setSpeaking(true);
       try {
         const synth = await client.synthesizeVoice(fullMessageContent);
-        if (!mountedRef.current || !modalOpenRef.current || sessionEpoch !== hudSessionEpochRef.current) {
-          if (mountedRef.current) setSpeaking(false);
+        if (!isCurrentSpeech()) {
           return;
         }
 
@@ -530,10 +694,18 @@ export function MobileVoiceHudProvider({ children }: PropsWithChildren) {
               const audio = new webGlobals.Audio(dataUri);
               webAudioRef.current = audio;
               audio.onended = () => {
-                if (mountedRef.current) setSpeaking(false);
+                if (isCurrentSpeech()) {
+                  if (webAudioRef.current === audio) webAudioRef.current = null;
+                  speakingRef.current = false;
+                  setSpeaking(false);
+                }
               };
               audio.onerror = () => {
-                if (mountedRef.current) setSpeaking(false);
+                if (isCurrentSpeech()) {
+                  if (webAudioRef.current === audio) webAudioRef.current = null;
+                  speakingRef.current = false;
+                  setSpeaking(false);
+                }
               };
               await audio.play();
               return;
@@ -548,9 +720,8 @@ export function MobileVoiceHudProvider({ children }: PropsWithChildren) {
               allowsRecording: false,
               playsInSilentMode: true,
             }).catch(() => {});
-            if (!mountedRef.current || !modalOpenRef.current || sessionEpoch !== hudSessionEpochRef.current) {
+            if (!isCurrentSpeech()) {
               cleanupReplyCacheFile();
-              if (mountedRef.current) setSpeaking(false);
               return;
             }
             nativePlayerRef.current.replace(cacheFile.uri);
@@ -559,8 +730,7 @@ export function MobileVoiceHudProvider({ children }: PropsWithChildren) {
           }
         }
 
-        if (!mountedRef.current || !modalOpenRef.current || sessionEpoch !== hudSessionEpochRef.current) {
-          if (mountedRef.current) setSpeaking(false);
+        if (!isCurrentSpeech()) {
           return;
         }
 
@@ -573,10 +743,16 @@ export function MobileVoiceHudProvider({ children }: PropsWithChildren) {
             const utterance = new webGlobals.SpeechSynthesisUtterance(cleanSpoken);
             utterance.lang = synth.detectedLanguage === "en" ? "en-US" : "id-ID";
             utterance.onend = () => {
-              if (mountedRef.current) setSpeaking(false);
+              if (isCurrentSpeech()) {
+                speakingRef.current = false;
+                setSpeaking(false);
+              }
             };
             utterance.onerror = () => {
-              if (mountedRef.current) setSpeaking(false);
+              if (isCurrentSpeech()) {
+                speakingRef.current = false;
+                setSpeaking(false);
+              }
             };
             webGlobals.speechSynthesis.speak(utterance);
             return;
@@ -585,14 +761,16 @@ export function MobileVoiceHudProvider({ children }: PropsWithChildren) {
 
         if (hostPlatform !== "linux") {
           await client.speakVoice(fullMessageContent).catch(() => {});
-        } else if (mountedRef.current) {
+        } else if (isCurrentSpeech()) {
           setErrorText(strings.voiceTtsUnavailable);
         }
-        if (mountedRef.current) {
+        if (isCurrentSpeech()) {
+          speakingRef.current = false;
           setSpeaking(false);
         }
       } catch {
-        if (mountedRef.current) {
+        if (isCurrentSpeech()) {
+          speakingRef.current = false;
           setSpeaking(false);
         }
       }
@@ -602,7 +780,10 @@ export function MobileVoiceHudProvider({ children }: PropsWithChildren) {
 
   // Subscribe to streaming response events from Coordinator Agent
   useEffect(() => {
+    if (!client) return;
+    const hostSession = hostSessionRef.current;
     const unsubscribe = subscribeEvents((event: WsServerEvent) => {
+      if (!mountedRef.current || hostSessionRef.current !== hostSession || !modalOpenRef.current) return;
       const targetId = activeCoordinatorIdRef.current;
       if (!targetId) return;
 
@@ -619,7 +800,12 @@ export function MobileVoiceHudProvider({ children }: PropsWithChildren) {
         return;
       }
 
-      if (event.type === "message.delta" && event.agentId === targetId) {
+      if (
+        event.type === "message.delta" &&
+        event.agentId === targetId &&
+        (thinkingRef.current ||
+          (activeMessageIdRef.current !== null && activeMessageIdRef.current === event.messageId))
+      ) {
         if (activeMessageIdRef.current !== event.messageId) {
           activeMessageIdRef.current = event.messageId;
           streamingRawContentRef.current = "";
@@ -673,51 +859,63 @@ export function MobileVoiceHudProvider({ children }: PropsWithChildren) {
       }
     });
     return unsubscribe;
-  }, [speakReplyAloud, strings, subscribeEvents, t]);
+  }, [client, speakReplyAloud, strings, subscribeEvents, t]);
 
   const dispatchVoiceCommand = useCallback(
     async (rawCommand: string) => {
       const trimmed = rawCommand.trim();
-      if (!trimmed || !client) return;
-      const wakeCheck = parseWakePhrase(trimmed);
-      const isWakeOnly = wakeCheck.matchedWake && !wakeCheck.command;
-      const cleanCommand = isWakeOnly
-        ? strings.voiceWakeCommandPrompt
-        : wakeCheck.matchedWake && wakeCheck.command
-          ? wakeCheck.command
-          : trimmed;
-      await stopSpeakingReply();
-
-      const target = coordinatorAgent ?? agents[0] ?? null;
-      if (!target) {
-        setErrorText(strings.voiceNoAgentReady);
-        return;
-      }
-
-      activeCoordinatorIdRef.current = target.id;
-      activeMessageIdRef.current = null;
-      streamingRawContentRef.current = "";
-      setTranscript(isWakeOnly ? trimmed : cleanCommand);
-      setAnswerContent("");
-      setToolBadges([]);
-      setErrorText(null);
-      thinkingRef.current = true;
-      setThinking(true);
-      triggerHaptic("medium");
-
+      if (!trimmed || !client || dispatchingCommandRef.current) return;
+      const hostSession = hostSessionRef.current;
+      dispatchingCommandRef.current = true;
       try {
-        await client.sendMessage(target.id, cleanCommand, target.activeThreadId ?? undefined, [], {
-          voiceTurn: true,
-          overrideProviderId: settings?.voiceOverrideProviderId ?? null,
-          overrideModel: settings?.voiceOverrideModel ?? null,
-          overrideReasoningEffort: settings?.voiceOverrideReasoningEffort ?? null,
-        });
-      } catch (err) {
-        if (mountedRef.current) {
-          thinkingRef.current = false;
-          setThinking(false);
-          setErrorText(err instanceof Error ? err.message : strings.voiceSendFailed);
+        const wakeCheck = parseWakePhrase(trimmed);
+        const isWakeOnly = wakeCheck.matchedWake && !wakeCheck.command;
+        const cleanCommand = isWakeOnly
+          ? strings.voiceWakeCommandPrompt
+          : wakeCheck.matchedWake && wakeCheck.command
+            ? wakeCheck.command
+            : trimmed;
+        const sessionEpoch = await stopSpeakingReply();
+        const isStillValid = () =>
+          mountedRef.current &&
+          modalOpenRef.current &&
+          hostSessionRef.current === hostSession &&
+          hudSessionEpochRef.current === sessionEpoch;
+        if (!isStillValid()) return;
+
+        const target = coordinatorAgent ?? agents[0] ?? null;
+        if (!target) {
+          setErrorText(strings.voiceNoAgentReady);
+          return;
         }
+
+        activeCoordinatorIdRef.current = target.id;
+        activeMessageIdRef.current = null;
+        streamingRawContentRef.current = "";
+        setTranscript(isWakeOnly ? trimmed : cleanCommand);
+        setAnswerContent("");
+        setToolBadges([]);
+        setErrorText(null);
+        thinkingRef.current = true;
+        setThinking(true);
+        triggerHaptic("medium");
+
+        try {
+          await client.sendMessage(target.id, cleanCommand, target.activeThreadId ?? undefined, [], {
+            voiceTurn: true,
+            overrideProviderId: settings?.voiceOverrideProviderId ?? null,
+            overrideModel: settings?.voiceOverrideModel ?? null,
+            overrideReasoningEffort: settings?.voiceOverrideReasoningEffort ?? null,
+          });
+        } catch (err) {
+          if (isStillValid()) {
+            thinkingRef.current = false;
+            setThinking(false);
+            setErrorText(err instanceof Error ? err.message : strings.voiceSendFailed);
+          }
+        }
+      } finally {
+        dispatchingCommandRef.current = false;
       }
     },
     [
@@ -736,24 +934,33 @@ export function MobileVoiceHudProvider({ children }: PropsWithChildren) {
 
   const stopAndTranscribeCommandNative = useCallback(async () => {
     if (!client) return;
+    const hostSession = hostSessionRef.current;
     const sessionEpoch = hudSessionEpochRef.current;
+    const transcribeSeq = ++transcribeSeqRef.current;
+    const isStillValid = () =>
+      mountedRef.current &&
+      modalOpenRef.current &&
+      hostSessionRef.current === hostSession &&
+      hudSessionEpochRef.current === sessionEpoch;
     const recorder = nativeRecorderRef.current;
     let recordedUri: string | null = null;
+    recordingRef.current = false;
     setRecording(false);
+    transcribingRef.current = true;
     setTranscribing(true);
     try {
       await recorder.stop();
       recordedUri = recorder.uri ?? null;
-      if (!recordedUri || !mountedRef.current || sessionEpoch !== hudSessionEpochRef.current) return;
+      if (!recordedUri || !isStillValid()) return;
       const buf = await new ExpoFile(recordedUri).arrayBuffer();
-      if (!mountedRef.current || sessionEpoch !== hudSessionEpochRef.current) return;
+      if (!isStillValid()) return;
       if (buf.byteLength === 0) {
         setErrorText(strings.voiceEmptyRecording);
         return;
       }
       const nativeMime = getNativeAudioMime(recordedUri);
       const res = await client.transcribeVoice(bytesToBase64(new Uint8Array(buf)), nativeMime);
-      if (!mountedRef.current || sessionEpoch !== hudSessionEpochRef.current) return;
+      if (!isStillValid()) return;
       if (!res.ok) {
         setErrorText(res.error || strings.voiceTranscribeFailed);
         return;
@@ -766,7 +973,7 @@ export function MobileVoiceHudProvider({ children }: PropsWithChildren) {
       }
       await dispatchVoiceCommand(finalCmd);
     } catch (err) {
-      if (mountedRef.current && sessionEpoch === hudSessionEpochRef.current) {
+      if (isStillValid()) {
         setErrorText(err instanceof Error ? err.message : strings.voiceTranscribeFailed);
       }
     } finally {
@@ -777,12 +984,15 @@ export function MobileVoiceHudProvider({ children }: PropsWithChildren) {
           // Ignore temp audio cleanup error
         }
       }
-      await setAudioModeAsync({
-        allowsRecording: false,
-        playsInSilentMode: true,
-      }).catch(() => {});
-      if (mountedRef.current) {
-        setRecording(false);
+      if (!recordingRef.current) {
+        activeRecordingModeRef.current = false;
+        await setAudioModeAsync({
+          allowsRecording: false,
+          playsInSilentMode: true,
+        }).catch(() => {});
+      }
+      if (mountedRef.current && transcribeSeqRef.current === transcribeSeq) {
+        transcribingRef.current = false;
         setTranscribing(false);
       }
     }
@@ -801,10 +1011,13 @@ export function MobileVoiceHudProvider({ children }: PropsWithChildren) {
     }
     if (Platform.OS === "web") {
       if (webRecorderRef.current && webRecorderRef.current.state === "recording") {
+        recordingRef.current = false;
         setRecording(false);
+        transcribingRef.current = true;
         setTranscribing(true);
         webRecorderRef.current.stop();
       } else {
+        recordingRef.current = false;
         setRecording(false);
       }
       return;
@@ -812,11 +1025,16 @@ export function MobileVoiceHudProvider({ children }: PropsWithChildren) {
     if (nativeRecorderRef.current.isRecording) {
       void stopAndTranscribeCommandNative();
     } else {
+      recordingRef.current = false;
       setRecording(false);
     }
   }, [stopAndTranscribeCommandNative]);
 
   const abortActiveRecording = useCallback(() => {
+    if (openAutoRecordTimerRef.current) {
+      clearTimeout(openAutoRecordTimerRef.current);
+      openAutoRecordTimerRef.current = null;
+    }
     if (commandTimerRef.current) {
       clearTimeout(commandTimerRef.current);
       commandTimerRef.current = null;
@@ -842,17 +1060,28 @@ export function MobileVoiceHudProvider({ children }: PropsWithChildren) {
         }
         webStreamRef.current = null;
       }
-    } else if (nativeRecorderRef.current.isRecording) {
-      void nativeRecorderRef.current
-        .stop()
-        .catch(() => {})
-        .finally(() => {
-          void setAudioModeAsync({
-            allowsRecording: false,
-            playsInSilentMode: true,
-          }).catch(() => {});
-        });
+    } else {
+      const needsAudioModeReset = activeRecordingModeRef.current || nativeRecorderRef.current.isRecording;
+      activeRecordingModeRef.current = false;
+      if (nativeRecorderRef.current.isRecording) {
+        void nativeRecorderRef.current
+          .stop()
+          .catch(() => {})
+          .finally(() => {
+            void setAudioModeAsync({
+              allowsRecording: false,
+              playsInSilentMode: true,
+            }).catch(() => {});
+          });
+      } else if (needsAudioModeReset) {
+        void setAudioModeAsync({
+          allowsRecording: false,
+          playsInSilentMode: true,
+        }).catch(() => {});
+      }
     }
+    recordingRef.current = false;
+    transcribingRef.current = false;
     setRecording(false);
     setTranscribing(false);
   }, []);
@@ -860,142 +1089,173 @@ export function MobileVoiceHudProvider({ children }: PropsWithChildren) {
   const startCommandRecording = useCallback(
     async (prefilledCommand?: string) => {
       if (!client) return;
-      const sessionEpoch = hudSessionEpochRef.current;
-      await stopSpeakingReply();
+      const hostSession = hostSessionRef.current;
 
       if (prefilledCommand && prefilledCommand.trim().length >= 2) {
         await dispatchVoiceCommand(prefilledCommand.trim());
         return;
       }
-      if (recordingRef.current || transcribingRef.current) return;
+      if (startingRecordingRef.current || recordingRef.current || transcribingRef.current) return;
+      startingRecordingRef.current = true;
+      try {
+        const sessionEpoch = await stopSpeakingReply();
+        const isStillValid = () =>
+          mountedRef.current &&
+          modalOpenRef.current &&
+          hostSessionRef.current === hostSession &&
+          hudSessionEpochRef.current === sessionEpoch;
+        if (!isStillValid()) return;
 
-      setErrorText(null);
-      triggerHaptic("light");
+        setErrorText(null);
+        triggerHaptic("light");
 
-      if (Platform.OS !== "web") {
-        try {
-          const perm = await requestRecordingPermissionsAsync();
-          if (!perm.granted) {
-            setErrorText(strings.voiceMicPermissionRequired);
-            return;
-          }
-          if (!mountedRef.current || sessionEpoch !== hudSessionEpochRef.current) return;
-          await setAudioModeAsync({
-            allowsRecording: true,
-            playsInSilentMode: true,
-          });
-          await nativeRecorderRef.current.prepareToRecordAsync();
-          if (!mountedRef.current || sessionEpoch !== hudSessionEpochRef.current) {
+        if (Platform.OS !== "web") {
+          try {
+            const perm = await requestRecordingPermissionsAsync();
+            if (!isStillValid()) return;
+            if (!perm.granted) {
+              setErrorText(strings.voiceMicPermissionRequired);
+              return;
+            }
+            await setAudioModeAsync({
+              allowsRecording: true,
+              playsInSilentMode: true,
+            });
+            activeRecordingModeRef.current = true;
+            if (!isStillValid()) {
+              activeRecordingModeRef.current = false;
+              await setAudioModeAsync({
+                allowsRecording: false,
+                playsInSilentMode: true,
+              }).catch(() => {});
+              return;
+            }
+            await nativeRecorderRef.current.prepareToRecordAsync();
+            if (!isStillValid()) {
+              activeRecordingModeRef.current = false;
+              await setAudioModeAsync({
+                allowsRecording: false,
+                playsInSilentMode: true,
+              }).catch(() => {});
+              return;
+            }
+            nativeRecorderRef.current.record();
+            recordingRef.current = true;
+            setRecording(true);
+            commandTimerRef.current = setTimeout(() => {
+              commandTimerRef.current = null;
+              if (isStillValid() && nativeRecorderRef.current.isRecording) {
+                void stopAndTranscribeCommandNative();
+              }
+            }, 10_000);
+          } catch (err) {
+            activeRecordingModeRef.current = false;
             await setAudioModeAsync({
               allowsRecording: false,
               playsInSilentMode: true,
             }).catch(() => {});
+            if (isStillValid()) {
+              recordingRef.current = false;
+              setRecording(false);
+              setErrorText(err instanceof Error ? err.message : strings.voiceMicStartFailed);
+            }
+          }
+          return;
+        }
+
+        const webGlobals = globalThis as unknown as WebHostGlobals;
+        if (!webGlobals.navigator?.mediaDevices?.getUserMedia || !webGlobals.MediaRecorder) {
+          setErrorText(strings.voiceWebHttpsRequired);
+          return;
+        }
+        try {
+          const stream = await webGlobals.navigator.mediaDevices.getUserMedia({ audio: true });
+          if (!isStillValid()) {
+            for (const tr of stream.getTracks()) tr.stop();
             return;
           }
-          nativeRecorderRef.current.record();
+          webStreamRef.current = stream;
+          const isSupported = webGlobals.MediaRecorder.isTypeSupported?.bind(webGlobals.MediaRecorder);
+          const chosenMime = isSupported
+            ? (["audio/webm;codecs=opus", "audio/webm", "audio/mp4"].find((m) => isSupported(m)) ?? "")
+            : "";
+          const recorder = chosenMime
+            ? new webGlobals.MediaRecorder(stream, { mimeType: chosenMime })
+            : new webGlobals.MediaRecorder(stream);
+          webRecorderRef.current = recorder;
+          recordingRef.current = true;
           setRecording(true);
+          const chunkPromises: Array<Promise<Uint8Array>> = [];
+          recorder.ondataavailable = (ev) => {
+            if (ev.data.size > 0) {
+              chunkPromises.push(ev.data.arrayBuffer().then((ab) => new Uint8Array(ab)));
+            }
+          };
+          recorder.onstop = async () => {
+            for (const tr of stream.getTracks()) tr.stop();
+            if (webStreamRef.current === stream) webStreamRef.current = null;
+            if (webRecorderRef.current === recorder) webRecorderRef.current = null;
+            if (!isStillValid()) return;
+            const transcribeSeq = ++transcribeSeqRef.current;
+            recordingRef.current = false;
+            setRecording(false);
+            transcribingRef.current = true;
+            setTranscribing(true);
+            try {
+              const buffers = await Promise.all(chunkPromises);
+              if (!isStillValid()) return;
+              const totalLen = buffers.reduce((sum, item) => sum + item.length, 0);
+              if (totalLen === 0) {
+                setErrorText(strings.voiceEmptyRecordingRetry);
+                return;
+              }
+              const merged = new Uint8Array(totalLen);
+              let offset = 0;
+              for (const chunk of buffers) {
+                merged.set(chunk, offset);
+                offset += chunk.length;
+              }
+              const mimeType = recorder.mimeType || chosenMime || "audio/webm";
+              const res = await client.transcribeVoice(bytesToBase64(merged), mimeType);
+              if (!isStillValid()) return;
+              if (!res.ok) {
+                setErrorText(res.error || strings.voiceTranscribeFailed);
+                return;
+              }
+              const { command } = parseWakePhrase(res.transcript);
+              const finalCmd = command || res.transcript.trim();
+              if (!finalCmd) {
+                setErrorText(strings.voiceNoSpeechDetected);
+                return;
+              }
+              await dispatchVoiceCommand(finalCmd);
+            } catch (err) {
+              if (isStillValid()) {
+                setErrorText(err instanceof Error ? err.message : strings.voiceTranscribeFailed);
+              }
+            } finally {
+              if (mountedRef.current && transcribeSeqRef.current === transcribeSeq) {
+                transcribingRef.current = false;
+                setTranscribing(false);
+              }
+            }
+          };
+          recorder.start();
           commandTimerRef.current = setTimeout(() => {
             commandTimerRef.current = null;
-            if (nativeRecorderRef.current.isRecording) {
-              void stopAndTranscribeCommandNative();
+            if (isStillValid() && recorder.state === "recording") {
+              recorder.stop();
             }
           }, 10_000);
         } catch (err) {
-          await setAudioModeAsync({
-            allowsRecording: false,
-            playsInSilentMode: true,
-          }).catch(() => {});
-          if (mountedRef.current) {
+          if (isStillValid()) {
+            recordingRef.current = false;
             setRecording(false);
-            setErrorText(err instanceof Error ? err.message : strings.voiceMicStartFailed);
+            setErrorText(err instanceof Error ? err.message : strings.voiceMicDenied);
           }
         }
-        return;
-      }
-
-      const webGlobals = globalThis as unknown as WebHostGlobals;
-      if (!webGlobals.navigator?.mediaDevices?.getUserMedia || !webGlobals.MediaRecorder) {
-        setErrorText(strings.voiceWebHttpsRequired);
-        return;
-      }
-      try {
-        const stream = await webGlobals.navigator.mediaDevices.getUserMedia({ audio: true });
-        if (!mountedRef.current || sessionEpoch !== hudSessionEpochRef.current) {
-          for (const tr of stream.getTracks()) tr.stop();
-          return;
-        }
-        webStreamRef.current = stream;
-        const isSupported = webGlobals.MediaRecorder.isTypeSupported?.bind(webGlobals.MediaRecorder);
-        const chosenMime = isSupported
-          ? (["audio/webm;codecs=opus", "audio/webm", "audio/mp4"].find((m) => isSupported(m)) ?? "")
-          : "";
-        const recorder = chosenMime
-          ? new webGlobals.MediaRecorder(stream, { mimeType: chosenMime })
-          : new webGlobals.MediaRecorder(stream);
-        webRecorderRef.current = recorder;
-        setRecording(true);
-        const chunkPromises: Array<Promise<Uint8Array>> = [];
-        recorder.ondataavailable = (ev) => {
-          if (ev.data.size > 0) {
-            chunkPromises.push(ev.data.arrayBuffer().then((ab) => new Uint8Array(ab)));
-          }
-        };
-        recorder.onstop = async () => {
-          for (const tr of stream.getTracks()) tr.stop();
-          webStreamRef.current = null;
-          webRecorderRef.current = null;
-          if (!mountedRef.current || sessionEpoch !== hudSessionEpochRef.current) return;
-          setRecording(false);
-          setTranscribing(true);
-          try {
-            const buffers = await Promise.all(chunkPromises);
-            const totalLen = buffers.reduce((sum, item) => sum + item.length, 0);
-            if (totalLen === 0) {
-              setErrorText(strings.voiceEmptyRecordingRetry);
-              return;
-            }
-            const merged = new Uint8Array(totalLen);
-            let offset = 0;
-            for (const chunk of buffers) {
-              merged.set(chunk, offset);
-              offset += chunk.length;
-            }
-            const mimeType = recorder.mimeType || chosenMime || "audio/webm";
-            const res = await client.transcribeVoice(bytesToBase64(merged), mimeType);
-            if (!mountedRef.current || sessionEpoch !== hudSessionEpochRef.current) return;
-            if (!res.ok) {
-              setErrorText(res.error || strings.voiceTranscribeFailed);
-              return;
-            }
-            const { command } = parseWakePhrase(res.transcript);
-            const finalCmd = command || res.transcript.trim();
-            if (!finalCmd) {
-              setErrorText(strings.voiceNoSpeechDetected);
-              return;
-            }
-            await dispatchVoiceCommand(finalCmd);
-          } catch (err) {
-            if (mountedRef.current && sessionEpoch === hudSessionEpochRef.current) {
-              setErrorText(err instanceof Error ? err.message : strings.voiceTranscribeFailed);
-            }
-          } finally {
-            if (mountedRef.current) {
-              setTranscribing(false);
-            }
-          }
-        };
-        recorder.start();
-        commandTimerRef.current = setTimeout(() => {
-          commandTimerRef.current = null;
-          if (recorder.state === "recording") {
-            recorder.stop();
-          }
-        }, 10_000);
-      } catch (err) {
-        if (mountedRef.current) {
-          setRecording(false);
-          setErrorText(err instanceof Error ? err.message : strings.voiceMicDenied);
-        }
+      } finally {
+        startingRecordingRef.current = false;
       }
     },
     [
@@ -1050,6 +1310,7 @@ export function MobileVoiceHudProvider({ children }: PropsWithChildren) {
       if (cancelled || !standbyEnabledRef.current || AppState.currentState !== "active") return;
       if (
         standbyBusyRef.current ||
+        startingRecordingRef.current ||
         recordingRef.current ||
         transcribingRef.current ||
         thinkingRef.current ||
@@ -1155,6 +1416,7 @@ export function MobileVoiceHudProvider({ children }: PropsWithChildren) {
                 if (matchedWake) {
                   triggerHaptic("success");
                   hudSessionEpochRef.current += 1;
+                  modalOpenRef.current = true;
                   setModalOpen(true);
                   if (command.length >= 2) {
                     await dispatchVoiceCommandRef.current(command);
@@ -1206,11 +1468,28 @@ export function MobileVoiceHudProvider({ children }: PropsWithChildren) {
   const openVoiceHud = useCallback(() => {
     if (!host || !client || pinLocked) return;
     triggerHaptic("medium");
-    hudSessionEpochRef.current += 1;
+    if (openAutoRecordTimerRef.current) {
+      clearTimeout(openAutoRecordTimerRef.current);
+      openAutoRecordTimerRef.current = null;
+    }
+    const hostSession = hostSessionRef.current;
+    const openEpoch = ++hudSessionEpochRef.current;
+    modalOpenRef.current = true;
     setModalOpen(true);
-    if (!recordingRef.current && !transcribingRef.current && !thinkingRef.current) {
-      setTimeout(() => {
-        if (mountedRef.current && modalOpenRef.current) {
+    if (
+      !startingRecordingRef.current &&
+      !recordingRef.current &&
+      !transcribingRef.current &&
+      !thinkingRef.current
+    ) {
+      openAutoRecordTimerRef.current = setTimeout(() => {
+        openAutoRecordTimerRef.current = null;
+        if (
+          mountedRef.current &&
+          modalOpenRef.current &&
+          hostSessionRef.current === hostSession &&
+          hudSessionEpochRef.current === openEpoch
+        ) {
           void startCommandRecording();
         }
       }, 220);
@@ -1218,12 +1497,20 @@ export function MobileVoiceHudProvider({ children }: PropsWithChildren) {
   }, [client, host, pinLocked, startCommandRecording]);
 
   const handleCloseVoiceHud = useCallback(() => {
+    if (openAutoRecordTimerRef.current) {
+      clearTimeout(openAutoRecordTimerRef.current);
+      openAutoRecordTimerRef.current = null;
+    }
     hudSessionEpochRef.current += 1;
+    transcribeSeqRef.current += 1;
     thinkingRef.current = false;
+    activeCoordinatorIdRef.current = null;
     activeMessageIdRef.current = null;
+    streamingRawContentRef.current = "";
     setThinking(false);
     abortActiveRecording();
     void stopSpeakingReply();
+    modalOpenRef.current = false;
     setModalOpen(false);
   }, [abortActiveRecording, stopSpeakingReply]);
 
