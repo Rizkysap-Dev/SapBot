@@ -179,7 +179,9 @@ describe("Wave 11A — Mobile DM Quote-Reply, Checkpoints & Audit Log Viewer", (
     expect(chatScreen).toContain("buildQuotedMessagePrompt");
     expect(chatScreen).toContain('event.type === "checkpoint.updated"');
     expect(chatScreen).toContain("<CheckpointsModal");
-    expect(chatScreen).toContain("pendingAdminPinAction");
+    expect(chatScreen).toContain("useChatApprovals(");
+    expect(chatScreen).toContain("onRestoreCheckpoint={handleRequestRestoreCheckpoint}");
+    expect(chatScreen).toContain("onResolve={handleResolveChatInteraction}");
     expect(composer).toContain("quoteReplyBar");
     expect(bubble).toContain("CheckpointDiffCard");
     expect(bubble).toContain("chatQuoteBtn");

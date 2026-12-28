@@ -25,6 +25,7 @@ import {
 import { AppState, type AppStateStatus, Platform } from "react-native";
 import {
   type AdminPinChallenge,
+  type AdminPinPrompt,
   BridgeHttpError,
   SapBotMobileClient,
   type WsConnectionState,
@@ -81,6 +82,13 @@ export interface DeepLinkPairProposal {
 
 export interface ActiveAdminPinChallenge extends AdminPinChallenge {
   id: string;
+}
+
+type UnlockResult = { pin: string; sessionUnlocked?: boolean } | null;
+interface UnlockRequest {
+  challenge: ActiveAdminPinChallenge;
+  waiters: Array<(result: UnlockResult) => void>;
+  finish: (result: UnlockResult) => void;
 }
 
 export interface CredentialLoginInput {
@@ -152,7 +160,11 @@ interface HostContextValue {
   engageEmergencyStop: (reason?: string, adminPin?: string | null) => Promise<EstopStatus | null>;
   releaseEmergencyStop: (adminPin?: string | null) => Promise<EstopStatus | null>;
   refreshInteractions: () => Promise<void>;
-  resolveInteraction: (input: ResolveInteractionInput, adminPin?: string | null) => Promise<void>;
+  resolveInteraction: (
+    input: ResolveInteractionInput,
+    adminPin?: string | null,
+    prompt?: AdminPinPrompt,
+  ) => Promise<void>;
   pairWithHost: (config: PairedHostConfig) => Promise<void>;
   loginWithCredentials: (input: CredentialLoginInput) => Promise<AuthSessionResult>;
   switchHost: (hostId: string) => Promise<boolean>;
@@ -195,9 +207,7 @@ export function HostProvider({ children }: PropsWithChildren) {
   const [pendingAdminPinChallenge, setPendingAdminPinChallenge] = useState<ActiveAdminPinChallenge | null>(
     null,
   );
-  const adminChallengeWaitersRef = useRef<
-    Array<(result: { pin: string; sessionUnlocked?: boolean } | null) => void>
-  >([]);
+  const unlockQueue = useRef<UnlockRequest[]>([]);
   const adminChallengeSeqRef = useRef(0);
   const [biometricAdminPinAvailable, setBiometricAdminPinAvailable] = useState<{
     supported: boolean;
@@ -333,31 +343,32 @@ export function HostProvider({ children }: PropsWithChildren) {
     [client, isCurrentHost],
   );
 
-  const finishAdminPinChallenge = useCallback((result: { pin: string; sessionUnlocked?: boolean } | null) => {
-    setPendingAdminPinChallenge(null);
-    const waiters = adminChallengeWaitersRef.current.splice(0, adminChallengeWaitersRef.current.length);
-    for (const resolve of waiters) {
-      resolve(result);
-    }
-  }, []);
-
-  const resolveAdminPinChallenge = useCallback<HostContextValue["resolveAdminPinChallenge"]>(
-    (result) => {
-      if (isCurrentHost()) finishAdminPinChallenge(result);
+  const challengeId = pendingAdminPinChallenge?.id;
+  const resolveAdminPinChallenge = useCallback(
+    (result: UnlockResult) => {
+      if (!isCurrentHost() || !challengeId || unlockQueue.current[0]?.challenge.id !== challengeId) return;
+      unlockQueue.current.shift()?.finish(result);
+      setPendingAdminPinChallenge(unlockQueue.current[0]?.challenge ?? null);
     },
-    [finishAdminPinChallenge, isCurrentHost],
+    [challengeId, isCurrentHost],
   );
 
   const requestAdminUnlock = useCallback(
-    (challenge?: Partial<AdminPinChallenge>): Promise<{ pin: string; sessionUnlocked?: boolean } | null> => {
-      if (!isCurrentHost()) return Promise.resolve(null);
+    (challenge?: Partial<AdminPinChallenge>): Promise<UnlockResult> => {
+      const signal = challenge?.prompt?.signal;
+      if (!isCurrentHost() || signal?.aborted) return Promise.resolve(null);
       return new Promise((resolve) => {
-        adminChallengeWaitersRef.current.push(resolve);
-        setPendingAdminPinChallenge((existing) => {
-          if (existing) return existing;
-          adminChallengeSeqRef.current += 1;
-          return {
-            id: `adm-${adminChallengeSeqRef.current}`,
+        const queue = unlockQueue.current;
+        // Ordinary session unlocks can share a response. Each chat decision
+        // needs its own confirmation and must be independently cancellable.
+        const shared = !signal && queue.find((entry) => !entry.challenge.prompt);
+        if (shared) {
+          shared.waiters.push(resolve);
+          return;
+        }
+        const entry: UnlockRequest = {
+          challenge: {
+            id: `adm-${++adminChallengeSeqRef.current}`,
             path: challenge?.path ?? "/api/admin/unlock",
             method: challenge?.method ?? "POST",
             error: challenge?.error ?? "Admin PIN verification is required.",
@@ -365,8 +376,24 @@ export function HostProvider({ children }: PropsWithChildren) {
             tier: challenge?.tier,
             comfortLevel: challenge?.comfortLevel,
             adminPinConfigured: challenge?.adminPinConfigured,
-          };
-        });
+            prompt: challenge?.prompt,
+          },
+          waiters: [resolve],
+          finish(result) {
+            signal?.removeEventListener("abort", cancel);
+            for (const waiter of this.waiters) waiter(result);
+          },
+        };
+        function cancel() {
+          const index = queue.indexOf(entry);
+          if (index < 0) return;
+          queue.splice(index, 1);
+          entry.finish(null);
+          if (index === 0) setPendingAdminPinChallenge(queue[0]?.challenge ?? null);
+        }
+        signal?.addEventListener("abort", cancel);
+        queue.push(entry);
+        if (queue.length === 1) setPendingAdminPinChallenge(entry.challenge);
       });
     },
     [isCurrentHost],
@@ -381,9 +408,10 @@ export function HostProvider({ children }: PropsWithChildren) {
     void refreshAdminUnlockStatus();
     return () => {
       client.setAdminPinChallengeHandler(null);
-      finishAdminPinChallenge(null);
+      for (const entry of unlockQueue.current.splice(0)) entry.finish(null);
+      setPendingAdminPinChallenge(null);
     };
-  }, [client, refreshAdminUnlockStatus, requestAdminUnlock, finishAdminPinChallenge]);
+  }, [client, refreshAdminUnlockStatus, requestAdminUnlock]);
 
   useEffect(() => {
     if (wsConnectedEpoch > 0) {
@@ -590,10 +618,10 @@ export function HostProvider({ children }: PropsWithChildren) {
   );
 
   const resolveInteraction = useCallback(
-    async (input: ResolveInteractionInput, adminPin?: string | null) => {
+    async (input: ResolveInteractionInput, adminPin?: string | null, prompt?: AdminPinPrompt) => {
       if (!client || !isCurrentHost()) return;
       const effectivePin = (adminPin ?? sessionAdminPin).trim() || undefined;
-      await client.resolveInteraction(input, effectivePin);
+      await client.resolveInteraction(input, effectivePin, prompt);
       if (isCurrentHost()) interactionList.remove(input.interactionId);
     },
     [client, interactionList, isCurrentHost, sessionAdminPin],
