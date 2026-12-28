@@ -274,6 +274,7 @@ export {
   NotificationService,
   sendExpoPushNotifications,
 } from "./services/notification-service.js";
+export { extractTextFromPdfBuffer } from "./services/pdf-text-extractor.js";
 export {
   type AfterToolHookContext,
   type AfterToolHookResult,
@@ -416,11 +417,24 @@ export {
 export {
   buildDeepResearchQueries,
   type ConcreteWebSearchProvider,
+  type DeepResearchExcerptSource,
+  type DeepResearchExtractionStatus,
+  type DeepResearchFailedQuery,
+  type DeepResearchFetchStatus,
+  type DeepResearchQueryAttemptSummary,
   type DeepResearchResponse,
   type DeepResearchSource,
   executeWebSearch,
+  MAX_DEEP_RESEARCH_QUERIES,
   normalizeUrlForDedup,
+  type PublicFetchFn,
+  parseDuckDuckGoHtmlResults,
+  readCappedResponseBytes,
+  readCappedResponseText,
   runDeepResearch,
+  type WebSearchAttemptRecord,
+  WebSearchError,
+  type WebSearchFailureKind,
   type WebSearchResponse,
   type WebSearchResultItem,
   type WebSearchRuntimeDeps,

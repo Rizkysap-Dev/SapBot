@@ -2445,6 +2445,9 @@ export const WebSearchProviderSchema = z.enum([
 ]);
 export type WebSearchProvider = z.infer<typeof WebSearchProviderSchema>;
 
+export const WebSearchFallbackPolicySchema = z.enum(["strict", "allow_fallback"]);
+export type WebSearchFallbackPolicy = z.infer<typeof WebSearchFallbackPolicySchema>;
+
 export const MediaImageProviderSchema = z.enum(["auto", "gemini", "openai", "openai-compatible"]);
 export type MediaImageProvider = z.infer<typeof MediaImageProviderSchema>;
 
@@ -2522,6 +2525,7 @@ export const ServerSettingsSchema = z.object({
 
   // 7. Browser Profiles, Web Search, Native Media Generation, Sites & Audit
   webSearchProvider: WebSearchProviderSchema.default("auto"),
+  webSearchFallbackPolicy: WebSearchFallbackPolicySchema.default("allow_fallback"),
   webSearchSearxngUrl: z.string().default(""),
   webSearchVaultItemId: z.string().default(""),
   mediaImageProvider: MediaImageProviderSchema.default("auto"),

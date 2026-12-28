@@ -5,13 +5,14 @@ import {
   type BrowserActionInput,
   type ComputerUseActionInput,
   isAutonomousPermissionMode,
+  type WebSearchFallbackPolicy,
   type WebSearchProvider,
 } from "@sapbot/contracts";
 import {
   applyRecordedSkillRepairPatch,
   runRecordedBrowserSkill,
 } from "../services/recorded-skill-service.js";
-import { executeWebSearch, runDeepResearch } from "../services/web-search-service.js";
+import { executeWebSearch, runDeepResearch, WebSearchError } from "../services/web-search-service.js";
 import type { BuiltinTool, BuiltinToolDeps, ToolExecutionContext } from "./builtin-types";
 import { stripUnsafeInvisibleUnicode } from "./external-content-guard";
 import { safePublicFetch } from "./network-security";
@@ -537,7 +538,7 @@ export function createInteractiveAndWebTools(deps: BuiltinToolDeps): BuiltinTool
     {
       name: "web_search",
       description:
-        "Search the live public web using the configured multi-provider search engine (Tavily, Brave, Exa, Perplexity, SearXNG, or DuckDuckGo fallback) and return matching titles, URLs, snippets, and optional synthesized answers. For multi-query parallel research with automatic page extraction, use deep_research (discoverable via tool_search).",
+        "Search the live public web using the configured multi-provider search engine (Tavily, Brave, Exa, Perplexity, SearXNG, or DuckDuckGo fallback) and return matching titles, URLs, snippets, status, attempt telemetry, and optional synthesized answers. For multi-query parallel research with automatic page extraction, use deep_research (discoverable via tool_search).",
       risk: "external",
       parameters: {
         type: "object",
@@ -548,6 +549,12 @@ export function createInteractiveAndWebTools(deps: BuiltinToolDeps): BuiltinTool
             type: "string",
             enum: ["auto", "tavily", "brave", "exa", "perplexity", "searxng", "duckduckgo"],
             description: "Optional provider override; defaults to Server Settings.",
+          },
+          fallbackPolicy: {
+            type: "string",
+            enum: ["strict", "allow_fallback"],
+            description:
+              "Optional cross-provider fallback policy override (`strict` never forwards a failed search to another provider host; defaults to Server Settings).",
           },
           searchDepth: {
             type: "string",
@@ -569,23 +576,52 @@ export function createInteractiveAndWebTools(deps: BuiltinToolDeps): BuiltinTool
           typeof args.provider === "string" && args.provider.trim()
             ? (args.provider.trim() as WebSearchProvider)
             : undefined;
+        const fallbackPolicy =
+          args.fallbackPolicy === "strict" || args.fallbackPolicy === "allow_fallback"
+            ? (args.fallbackPolicy as WebSearchFallbackPolicy)
+            : undefined;
         const searchDepth = args.searchDepth === "advanced" ? "advanced" : "basic";
         const signal = AbortSignal.any([ctx.signal, AbortSignal.timeout(25_000)]);
-        const response = await executeWebSearch(
-          {
-            query,
-            maxResults,
-            providerOverride,
-            searchDepth,
-            signal,
-          },
-          {
-            db: deps.db,
-            serverSettings: ctx.serverSettings,
-            agentId: ctx.agent.id,
-          },
-        );
-        return JSON.stringify(response, null, 2);
+        try {
+          const response = await executeWebSearch(
+            {
+              query,
+              maxResults,
+              providerOverride,
+              fallbackPolicy,
+              searchDepth,
+              signal,
+            },
+            {
+              db: deps.db,
+              serverSettings: ctx.serverSettings,
+              agentId: ctx.agent.id,
+              ...(deps.webSearchFetchFn ? { fetchFn: deps.webSearchFetchFn } : {}),
+              ...(deps.webSearchLocalFetchFn ? { localFetchFn: deps.webSearchLocalFetchFn } : {}),
+              ...(deps.webSearchEnv ? { env: deps.webSearchEnv } : {}),
+            },
+          );
+          return JSON.stringify(response, null, 2);
+        } catch (err) {
+          if (err instanceof WebSearchError) {
+            throw new Error(
+              JSON.stringify(
+                {
+                  status: "failed",
+                  failureKind: err.kind,
+                  provider: err.provider,
+                  ...(err.httpStatus !== undefined ? { httpStatus: err.httpStatus } : {}),
+                  fallbackBlocked: err.fallbackBlocked,
+                  error: err.message,
+                  attempts: err.attempts,
+                },
+                null,
+                2,
+              ),
+            );
+          }
+          throw err;
+        }
       },
     },
     {
@@ -604,7 +640,7 @@ export function createInteractiveAndWebTools(deps: BuiltinToolDeps): BuiltinTool
             type: "array",
             items: { type: "string" },
             description:
-              "Optional up to 5 focused sub-queries to execute in parallel (auto-generated from topic if omitted).",
+              "Optional up to 5 unique focused sub-queries to execute in parallel (deduplicated before enforcing the 5-query limit; auto-generated from topic if omitted).",
           },
           maxSources: {
             type: "number",
@@ -618,6 +654,12 @@ export function createInteractiveAndWebTools(deps: BuiltinToolDeps): BuiltinTool
             type: "string",
             enum: ["auto", "tavily", "brave", "exa", "perplexity", "searxng", "duckduckgo"],
             description: "Optional search provider override.",
+          },
+          fallbackPolicy: {
+            type: "string",
+            enum: ["strict", "allow_fallback"],
+            description:
+              "Optional cross-provider fallback policy override (`strict` never forwards failed queries to another provider host).",
           },
         },
         required: ["topic"],
@@ -635,6 +677,10 @@ export function createInteractiveAndWebTools(deps: BuiltinToolDeps): BuiltinTool
           typeof args.provider === "string" && args.provider.trim()
             ? (args.provider.trim() as WebSearchProvider)
             : undefined;
+        const fallbackPolicy =
+          args.fallbackPolicy === "strict" || args.fallbackPolicy === "allow_fallback"
+            ? (args.fallbackPolicy as WebSearchFallbackPolicy)
+            : undefined;
         const signal = AbortSignal.any([ctx.signal, AbortSignal.timeout(45_000)]);
         const dossier = await runDeepResearch(
           {
@@ -643,12 +689,16 @@ export function createInteractiveAndWebTools(deps: BuiltinToolDeps): BuiltinTool
             maxSources,
             maxCharsPerSource,
             providerOverride,
+            fallbackPolicy,
             signal,
           },
           {
             db: deps.db,
             serverSettings: ctx.serverSettings,
             agentId: ctx.agent.id,
+            ...(deps.webSearchFetchFn ? { fetchFn: deps.webSearchFetchFn } : {}),
+            ...(deps.webSearchLocalFetchFn ? { localFetchFn: deps.webSearchLocalFetchFn } : {}),
+            ...(deps.webSearchEnv ? { env: deps.webSearchEnv } : {}),
           },
         );
         return JSON.stringify(dossier, null, 2);

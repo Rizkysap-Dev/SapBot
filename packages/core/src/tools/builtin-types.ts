@@ -31,6 +31,7 @@ import type { GoogleWorkspaceConnectorService } from "../services/google-workspa
 import type { LinkedInConnectorService } from "../services/linkedin-connector.js";
 import type { MacNodeHub, MacNodeTriggerOrigin } from "../services/mac-node-hub.js";
 import type { LifecycleHookRegistry } from "../services/plugin-hooks.js";
+import type { PublicFetchFn } from "../services/web-search-service.js";
 import type { SapBotDatabase } from "../storage/database";
 import type { WorkspaceManager } from "../workspace/workspace-manager";
 import type { AgentDataDatabase } from "./agent-data-db";
@@ -111,6 +112,9 @@ export interface BuiltinToolDeps {
   connectors?: ConnectorsManager;
   googleWorkspace?: GoogleWorkspaceConnectorService;
   linkedIn?: LinkedInConnectorService;
+  webSearchFetchFn?: PublicFetchFn;
+  webSearchLocalFetchFn?: typeof fetch;
+  webSearchEnv?: Record<string, string | undefined>;
   hostMode?: "local" | "vps";
   getBrowserHandler: () =>
     | ((input: BrowserActionInput, agentId?: string) => Promise<Record<string, unknown>>)
