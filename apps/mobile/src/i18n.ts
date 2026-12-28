@@ -450,12 +450,32 @@ export interface SapBotMobileStrings {
   settingsUnpairingBtn: string;
 
   // Remote Desktop Screen (remote-desktop.tsx)
-  rdPointerClick: string;
-  rdPointerDoubleClick: string;
-  rdPointerRightClick: string;
-  rdPointerMove: string;
-  rdPointerScrollUp: string;
-  rdPointerScrollDown: string;
+  rdMore: string;
+  rdAsk: string;
+  rdAskHint: string;
+  rdNoAgent: string;
+  rdSent: string;
+  rdAskFailed: string;
+  rdGestureGuide: string;
+  rdGuideTap: string;
+  rdGuideRightClick: string;
+  rdGuideDrag: string;
+  rdGuideZoom: string;
+  rdClipboardDone: string;
+  rdClipboardEmpty: string;
+  rdClipboardFailed: string;
+  rdLiveKeyboard: string;
+  rdOnline: string;
+  rdOffline: string;
+  rdZoom: string;
+  rdLessFps: string;
+  rdMoreFps: string;
+  rdPointerToggle: string;
+  rdAuthorize: string;
+  rdDirectionLeft: string;
+  rdDirectionRight: string;
+  rdDirectionUp: string;
+  rdDirectionDown: string;
   rdSessionRefreshedAuto: string;
   rdFailedStartSession: string;
   rdFailedSendInput: string;
@@ -463,8 +483,6 @@ export interface SapBotMobileStrings {
   rdSwitchingToVps: string;
   rdSwitchingToMac: string;
   rdSwitchedToApp: string;
-  rdClipboardVpsLoaded: string;
-  rdClipboardMacLoaded: string;
   rdKillSwitchReason: string;
   rdMacNodeDisconnected: string;
   rdMacNodeDisconnectFailed: string;
@@ -472,51 +490,23 @@ export interface SapBotMobileStrings {
   rdKillSwitchMessage: string;
   rdKillSwitchConfirm: string;
   rdStreamActive: string;
-  rdConnectingHostStream: string;
-  rdConnectingMacStream: string;
-  rdEnterPin: string;
   rdVpsDisabledTitle: string;
   rdMacDisabledTitle: string;
   rdVpsDisabledDesc: string;
   rdMacNotConnectedDesc: string;
+  rdMacNodeEnable: string;
   rdMacDisabledDesc: string;
-  rdPinPlaceholderStored: string;
   rdPinPlaceholderRange: string;
-  rdEnabledAck: string;
   rdEnableFailed: string;
   rdCheckAgain: string;
   rdMainDisplayFallback: string;
-  rdVirtualVpsDisplayTag: string;
   rdKillNodeBtn: string;
-  rdFullscreenBtn: string;
-  rdFullscreenA11y: string;
-  rdLockedBtn: string;
-  rdLockBtn: string;
-  rdUnlockScreenA11y: string;
-  rdLockScreenA11y: string;
-  rdDisplayAndFpsBtn: string;
-  rdPinConfiguredBtn: string;
-  rdPinBtn: string;
   rdReconnectStreamA11y: string;
   rdScreenPreviewA11y: string;
   rdWaitingVpsFrame: string;
   rdWaitingMacFrame: string;
-  rdDragActiveBtn: string;
-  rdDragModeBtn: string;
-  rdDragDisableA11y: string;
-  rdDragEnableA11y: string;
-  rdScreenLockedBadge: string;
-  rdTrackpadTitle: string;
-  rdTrackpadSubDrag: string;
-  rdTrackpadSubLocked: string;
-  rdTrackpadSubDefault: string;
   rdAppsAction: string;
   rdKeyboardAction: string;
-  rdShortcutsAction: string;
-  rdDisplaySheetTitle: string;
-  rdScreenSourceLabel: string;
-  rdTapModeLabel: string;
-  rdVpsMonitorLabel: string;
   rdChooseMonitorLabel: string;
   rdFrameRateLabel: string;
   rdAppsSheetTitle: string;
@@ -530,40 +520,16 @@ export interface SapBotMobileStrings {
   rdOpenOtherAppLabel: string;
   rdLinuxAppPlaceholder: string;
   rdMacAppPlaceholder: string;
-  rdKeyboardSheetTitle: string;
-  rdTypeOrPasteLabel: string;
-  rdTypeToTargetPlaceholder: string;
-  rdTypeBtn: string;
   rdPasteBtn: string;
   rdNavShortcutsLabel: string;
   rdClipboardSyncLabel: string;
-  rdClipboardPlaceholder: string;
   rdGetFromTarget: string;
   rdSendToTarget: string;
-  rdFsSubPan: string;
-  rdFsSubPinch: string;
-  rdFsSubTrackpad: string;
-  rdFsReadBtn: string;
-  rdFsReadA11y: string;
   rdFsTouchLabel: string;
   rdFsTrackpadLabel: string;
-  rdFsRotateBtn: string;
   rdFsRotateA11y: string;
-  rdFsDragActive: string;
-  rdFsDrag: string;
-  rdFsHideBtn: string;
   rdFsHideA11y: string;
   rdFsShowBarA11y: string;
-  rdFsOpenOtherAppPlaceholder: string;
-  rdFsTypeOrPastePlaceholder: string;
-  rdFsScrollUp: string;
-  rdFsScrollDown: string;
-  rdFsResetZoom: string;
-  rdAdminPinSheetTitle: string;
-  rdAdminPinDefaultNote: string;
-  rdAdminPinInputPlaceholder: string;
-  rdClearPinBtn: string;
-  rdConnectBtn: string;
 
   // Chat Screen (chat/[agentId].tsx)
   chatAgentNotFoundTitle: string;
@@ -1506,12 +1472,33 @@ const ID: SapBotMobileStrings = {
   settingsUnpairBtn: "Keluar & Putuskan Perangkat",
   settingsUnpairingBtn: "Mengeluarkan...",
 
-  rdPointerClick: "Klik",
-  rdPointerDoubleClick: "2x Klik",
-  rdPointerRightClick: "Klik Kanan",
-  rdPointerMove: "Geser",
-  rdPointerScrollUp: "Gulir Naik",
-  rdPointerScrollDown: "Gulir Turun",
+  rdMore: "Lainnya",
+  rdAsk: "Tanya Sap",
+  rdAskHint: "Instruksi untuk {name}",
+  rdNoAgent: "Pilih agen untuk menerima instruksi.",
+  rdSent: "Dikirim ke {name}",
+  rdAskFailed: "Instruksi gagal dikirim. Coba lagi.",
+  rdGestureGuide: "Panduan gestur",
+  rdGuideTap: "Ketuk untuk klik. Ketuk dua kali untuk membuka.",
+  rdGuideRightClick: "Tahan sebentar atau ketuk dengan dua jari untuk klik kanan.",
+  rdGuideDrag: "Ketuk dua kali, tahan ketukan kedua, lalu seret.",
+  rdGuideZoom:
+    "Geser dua jari untuk menggulir, cubit untuk zoom. Ketuk dua kali dengan tiga jari untuk kembali ke 1×.",
+  rdClipboardDone: "Papan klip disalin.",
+  rdClipboardEmpty: "Papan klip kosong.",
+  rdClipboardFailed: "Gagal menyalin papan klip. Periksa izin dan panjang teks.",
+  rdLiveKeyboard: "Ketik langsung di {target}",
+  rdOnline: "Terhubung",
+  rdOffline: "Terputus",
+  rdZoom: "Zoom",
+  rdLessFps: "Kurangi FPS",
+  rdMoreFps: "Tambah FPS",
+  rdPointerToggle: "Beralih ke {mode}",
+  rdAuthorize: "Kontrol Remote Desktop",
+  rdDirectionLeft: "Panah kiri",
+  rdDirectionRight: "Panah kanan",
+  rdDirectionUp: "Panah atas",
+  rdDirectionDown: "Panah bawah",
   rdSessionRefreshedAuto: "Sesi diperbarui otomatis...",
   rdFailedStartSession: "Gagal memulai sesi Remote Desktop.",
   rdFailedSendInput: "Gagal mengirim perintah Remote Desktop.",
@@ -1519,8 +1506,6 @@ const ID: SapBotMobileStrings = {
   rdSwitchingToVps: "Beralih ke layar VPS...",
   rdSwitchingToMac: "Beralih ke layar Mac...",
   rdSwitchedToApp: "Beralih ke {app}",
-  rdClipboardVpsLoaded: "Papan klip VPS dimuat.",
-  rdClipboardMacLoaded: "Papan klip Mac dimuat.",
   rdKillSwitchReason: "Darurat 1-Tap Kill-Switch dari SapBot Mobile",
   rdMacNodeDisconnected: "Mac Node berhasil diputus (Kill-Switch).",
   rdMacNodeDisconnectFailed: "Gagal memutus Mac Node.",
@@ -1529,53 +1514,23 @@ const ID: SapBotMobileStrings = {
     "Sesi relay Mac Node ke VPS akan dihentikan segera (Kill-Switch). Anda perlu menyalakannya kembali dari Mac jika ingin menyambungkan lagi.",
   rdKillSwitchConfirm: "Putus Sekarang",
   rdStreamActive: "Aktif",
-  rdConnectingHostStream: "Menghubungkan ke stream layar host...",
-  rdConnectingMacStream: "Menghubungkan ke stream layar Mac...",
-  rdEnterPin: "Masukkan PIN",
   rdVpsDisabledTitle: "Layar Virtual VPS belum aktif",
   rdMacDisabledTitle: "Remote Desktop dinonaktifkan di Mac",
-  rdVpsDisabledDesc:
-    "VPS ini berjalan tanpa layar virtual Xvfb (target `runner`) atau Remote Desktop dimatikan. Jika memakai `runner-desktop`, Anda dapat mengaktifkannya dengan PIN Admin Remote di bawah.",
+  rdVpsDisabledDesc: "Aktifkan Remote Desktop pada VPS dengan layar virtual.",
   rdMacNotConnectedDesc: "Server VPS belum terhubung ke Mac Node, atau mode Mac Node sedang Off.",
-  rdMacDisabledDesc:
-    "Aktifkan Remote Desktop Mac langsung dari sini dengan PIN Admin Remote, atau melalui Pengaturan di SapBot Desktop Mac.",
-  rdPinPlaceholderStored: "PIN Admin Remote (kosongkan untuk pakai PIN tersimpan)",
+  rdMacNodeEnable: "Aktifkan Remote Desktop di pengaturan Mac yang terhubung.",
+  rdMacDisabledDesc: "Aktifkan Remote Desktop di sini atau di pengaturan Mac.",
   rdPinPlaceholderRange: "PIN Admin Remote (4–32 karakter)",
-  rdEnabledAck: "Remote Desktop diaktifkan.",
   rdEnableFailed: "Gagal mengaktifkan Remote Desktop.",
   rdCheckAgain: "Periksa Lagi",
   rdMainDisplayFallback: "Layar Utama",
-  rdVirtualVpsDisplayTag: "Layar Virtual VPS",
   rdKillNodeBtn: "Kill Node",
-  rdFullscreenBtn: "Penuh",
-  rdFullscreenA11y: "Buka layar penuh",
-  rdLockedBtn: "Terkunci",
-  rdLockBtn: "Kunci",
-  rdUnlockScreenA11y: "Buka kunci layar",
-  rdLockScreenA11y: "Kunci layar untuk trackpad",
-  rdDisplayAndFpsBtn: "Layar & FPS",
-  rdPinConfiguredBtn: "PIN ✓",
-  rdPinBtn: "PIN",
   rdReconnectStreamA11y: "Hubungkan ulang stream layar",
   rdScreenPreviewA11y: "Pratinjau layar {target}, ketuk untuk mengirim klik",
   rdWaitingVpsFrame: "Menunggu frame layar VPS...",
   rdWaitingMacFrame: "Menunggu frame layar Mac...",
-  rdDragActiveBtn: "Drag: Aktif",
-  rdDragModeBtn: "Mode Drag",
-  rdDragDisableA11y: "Matikan mode drag",
-  rdDragEnableA11y: "Aktifkan mode drag",
-  rdScreenLockedBadge: "Layar Terkunci",
-  rdTrackpadTitle: "Trackpad {target}",
-  rdTrackpadSubDrag: "Mode Drag aktif · sentuh & geser untuk menyeret jendela/file di {target}",
-  rdTrackpadSubLocked: "Scroll & geser aplikasi terkunci · gerakan jari khusus mengendalikan {target}",
-  rdTrackpadSubDefault: "1 jari geser · 2 jari gulir (vertikal/horizontal) · ketuk untuk klik",
   rdAppsAction: "Aplikasi",
   rdKeyboardAction: "Keyboard",
-  rdShortcutsAction: "Pintasan",
-  rdDisplaySheetTitle: "Pengaturan Layar & Kursor",
-  rdScreenSourceLabel: "Sumber Layar",
-  rdTapModeLabel: "Mode Ketuk Layar",
-  rdVpsMonitorLabel: "Monitor VPS",
   rdChooseMonitorLabel: "Pilih Monitor",
   rdFrameRateLabel: "Frame Rate Stream",
   rdAppsSheetTitle: "Aplikasi & Jendela {target}",
@@ -1589,41 +1544,16 @@ const ID: SapBotMobileStrings = {
   rdOpenOtherAppLabel: "Buka Aplikasi Lain",
   rdLinuxAppPlaceholder: "Nama aplikasi Linux (mis. chromium, code, xterm)...",
   rdMacAppPlaceholder: "Nama aplikasi Mac (mis. Slack, Xcode)...",
-  rdKeyboardSheetTitle: "Keyboard & Papan Klip {target}",
-  rdTypeOrPasteLabel: "Ketik atau Tempel ke {target} (Mendukung Unicode/Multiline)",
-  rdTypeToTargetPlaceholder: "Ketik teks untuk dikirim ke {target}...",
-  rdTypeBtn: "Ketik",
   rdPasteBtn: "Tempel",
   rdNavShortcutsLabel: "Navigasi & Pintasan {target}",
   rdClipboardSyncLabel: "Sinkronisasi Papan Klip {target}",
-  rdClipboardPlaceholder: "Isi papan klip...",
   rdGetFromTarget: "Ambil dari {target}",
   rdSendToTarget: "Kirim ke {target}",
-  rdFsSubPan: "1 jari geser layar",
-  rdFsSubPinch: "Sentuh & cubit zoom",
-  rdFsSubTrackpad: "Mode Trackpad",
-  rdFsReadBtn: "Baca",
-  rdFsReadA11y: "Zoom pas untuk membaca",
   rdFsTouchLabel: "Sentuh",
   rdFsTrackpadLabel: "Trackpad",
-  rdFsRotateBtn: "Putar",
   rdFsRotateA11y: "Putar tampilan layar 90 derajat",
-  rdFsDragActive: "Drag ✓",
-  rdFsDrag: "Drag",
-  rdFsHideBtn: "Sembunyi",
   rdFsHideA11y: "Sembunyikan toolbar layar penuh",
   rdFsShowBarA11y: "Tampilkan toolbar layar penuh",
-  rdFsOpenOtherAppPlaceholder: "Buka aplikasi lain...",
-  rdFsTypeOrPastePlaceholder: "Ketik atau tempel teks ke {target}...",
-  rdFsScrollUp: "▲ Gulir",
-  rdFsScrollDown: "▼ Gulir",
-  rdFsResetZoom: "Reset 1x",
-  rdAdminPinSheetTitle: "PIN Admin Remote Desktop",
-  rdAdminPinDefaultNote:
-    "Host memerlukan PIN Admin Remote untuk mengaktifkan stream layar dan kontrol input.",
-  rdAdminPinInputPlaceholder: "Masukkan PIN Admin Remote Host...",
-  rdClearPinBtn: "Hapus PIN",
-  rdConnectBtn: "Hubungkan",
 
   chatAgentNotFoundTitle: "Agen tidak ditemukan",
   chatAgentNotFoundSub: "Bot ini mungkin telah dihapus atau ID rute tidak lagi valid.",
@@ -2569,12 +2499,32 @@ const EN: SapBotMobileStrings = {
   settingsUnpairBtn: "Sign Out & Unpair Device",
   settingsUnpairingBtn: "Signing Out...",
 
-  rdPointerClick: "Click",
-  rdPointerDoubleClick: "2x Click",
-  rdPointerRightClick: "Right Click",
-  rdPointerMove: "Move",
-  rdPointerScrollUp: "Scroll Up",
-  rdPointerScrollDown: "Scroll Down",
+  rdMore: "More",
+  rdAsk: "Ask Sap",
+  rdAskHint: "Ask {name} to do something",
+  rdNoAgent: "Choose an agent to receive your request.",
+  rdSent: "Sent to {name}",
+  rdAskFailed: "Could not send the request. Try again.",
+  rdGestureGuide: "Gesture guide",
+  rdGuideTap: "Tap to click. Double-tap to open.",
+  rdGuideRightClick: "Hold briefly or tap with two fingers to right-click.",
+  rdGuideDrag: "Double-tap and hold the second tap to drag.",
+  rdGuideZoom: "Slide two fingers to scroll or pinch to zoom. Double-tap with three fingers to reset to 1×.",
+  rdClipboardDone: "Clipboard copied.",
+  rdClipboardEmpty: "The clipboard is empty.",
+  rdClipboardFailed: "Could not copy the clipboard. Check permissions and text length.",
+  rdLiveKeyboard: "Type directly on {target}",
+  rdOnline: "Online",
+  rdOffline: "Offline",
+  rdZoom: "Zoom",
+  rdLessFps: "Decrease FPS",
+  rdMoreFps: "Increase FPS",
+  rdPointerToggle: "Switch to {mode}",
+  rdAuthorize: "Control Remote Desktop",
+  rdDirectionLeft: "Left arrow",
+  rdDirectionRight: "Right arrow",
+  rdDirectionUp: "Up arrow",
+  rdDirectionDown: "Down arrow",
   rdSessionRefreshedAuto: "Session refreshed automatically...",
   rdFailedStartSession: "Failed to start remote desktop session.",
   rdFailedSendInput: "Failed to send Remote Desktop input.",
@@ -2582,8 +2532,6 @@ const EN: SapBotMobileStrings = {
   rdSwitchingToVps: "Switching to VPS screen...",
   rdSwitchingToMac: "Switching to Mac screen...",
   rdSwitchedToApp: "Switched to {app}",
-  rdClipboardVpsLoaded: "VPS clipboard loaded.",
-  rdClipboardMacLoaded: "Mac clipboard loaded.",
   rdKillSwitchReason: "Emergency 1-Tap Kill-Switch from SapBot Mobile",
   rdMacNodeDisconnected: "Mac Node disconnected (Kill-Switch).",
   rdMacNodeDisconnectFailed: "Failed to disconnect Mac Node.",
@@ -2592,53 +2540,23 @@ const EN: SapBotMobileStrings = {
     "The Mac Node relay session to VPS will stop immediately (Kill-Switch). You will need to re-enable it from Mac to reconnect.",
   rdKillSwitchConfirm: "Disconnect Now",
   rdStreamActive: "Live",
-  rdConnectingHostStream: "Connecting to host screen stream...",
-  rdConnectingMacStream: "Connecting to Mac screen stream...",
-  rdEnterPin: "Enter PIN",
   rdVpsDisabledTitle: "VPS Virtual Display Not Active",
   rdMacDisabledTitle: "Remote Desktop Disabled on Mac",
-  rdVpsDisabledDesc:
-    "This VPS is running without an Xvfb virtual display (`runner` target) or Remote Desktop is off. If using `runner-desktop`, enable it with Remote Admin PIN below.",
+  rdVpsDisabledDesc: "Enable Remote Desktop on a VPS with a virtual display.",
   rdMacNotConnectedDesc: "VPS server is not connected to Mac Node, or Mac Node mode is Off.",
-  rdMacDisabledDesc:
-    "Enable Mac Remote Desktop directly here with Remote Admin PIN, or via Settings in SapBot Desktop Mac.",
-  rdPinPlaceholderStored: "Remote Admin PIN (leave blank to use saved PIN)",
+  rdMacNodeEnable: "Enable Remote Desktop in settings on the connected Mac.",
+  rdMacDisabledDesc: "Enable Remote Desktop here or in your Mac settings.",
   rdPinPlaceholderRange: "Remote Admin PIN (4–32 characters)",
-  rdEnabledAck: "Remote Desktop enabled.",
   rdEnableFailed: "Failed to enable Remote Desktop.",
   rdCheckAgain: "Check Again",
   rdMainDisplayFallback: "Main Display",
-  rdVirtualVpsDisplayTag: "VPS Virtual Display",
   rdKillNodeBtn: "Kill Node",
-  rdFullscreenBtn: "Full",
-  rdFullscreenA11y: "Open fullscreen",
-  rdLockedBtn: "Locked",
-  rdLockBtn: "Lock",
-  rdUnlockScreenA11y: "Unlock screen",
-  rdLockScreenA11y: "Lock screen for trackpad",
-  rdDisplayAndFpsBtn: "Display & FPS",
-  rdPinConfiguredBtn: "PIN ✓",
-  rdPinBtn: "PIN",
   rdReconnectStreamA11y: "Reconnect screen stream",
   rdScreenPreviewA11y: "{target} screen preview, tap to click",
   rdWaitingVpsFrame: "Waiting for VPS screen frame...",
   rdWaitingMacFrame: "Waiting for Mac screen frame...",
-  rdDragActiveBtn: "Drag: On",
-  rdDragModeBtn: "Drag Mode",
-  rdDragDisableA11y: "Disable drag mode",
-  rdDragEnableA11y: "Enable drag mode",
-  rdScreenLockedBadge: "Screen Locked",
-  rdTrackpadTitle: "{target} Trackpad",
-  rdTrackpadSubDrag: "Drag mode active · touch & drag to move windows/files on {target}",
-  rdTrackpadSubLocked: "App scroll locked · finger gestures control {target}",
-  rdTrackpadSubDefault: "1-finger move · 2-finger scroll (vertical/horizontal) · tap to click",
   rdAppsAction: "Apps",
   rdKeyboardAction: "Keyboard",
-  rdShortcutsAction: "Shortcuts",
-  rdDisplaySheetTitle: "Display & Cursor Settings",
-  rdScreenSourceLabel: "Screen Source",
-  rdTapModeLabel: "Screen Tap Mode",
-  rdVpsMonitorLabel: "VPS Monitor",
   rdChooseMonitorLabel: "Select Monitor",
   rdFrameRateLabel: "Stream Frame Rate",
   rdAppsSheetTitle: "{target} Apps & Windows",
@@ -2652,40 +2570,16 @@ const EN: SapBotMobileStrings = {
   rdOpenOtherAppLabel: "Open Another App",
   rdLinuxAppPlaceholder: "Linux app name (e.g. chromium, code, xterm)...",
   rdMacAppPlaceholder: "Mac app name (e.g. Slack, Xcode)...",
-  rdKeyboardSheetTitle: "{target} Keyboard & Clipboard",
-  rdTypeOrPasteLabel: "Type or Paste to {target} (Unicode/Multiline supported)",
-  rdTypeToTargetPlaceholder: "Type text to send to {target}...",
-  rdTypeBtn: "Type",
   rdPasteBtn: "Paste",
   rdNavShortcutsLabel: "{target} Navigation & Shortcuts",
   rdClipboardSyncLabel: "{target} Clipboard Sync",
-  rdClipboardPlaceholder: "Clipboard contents...",
   rdGetFromTarget: "Get from {target}",
   rdSendToTarget: "Send to {target}",
-  rdFsSubPan: "1-finger pan",
-  rdFsSubPinch: "Tap & pinch to zoom",
-  rdFsSubTrackpad: "Trackpad Mode",
-  rdFsReadBtn: "Read",
-  rdFsReadA11y: "Fit zoom for reading",
   rdFsTouchLabel: "Touch",
   rdFsTrackpadLabel: "Trackpad",
-  rdFsRotateBtn: "Rotate",
   rdFsRotateA11y: "Rotate display 90 degrees",
-  rdFsDragActive: "Drag ✓",
-  rdFsDrag: "Drag",
-  rdFsHideBtn: "Hide",
   rdFsHideA11y: "Hide fullscreen toolbar",
   rdFsShowBarA11y: "Show fullscreen toolbar",
-  rdFsOpenOtherAppPlaceholder: "Open another app...",
-  rdFsTypeOrPastePlaceholder: "Type or paste text to {target}...",
-  rdFsScrollUp: "▲ Scroll",
-  rdFsScrollDown: "▼ Scroll",
-  rdFsResetZoom: "Reset 1x",
-  rdAdminPinSheetTitle: "Remote Desktop Admin PIN",
-  rdAdminPinDefaultNote: "Host requires Remote Admin PIN to enable screen streaming and input control.",
-  rdAdminPinInputPlaceholder: "Enter Host Remote Admin PIN...",
-  rdClearPinBtn: "Clear PIN",
-  rdConnectBtn: "Connect",
 
   chatAgentNotFoundTitle: "Agent not found",
   chatAgentNotFoundSub: "This bot may have been deleted or the route ID is no longer valid.",

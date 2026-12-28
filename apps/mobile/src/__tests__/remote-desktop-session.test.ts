@@ -9,6 +9,23 @@ function run(name: string) {
 }
 
 describe("Mobile Remote Desktop session isolation", () => {
+  for (const mode of ["touch", "trackpad"]) {
+    it(`maps two-axis scrolling and clamps pinch zoom in ${mode} mode`, () => {
+      const result = run(`gestures-${mode}`);
+      expect(result.inputs).toHaveLength(1);
+      expect(result.inputs[0]).toMatchObject({
+        type: "mouse",
+        action: "scroll",
+        scrollX: -30,
+        scrollY: -60,
+        nx: mode === "touch" ? 0.275 : 0.5,
+        ny: mode === "touch" ? 0.35 : 0.5,
+      });
+      expect(result.zoom).toBe(5);
+      expect(result.reset).toBe(1);
+    });
+  }
+
   it("clears previous host state, H.264 GOP buffer, running apps, and PIN prompt when switching hosts", () => {
     const result = run("host-switch-state-reset");
     expect(result.onA.macDevice).toBe("Mac-A");
@@ -24,7 +41,7 @@ describe("Mobile Remote Desktop session isolation", () => {
       ackNote: null,
       errorText: null,
       adminPinPromptOpen: false,
-      adminPinDraft: "",
+      challengeAborted: true,
     });
   });
 
@@ -35,7 +52,7 @@ describe("Mobile Remote Desktop session isolation", () => {
 
   it("does not save a stale host Admin PIN into the new host when session creation resolves late", () => {
     const result = run("host-switch-stale-create-pin");
-    expect(result.pinSaves).toEqual([]);
+    expect(result.streamPins).toEqual([{ host: "B" }]);
     expect(result.closedSessions).toContainEqual({ host: "A", id: "sess-A-1", pin: "pin-A" });
   });
 
@@ -103,6 +120,26 @@ describe("Mobile Remote Desktop session isolation", () => {
     const result = run("language-change-no-reconnect");
     expect(result.countAfter).toBe(result.countBefore);
     expect(result.after.selectedDisplayId).toBe("disp-2");
+  });
+
+  it("opens one global unlock challenge per stream and reconnects with the approved PIN", () => {
+    const result = run("unlock");
+    expect(result.challenges).toBe(1);
+    expect(result.streamPins).toEqual([{ host: "A" }, { host: "A", pin: "123456" }]);
+  });
+
+  it("discards a late global unlock resolution after switching hosts", () => {
+    const result = run("stale-unlock");
+    expect(result.after.challengeAborted).toBe(true);
+    expect(result.streamPins).toEqual([{ host: "A" }, { host: "B", pin: "pin-B" }]);
+  });
+
+  it("discards old keyboard events and delayed kill confirmations after a target switch", () => {
+    const result = run("stale-controls");
+    expect(result.kills).toBe(0);
+    expect(result.inputs).toEqual([
+      { type: "keyboard", action: "type", text: "new", sessionId: "sess-A-2", target: "host" },
+    ]);
   });
 
   it("connects, renders frames, switches display, and loads running apps normally", () => {

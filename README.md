@@ -77,7 +77,7 @@ Whether running locally on your Mac/Windows desktop, hosted 24/7 on a Linux VPS 
 
 - Scan-to-pair via `sapbot://pair?...#token=...&env=...` QR URIs with `EnvironmentId` verification and fastest-route probing.
 - **Rich Rendering, Workspace Hub & Per-Agent Inspector**: Native `react-native-svg` charts (`bar`/`line`/`pie`), interactive `a2ui` cards, currency-safe LaTeX math formatting, syntax-highlighted code blocks, Mermaid diagrams, tappable workspace file chips with fullscreen preview, expandable multiline editors, **Daily Brief** viewer, full **Kanban CRUD**, **Swarm/RAG/Canvas Hub**, and **Agent Inspector** (Memories CRUD, Skills, Permissions, Backup Models).
-- **H.264 Remote Desktop & Trackpad Lock**: Hardware-accelerated video decoding, lockable trackpad (`Kunci` / `Terkunci`), live OS cursor, and Mac/VPS display target switching.
+- **Mobile Remote Desktop** lets you control a VPS or Mac with touch gestures, a trackpad, and live keyboard input. [See the controls](apps/mobile/README.md#remote-desktop-controls).
 
 ---
 

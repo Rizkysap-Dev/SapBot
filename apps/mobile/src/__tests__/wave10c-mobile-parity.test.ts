@@ -111,7 +111,9 @@ describe("Wave 10C — Mobile markdown/video parity, biometrics, lock grace & i1
       "unlockBiometricAdminPin",
     );
     const rdScreen = readFileSync(path.join(appRoot, "remote-desktop.tsx"), "utf8");
-    expect(rdScreen).toContain("BiometricRemotePinButton");
+    expect(rdScreen).toContain("requestAdminUnlock");
+    expect(rdScreen).not.toContain("BiometricRemotePinButton");
+    expect(rdScreen).not.toContain("AdminPinPromptSheet");
 
     const mcpSection = readFileSync(
       path.join(srcRoot, "components/settings/McpConnectorsSection.tsx"),

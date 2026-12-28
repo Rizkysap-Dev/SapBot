@@ -4,6 +4,7 @@ export type MobileIconName =
   | "compass"
   | "message-square"
   | "users"
+  | "eye-off"
   | "monitor"
   | "settings"
   | "chevron-right"
@@ -97,6 +98,18 @@ export function MobileIcon({ name, size = 18, color = "#FFFFFF", strokeWidth = 1
           />
           <Path
             d="M16 3.13a4 4 0 0 1 0 7.75"
+            stroke={color}
+            strokeWidth={strokeWidth}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </Svg>
+      );
+    case "eye-off":
+      return (
+        <Svg {...common}>
+          <Path
+            d="M3 3l18 18M10 5.25c5.2-1 9.5 2.4 12 6.75a19 19 0 0 1-3.2 4.1M6.2 6.6C4.4 8 3 10 2 12c3 5.2 8.3 9.1 14.8 5.4M9.9 9.9a3 3 0 0 0 4.2 4.2"
             stroke={color}
             strokeWidth={strokeWidth}
             strokeLinecap="round"

@@ -47,7 +47,12 @@ const pendingB = Promise.withResolvers<void>();
 const closedSessions: Array<{ host: string; id: string; pin?: string }> = [];
 const socketUpdates: Array<{ host: string; params: Record<string, unknown> }> = [];
 const socketCloses: string[] = [];
-const pinSaves: string[] = [];
+const streamPins: Array<{ host: string; pin?: string }> = [];
+const inputs: unknown[] = [];
+let challengeSignal: AbortSignal | undefined;
+let challenges = 0;
+let kills = 0;
+const unlock = Promise.withResolvers<{ pin: string } | null>();
 const connectCounts: Record<string, number> = { A: 0, B: 0 };
 
 type StreamCallbacks = {
@@ -124,14 +129,18 @@ function makeClient(host: string) {
         await pendingA.promise;
       }
     },
-    connectRemoteDesktopStream: (_opts: unknown, callbacks: StreamCallbacks) => {
+    connectRemoteDesktopStream: (opts: { adminPin?: string }, callbacks: StreamCallbacks) => {
+      streamPins.push({ host, pin: opts.adminPin });
       latestCallbacks[host] = callbacks;
       callbacks.onStateChange("connected");
       return {
         updateParams: (params: Record<string, unknown>) => {
           socketUpdates.push({ host, params });
         },
-        sendInput: () => false,
+        sendInput: (input: unknown) => {
+          inputs.push(input);
+          return false;
+        },
         probe: noop,
         close: () => {
           socketCloses.push(host);
@@ -173,6 +182,7 @@ function makeClient(host: string) {
       return { ok: true, summary: `ack-${host}` };
     },
     triggerMacNodeKillSwitch: async () => {
+      kills++;
       if (scenario === "killswitch-host-switch" && host === "A") {
         await pendingA.promise;
       }
@@ -207,15 +217,11 @@ const makeStrings = (suffix = "") =>
 const { useRemoteDesktopSession } = await import("../src/hooks/useRemoteDesktopSession");
 let current!: ReturnType<typeof useRemoteDesktopSession>;
 
-const savePin = (nextPin: string) => {
-  pinSaves.push(nextPin);
-};
 const defaultStrings = makeStrings();
 const fakeT = ((key: string) => key) as never;
 
 function Capture({
   client,
-  host,
   pin,
   strings,
 }: {
@@ -226,9 +232,12 @@ function Capture({
 }) {
   current = useRemoteDesktopSession({
     client: client as never,
-    host: host as never,
     remoteDesktopAdminPin: pin,
-    setRemoteDesktopAdminPin: savePin,
+    requestAdminUnlock: async ({ prompt }) => {
+      challenges++;
+      challengeSignal = prompt?.signal;
+      return unlock.promise;
+    },
     strings,
     t: fakeT,
   });
@@ -260,14 +269,52 @@ const snapshot = () => ({
   streamState: current.streamState,
   errorText: current.errorText,
   ackNote: current.ackNote,
-  adminPinPromptOpen: current.adminPinPromptOpen,
-  adminPinDraft: current.adminPinDraft,
+  adminPinPromptOpen: !!challengeSignal && !challengeSignal.aborted,
+  challengeAborted: challengeSignal?.aborted,
   loading: current.loading,
 });
 
 const result: Record<string, unknown> = {};
 
-if (scenario === "host-switch-stale-create-pin") {
+if (scenario === "gestures-touch" || scenario === "gestures-trackpad") {
+  const { useRemoteDesktopGestures } = await import("../src/hooks/useRemoteDesktopGestures");
+  let control!: ReturnType<typeof useRemoteDesktopGestures>;
+  function Canvas() {
+    control = useRemoteDesktopGestures({
+      dimensions: { width: 1000, height: 500 },
+      rotated: false,
+      enabled: true,
+      trackpad: scenario === "gestures-trackpad",
+      send: (input) => inputs.push(input),
+      onActivity: noop,
+    });
+    return null;
+  }
+  const touches = (...coords: number[][]) =>
+    ({
+      nativeEvent: { touches: coords.map(([locationX, locationY]) => ({ locationX, locationY })) },
+    }) as never;
+  await act(async () => {
+    root.render(<Canvas />);
+  });
+  await act(async () => {
+    control.setSize({ width: 400, height: 400 });
+  });
+  await act(async () => {
+    const events = control.responder;
+    events.onResponderStart(touches([60, 120], [140, 180]));
+    events.onResponderMove(touches([70, 140], [150, 200]));
+    events.onResponderRelease();
+    events.onResponderStart(touches([100, 160], [120, 160]));
+    events.onResponderMove(touches([0, 160], [300, 160]));
+    events.onResponderRelease();
+  });
+  result.zoom = control.zoom;
+  await act(async () => {
+    control.setZoom(0);
+  });
+  result.reset = control.zoom;
+} else if (scenario === "host-switch-stale-create-pin") {
   await render(clientA, hostA, "pin-A");
   await render(clientB, hostB, "");
   await act(async () => {
@@ -285,7 +332,6 @@ if (scenario === "host-switch-stale-create-pin") {
     });
     latestCallbacks.A?.onAck(true, "ack-from-A");
     latestCallbacks.A?.onAdminPinRequired("PIN on A");
-    current.setAdminPinDraft("secret-draft-A");
     await current.refreshRunningApps();
   });
   result.onA = snapshot();
@@ -438,6 +484,34 @@ if (scenario === "host-switch-stale-create-pin") {
   result.countBefore = countBefore;
   result.countAfter = connectCounts.A;
   result.after = snapshot();
+} else if (scenario === "unlock" || scenario === "stale-unlock") {
+  await render(clientA, hostA);
+  await act(async () => {
+    latestCallbacks.A?.onAdminPinRequired("Admin PIN required");
+    latestCallbacks.A?.onAdminPinRequired("Admin PIN required");
+  });
+  if (scenario === "stale-unlock") await render(clientB, hostB, "pin-B");
+  await act(async () => {
+    unlock.resolve({ pin: "123456" });
+  });
+  result.after = snapshot();
+} else if (scenario === "stale-controls") {
+  await render(clientA, hostA);
+  const old = current.session?.id;
+  await act(async () => {
+    current.handleMacNodeKillSwitch();
+    current.handleSwitchTarget("host", "mac-node");
+  });
+  await act(async () => {
+    confirmHandler?.();
+    await current.sendRdInput({ type: "keyboard", action: "type", text: "old", sessionId: old });
+    await current.sendRdInput({
+      type: "keyboard",
+      action: "type",
+      text: "new",
+      sessionId: current.session?.id,
+    });
+  });
 } else if (scenario === "connect-ok") {
   await render(clientA, hostA, "pin-A");
   await act(async () => {
@@ -473,7 +547,10 @@ console.log(
     closedSessions,
     socketUpdates,
     socketCloses,
-    pinSaves,
+    streamPins,
+    challenges,
+    inputs,
+    kills,
     connectCounts,
   }),
 );

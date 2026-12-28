@@ -1,201 +1,116 @@
-import { Pressable, ScrollView, Text, TextInput, View } from "react-native";
-import type { HotkeyItem } from "../../constants/remoteHotkeys";
-import type { SapBotMobileStrings } from "../../i18n";
+import { type ComponentRef, useEffect, useRef, useState } from "react";
+import { Keyboard, Platform, Pressable, ScrollView, Text, TextInput, View } from "react-native";
+import { useI18n } from "../../i18n";
+import {
+  type KeyboardInput,
+  keyboardDiff,
+  type Modifier,
+  press,
+  sentinel,
+} from "../../remote-desktop/keyboard";
 import type { RemoteDesktopStyles } from "../../styles/remoteDesktopStyles";
-import type { HorizonPalette } from "../../theme";
-import { KeyboardSheetModal } from "../KeyboardSheetModal";
-import { MobileIcon } from "../MobileIcons";
-import { MotionEntrance, MotionPressable } from "../MobileMotion";
 
 export function RemoteKeyboardToolbar({
-  isLinuxHostTarget,
-  hotkeyStripOpen,
-  stripHotkeys,
-  palette,
-  strings,
+  target,
   styles,
-  onOpenApps,
-  onOpenKeyboard,
-  onToggleHotkeyStrip,
-  onSendKeys,
+  send,
+  paste,
+  close,
 }: {
-  isLinuxHostTarget: boolean;
-  hotkeyStripOpen: boolean;
-  stripHotkeys: HotkeyItem[];
-  palette: HorizonPalette;
-  strings: SapBotMobileStrings;
+  target: string;
   styles: RemoteDesktopStyles;
-  onOpenApps: () => void;
-  onOpenKeyboard: () => void;
-  onToggleHotkeyStrip: () => void;
-  onSendKeys: (keys: string[]) => void;
+  send: (input: KeyboardInput) => void;
+  paste: () => void;
+  close: () => void;
 }) {
-  return (
-    <>
-      <View style={styles.keyActionsRow}>
-        <MotionPressable haptic="light" onPress={onOpenApps} style={styles.keyActionBtn}>
-          <MobileIcon name="compass" size={18} color={palette.accent} />
-          <Text style={styles.keyActionLabel}>{strings.rdAppsAction}</Text>
-        </MotionPressable>
-        <MotionPressable haptic="light" onPress={onOpenKeyboard} style={styles.keyActionBtn}>
-          <MobileIcon name="keyboard" size={18} color={palette.text} />
-          <Text style={styles.keyActionLabel}>{strings.rdKeyboardAction}</Text>
-        </MotionPressable>
-        <MotionPressable
-          haptic="light"
-          onPress={() => onSendKeys(isLinuxHostTarget ? ["control", "c"] : ["command", "c"])}
-          style={styles.keyActionBtn}
-        >
-          <MobileIcon name="check" size={18} color={palette.emerald} />
-          <Text style={styles.keyActionLabel}>{isLinuxHostTarget ? "Ctrl + C" : "Cmd + C"}</Text>
-        </MotionPressable>
-        <MotionPressable
-          haptic="selection"
-          onPress={onToggleHotkeyStrip}
-          style={[styles.keyActionBtn, hotkeyStripOpen && styles.keyActionBtnActive]}
-        >
-          <MobileIcon name="terminal" size={18} color={palette.sky} />
-          <Text style={styles.keyActionLabel}>{strings.rdShortcutsAction}</Text>
-        </MotionPressable>
-      </View>
+  const { strings, t } = useI18n();
+  const field = useRef<ComponentRef<typeof TextInput>>(null);
+  const previous = useRef(sentinel);
+  const [value, setValue] = useState(sentinel);
+  const [modifier, setModifier] = useState<Modifier>();
+  const sticky = useRef<Modifier | undefined>(undefined);
+  const arm = (key?: Modifier) => {
+    sticky.current = key;
+    setModifier(key);
+    field.current?.focus();
+  };
+  useEffect(() => {
+    if (Platform.OS !== "android") return;
+    const sub = Keyboard.addListener("keyboardDidHide", close);
+    return () => sub.remove();
+  }, [close]);
 
-      {hotkeyStripOpen ? (
-        <MotionEntrance offsetY={6}>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.chipRow}>
-            {stripHotkeys.map((hk) => (
-              <MotionPressable
-                key={hk.label}
-                haptic="light"
-                style={styles.chip}
-                onPress={() => onSendKeys(hk.keys)}
-              >
-                <Text style={styles.chipText}>{hk.label}</Text>
-              </MotionPressable>
-            ))}
-          </ScrollView>
-        </MotionEntrance>
-      ) : null}
-    </>
-  );
-}
-
-export function RemoteKeyboardSheet({
-  visible,
-  targetShortName,
-  keyboardText,
-  clipboardText,
-  sheetHotkeys,
-  palette,
-  strings,
-  styles,
-  t,
-  onClose,
-  onChangeKeyboardText,
-  onChangeClipboardText,
-  onSendText,
-  onSendKeys,
-  onClipboardGet,
-  onClipboardSet,
-}: {
-  visible: boolean;
-  targetShortName: string;
-  keyboardText: string;
-  clipboardText: string;
-  sheetHotkeys: HotkeyItem[];
-  palette: HorizonPalette;
-  strings: SapBotMobileStrings;
-  styles: RemoteDesktopStyles;
-  t: (
-    key:
-      | "rdKeyboardSheetTitle"
-      | "rdTypeOrPasteLabel"
-      | "rdTypeToTargetPlaceholder"
-      | "rdNavShortcutsLabel"
-      | "rdClipboardSyncLabel"
-      | "rdGetFromTarget"
-      | "rdSendToTarget",
-    params: { target: string },
-  ) => string;
-  onClose: () => void;
-  onChangeKeyboardText: (text: string) => void;
-  onChangeClipboardText: (text: string) => void;
-  onSendText: (mode: "type" | "paste") => void;
-  onSendKeys: (keys: string[]) => void;
-  onClipboardGet: () => void;
-  onClipboardSet: () => void;
-}) {
-  return (
-    <KeyboardSheetModal
-      visible={visible}
-      onClose={onClose}
-      header={
-        <View style={styles.remHeader}>
-          <Text style={styles.modalTitle}>{t("rdKeyboardSheetTitle", { target: targetShortName })}</Text>
-          <Pressable hitSlop={8} onPress={onClose} style={styles.miniPill}>
-            <Text style={styles.miniPillText}>{strings.close}</Text>
-          </Pressable>
-        </View>
-      }
+  const change = (text: string) => {
+    const actions = keyboardDiff(previous.current, text, sticky.current);
+    if (actions.length) arm();
+    for (const action of actions) send(action);
+    // Bound local history without clearing the native field after each keystroke.
+    previous.current = text.length < 8 || text.length > 256 ? sentinel : text;
+    setValue(previous.current);
+  };
+  const key = (label: string, action: () => void, selected = false, description = label) => (
+    <Pressable
+      key={label}
+      accessibilityRole="button"
+      accessibilityLabel={description}
+      accessibilityState={{ selected }}
+      onPress={action}
+      style={[styles.key, selected && styles.selected]}
     >
-      <Text style={styles.sectionLabel}>{t("rdTypeOrPasteLabel", { target: targetShortName })}</Text>
-      <View style={styles.inputRow}>
-        <TextInput
-          style={styles.input}
-          placeholder={t("rdTypeToTargetPlaceholder", { target: targetShortName })}
-          placeholderTextColor={palette.textSubtle}
-          value={keyboardText}
-          onChangeText={onChangeKeyboardText}
-          onSubmitEditing={() => onSendText("paste")}
-        />
-        <MotionPressable
-          disabled={!keyboardText.trim()}
-          haptic="light"
-          style={[styles.secondaryBtn, !keyboardText.trim() && { opacity: 0.45 }]}
-          onPress={() => onSendText("type")}
-        >
-          <Text style={styles.secondaryBtnText}>{strings.rdTypeBtn}</Text>
-        </MotionPressable>
-        <MotionPressable
-          disabled={!keyboardText.trim()}
-          haptic="light"
-          style={[styles.primaryBtn, !keyboardText.trim() && { opacity: 0.45 }]}
-          onPress={() => onSendText("paste")}
-        >
-          <Text style={styles.primaryBtnText}>{strings.rdPasteBtn}</Text>
-        </MotionPressable>
-      </View>
-
-      <Text style={styles.sectionLabel}>{t("rdNavShortcutsLabel", { target: targetShortName })}</Text>
-      <View style={styles.wrapRow}>
-        {sheetHotkeys.map((item) => (
-          <MotionPressable
-            key={item.label}
-            haptic="light"
-            style={styles.chip}
-            onPress={() => onSendKeys(item.keys)}
-          >
-            <Text style={styles.chipText}>{item.label}</Text>
-          </MotionPressable>
-        ))}
-      </View>
-
-      <Text style={styles.sectionLabel}>{t("rdClipboardSyncLabel", { target: targetShortName })}</Text>
+      <Text style={[styles.chipText, selected && styles.selectedText]}>{label}</Text>
+    </Pressable>
+  );
+  const shortcut = (label: string, name: string, description?: string) =>
+    key(
+      label,
+      () => {
+        send(press(name, sticky.current));
+        arm();
+      },
+      false,
+      description,
+    );
+  return (
+    <View style={[styles.bar, { gap: 4, paddingVertical: 4 }]}>
       <TextInput
-        style={[styles.input, styles.clipboardInput]}
-        placeholder={strings.rdClipboardPlaceholder}
-        placeholderTextColor={palette.textSubtle}
-        value={clipboardText}
-        onChangeText={onChangeClipboardText}
+        ref={field}
+        autoFocus
         multiline
+        submitBehavior="newline"
+        caretHidden
+        contextMenuHidden
+        accessibilityLabel={t("rdLiveKeyboard", { target })}
+        autoCapitalize="none"
+        autoCorrect={false}
+        spellCheck={false}
+        autoComplete="off"
+        importantForAutofill="no"
+        textContentType="none"
+        keyboardType="default"
+        value={value}
+        onChangeText={change}
+        style={{ position: "absolute", width: 1, height: 1, opacity: 0, padding: 0 }}
       />
-      <View style={styles.clipboardActions}>
-        <MotionPressable haptic="light" style={styles.secondaryBtn} onPress={onClipboardGet}>
-          <Text style={styles.secondaryBtnText}>{t("rdGetFromTarget", { target: targetShortName })}</Text>
-        </MotionPressable>
-        <MotionPressable haptic="light" style={styles.primaryBtn} onPress={onClipboardSet}>
-          <Text style={styles.primaryBtnText}>{t("rdSendToTarget", { target: targetShortName })}</Text>
-        </MotionPressable>
-      </View>
-    </KeyboardSheetModal>
+      <ScrollView
+        horizontal
+        keyboardShouldPersistTaps="always"
+        showsHorizontalScrollIndicator={false}
+        contentContainerStyle={styles.row}
+      >
+        {shortcut("Esc", "escape")}
+        {shortcut("Tab", "tab")}
+        {key("Cmd", () => arm(modifier === "command" ? undefined : "command"), modifier === "command")}
+        {key("Ctrl", () => arm(modifier === "control" ? undefined : "control"), modifier === "control")}
+        {shortcut("←", "left", strings.rdDirectionLeft)}
+        {shortcut("↑", "up", strings.rdDirectionUp)}
+        {shortcut("↓", "down", strings.rdDirectionDown)}
+        {shortcut("→", "right", strings.rdDirectionRight)}
+      </ScrollView>
+      {key(strings.rdPasteBtn, () => {
+        arm();
+        paste();
+      })}
+      {key(strings.done, close)}
+    </View>
   );
 }

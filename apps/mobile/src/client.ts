@@ -1952,8 +1952,13 @@ export class SapBotMobileClient {
     return data.settings;
   }
 
-  async updateServerSettings(patch: Partial<ServerSettings>, adminPin?: string): Promise<ServerSettings> {
+  async updateServerSettings(
+    patch: Partial<ServerSettings>,
+    adminPin?: string,
+    adminPrompt?: AdminPinPrompt,
+  ): Promise<ServerSettings> {
     const data = await this.request<{ settings: ServerSettings }>("/api/settings/server", {
+      adminPrompt,
       method: "PATCH",
       headers: this.adminHeaders(adminPin),
       body: JSON.stringify(patch),
@@ -1976,9 +1981,11 @@ export class SapBotMobileClient {
   async getRemoteDesktopStatus(
     adminPin?: string,
     target?: RemoteDesktopTarget,
+    adminPrompt?: AdminPinPrompt,
   ): Promise<RemoteDesktopStatus> {
     const query = target && target !== "auto" ? `?target=${encodeURIComponent(target)}` : "";
     return this.request<RemoteDesktopStatus>(`/api/remote-desktop/status${query}`, {
+      adminPrompt,
       headers: this.adminHeaders(adminPin),
     });
   }
@@ -2034,8 +2041,9 @@ export class SapBotMobileClient {
     return Boolean(data.deleted);
   }
 
-  async triggerMacNodeKillSwitch(reason?: string): Promise<MacNodeStatus> {
+  async triggerMacNodeKillSwitch(reason?: string, adminPrompt?: AdminPinPrompt): Promise<MacNodeStatus> {
     const data = await this.request<{ status: MacNodeStatus }>("/api/mac-node/kill-switch", {
+      adminPrompt,
       method: "POST",
       body: JSON.stringify({ reason }),
     });
@@ -2328,8 +2336,10 @@ export class SapBotMobileClient {
       target?: RemoteDesktopTarget;
     },
     adminPin?: string,
+    adminPrompt?: AdminPinPrompt,
   ): Promise<RemoteDesktopSession> {
     const data = await this.request<{ session: RemoteDesktopSession }>("/api/remote-desktop/sessions", {
+      adminPrompt,
       method: "POST",
       headers: this.adminHeaders(adminPin),
       body: JSON.stringify(input ?? {}),
@@ -2342,10 +2352,12 @@ export class SapBotMobileClient {
     displayId: string,
     adminPin?: string,
     target?: RemoteDesktopTarget,
+    adminPrompt?: AdminPinPrompt,
   ): Promise<RemoteDesktopSession | null> {
     const data = await this.request<{ session: RemoteDesktopSession | null }>(
       `/api/remote-desktop/sessions/${encodeURIComponent(sessionId)}/display`,
       {
+        adminPrompt,
         method: "POST",
         headers: this.adminHeaders(adminPin),
         body: JSON.stringify(target ? { displayId, target } : { displayId }),
@@ -2362,6 +2374,7 @@ export class SapBotMobileClient {
       `/api/remote-desktop/sessions/${encodeURIComponent(sessionId)}`,
       {
         method: "DELETE",
+        skipAdminPinPrompt: true,
         headers: this.adminHeaders(adminPin),
       },
     );
@@ -2392,8 +2405,10 @@ export class SapBotMobileClient {
   async sendRemoteDesktopInput(
     input: RemoteDesktopInput,
     adminPin?: string,
+    adminPrompt?: AdminPinPrompt,
   ): Promise<RemoteDesktopInputResult> {
     const data = await this.request<{ result: RemoteDesktopInputResult }>("/api/remote-desktop/input", {
+      adminPrompt,
       method: "POST",
       headers: this.adminHeaders(adminPin),
       body: JSON.stringify(input),
