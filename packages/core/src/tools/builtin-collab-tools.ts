@@ -3,7 +3,7 @@ import { basename } from "node:path";
 import { isAutonomousPermissionMode, type PermissionMode } from "@sapbot/contracts";
 import { invokeExternalByoaAgent } from "../services/byoa-agui-adapter.js";
 import { ensureMemoryEmbedding } from "../services/hybrid-memory-service.js";
-import { searchKnowledgeBase } from "../services/knowledge-rag-service.js";
+import { searchKnowledgeBaseWithDiagnostics } from "../services/knowledge-rag-service.js";
 import type { BuiltinTool, BuiltinToolDeps } from "./builtin-types";
 import { screenUntrustedExternalContent } from "./external-content-guard.js";
 import { recordAndEmitPermissionBlocked } from "./permission-blocked.js";
@@ -268,7 +268,7 @@ export function createCollabTools(deps: BuiltinToolDeps): BuiltinTool[] {
         const limit = Math.min(25, Math.max(1, Number(args.limit ?? 8)));
         const rawSource = typeof args.sourceKind === "string" ? args.sourceKind.trim() : "";
         const sourceKind = rawSource === "obsidian" || rawSource === "shared" ? rawSource : undefined;
-        const hits = await searchKnowledgeBase({
+        const result = await searchKnowledgeBaseWithDiagnostics({
           db: deps.db,
           workspaceManager: deps.workspaceManager,
           query,
@@ -280,8 +280,9 @@ export function createCollabTools(deps: BuiltinToolDeps): BuiltinTool[] {
         return JSON.stringify(
           {
             query,
-            hitCount: hits.length,
-            hits,
+            hitCount: result.hits.length,
+            hits: result.hits,
+            diagnostics: result.diagnostics,
           },
           null,
           2,
@@ -535,12 +536,17 @@ export function createCollabTools(deps: BuiltinToolDeps): BuiltinTool[] {
     {
       name: "history_read",
       description:
-        "Read recent messages or a surrounding context window around a specific messageId from the active or specified thread.",
+        "Read recent messages, a surrounding context window around a messageId, or a full/paginated continuation slice of a single truncated message (via messageId + offset) from an authorized thread.",
       risk: "read",
       parameters: {
         type: "object",
         properties: {
           threadId: { type: "string", description: "Thread ID (defaults to current thread)" },
+          messageId: {
+            type: "string",
+            description:
+              "Optional specific messageId to read directly or continue from `offset` without truncating past `maxChars`",
+          },
           aroundMessageId: {
             type: "string",
             description: "Optional messageId to center the read window around",
@@ -551,6 +557,16 @@ export function createCollabTools(deps: BuiltinToolDeps): BuiltinTool[] {
             type: "number",
             description: "Number of recent messages when aroundMessageId is omitted (default 30)",
           },
+          offset: {
+            type: "number",
+            description:
+              "Optional UTF-16 code-unit start offset for reading continuation chunks of a truncated message (default 0)",
+          },
+          maxChars: {
+            type: "number",
+            description:
+              "Optional max UTF-16 code units per returned chunk (default 1200 for window preview, 4000 for messageId continuation; max 12000)",
+          },
         },
       },
       execute: async (args, ctx) => {
@@ -559,18 +575,104 @@ export function createCollabTools(deps: BuiltinToolDeps): BuiltinTool[] {
         if (!thread || thread.agentId !== ctx.agent.id) {
           throw new Error("Access denied: thread does not belong to this agent.");
         }
+
+        const sliceUtf16Safe = (
+          text: string,
+          rawOffset: number,
+          rawMaxChars: number,
+        ): {
+          content: string;
+          offset: number;
+          returnedLength: number;
+          totalLength: number;
+          truncated: boolean;
+          nextOffset: number | null;
+        } => {
+          const totalLength = text.length;
+          let start = Math.max(0, Math.min(totalLength, Math.floor(rawOffset)));
+          if (start > 0 && start < totalLength) {
+            const cur = text.charCodeAt(start);
+            const prev = text.charCodeAt(start - 1);
+            if (cur >= 0xdc00 && cur <= 0xdfff && prev >= 0xd800 && prev <= 0xdbff) {
+              start -= 1;
+            }
+          }
+          const maxLen = Math.max(1, Math.min(12_000, Math.floor(rawMaxChars)));
+          let end = Math.min(totalLength, start + maxLen);
+          if (end > start && end < totalLength) {
+            const last = text.charCodeAt(end - 1);
+            const next = text.charCodeAt(end);
+            if (last >= 0xd800 && last <= 0xdbff && next >= 0xdc00 && next <= 0xdfff) {
+              if (end - 1 > start) {
+                end -= 1;
+              } else {
+                end = Math.min(totalLength, start + 2);
+              }
+            }
+          }
+          const content = text.slice(start, end);
+          const hasMore = end < totalLength;
+          return {
+            content,
+            offset: start,
+            returnedLength: content.length,
+            totalLength,
+            truncated: hasMore,
+            nextOffset: hasMore ? end : null,
+          };
+        };
+
+        const rawOffset = Number(args.offset);
+        const requestedOffset = Number.isFinite(rawOffset) && rawOffset > 0 ? Math.floor(rawOffset) : 0;
+        const rawMaxChars = Number(args.maxChars);
+
+        const specificMessageId =
+          typeof args.messageId === "string" && args.messageId.trim() ? args.messageId.trim() : undefined;
+        if (specificMessageId) {
+          const target = deps.db
+            .readMessageWindow(threadId, { aroundMessageId: specificMessageId, before: 0, after: 0 })
+            .find((m) => m.id === specificMessageId);
+          if (!target) {
+            throw new Error("Message not found in authorized thread.");
+          }
+          const maxChars =
+            Number.isFinite(rawMaxChars) && rawMaxChars > 0
+              ? Math.min(12_000, Math.max(1, Math.floor(rawMaxChars)))
+              : 4000;
+          const slice = sliceUtf16Safe(target.content, requestedOffset, maxChars);
+          return JSON.stringify(
+            {
+              id: target.id,
+              threadId,
+              role: target.role,
+              createdAt: target.createdAt,
+              ...slice,
+            },
+            null,
+            2,
+          );
+        }
+
         const aroundMessageId = args.aroundMessageId ? String(args.aroundMessageId) : undefined;
         const before = args.before !== undefined ? Number(args.before) : undefined;
         const after = args.after !== undefined ? Number(args.after) : undefined;
         const limit = Math.min(100, Math.max(1, Number(args.limit ?? 30)));
+        const previewMaxChars =
+          Number.isFinite(rawMaxChars) && rawMaxChars > 0
+            ? Math.min(12_000, Math.max(1, Math.floor(rawMaxChars)))
+            : 1200;
         const msgs = deps.db
           .readMessageWindow(threadId, { aroundMessageId, before, after, limit })
-          .map((m) => ({
-            id: m.id,
-            role: m.role,
-            createdAt: m.createdAt,
-            content: m.content.slice(0, 1200),
-          }));
+          .map((m) => {
+            const msgOffset = aroundMessageId && m.id === aroundMessageId ? requestedOffset : 0;
+            const slice = sliceUtf16Safe(m.content, msgOffset, previewMaxChars);
+            return {
+              id: m.id,
+              role: m.role,
+              createdAt: m.createdAt,
+              ...slice,
+            };
+          });
         return JSON.stringify(msgs, null, 2);
       },
     },

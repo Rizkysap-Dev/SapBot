@@ -1220,17 +1220,25 @@ export class ConnectorsManager {
     };
   }
 
-  async searchGitHubCode(
+  async searchGitHubCodeWithDiagnostics(
     query: string,
     options?: { repo?: string; limit?: number },
-  ): Promise<
-    Array<{
+  ): Promise<{
+    query: string;
+    repo: string | null;
+    transport: "rest_api" | "gh_cli";
+    status: "ok" | "incomplete" | "empty";
+    totalCount: number | null;
+    incompleteResults: boolean | null;
+    returnedCount: number;
+    items: Array<{
       repository: string;
       path: string;
       url: string;
       snippets: string[];
-    }>
-  > {
+    }>;
+    hint?: string;
+  }> {
     const trimmed = query.trim();
     if (!trimmed) {
       throw new Error("GitHub code search query is required.");
@@ -1238,6 +1246,38 @@ export class ConnectorsManager {
     const limit = Math.min(30, Math.max(1, Math.trunc(options?.limit ?? 15)));
     const repoFilter = options?.repo?.trim() ? this.#assertValidGitHubRepo(options.repo) : null;
     const fullQuery = repoFilter ? `${trimmed} repo:${repoFilter}` : trimmed;
+
+    const buildDiagnostics = (
+      transport: "rest_api" | "gh_cli",
+      items: Array<{ repository: string; path: string; url: string; snippets: string[] }>,
+      totalCount: number | null,
+      incompleteResults: boolean | null,
+    ) => {
+      const status: "ok" | "incomplete" | "empty" =
+        incompleteResults === true ? "incomplete" : items.length === 0 ? "empty" : "ok";
+      let hint: string | undefined;
+      if (items.length === 0 && incompleteResults === true) {
+        hint =
+          "GitHub returned 0 items with incomplete_results=true (indexing lag or server-side search timeout). Narrow the query or verify directly in a local checkout with grep_search / read_file.";
+      } else if (items.length === 0) {
+        hint =
+          "GitHub code search returned 0 indexed results. GitHub search indexing may lag or omit forks, non-default branches, or repositories outside the active token scope; if a local checkout is available, verify with grep_search / read_file.";
+      } else if (incompleteResults === true) {
+        hint =
+          "GitHub reported incomplete_results=true (partial search response). Narrow the query or inspect a local checkout for exhaustive coverage.";
+      }
+      return {
+        query: trimmed,
+        repo: repoFilter,
+        transport,
+        status,
+        totalCount,
+        incompleteResults,
+        returnedCount: items.length,
+        items,
+        ...(hint ? { hint } : {}),
+      };
+    };
 
     const pat = this.getActiveGitHubToken();
     if (pat) {
@@ -1256,6 +1296,8 @@ export class ConnectorsManager {
         throw new Error(`GitHub code search failed (HTTP ${res.status}).`);
       }
       const payload = (await res.json()) as {
+        total_count?: number;
+        incomplete_results?: boolean;
         items?: Array<{
           path?: string;
           html_url?: string;
@@ -1263,7 +1305,7 @@ export class ConnectorsManager {
           text_matches?: Array<{ fragment?: string }>;
         }>;
       };
-      return (payload.items ?? []).map((item) => ({
+      const items = (payload.items ?? []).map((item) => ({
         repository: item.repository?.full_name ?? repoFilter ?? "",
         path: item.path ?? "",
         url: item.html_url ?? "",
@@ -1272,6 +1314,10 @@ export class ConnectorsManager {
           .filter(Boolean)
           .slice(0, 3),
       }));
+      const totalCount = typeof payload.total_count === "number" ? payload.total_count : items.length;
+      const incompleteResults =
+        typeof payload.incomplete_results === "boolean" ? payload.incomplete_results : false;
+      return buildDiagnostics("rest_api", items, totalCount, incompleteResults);
     }
 
     const cliArgs = [
@@ -1290,13 +1336,13 @@ export class ConnectorsManager {
     if (!cliRes.ok || !cliRes.stdout) {
       throw new Error(cliRes.stderr || "GitHub CLI code search failed.");
     }
-    const items = JSON.parse(cliRes.stdout) as Array<{
+    const rawItems = JSON.parse(cliRes.stdout) as Array<{
       path?: string;
       url?: string;
       repository?: { nameWithOwner?: string };
       textMatches?: Array<{ fragment?: string }>;
     }>;
-    return items.map((item) => ({
+    const items = rawItems.map((item) => ({
       repository: item.repository?.nameWithOwner ?? repoFilter ?? "",
       path: item.path ?? "",
       url: item.url ?? "",
@@ -1305,6 +1351,22 @@ export class ConnectorsManager {
         .filter(Boolean)
         .slice(0, 3),
     }));
+    return buildDiagnostics("gh_cli", items, null, null);
+  }
+
+  async searchGitHubCode(
+    query: string,
+    options?: { repo?: string; limit?: number },
+  ): Promise<
+    Array<{
+      repository: string;
+      path: string;
+      url: string;
+      snippets: string[];
+    }>
+  > {
+    const result = await this.searchGitHubCodeWithDiagnostics(query, options);
+    return result.items;
   }
 
   // ---- 1Password Connector ----

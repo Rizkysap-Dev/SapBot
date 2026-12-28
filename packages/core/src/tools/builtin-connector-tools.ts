@@ -943,11 +943,11 @@ export function createConnectorTools(deps: BuiltinToolDeps): BuiltinTool[] {
       },
       execute: async (args) => {
         if (!deps.connectors) throw new Error("Connectors service is not available.");
-        const matches = await deps.connectors.searchGitHubCode(String(args.query ?? ""), {
+        const result = await deps.connectors.searchGitHubCodeWithDiagnostics(String(args.query ?? ""), {
           repo: typeof args.repo === "string" ? args.repo : undefined,
           limit: typeof args.limit === "number" ? args.limit : undefined,
         });
-        return JSON.stringify(matches, null, 2);
+        return JSON.stringify(result, null, 2);
       },
     },
     {

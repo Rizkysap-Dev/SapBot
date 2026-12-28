@@ -221,8 +221,11 @@ export {
   chunkDocumentText,
   extractTextFromPdfFile,
   getKnowledgeRagStatus,
+  type KnowledgeSearchDiagnostics,
+  type KnowledgeSearchWithDiagnosticsResult,
   reindexKnowledgeBase,
   searchKnowledgeBase,
+  searchKnowledgeBaseWithDiagnostics,
 } from "./services/knowledge-rag-service.js";
 export {
   getKnowledgeArchitectureSummary,
