@@ -138,7 +138,7 @@ describe("Phase 3A VPS Remote Parity Backend", () => {
 
   it("exposes browser takeover, recorder, frame, viewer input (with Admin PIN gate), voice status, and browser.state.updated WS events", async () => {
     const srv = await createTestServer("vps");
-    const adminPin = "4321";
+    const adminPin = "432109";
 
     let takeoverActive = false;
     let recording = false;

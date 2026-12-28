@@ -333,31 +333,15 @@ function HostSettings() {
       case "security_pin":
         return (
           <>
-            <AppSecuritySection
-              sectionMode="security"
-              client={client}
-              isVpsHost={isVpsHost}
-              pinEnabled={pinEnabled}
-              serverSettings={serverSettings}
-              sessionAdminPin={sessionAdminPin}
-              policyNotice={policyNotice}
-              palette={palette}
-              strings={strings}
-              styles={styles}
-              t={t}
-              onUpdatePersonalSettings={updatePersonalSettings}
-              onRefreshPinStatus={refreshPinStatus}
-              onLockNow={lockNow}
-              onSetServerSettings={setServerSettings}
-              onSetSessionAdminPin={setSessionAdminPin}
-              onSetPolicyNotice={setPolicyNotice}
-            />
             <HostTelemetryPolicySection
               sectionMode="security"
               client={client}
               isVpsHost={isVpsHost}
               isDeviceSession={Boolean(host?.deviceId || host?.username)}
               openPinEditorSignal={openPinEditorSignal}
+              pinEnabled={pinEnabled}
+              onRefreshPinStatus={refreshPinStatus}
+              onLockNow={lockNow}
               metrics={metrics}
               adminPinConfigured={adminPinConfigured}
               serverSettings={serverSettings}

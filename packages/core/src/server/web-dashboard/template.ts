@@ -225,9 +225,9 @@ export const WEB_DASHBOARD_HTML = `<!doctype html>
           <div id="pin-setup-banner" class="alert alert-warn hidden" role="status">
             <div class="row-gap">
               ${staticIcon("shieldAlert", 15)}
-              <span>Admin PIN is not configured yet on this host. Set an Admin PIN to enable ESTOP, approvals, and Daily Brief edits.</span>
+              <span>Security PIN is not configured yet on this host. Set a 6-digit Security PIN to enable ESTOP, approvals, and sensitive actions.</span>
             </div>
-            <button type="button" id="pin-setup-banner-btn" class="btn btn-primary btn-sm">Set Admin PIN</button>
+            <button type="button" id="pin-setup-banner-btn" class="btn btn-primary btn-sm">Set 6-Digit PIN</button>
           </div>
         </div>
 
@@ -344,8 +344,8 @@ export const WEB_DASHBOARD_HTML = `<!doctype html>
         </div>
 
         <div class="sheet-row sheet-row-static">
-          <span class="row-gap">${staticIcon("lock", 16)}<span>Session Admin PIN</span></span>
-          <input id="admin-pin-input" type="password" class="input input-sm" autocomplete="off" placeholder="Optional PIN" />
+          <span class="row-gap">${staticIcon("lock", 16)}<span>Session Security PIN</span></span>
+          <input id="admin-pin-input" type="password" inputmode="numeric" class="input input-sm" autocomplete="off" placeholder="6-digit PIN" />
         </div>
 
         <div class="row-gap">
@@ -358,14 +358,14 @@ export const WEB_DASHBOARD_HTML = `<!doctype html>
       </aside>
     </div>
 
-    <!-- Admin PIN Required Modal V2 -->
+    <!-- Security PIN Required Modal V2 -->
     <div id="pin-modal-backdrop" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="pin-modal-title">
       <form id="pin-modal-form" class="modal-card">
         <div class="modal-head">
           <span class="modal-icon-box">${staticIcon("lock", 18)}</span>
           <div class="min-w-0">
-            <h3 id="pin-modal-title" class="modal-title">Admin PIN Required</h3>
-            <p id="pin-modal-desc" class="muted tiny modal-desc">Enter your Remote Admin PIN to authorize this protected action.</p>
+            <h3 id="pin-modal-title" class="modal-title">Security PIN Required</h3>
+            <p id="pin-modal-desc" class="muted tiny modal-desc">Enter your 6-digit Security PIN (or legacy Admin PIN) to authorize this protected action.</p>
           </div>
         </div>
         <button type="button" id="pin-modal-passkey-btn" class="btn btn-primary btn-full hidden">
@@ -373,11 +373,11 @@ export const WEB_DASHBOARD_HTML = `<!doctype html>
           <span>Unlock with Passkey (Face ID / Touch ID)</span>
         </button>
         <label class="field">
-          <span class="eyebrow">Admin PIN</span>
+          <span class="eyebrow">6-Digit Security PIN</span>
           <div class="input-group has-trail">
             ${staticIcon("key", 15, "ico input-lead-ico")}
-            <input id="pin-modal-input" type="password" autocomplete="off" required placeholder="Enter Admin PIN" />
-            <button type="button" class="input-trail-btn" data-toggle-pw="pin-modal-input" aria-label="Show Admin PIN">${staticIcon("eye", 14)}</button>
+            <input id="pin-modal-input" type="password" inputmode="numeric" autocomplete="off" required placeholder="6-digit PIN (or legacy PIN)" />
+            <button type="button" class="input-trail-btn" data-toggle-pw="pin-modal-input" aria-label="Show Security PIN">${staticIcon("eye", 14)}</button>
           </div>
           <span class="tiny tertiary">Your PIN stays in memory for this browser tab only.</span>
         </label>

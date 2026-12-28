@@ -11,7 +11,7 @@ import type {
   ServerSettings,
   Workflow,
 } from "@sapbot/contracts";
-import { ArrowRight, Fingerprint, Lock, ShieldCheck, Unlock } from "lucide-react";
+import { ArrowRight, ChevronDown, ChevronRight, Fingerprint, Lock, ShieldCheck, Unlock } from "lucide-react";
 import type React from "react";
 import { useCallback, useEffect, useState } from "react";
 import type { BiometricAdminPinStatus } from "../../../../../shared/desktop-api.js";
@@ -254,7 +254,10 @@ export function MobileConnectTab({
           className="k3-surface flex flex-wrap items-center justify-between gap-2.5 border-amber-500/40 px-4 py-3 text-xs"
         >
           <span className="font-medium text-[var(--k3-text-primary)]">
-            {t("Enter Admin PIN to rotate pairing token:", "Masukkan PIN Admin untuk memutar token pairing:")}
+            {t(
+              "Enter Security PIN to rotate pairing token:",
+              "Masukkan PIN Keamanan untuk memutar token pairing:",
+            )}
           </span>
           <div className="flex flex-wrap items-center gap-2">
             <PasswordInput
@@ -263,7 +266,7 @@ export function MobileConnectTab({
               autoFocus
               value={pinPromptDraft}
               onChange={(e) => setPinPromptDraft(e.target.value)}
-              placeholder={t("Admin PIN", "PIN Admin")}
+              placeholder={t("6-digit PIN", "PIN 6 angka")}
               className="k3-input w-full px-2.5 py-1 text-xs"
             />
             <button
@@ -439,8 +442,8 @@ export function MobileConnectTab({
       {onOpenSecuritySettings ? (
         <SettingsCardGroup
           title={t(
-            "Server Security, Admin PIN & Active Devices",
-            "Keamanan Server, PIN Admin & Perangkat Aktif",
+            "Server Security, Security PIN & Active Devices",
+            "Keamanan Server, PIN Keamanan & Perangkat Aktif",
           )}
         >
           <div className="flex flex-wrap items-center justify-between gap-3 p-4 text-xs">
@@ -449,8 +452,8 @@ export function MobileConnectTab({
                 <ShieldCheck className="h-4 w-4 text-[#2CE58B]" />
                 <span>
                   {t(
-                    "Owner Account, Remote Admin PIN, Kill-Switch & Sessions",
-                    "Akun Owner, PIN Admin Server, Kill-Switch & Sesi Perangkat",
+                    "Owner Password, 6-Digit PIN, Kill-Switch & Sessions",
+                    "Password Owner, PIN 6 Angka, Kill-Switch & Sesi Perangkat",
                   )}
                 </span>
                 <span
@@ -461,14 +464,14 @@ export function MobileConnectTab({
                   }`}
                 >
                   {bridgeInfo.adminPinConfigured
-                    ? t("Admin PIN Active", "PIN Admin Aktif")
-                    : t("Admin PIN Not Set", "PIN Admin Belum Diatur")}
+                    ? t("6-Digit PIN Active", "PIN 6 Angka Aktif")
+                    : t("PIN Not Set", "PIN Belum Diatur")}
                 </span>
               </div>
               <p className="text-[11px] text-[var(--k3-text-secondary)]">
                 {t(
-                  "Manage Owner login credentials, configure Remote Admin PIN / Touch ID, review connected devices, or pause remote bridge access in Server Settings.",
-                  "Kelola akun login Owner, atur PIN Admin / Touch ID, tinjau perangkat terhubung, atau jeda akses bridge di Setelan Server.",
+                  "Manage Owner Password, 6-digit Security PIN / Touch ID, connected devices, and bridge access in Server Settings.",
+                  "Kelola Password Owner, PIN Keamanan 6 angka / Touch ID, perangkat terhubung, dan akses bridge di Setelan Server.",
                 )}
               </p>
             </div>
@@ -507,11 +510,17 @@ export function ServerSecurityAccessSection({
   onNotify,
 }: ServerSecurityAccessSectionProps): React.JSX.Element {
   const { t } = useI18n();
+  const [advancedSecurityOpen, setAdvancedSecurityOpen] = useState(false);
   const [currentAdminPinDraft, setCurrentAdminPinDraft] = useState("");
+  const [resetPinWithOwnerPassword, setResetPinWithOwnerPassword] = useState(false);
   const [adminPinDraft, setAdminPinDraft] = useState("");
   const [adminPinConfirmDraft, setAdminPinConfirmDraft] = useState("");
   const [adminPinOwnerPasswordDraft, setAdminPinOwnerPasswordDraft] = useState("");
   const [savingAdminPin, setSavingAdminPin] = useState(false);
+  const [ownerCurrentPasswordDraft, setOwnerCurrentPasswordDraft] = useState("");
+  const [ownerNewPasswordDraft, setOwnerNewPasswordDraft] = useState("");
+  const [ownerConfirmPasswordDraft, setOwnerConfirmPasswordDraft] = useState("");
+  const [savingOwnerPassword, setSavingOwnerPassword] = useState(false);
   const [biometricPinStatus, setBiometricPinStatus] = useState<BiometricAdminPinStatus | null>(null);
   const [enableBiometricSave, setEnableBiometricSave] = useState(true);
   const [unlockStatus, setUnlockStatus] = useState<AdminUnlockStatus | null>(null);
@@ -566,10 +575,15 @@ export function ServerSecurityAccessSection({
 
   useEffect(() => {
     setDevicesLoaded(false);
+    setAdvancedSecurityOpen(false);
     setCurrentAdminPinDraft("");
+    setResetPinWithOwnerPassword(false);
     setAdminPinDraft("");
     setAdminPinConfirmDraft("");
     setAdminPinOwnerPasswordDraft("");
+    setOwnerCurrentPasswordDraft("");
+    setOwnerNewPasswordDraft("");
+    setOwnerConfirmPasswordDraft("");
     setQuickUnlockOpen(false);
     setQuickUnlockPin("");
     void loadDevices();
@@ -583,6 +597,23 @@ export function ServerSecurityAccessSection({
 
   const isRemoteVps = isRemote || bridgeInfo.mode === "vps" || (!bridgeInfo.token && !bridgeInfo.pairingUrl);
   const vpsServerUrl = bridgeInfo.connectUrl ?? bridgeInfo.publicUrl ?? bridgeInfo.lanUrls[0] ?? "";
+  const currentComfortLevel: SecurityComfortLevel =
+    serverSettings?.securityComfortLevel ?? unlockStatus?.comfortLevel ?? "comfortable";
+  const currentComfortLabel =
+    currentComfortLevel === "strict"
+      ? t("Strict", "Ketat")
+      : currentComfortLevel === "balanced"
+        ? t("Balanced", "Seimbang")
+        : t("Comfortable", "Nyaman");
+  const biometricPrimaryLabel = biometricPinStatus?.touchIdAvailable
+    ? t("Touch ID / Mac Keychain", "Touch ID / Keychain Mac")
+    : t("Mac Keychain Unlock", "Kunci Keychain Mac");
+  const biometricActive = Boolean(
+    biometricPinStatus?.supported && biometricPinStatus.hasStoredPin && bridgeInfo.adminPinConfigured,
+  );
+  const remainingUnlockMinutes = unlockStatus?.unlocked
+    ? Math.max(1, Math.ceil(unlockStatus.remainingSeconds / 60))
+    : 0;
 
   const executeRotateToken = async (pin?: string) => {
     try {
@@ -641,16 +672,16 @@ export function ServerSecurityAccessSection({
           <span className="font-medium text-[var(--k3-text-primary)]">
             {pinPromptAction.kind === "rotate"
               ? t(
-                  "Enter Admin PIN to rotate pairing token:",
-                  "Masukkan PIN Admin untuk memutar token pairing:",
+                  "Enter Security PIN to rotate pairing token:",
+                  "Masukkan PIN Keamanan untuk memutar token pairing:",
                 )
               : t(
                   pinPromptAction.nextPaused
-                    ? "Enter Admin PIN to pause Mobile Bridge:"
-                    : "Enter Admin PIN to resume Mobile Bridge:",
+                    ? "Enter Security PIN to pause Mobile Bridge:"
+                    : "Enter Security PIN to resume Mobile Bridge:",
                   pinPromptAction.nextPaused
-                    ? "Masukkan PIN Admin untuk menjeda Bridge Seluler:"
-                    : "Masukkan PIN Admin untuk melanjutkan Bridge Seluler:",
+                    ? "Masukkan PIN Keamanan untuk menjeda Bridge Seluler:"
+                    : "Masukkan PIN Keamanan untuk melanjutkan Bridge Seluler:",
                 )}
           </span>
           <div className="flex flex-wrap items-center gap-2">
@@ -677,7 +708,7 @@ export function ServerSecurityAccessSection({
               autoFocus
               value={pinPromptDraft}
               onChange={(e) => setPinPromptDraft(e.target.value)}
-              placeholder={t("Admin PIN", "PIN Admin")}
+              placeholder={t("6-digit PIN", "PIN 6 angka")}
               className="k3-input w-full px-2.5 py-1 text-xs"
             />
             <button
@@ -709,692 +740,919 @@ export function ServerSecurityAccessSection({
         </div>
       ) : null}
 
-      {isRemoteVps ? (
-        <SettingsCardGroup title={t("Owner Account & Remote Access", "Akun Owner & Akses Remote")}>
-          <div className="space-y-3 p-4 text-xs">
-            <div className="flex flex-wrap items-center justify-between gap-2">
+      {/* 1. Compact Security Status Card (Always Visible) */}
+      <SettingsCardGroup title={t("Security Status", "Status Keamanan")}>
+        <div className="space-y-4 p-4 text-xs">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="flex items-start gap-2.5">
+              <div className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-emerald-500/30 bg-emerald-500/10 text-emerald-400">
+                <ShieldCheck className="h-4 w-4" />
+              </div>
               <div>
                 <div className="font-semibold text-[var(--k3-text-primary)]">
-                  {t("VPS Owner Login Protection", "Proteksi Login Owner VPS")}
+                  {t("2-Secret Protection Model", "Model Perlindungan 2 Sandi")}
                 </div>
                 <p className="mt-0.5 text-[11px] text-[var(--k3-text-secondary)]">
-                  {bridgeInfo.authConfigured
-                    ? t(
-                        "Owner username & password login is active on this VPS host. Rotate the bridge pairing token anytime if needed.",
-                        "Login username & password Owner sudah aktif di VPS ini. Putar token pairing kapan saja bila diperlukan.",
-                      )
-                    : t(
-                        "No Owner account is configured yet. Create an Owner username & password below to lock down public access.",
-                        "Akun Owner belum diatur. Buat username & password Owner di bawah untuk mengunci akses publik.",
-                      )}
+                  {t(
+                    "Owner Password for account login & PIN recovery + 1 six-digit PIN (with Touch ID / Passkey) for everything else.",
+                    "Password Owner untuk login akun & reset PIN + 1 PIN 6 angka (didukung Touch ID / Passkey) untuk semua aksi lain.",
+                  )}
                 </p>
               </div>
-              <span
-                className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium ${
-                  bridgeInfo.authConfigured
+            </div>
+            <span
+              className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium ${
+                bridgeInfo.paused
+                  ? "border border-rose-500/40 bg-rose-950/40 text-rose-300"
+                  : bridgeInfo.adminPinConfigured
                     ? "border border-emerald-500/40 bg-emerald-950/40 text-emerald-300"
                     : "border border-amber-500/40 bg-amber-950/40 text-amber-300"
+              }`}
+            >
+              {bridgeInfo.paused
+                ? t("Bridge Paused", "Bridge Dijeda")
+                : bridgeInfo.adminPinConfigured
+                  ? t("Protected", "Aman")
+                  : t("PIN Setup Needed", "Perlu Atur PIN")}
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+            <div className="sapbot-matte-inset rounded-xl border px-3 py-2.5">
+              <div className="text-[10.5px] font-medium text-[var(--k3-text-tertiary)]">
+                {t("6-Digit Security PIN", "PIN Keamanan 6 Angka")}
+              </div>
+              <div
+                className={`mt-0.5 text-xs font-semibold ${
+                  bridgeInfo.adminPinConfigured ? "text-emerald-400" : "text-amber-300"
                 }`}
               >
-                {bridgeInfo.authConfigured
-                  ? t("Owner Account Active", "Akun Owner Aktif")
-                  : t("Setup Needed", "Perlu Diatur")}
-              </span>
+                {bridgeInfo.adminPinConfigured ? t("Active", "Aktif") : t("Not Configured", "Belum Diatur")}
+              </div>
             </div>
-            {vpsServerUrl ? (
-              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--k3-border-subtle)] bg-[var(--k3-bg-pane)] px-3 py-2">
-                <span className="truncate font-mono text-[11px] text-sky-300">{vpsServerUrl}</span>
+            <div className="sapbot-matte-inset rounded-xl border px-3 py-2.5">
+              <div className="text-[10.5px] font-medium text-[var(--k3-text-tertiary)]">
+                {t("Biometrics / Keychain", "Biometrik / Keychain")}
+              </div>
+              <div
+                className={`mt-0.5 text-xs font-semibold ${
+                  biometricActive ? "text-emerald-400" : "text-[var(--k3-text-secondary)]"
+                }`}
+              >
+                {!biometricPinStatus?.supported
+                  ? t("Passkey / PIN", "Passkey / PIN")
+                  : biometricActive
+                    ? t("Active", "Aktif")
+                    : t("Off", "Nonaktif")}
+              </div>
+            </div>
+            <div className="sapbot-matte-inset rounded-xl border px-3 py-2.5">
+              <div className="text-[10.5px] font-medium text-[var(--k3-text-tertiary)]">
+                {t("Comfort Mode", "Mode Kenyamanan")}
+              </div>
+              <div className="mt-0.5 text-xs font-semibold text-[var(--k3-text-primary)]">
+                {currentComfortLabel}
+                {isRemoteVps && bridgeInfo.adminPinConfigured
+                  ? unlockStatus?.unlocked
+                    ? ` · ${t(`~${remainingUnlockMinutes}m`, `~${remainingUnlockMinutes} mnt`)}`
+                    : ` · ${t("Locked", "Terkunci")}`
+                  : ""}
+              </div>
+            </div>
+          </div>
+
+          {/* Primary Biometric / Unlock Control Bar */}
+          <div className="flex flex-wrap items-center justify-between gap-2.5 border-t border-[var(--k3-border-subtle)] pt-3">
+            <div className="flex items-center gap-2">
+              <Fingerprint className="h-4 w-4 text-[var(--k3-text-secondary)]" />
+              <div>
+                <div className="font-semibold text-[var(--k3-text-primary)]">{biometricPrimaryLabel}</div>
+                <p className="text-[11px] text-[var(--k3-text-tertiary)]">
+                  {!bridgeInfo.adminPinConfigured
+                    ? t(
+                        "Set a 6-digit Security PIN to enable 1-tap Touch ID / Keychain authorization.",
+                        "Atur PIN 6 angka untuk mengaktifkan otorisasi 1-ketuk Touch ID / Keychain.",
+                      )
+                    : biometricActive
+                      ? t(
+                          "Ready for 1-tap Vault, settings, and timed session unlock on this Mac.",
+                          "Siap dipakai untuk buka Brankas, setelan, dan sesi sementara di Mac ini.",
+                        )
+                      : t(
+                          "Verify your PIN once to unlock with Touch ID or Mac password automatically.",
+                          "Verifikasi PIN sekali agar akses berikutnya cukup pakai Touch ID atau password Mac.",
+                        )}
+                </p>
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              {!bridgeInfo.adminPinConfigured ? (
                 <button
                   type="button"
-                  onClick={() => {
-                    const pin = currentAdminPinDraft.trim();
-                    if (isRemoteVps && bridgeInfo.adminPinConfigured && !pin) {
-                      setPinPromptAction({ kind: "rotate" });
-                      return;
-                    }
-                    void executeRotateToken(pin || undefined);
-                  }}
-                  className="k3-cta-secondary shrink-0 rounded-lg px-2.5 py-1 text-[11px] font-medium"
+                  onClick={() => setAdvancedSecurityOpen(true)}
+                  className="sapbot-linear-cta rounded-lg px-3 py-1.5 text-xs font-semibold"
                 >
-                  {t("Rotate Pairing Token", "Putar Token Pairing")}
+                  {t("Set 6-Digit PIN", "Atur PIN 6 Angka")}
                 </button>
-              </div>
-            ) : null}
-            {bridgeInfo.authConfigured === false && onInitOwnerAccount ? (
+              ) : (
+                <>
+                  {biometricPinStatus?.supported ? (
+                    biometricActive ? (
+                      <button
+                        type="button"
+                        disabled={savingAdminPin}
+                        onClick={() => {
+                          void window.sapbot
+                            .clearAdminPinBiometric?.(activeServerId)
+                            .then((next) => {
+                              if (next) setBiometricPinStatus(next);
+                              setEnableBiometricSave(false);
+                              onNotify(
+                                t(
+                                  "Touch ID / Keychain unlock disabled for this host.",
+                                  "Buka Touch ID / Keychain dinonaktifkan untuk host ini.",
+                                ),
+                              );
+                            })
+                            .catch(() => {});
+                        }}
+                        className="k3-cta-secondary rounded-lg px-2.5 py-1.5 text-xs font-medium disabled:opacity-50"
+                      >
+                        {t("Disable Biometric", "Matikan Biometrik")}
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (isRemoteVps) {
+                            setQuickUnlockOpen(true);
+                          } else {
+                            setAdvancedSecurityOpen(true);
+                          }
+                        }}
+                        className="sapbot-linear-cta rounded-lg px-3 py-1.5 text-xs font-semibold"
+                      >
+                        {t("Enable Biometric", "Aktifkan Biometrik")}
+                      </button>
+                    )
+                  ) : null}
+
+                  {isRemoteVps ? (
+                    unlockStatus?.unlocked ? (
+                      <button
+                        type="button"
+                        disabled={quickUnlockBusy}
+                        onClick={() => {
+                          setQuickUnlockBusy(true);
+                          void window.sapbot.remote
+                            ?.lockAdminSession?.(false)
+                            .then((next) => {
+                              setUnlockStatus(next ?? null);
+                              onNotify(t("Admin session locked.", "Sesi Admin dikunci."), "info");
+                            })
+                            .catch((err) => {
+                              onNotify(
+                                err instanceof Error
+                                  ? err.message
+                                  : t("Failed to lock session.", "Gagal mengunci sesi."),
+                                "error",
+                              );
+                            })
+                            .finally(() => setQuickUnlockBusy(false));
+                        }}
+                        className="k3-cta-secondary inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium"
+                      >
+                        <Lock className="h-3.5 w-3.5" />
+                        {t("Lock Now", "Kunci Sekarang")}
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setQuickUnlockOpen((prev) => !prev)}
+                        className="k3-cta-secondary inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold"
+                      >
+                        <Unlock className="h-3.5 w-3.5" />
+                        {quickUnlockOpen ? t("Close", "Tutup") : t("Unlock Session", "Buka Sesi")}
+                      </button>
+                    )
+                  ) : null}
+                </>
+              )}
+            </div>
+          </div>
+
+          {isRemoteVps && bridgeInfo.adminPinConfigured && quickUnlockOpen && !unlockStatus?.unlocked ? (
+            <div className="space-y-2.5 rounded-xl border border-[var(--k3-border-subtle)] bg-[var(--k3-bg-pane)] p-3">
+              <BiometricAdminPinControl
+                targetId={activeServerId}
+                reason={t("unlock timed SapBot Admin session", "buka sesi Admin SapBot")}
+                triggerKey={`settings-unlock-${activeServerId}`}
+                autoPromptTouchId
+                disabled={quickUnlockBusy}
+                onUnlocked={(pin) => {
+                  setQuickUnlockBusy(true);
+                  void window.sapbot.remote
+                    ?.unlockAdminSession?.(pin)
+                    .then((next) => {
+                      setUnlockStatus(next ?? null);
+                      setQuickUnlockOpen(false);
+                      setQuickUnlockPin("");
+                      onNotify(t("Admin session unlocked.", "Sesi Admin terbuka."), "success");
+                    })
+                    .catch((err) => {
+                      onNotify(
+                        err instanceof Error ? err.message : t("Unlock failed.", "Gagal membuka sesi."),
+                        "error",
+                      );
+                    })
+                    .finally(() => setQuickUnlockBusy(false));
+                }}
+              />
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const clean = quickUnlockPin.trim();
+                  if (clean.length < 4 || quickUnlockBusy) return;
+                  setQuickUnlockBusy(true);
+                  void window.sapbot.remote
+                    ?.unlockAdminSession?.(clean)
+                    .then(async (next) => {
+                      setUnlockStatus(next ?? null);
+                      if (quickUnlockSaveKeychain && biometricPinStatus?.supported) {
+                        await window.sapbot.saveAdminPinBiometric?.(clean, activeServerId).catch(() => {});
+                        await loadBiometricPinStatus();
+                      }
+                      setQuickUnlockOpen(false);
+                      setQuickUnlockPin("");
+                      onNotify(t("Admin session unlocked.", "Sesi Admin terbuka."), "success");
+                    })
+                    .catch((err) => {
+                      onNotify(
+                        err instanceof Error
+                          ? err.message
+                          : t("Invalid Security PIN.", "PIN Keamanan salah."),
+                        "error",
+                      );
+                    })
+                    .finally(() => setQuickUnlockBusy(false));
+                }}
+                className="space-y-2"
+              >
+                <div className="flex flex-wrap items-center gap-2">
+                  <PasswordInput
+                    wrapperClassName="flex-1 min-w-[180px]"
+                    inputMode="numeric"
+                    value={quickUnlockPin}
+                    onChange={(e) => setQuickUnlockPin(e.target.value)}
+                    placeholder={t(
+                      "6-digit Security PIN (or legacy PIN)",
+                      "PIN Keamanan 6 angka (atau PIN lama)",
+                    )}
+                    className="k3-input w-full px-2.5 py-1.5 font-mono text-xs"
+                  />
+                  <button
+                    type="submit"
+                    disabled={quickUnlockBusy || quickUnlockPin.trim().length < 4}
+                    className="k3-cta-primary px-3 py-1.5 text-xs disabled:opacity-50"
+                  >
+                    {quickUnlockBusy ? t("Verifying...", "Memverifikasi...") : t("Unlock", "Buka")}
+                  </button>
+                </div>
+                {biometricPinStatus?.supported && !biometricPinStatus.hasStoredPin ? (
+                  <K3Checkbox
+                    checked={quickUnlockSaveKeychain}
+                    onChange={setQuickUnlockSaveKeychain}
+                    className="text-[11px] text-[var(--k3-text-secondary)]"
+                    label={
+                      biometricPinStatus.touchIdAvailable
+                        ? t(
+                            "Save in Mac Keychain so Touch ID unlocks automatically next time",
+                            "Simpan di Keychain Mac agar lain kali Touch ID membuka otomatis",
+                          )
+                        : t(
+                            "Save in Mac Keychain for quick Mac login password unlock",
+                            "Simpan di Keychain Mac untuk buka cepat pakai Password Mac",
+                          )
+                    }
+                  />
+                ) : null}
+              </form>
+            </div>
+          ) : null}
+
+          {isRemoteVps && bridgeInfo.authConfigured === false && onInitOwnerAccount ? (
+            <div className="border-t border-[var(--k3-border-subtle)] pt-3">
               <VpsOwnerSetupCard
                 adminPinConfigured={bridgeInfo.adminPinConfigured}
                 externalAdminPin={currentAdminPinDraft}
                 onInitOwnerAccount={onInitOwnerAccount}
                 onNotify={onNotify}
               />
-            ) : null}
-          </div>
-        </SettingsCardGroup>
-      ) : null}
-
-      <SettingsCardGroup
-        title={t("Security Comfort & Timed Unlock Session", "Mode Kenyamanan Keamanan & Sesi Unlock")}
-      >
-        <div className="space-y-4 p-4 text-xs">
-          <div className="space-y-2">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <div className="font-semibold text-[var(--k3-text-primary)]">
-                  {t("Admin Security Comfort Level", "Level Kenyamanan Keamanan Admin")}
-                </div>
-                <p className="mt-0.5 text-[11px] text-[var(--k3-text-tertiary)]">
-                  {(serverSettings?.securityComfortLevel ?? unlockStatus?.comfortLevel ?? "comfortable") ===
-                  "comfortable"
-                    ? t(
-                        "Comfortable: daily chat, channels, workflows, MCP & skills run without PIN; Vault & host settings unlock once per session.",
-                        "Nyaman: chat, channel, workflow, MCP & skill jalan tanpa PIN; Brankas & pengaturan host cukup 1× buka per sesi.",
-                      )
-                    : (serverSettings?.securityComfortLevel ?? unlockStatus?.comfortLevel) === "balanced"
-                      ? t(
-                          "Balanced: daily workspace runs without PIN; integrations, Vault & settings unlock once per session.",
-                          "Seimbang: aktivitas harian tanpa PIN; integrasi, Brankas & pengaturan perlu 1× buka per sesi.",
-                        )
-                      : t(
-                          "Strict: all protected host mutations require an unlocked session or direct Admin PIN.",
-                          "Ketat: semua perubahan host memerlukan sesi terbuka atau konfirmasi PIN Admin langsung.",
-                        )}
-                </p>
-              </div>
-              <div className="flex flex-wrap items-center gap-1.5">
-                {(
-                  [
-                    { id: "comfortable", en: "Comfortable", idLabel: "Nyaman" },
-                    { id: "balanced", en: "Balanced", idLabel: "Seimbang" },
-                    { id: "strict", en: "Strict", idLabel: "Ketat" },
-                  ] as const
-                ).map((opt) => {
-                  const currentLevel: SecurityComfortLevel =
-                    serverSettings?.securityComfortLevel ?? unlockStatus?.comfortLevel ?? "comfortable";
-                  const active = currentLevel === opt.id;
-                  return (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      disabled={comfortBusy || !onUpdateServer}
-                      onClick={() => {
-                        if (active || !onUpdateServer) return;
-                        setComfortBusy(true);
-                        void onUpdateServer({ securityComfortLevel: opt.id })
-                          .then(async () => {
-                            await loadUnlockStatus();
-                            onNotify(
-                              t("Security comfort level updated.", "Level kenyamanan keamanan diperbarui."),
-                              "success",
-                            );
-                          })
-                          .catch((err) => {
-                            onNotify(
-                              err instanceof Error
-                                ? err.message
-                                : t(
-                                    "Failed to update security comfort level.",
-                                    "Gagal mengubah level keamanan.",
-                                  ),
-                              "error",
-                            );
-                          })
-                          .finally(() => setComfortBusy(false));
-                      }}
-                      className={`rounded-lg px-2.5 py-1 text-[11px] font-medium transition disabled:opacity-50 ${
-                        active
-                          ? "sapbot-linear-cta font-semibold"
-                          : "k3-cta-secondary text-[var(--k3-text-secondary)]"
-                      }`}
-                    >
-                      {t(opt.en, opt.idLabel)}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          </div>
-
-          <div className="border-t border-[var(--k3-border-subtle)] pt-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <div className="font-semibold text-[var(--k3-text-primary)]">
-                  {t("Admin Unlock Session Duration", "Durasi Sesi Unlock Admin")}
-                </div>
-                <p className="mt-0.5 text-[11px] text-[var(--k3-text-tertiary)]">
-                  {t(
-                    "How long sensitive actions stay unlocked on a device after verifying once with Touch ID, Face ID, Passkey, or PIN.",
-                    "Lama akses sensitif tetap terbuka di satu perangkat setelah verifikasi sekali dengan Touch ID, Face ID, Passkey, atau PIN.",
-                  )}
-                </p>
-              </div>
-              <div className="flex flex-wrap items-center gap-1.5">
-                {(
-                  [
-                    { ttl: 0, en: "Always ask", idLabel: "Selalu tanya" },
-                    { ttl: 15, en: "15m", idLabel: "15 mnt" },
-                    { ttl: 30, en: "30m", idLabel: "30 mnt" },
-                    { ttl: 60, en: "1h", idLabel: "1 jam" },
-                    { ttl: 480, en: "8h", idLabel: "8 jam" },
-                  ] as const
-                ).map((opt) => {
-                  const currentTtl = serverSettings?.adminUnlockTtlMinutes ?? unlockStatus?.ttlMinutes ?? 30;
-                  const active = currentTtl === opt.ttl;
-                  return (
-                    <button
-                      key={opt.ttl}
-                      type="button"
-                      disabled={comfortBusy || !onUpdateServer}
-                      onClick={() => {
-                        if (active || !onUpdateServer) return;
-                        setComfortBusy(true);
-                        void onUpdateServer({ adminUnlockTtlMinutes: opt.ttl })
-                          .then(async () => {
-                            await loadUnlockStatus();
-                            onNotify(
-                              t("Admin unlock duration updated.", "Durasi sesi unlock Admin diperbarui."),
-                              "success",
-                            );
-                          })
-                          .catch((err) => {
-                            onNotify(
-                              err instanceof Error
-                                ? err.message
-                                : t("Failed to update unlock duration.", "Gagal mengubah durasi sesi."),
-                              "error",
-                            );
-                          })
-                          .finally(() => setComfortBusy(false));
-                      }}
-                      className={`rounded-lg px-2.5 py-1 text-[11px] font-medium transition disabled:opacity-50 ${
-                        active
-                          ? "sapbot-linear-cta font-semibold"
-                          : "k3-cta-secondary text-[var(--k3-text-secondary)]"
-                      }`}
-                    >
-                      {t(opt.en, opt.idLabel)}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          </div>
-
-          {isRemoteVps && bridgeInfo.adminPinConfigured ? (
-            <div className="space-y-2.5 border-t border-[var(--k3-border-subtle)] pt-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  {unlockStatus?.unlocked ? (
-                    <Unlock className="h-4 w-4 text-emerald-400" />
-                  ) : (
-                    <Lock className="h-4 w-4 text-[var(--k3-text-tertiary)]" />
-                  )}
-                  <div>
-                    <div className="font-semibold text-[var(--k3-text-primary)]">
-                      {unlockStatus?.unlocked
-                        ? t(
-                            `Admin Session Unlocked (~${Math.max(1, Math.ceil(unlockStatus.remainingSeconds / 60))}m remaining)`,
-                            `Sesi Admin Terbuka (sisa ~${Math.max(1, Math.ceil(unlockStatus.remainingSeconds / 60))} menit)`,
-                          )
-                        : t("Admin Session Locked", "Sesi Admin Terkunci")}
-                    </div>
-                    <p className="text-[11px] text-[var(--k3-text-tertiary)]">
-                      {unlockStatus?.unlocked
-                        ? t(
-                            "Sensitive actions on this Mac will proceed smoothly without re-prompting until locked or expired.",
-                            "Aksi sensitif dari Mac ini berjalan lancar tanpa menanya ulang sampai dikunci atau kedaluwarsa.",
-                          )
-                        : t(
-                            "Unlock once with Touch ID or Admin PIN to work smoothly across Vault, Providers, and Server settings.",
-                            "Buka sekali pakai Touch ID atau PIN Admin agar akses Brankas, Penyedia AI, dan Setelan lancar.",
-                          )}
-                    </p>
-                  </div>
-                </div>
-                <div className="flex flex-wrap items-center gap-1.5">
-                  {unlockStatus?.unlocked ? (
-                    <button
-                      type="button"
-                      disabled={quickUnlockBusy}
-                      onClick={() => {
-                        setQuickUnlockBusy(true);
-                        void window.sapbot.remote
-                          ?.lockAdminSession?.(false)
-                          .then((next) => {
-                            setUnlockStatus(next ?? null);
-                            onNotify(t("Admin session locked.", "Sesi Admin dikunci."), "info");
-                          })
-                          .catch((err) => {
-                            onNotify(
-                              err instanceof Error
-                                ? err.message
-                                : t("Failed to lock session.", "Gagal mengunci sesi."),
-                              "error",
-                            );
-                          })
-                          .finally(() => setQuickUnlockBusy(false));
-                      }}
-                      className="k3-cta-secondary inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-[11px] font-medium"
-                    >
-                      <Lock className="h-3 w-3" />
-                      {t("Lock Now", "Kunci Sekarang")}
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => setQuickUnlockOpen((prev) => !prev)}
-                      className="sapbot-linear-cta inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-[11px] font-semibold"
-                    >
-                      <Unlock className="h-3 w-3" />
-                      {quickUnlockOpen ? t("Close", "Tutup") : t("Unlock Session", "Buka Sesi")}
-                    </button>
-                  )}
-                </div>
-              </div>
-
-              {quickUnlockOpen && !unlockStatus?.unlocked ? (
-                <div className="space-y-2.5 rounded-xl border border-[var(--k3-border-subtle)] bg-[var(--k3-bg-pane)] p-3">
-                  <BiometricAdminPinControl
-                    targetId={activeServerId}
-                    reason={t("unlock timed SapBot Admin session", "buka sesi Admin SapBot")}
-                    triggerKey={`settings-unlock-${activeServerId}`}
-                    autoPromptTouchId
-                    disabled={quickUnlockBusy}
-                    onUnlocked={(pin) => {
-                      setQuickUnlockBusy(true);
-                      void window.sapbot.remote
-                        ?.unlockAdminSession?.(pin)
-                        .then((next) => {
-                          setUnlockStatus(next ?? null);
-                          setQuickUnlockOpen(false);
-                          setQuickUnlockPin("");
-                          onNotify(t("Admin session unlocked.", "Sesi Admin terbuka."), "success");
-                        })
-                        .catch((err) => {
-                          onNotify(
-                            err instanceof Error ? err.message : t("Unlock failed.", "Gagal membuka sesi."),
-                            "error",
-                          );
-                        })
-                        .finally(() => setQuickUnlockBusy(false));
-                    }}
-                  />
-                  <form
-                    onSubmit={(e) => {
-                      e.preventDefault();
-                      const clean = quickUnlockPin.trim();
-                      if (clean.length < 4 || quickUnlockBusy) return;
-                      setQuickUnlockBusy(true);
-                      void window.sapbot.remote
-                        ?.unlockAdminSession?.(clean)
-                        .then(async (next) => {
-                          setUnlockStatus(next ?? null);
-                          if (quickUnlockSaveKeychain && biometricPinStatus?.supported) {
-                            await window.sapbot
-                              .saveAdminPinBiometric?.(clean, activeServerId)
-                              .catch(() => {});
-                            await loadBiometricPinStatus();
-                          }
-                          setQuickUnlockOpen(false);
-                          setQuickUnlockPin("");
-                          onNotify(t("Admin session unlocked.", "Sesi Admin terbuka."), "success");
-                        })
-                        .catch((err) => {
-                          onNotify(
-                            err instanceof Error ? err.message : t("Invalid Admin PIN.", "PIN Admin salah."),
-                            "error",
-                          );
-                        })
-                        .finally(() => setQuickUnlockBusy(false));
-                    }}
-                    className="space-y-2"
-                  >
-                    <div className="flex flex-wrap items-center gap-2">
-                      <PasswordInput
-                        wrapperClassName="flex-1 min-w-[180px]"
-                        value={quickUnlockPin}
-                        onChange={(e) => setQuickUnlockPin(e.target.value)}
-                        placeholder={t("Enter Admin PIN (4–32 chars)", "Masukkan PIN Admin (4–32 karakter)")}
-                        className="k3-input w-full px-2.5 py-1.5 font-mono text-xs"
-                      />
-                      <button
-                        type="submit"
-                        disabled={quickUnlockBusy || quickUnlockPin.trim().length < 4}
-                        className="k3-cta-primary px-3 py-1.5 text-xs disabled:opacity-50"
-                      >
-                        {quickUnlockBusy ? t("Verifying...", "Memverifikasi...") : t("Unlock", "Buka")}
-                      </button>
-                    </div>
-                    {biometricPinStatus?.supported && !biometricPinStatus.hasStoredPin ? (
-                      <K3Checkbox
-                        checked={quickUnlockSaveKeychain}
-                        onChange={setQuickUnlockSaveKeychain}
-                        className="text-[11px] text-[var(--k3-text-secondary)]"
-                        label={
-                          biometricPinStatus.touchIdAvailable
-                            ? t(
-                                "Save in Mac Keychain so Touch ID unlocks automatically next time",
-                                "Simpan di Keychain Mac agar lain kali Touch ID membuka otomatis",
-                              )
-                            : t(
-                                "Save in Mac Keychain for quick Mac login password unlock",
-                                "Simpan di Keychain Mac untuk buka cepat pakai Password Mac",
-                              )
-                        }
-                      />
-                    ) : null}
-                  </form>
-                </div>
-              ) : null}
             </div>
           ) : null}
         </div>
       </SettingsCardGroup>
 
-      <SettingsCardGroup
-        title={t("Server Admin PIN & Bridge Kill-Switch", "PIN Admin Server & Kill-Switch Bridge")}
-      >
-        <SettingsSwitchRow
-          title={t("Pause Mobile Bridge Access", "Jeda Akses Bridge Seluler")}
-          description={
-            isRemoteVps
-              ? t(
-                  "Immediately disconnect and block mobile clients (for example if your phone is lost or stolen). Requires Remote Admin PIN.",
-                  "Langsung putus dan blokir klien seluler (misalnya jika ponsel hilang/dicuri). Membutuhkan PIN Admin Jarak Jauh.",
-                )
-              : t(
-                  "Immediately disconnect and block all paired phones (for example if your phone is lost or stolen) without deleting chats or forcing token re-pairing.",
-                  "Langsung putus dan blokir semua ponsel tertaut (misalnya jika ponsel hilang/dicuri) tanpa menghapus riwayat obrolan atau perlu scan QR ulang.",
-                )
-          }
-          checked={bridgeInfo.paused}
-          onChange={(checked) => {
-            if (togglingBridgePause) return;
-            const pin = currentAdminPinDraft.trim();
-            if (isRemoteVps && bridgeInfo.adminPinConfigured && !pin) {
-              setPinPromptAction({ kind: "pause", nextPaused: checked });
-              return;
-            }
-            executePauseBridge(checked, isRemoteVps ? pin || undefined : undefined);
-          }}
-        />
-
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (savingAdminPin) return;
-            const pin = adminPinDraft.trim();
-            const confirmPin = adminPinConfirmDraft.trim();
-            if (pin.length < 4 || pin.length > 32) {
-              onNotify(
-                t("Admin PIN must be 4 to 32 characters.", "PIN Admin harus 4 sampai 32 karakter."),
-                "error",
-              );
-              return;
-            }
-            if (pin !== confirmPin) {
-              onNotify(t("Admin PIN confirmation does not match.", "Konfirmasi PIN tidak cocok."), "error");
-              return;
-            }
-            setSavingAdminPin(true);
-            void onSetBridgeAdminPin(
-              pin,
-              adminPinOwnerPasswordDraft.trim() || undefined,
-              currentAdminPinDraft.trim() || undefined,
-            )
-              .then(async () => {
-                if (biometricPinStatus?.supported) {
-                  if (enableBiometricSave) {
-                    await window.sapbot.saveAdminPinBiometric?.(pin, activeServerId).catch(() => {});
-                  } else {
-                    await window.sapbot.clearAdminPinBiometric?.(activeServerId).catch(() => {});
-                  }
-                  await loadBiometricPinStatus();
-                }
-                setCurrentAdminPinDraft("");
-                setAdminPinDraft("");
-                setAdminPinConfirmDraft("");
-                setAdminPinOwnerPasswordDraft("");
-                onNotify(t("Remote Admin PIN saved.", "PIN Admin Jarak Jauh disimpan."));
-              })
-              .catch((err) => {
-                onNotify(err instanceof Error ? err.message : "Failed to save PIN");
-              })
-              .finally(() => setSavingAdminPin(false));
-          }}
-          className="space-y-3 p-4"
+      {/* 2. Collapsible Advanced Security Accordion */}
+      <div className="k3-surface overflow-hidden rounded-2xl">
+        <button
+          type="button"
+          aria-expanded={advancedSecurityOpen}
+          onClick={() => setAdvancedSecurityOpen((prev) => !prev)}
+          className="k3-row-hover flex w-full items-center justify-between gap-3 px-4 py-3.5 text-left"
         >
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <div className="text-xs font-semibold text-[var(--k3-text-primary)]">
-                {t("Remote Admin PIN", "PIN Admin Jarak Jauh")}
-              </div>
-              <p className="mt-0.5 text-[11px] text-[var(--k3-text-tertiary)]">
-                {isRemoteVps
-                  ? t(
-                      "Required when creating full-access agents, elevating privileges, enabling Computer Use, opening Remote Screen, rotating tokens, pausing bridge access, or publishing sites. Stored salted-hashed on this VPS.",
-                      "Diminta saat membuat bot full-access, menaikkan izin, mengaktifkan Computer Use, membuka Layar VPS, memutar token, menjeda akses bridge, atau publish situs. Disimpan ter-hash di VPS ini.",
-                    )
-                  : t(
-                      "Required from mobile when creating full-access agents, elevating privileges, enabling Computer Use, enabling Remote Desktop, or publishing sites. Stored salted-hashed only on this Mac.",
-                      "Diminta di HP saat membuat bot full-access, menaikkan izin, mengaktifkan Computer Use, mengaktifkan Remote Desktop, atau publish situs. Disimpan ter-hash hanya di Mac ini.",
-                    )}
-              </p>
+          <div className="min-w-0 flex-1">
+            <div className="text-xs font-semibold text-[var(--k3-text-primary)]">
+              {t("Advanced Security", "Pengaturan Keamanan Lanjutan")}
             </div>
-            <div className="flex flex-wrap items-center gap-1.5">
-              {biometricPinStatus?.supported &&
-              biometricPinStatus.hasStoredPin &&
-              bridgeInfo.adminPinConfigured ? (
-                <span className="inline-flex items-center gap-1 rounded-full border border-[#5E6AD2]/40 bg-[#5E6AD2]/15 px-2.5 py-0.5 text-[11px] font-medium text-[#A5B4FC]">
-                  <Fingerprint className="h-3 w-3" />
-                  {biometricPinStatus.touchIdAvailable
-                    ? t("Touch ID / Mac PW Active", "Touch ID / PW Mac Aktif")
-                    : t("Mac PW Unlock Active", "Buka PW Mac Aktif")}
-                </span>
-              ) : null}
-              <span
-                className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium ${
-                  bridgeInfo.adminPinConfigured
-                    ? "border border-emerald-500/40 bg-emerald-950/40 text-emerald-300"
-                    : "border border-amber-500/40 bg-amber-950/40 text-amber-300"
-                }`}
-              >
-                {bridgeInfo.adminPinConfigured
-                  ? t("PIN Configured", "PIN Aktif")
-                  : t("Not Configured (Blocked)", "Belum Diatur (Diblokir)")}
-              </span>
-            </div>
+            <p className="mt-0.5 text-[11px] text-[var(--k3-text-tertiary)]">
+              {t(
+                "6-digit PIN, Owner password, Comfort Mode, unlock session duration & Bridge Kill-Switch",
+                "Form PIN 6 angka, ganti Password Owner, Mode Kenyamanan, durasi sesi unlock & Bridge Kill-Switch",
+              )}
+            </p>
           </div>
+          {advancedSecurityOpen ? (
+            <ChevronDown className="h-4 w-4 shrink-0 text-[var(--k3-text-secondary)]" />
+          ) : (
+            <ChevronRight className="h-4 w-4 shrink-0 text-[var(--k3-text-secondary)]" />
+          )}
+        </button>
 
-          {isRemoteVps && bridgeInfo.adminPinConfigured ? (
-            <div className="space-y-2">
-              <BiometricAdminPinControl
-                targetId={activeServerId}
-                reason={t("fill your current Remote Admin PIN", "isi PIN Admin Remote saat ini")}
-                disabled={savingAdminPin}
-                onUnlocked={(unlockedPin) => {
-                  setCurrentAdminPinDraft(unlockedPin);
-                  onNotify(t("Current Admin PIN unlocked.", "PIN Admin saat ini terisi."));
+        {advancedSecurityOpen ? (
+          <div className="divide-y divide-[var(--k3-border-subtle)] border-t border-[var(--k3-border-subtle)]">
+            {/* 2a. 6-Digit Security PIN Form */}
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (savingAdminPin) return;
+                const pin = adminPinDraft.trim();
+                const confirmPin = adminPinConfirmDraft.trim();
+                if (!/^\d{6}$/.test(pin)) {
+                  onNotify(
+                    t(
+                      "Security PIN must be exactly 6 numeric digits (0-9).",
+                      "PIN Keamanan harus tepat 6 digit angka (0–9).",
+                    ),
+                    "error",
+                  );
+                  return;
+                }
+                if (pin !== confirmPin) {
+                  onNotify(t("PIN confirmation does not match.", "Konfirmasi PIN tidak cocok."), "error");
+                  return;
+                }
+                const useOwnerReset = Boolean(
+                  bridgeInfo.adminPinConfigured &&
+                    resetPinWithOwnerPassword &&
+                    bridgeInfo.authConfigured !== false,
+                );
+                if (useOwnerReset && !adminPinOwnerPasswordDraft.trim()) {
+                  onNotify(
+                    t(
+                      "Enter your Owner Account Password to reset the 6-digit PIN.",
+                      "Masukkan Password Akun Owner Anda untuk mereset PIN 6 angka.",
+                    ),
+                    "error",
+                  );
+                  return;
+                }
+                setSavingAdminPin(true);
+                void onSetBridgeAdminPin(
+                  pin,
+                  useOwnerReset || !bridgeInfo.adminPinConfigured
+                    ? adminPinOwnerPasswordDraft.trim() || undefined
+                    : undefined,
+                  useOwnerReset ? undefined : currentAdminPinDraft.trim() || undefined,
+                )
+                  .then(async () => {
+                    if (biometricPinStatus?.supported) {
+                      if (enableBiometricSave) {
+                        await window.sapbot.saveAdminPinBiometric?.(pin, activeServerId).catch(() => {});
+                      } else {
+                        await window.sapbot.clearAdminPinBiometric?.(activeServerId).catch(() => {});
+                      }
+                      await loadBiometricPinStatus();
+                    }
+                    setCurrentAdminPinDraft("");
+                    setResetPinWithOwnerPassword(false);
+                    setAdminPinDraft("");
+                    setAdminPinConfirmDraft("");
+                    setAdminPinOwnerPasswordDraft("");
+                    onNotify(t("6-digit Security PIN saved.", "PIN Keamanan 6 angka disimpan."), "success");
+                  })
+                  .catch((err) => {
+                    onNotify(err instanceof Error ? err.message : "Failed to save PIN", "error");
+                  })
+                  .finally(() => setSavingAdminPin(false));
+              }}
+              className="space-y-3 p-4 text-xs"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <div className="font-semibold text-[var(--k3-text-primary)]">
+                    {t("6-Digit Security PIN", "PIN Keamanan 6 Angka")}
+                  </div>
+                  <p className="mt-0.5 text-[11px] text-[var(--k3-text-tertiary)]">
+                    {t(
+                      "Single 6-digit numeric PIN for Vault, settings, Turbo, checkpoints, and governance. Existing 4–32 char PINs still verify until replaced.",
+                      "Satu PIN 6 digit angka untuk Brankas, pengaturan, Turbo, checkpoint, dan tata kelola. PIN lama 4–32 karakter tetap kompatibel sampai diganti.",
+                    )}
+                  </p>
+                </div>
+                {bridgeInfo.adminPinConfigured && bridgeInfo.authConfigured !== false ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setResetPinWithOwnerPassword((prev) => !prev);
+                      setCurrentAdminPinDraft("");
+                      setAdminPinOwnerPasswordDraft("");
+                    }}
+                    className="k3-cta-secondary rounded-lg px-2.5 py-1 text-[11px] font-medium"
+                  >
+                    {resetPinWithOwnerPassword
+                      ? t("Use Current PIN", "Pakai PIN Saat Ini")
+                      : t("Forgot PIN? Reset via Owner Password", "Lupa PIN? Reset pakai Password Owner")}
+                  </button>
+                ) : null}
+              </div>
+
+              {bridgeInfo.adminPinConfigured ? (
+                resetPinWithOwnerPassword && bridgeInfo.authConfigured !== false ? (
+                  <PasswordInput
+                    aria-label={t("Owner Account Password", "Password Akun Owner")}
+                    value={adminPinOwnerPasswordDraft}
+                    onChange={(e) => setAdminPinOwnerPasswordDraft(e.target.value)}
+                    placeholder={t(
+                      "Enter Owner Account Password to reset PIN",
+                      "Masukkan Password Akun Owner untuk mereset PIN",
+                    )}
+                    className="k3-input w-full rounded-xl px-3 py-2 text-xs"
+                  />
+                ) : isRemoteVps ? (
+                  <div className="space-y-2">
+                    <BiometricAdminPinControl
+                      targetId={activeServerId}
+                      reason={t("fill your current Security PIN", "isi PIN Keamanan saat ini")}
+                      disabled={savingAdminPin}
+                      onUnlocked={(unlockedPin) => {
+                        setCurrentAdminPinDraft(unlockedPin);
+                        onNotify(t("Current PIN unlocked.", "PIN saat ini terisi."));
+                      }}
+                    />
+                    <PasswordInput
+                      aria-label={t("Current PIN", "PIN Saat Ini")}
+                      inputMode="numeric"
+                      value={currentAdminPinDraft}
+                      onChange={(e) => setCurrentAdminPinDraft(e.target.value)}
+                      placeholder={t(
+                        "Current PIN (6-digit or legacy 4–32 chars)",
+                        "PIN saat ini (6 angka atau PIN lama 4–32 karakter)",
+                      )}
+                      className="k3-input w-full rounded-xl px-3 py-2 text-xs"
+                    />
+                  </div>
+                ) : null
+              ) : isRemoteVps && bridgeInfo.authConfigured !== false ? (
+                <PasswordInput
+                  aria-label={t("Owner Account Password", "Password Akun Owner")}
+                  value={adminPinOwnerPasswordDraft}
+                  onChange={(e) => setAdminPinOwnerPasswordDraft(e.target.value)}
+                  placeholder={t(
+                    "Owner password (required when signed in with Owner account)",
+                    "Password Owner (wajib jika masuk pakai akun Owner)",
+                  )}
+                  className="k3-input w-full rounded-xl px-3 py-2 text-xs"
+                />
+              ) : null}
+
+              <div className="grid gap-2 sm:grid-cols-2">
+                {(() => {
+                  const pinTrimmed = adminPinDraft.trim();
+                  const pinInvalid = pinTrimmed.length > 0 && !/^\d{6}$/.test(pinTrimmed);
+                  const confirmInvalid =
+                    adminPinConfirmDraft.length > 0 && pinTrimmed !== adminPinConfirmDraft.trim();
+                  return (
+                    <>
+                      <PasswordInput
+                        aria-label={t("New 6-digit PIN", "PIN baru 6 angka")}
+                        aria-invalid={pinInvalid}
+                        inputMode="numeric"
+                        maxLength={6}
+                        value={adminPinDraft}
+                        onChange={(e) => setAdminPinDraft(e.target.value.replace(/[^0-9]/g, "").slice(0, 6))}
+                        placeholder={t(
+                          bridgeInfo.adminPinConfigured ? "New 6-digit PIN" : "Create 6-digit PIN",
+                          bridgeInfo.adminPinConfigured ? "PIN baru (6 angka)" : "Buat PIN (6 angka)",
+                        )}
+                        className={`k3-input w-full rounded-xl px-3 py-2 font-mono text-xs ${pinInvalid ? "k3-input-error" : ""}`}
+                      />
+                      <PasswordInput
+                        aria-label={t("Confirm 6-digit PIN", "Konfirmasi PIN 6 angka")}
+                        aria-invalid={confirmInvalid}
+                        inputMode="numeric"
+                        maxLength={6}
+                        value={adminPinConfirmDraft}
+                        onChange={(e) =>
+                          setAdminPinConfirmDraft(e.target.value.replace(/[^0-9]/g, "").slice(0, 6))
+                        }
+                        placeholder={t("Confirm 6-digit PIN", "Konfirmasi PIN 6 angka")}
+                        className={`k3-input w-full rounded-xl px-3 py-2 font-mono text-xs ${confirmInvalid ? "k3-input-error" : ""}`}
+                      />
+                    </>
+                  );
+                })()}
+              </div>
+
+              {biometricPinStatus?.supported ? (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--k3-border-subtle)] bg-[var(--k3-bg-pane)] px-3 py-2 text-[11px]">
+                  <K3Checkbox
+                    checked={enableBiometricSave}
+                    onChange={setEnableBiometricSave}
+                    label={
+                      <span className="text-[11px] text-[var(--k3-text-secondary)]">
+                        {biometricPinStatus.touchIdAvailable
+                          ? t(
+                              "Store encrypted PIN in Mac Keychain (unlock with Touch ID or Mac password)",
+                              "Simpan PIN di Keychain Mac (buka pakai Touch ID / Password Mac)",
+                            )
+                          : t(
+                              "Store encrypted PIN in Mac Keychain (unlock with Mac login password)",
+                              "Simpan PIN di Keychain Mac (buka pakai Password Login Mac)",
+                            )}
+                      </span>
+                    }
+                  />
+                </div>
+              ) : null}
+
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="submit"
+                  disabled={savingAdminPin}
+                  className="sapbot-linear-cta rounded-xl px-3 py-1.5 text-xs font-semibold transition disabled:opacity-50"
+                >
+                  {savingAdminPin
+                    ? t("Saving...", "Menyimpan...")
+                    : bridgeInfo.adminPinConfigured
+                      ? resetPinWithOwnerPassword
+                        ? t("Reset 6-Digit PIN", "Reset PIN 6 Angka")
+                        : t("Update 6-Digit PIN", "Perbarui PIN 6 Angka")
+                      : t("Set 6-Digit PIN", "Atur PIN 6 Angka")}
+                </button>
+                {bridgeInfo.adminPinConfigured && !resetPinWithOwnerPassword ? (
+                  confirmClearPin ? (
+                    <div className="inline-flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        disabled={savingAdminPin}
+                        onClick={() => {
+                          setConfirmClearPin(false);
+                          setSavingAdminPin(true);
+                          void onClearBridgeAdminPin(currentAdminPinDraft.trim() || undefined)
+                            .then(async () => {
+                              await loadBiometricPinStatus();
+                              setCurrentAdminPinDraft("");
+                              setAdminPinDraft("");
+                              setAdminPinConfirmDraft("");
+                              onNotify(
+                                t(
+                                  "Security PIN cleared. Protected remote edits are now blocked.",
+                                  "PIN Keamanan dihapus. Perubahan sensitif dari remote kini diblokir.",
+                                ),
+                              );
+                            })
+                            .catch((err) => {
+                              onNotify(
+                                err instanceof Error
+                                  ? err.message
+                                  : t("Failed to clear Security PIN.", "Gagal menghapus PIN Keamanan."),
+                                "error",
+                              );
+                            })
+                            .finally(() => setSavingAdminPin(false));
+                        }}
+                        className="k3-cta-danger px-3 py-1.5 text-xs font-semibold disabled:opacity-50"
+                      >
+                        {t("Confirm Clear PIN?", "Yakin Hapus PIN?")}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmClearPin(false)}
+                        className="k3-cta-secondary px-2.5 py-1.5 text-xs"
+                      >
+                        {t("Cancel", "Batal")}
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={savingAdminPin}
+                      onClick={() => setConfirmClearPin(true)}
+                      className="k3-cta-danger px-3 py-1.5 text-xs font-medium disabled:opacity-50"
+                    >
+                      {t("Clear PIN", "Hapus PIN")}
+                    </button>
+                  )
+                ) : null}
+              </div>
+            </form>
+
+            {/* 2b. Owner Account Password Change (Secret 1) */}
+            {bridgeInfo.authConfigured && window.sapbot.changeOwnerPassword ? (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (savingOwnerPassword) return;
+                  if (!ownerCurrentPasswordDraft) {
+                    onNotify(
+                      t("Enter your current Owner password.", "Masukkan Password Owner saat ini."),
+                      "error",
+                    );
+                    return;
+                  }
+                  if (ownerNewPasswordDraft.length < 8) {
+                    onNotify(
+                      t(
+                        "New Owner password must be at least 8 characters.",
+                        "Password Owner baru minimal 8 karakter.",
+                      ),
+                      "error",
+                    );
+                    return;
+                  }
+                  if (ownerNewPasswordDraft !== ownerConfirmPasswordDraft) {
+                    onNotify(
+                      t("New password confirmation does not match.", "Konfirmasi password baru tidak cocok."),
+                      "error",
+                    );
+                    return;
+                  }
+                  setSavingOwnerPassword(true);
+                  void window.sapbot
+                    .changeOwnerPassword?.({
+                      currentPassword: ownerCurrentPasswordDraft,
+                      newPassword: ownerNewPasswordDraft,
+                    })
+                    .then(() => {
+                      setOwnerCurrentPasswordDraft("");
+                      setOwnerNewPasswordDraft("");
+                      setOwnerConfirmPasswordDraft("");
+                      onNotify(
+                        t("Owner Account Password updated.", "Password Akun Owner berhasil diperbarui."),
+                        "success",
+                      );
+                    })
+                    .catch((err) => {
+                      onNotify(
+                        err instanceof Error
+                          ? err.message
+                          : t("Failed to update Owner password.", "Gagal memperbarui Password Owner."),
+                        "error",
+                      );
+                    })
+                    .finally(() => setSavingOwnerPassword(false));
+                }}
+                className="space-y-3 p-4 text-xs"
+              >
+                <div>
+                  <div className="font-semibold text-[var(--k3-text-primary)]">
+                    {t("Change Owner Account Password", "Ubah Password Akun Owner")}
+                  </div>
+                  <p className="mt-0.5 text-[11px] text-[var(--k3-text-tertiary)]">
+                    {t(
+                      "Used for signing in on new devices and resetting a forgotten 6-digit PIN.",
+                      "Dipakai untuk login di perangkat baru dan mereset PIN 6 angka saat lupa.",
+                    )}
+                  </p>
+                </div>
+                <PasswordInput
+                  aria-label={t("Current Owner Password", "Password Owner Saat Ini")}
+                  value={ownerCurrentPasswordDraft}
+                  onChange={(e) => setOwnerCurrentPasswordDraft(e.target.value)}
+                  placeholder={t("Current Owner password", "Password Owner saat ini")}
+                  className="k3-input w-full rounded-xl px-3 py-2 text-xs"
+                />
+                <div className="grid gap-2 sm:grid-cols-2">
+                  <PasswordInput
+                    aria-label={t("New Owner Password", "Password Owner Baru")}
+                    value={ownerNewPasswordDraft}
+                    onChange={(e) => setOwnerNewPasswordDraft(e.target.value)}
+                    placeholder={t("New password (min 8 chars)", "Password baru (min 8 karakter)")}
+                    className="k3-input w-full rounded-xl px-3 py-2 text-xs"
+                  />
+                  <PasswordInput
+                    aria-label={t("Confirm New Owner Password", "Konfirmasi Password Owner Baru")}
+                    value={ownerConfirmPasswordDraft}
+                    onChange={(e) => setOwnerConfirmPasswordDraft(e.target.value)}
+                    placeholder={t("Confirm new password", "Konfirmasi password baru")}
+                    className="k3-input w-full rounded-xl px-3 py-2 text-xs"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  disabled={savingOwnerPassword}
+                  className="k3-cta-secondary rounded-xl px-3 py-1.5 text-xs font-semibold disabled:opacity-50"
+                >
+                  {savingOwnerPassword
+                    ? t("Updating...", "Memperbarui...")
+                    : t("Update Owner Password", "Perbarui Password Owner")}
+                </button>
+              </form>
+            ) : null}
+
+            {/* 2c. Security Comfort Level & Unlock Session Duration */}
+            <div className="space-y-4 p-4 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <div className="font-semibold text-[var(--k3-text-primary)]">
+                    {t("Security Comfort Level", "Mode Kenyamanan Keamanan")}
+                  </div>
+                  <p className="mt-0.5 text-[11px] text-[var(--k3-text-tertiary)]">
+                    {currentComfortLevel === "comfortable"
+                      ? t(
+                          "Comfortable: daily chat, channels, workflows, MCP & skills run without PIN; Vault & host settings unlock once per session.",
+                          "Nyaman: chat, channel, workflow, MCP & skill jalan tanpa PIN; Brankas & pengaturan host cukup 1× buka per sesi.",
+                        )
+                      : currentComfortLevel === "balanced"
+                        ? t(
+                            "Balanced: daily workspace runs without PIN; integrations, Vault & settings unlock once per session.",
+                            "Seimbang: aktivitas harian tanpa PIN; integrasi, Brankas & pengaturan perlu 1× buka per sesi.",
+                          )
+                        : t(
+                            "Strict: all protected host mutations require an unlocked session or direct PIN.",
+                            "Ketat: semua perubahan host memerlukan sesi terbuka atau konfirmasi PIN langsung.",
+                          )}
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {(
+                    [
+                      { id: "comfortable", en: "Comfortable", idLabel: "Nyaman" },
+                      { id: "balanced", en: "Balanced", idLabel: "Seimbang" },
+                      { id: "strict", en: "Strict", idLabel: "Ketat" },
+                    ] as const
+                  ).map((opt) => {
+                    const active = currentComfortLevel === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        disabled={comfortBusy || !onUpdateServer}
+                        onClick={() => {
+                          if (active || !onUpdateServer) return;
+                          setComfortBusy(true);
+                          void onUpdateServer({ securityComfortLevel: opt.id })
+                            .then(async () => {
+                              await loadUnlockStatus();
+                              onNotify(
+                                t("Security comfort level updated.", "Mode kenyamanan keamanan diperbarui."),
+                                "success",
+                              );
+                            })
+                            .catch((err) => {
+                              onNotify(
+                                err instanceof Error
+                                  ? err.message
+                                  : t(
+                                      "Failed to update security comfort level.",
+                                      "Gagal mengubah mode keamanan.",
+                                    ),
+                                "error",
+                              );
+                            })
+                            .finally(() => setComfortBusy(false));
+                        }}
+                        className={`rounded-lg px-2.5 py-1 text-[11px] font-medium transition disabled:opacity-50 ${
+                          active
+                            ? "sapbot-linear-cta font-semibold"
+                            : "k3-cta-secondary text-[var(--k3-text-secondary)]"
+                        }`}
+                      >
+                        {t(opt.en, opt.idLabel)}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--k3-border-subtle)] pt-3">
+                <div>
+                  <div className="font-semibold text-[var(--k3-text-primary)]">
+                    {t("Unlock Session Duration", "Durasi Sesi Unlock")}
+                  </div>
+                  <p className="mt-0.5 text-[11px] text-[var(--k3-text-tertiary)]">
+                    {t(
+                      "How long sensitive actions stay unlocked after verifying once with Touch ID, Face ID, Passkey, or PIN.",
+                      "Lama akses sensitif tetap terbuka setelah verifikasi sekali dengan Touch ID, Face ID, Passkey, atau PIN.",
+                    )}
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {(
+                    [
+                      { ttl: 0, en: "Always ask", idLabel: "Selalu tanya" },
+                      { ttl: 15, en: "15m", idLabel: "15 mnt" },
+                      { ttl: 30, en: "30m", idLabel: "30 mnt" },
+                      { ttl: 60, en: "1h", idLabel: "1 jam" },
+                      { ttl: 480, en: "8h", idLabel: "8 jam" },
+                    ] as const
+                  ).map((opt) => {
+                    const currentTtl =
+                      serverSettings?.adminUnlockTtlMinutes ?? unlockStatus?.ttlMinutes ?? 30;
+                    const active = currentTtl === opt.ttl;
+                    return (
+                      <button
+                        key={opt.ttl}
+                        type="button"
+                        disabled={comfortBusy || !onUpdateServer}
+                        onClick={() => {
+                          if (active || !onUpdateServer) return;
+                          setComfortBusy(true);
+                          void onUpdateServer({ adminUnlockTtlMinutes: opt.ttl })
+                            .then(async () => {
+                              await loadUnlockStatus();
+                              onNotify(
+                                t("Unlock session duration updated.", "Durasi sesi unlock diperbarui."),
+                                "success",
+                              );
+                            })
+                            .catch((err) => {
+                              onNotify(
+                                err instanceof Error
+                                  ? err.message
+                                  : t("Failed to update unlock duration.", "Gagal mengubah durasi sesi."),
+                                "error",
+                              );
+                            })
+                            .finally(() => setComfortBusy(false));
+                        }}
+                        className={`rounded-lg px-2.5 py-1 text-[11px] font-medium transition disabled:opacity-50 ${
+                          active
+                            ? "sapbot-linear-cta font-semibold"
+                            : "k3-cta-secondary text-[var(--k3-text-secondary)]"
+                        }`}
+                      >
+                        {t(opt.en, opt.idLabel)}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+
+            {/* 2d. Bridge Kill-Switch & Pairing Token Rotation */}
+            <div>
+              <SettingsSwitchRow
+                title={t(
+                  "Bridge Kill-Switch (Pause Mobile Access)",
+                  "Bridge Kill-Switch (Jeda Akses Seluler)",
+                )}
+                description={
+                  isRemoteVps
+                    ? t(
+                        "Immediately disconnect and block mobile clients (for example if your phone is lost or stolen).",
+                        "Langsung putus dan blokir klien seluler (misalnya jika ponsel hilang atau dicuri).",
+                      )
+                    : t(
+                        "Immediately disconnect and block paired phones without deleting chats or forcing QR re-pairing.",
+                        "Langsung putus dan blokir semua ponsel tertaut tanpa menghapus obrolan atau perlu scan QR ulang.",
+                      )
+                }
+                checked={bridgeInfo.paused}
+                onChange={(checked) => {
+                  if (togglingBridgePause) return;
+                  const pin = currentAdminPinDraft.trim();
+                  if (isRemoteVps && bridgeInfo.adminPinConfigured && !pin) {
+                    setPinPromptAction({ kind: "pause", nextPaused: checked });
+                    return;
+                  }
+                  executePauseBridge(checked, isRemoteVps ? pin || undefined : undefined);
                 }}
               />
-              <PasswordInput
-                aria-label={t("Current Admin PIN", "PIN Admin Saat Ini")}
-                value={currentAdminPinDraft}
-                onChange={(e) => setCurrentAdminPinDraft(e.target.value)}
-                placeholder={t(
-                  "Current Admin PIN (required to update or clear VPS PIN if not saved in profile)",
-                  "PIN Admin saat ini (wajib diisi untuk mengubah atau menghapus PIN VPS jika belum tersimpan di profil)",
-                )}
-                className="k3-input w-full rounded-xl px-3 py-2 text-xs"
-              />
-            </div>
-          ) : null}
-
-          <div className="grid gap-2 sm:grid-cols-2">
-            {(() => {
-              const pinTrimmed = adminPinDraft.trim();
-              const pinInvalid = pinTrimmed.length > 0 && (pinTrimmed.length < 4 || pinTrimmed.length > 32);
-              const confirmInvalid =
-                adminPinConfirmDraft.length > 0 && pinTrimmed !== adminPinConfirmDraft.trim();
-              return (
-                <>
-                  <PasswordInput
-                    aria-label={t("Remote Admin PIN", "PIN Admin Jarak Jauh")}
-                    aria-invalid={pinInvalid}
-                    value={adminPinDraft}
-                    onChange={(e) => setAdminPinDraft(e.target.value)}
-                    placeholder={t(
-                      bridgeInfo.adminPinConfigured
-                        ? "New Admin PIN (4-32 chars)"
-                        : "Set Admin PIN (4-32 chars)",
-                      bridgeInfo.adminPinConfigured
-                        ? "PIN Admin baru (4-32 karakter)"
-                        : "Atur PIN Admin (4-32 karakter)",
-                    )}
-                    className={`k3-input w-full rounded-xl px-3 py-2 text-xs ${pinInvalid ? "k3-input-error" : ""}`}
-                  />
-                  <PasswordInput
-                    aria-label={t("Confirm Admin PIN", "Konfirmasi PIN Admin")}
-                    aria-invalid={confirmInvalid}
-                    value={adminPinConfirmDraft}
-                    onChange={(e) => setAdminPinConfirmDraft(e.target.value)}
-                    placeholder={t("Confirm Admin PIN", "Konfirmasi PIN Admin")}
-                    className={`k3-input w-full rounded-xl px-3 py-2 text-xs ${confirmInvalid ? "k3-input-error" : ""}`}
-                  />
-                </>
-              );
-            })()}
-          </div>
-
-          {isRemoteVps && !bridgeInfo.adminPinConfigured && bridgeInfo.authConfigured !== false ? (
-            <div>
-              <PasswordInput
-                aria-label={t("VPS Owner Password", "Kata Sandi Owner VPS")}
-                value={adminPinOwnerPasswordDraft}
-                onChange={(e) => setAdminPinOwnerPasswordDraft(e.target.value)}
-                placeholder={t(
-                  "Owner password (required if signed in with Owner account; leave blank if using master pairing token)",
-                  "Password Owner (wajib jika masuk pakai akun Owner; kosongkan jika memakai token pairing master)",
-                )}
-                className="k3-input w-full rounded-xl px-3 py-2 text-xs"
-              />
-            </div>
-          ) : null}
-
-          {biometricPinStatus?.supported ? (
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--k3-border-subtle)] bg-[var(--k3-bg-pane)] px-3 py-2 text-[11px]">
-              <K3Checkbox
-                checked={enableBiometricSave}
-                onChange={setEnableBiometricSave}
-                label={
-                  <span className="text-[11px] text-[var(--k3-text-secondary)]">
-                    {biometricPinStatus.touchIdAvailable
-                      ? t(
-                          "Store encrypted Admin PIN in Mac Keychain (unlock with Touch ID or Mac password)",
-                          "Simpan PIN Admin di Keychain Mac (buka pakai Touch ID / Password Mac)",
-                        )
-                      : t(
-                          "Store encrypted Admin PIN in Mac Keychain (unlock with Mac login password)",
-                          "Simpan PIN Admin di Keychain Mac (buka pakai Password Login Mac)",
-                        )}
-                  </span>
-                }
-              />
-              {biometricPinStatus.hasStoredPin ? (
-                <button
-                  type="button"
-                  disabled={savingAdminPin}
-                  onClick={() => {
-                    void window.sapbot
-                      .clearAdminPinBiometric?.(activeServerId)
-                      .then((next) => {
-                        if (next) setBiometricPinStatus(next);
-                        setEnableBiometricSave(false);
-                        onNotify(
-                          t(
-                            "Cleared biometric Admin PIN from Keychain.",
-                            "PIN biometrik dihapus dari Keychain.",
-                          ),
-                        );
-                      })
-                      .catch(() => {});
-                  }}
-                  className="text-[11px] font-medium text-rose-300 hover:underline disabled:opacity-50"
-                >
-                  {t("Disable Biometric", "Hapus dari Biometrik")}
-                </button>
-              ) : null}
-            </div>
-          ) : null}
-
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="submit"
-              disabled={savingAdminPin}
-              className="sapbot-linear-cta rounded-xl px-3 py-1.5 text-xs font-semibold transition disabled:opacity-50"
-            >
-              {savingAdminPin
-                ? t("Saving...", "Menyimpan...")
-                : bridgeInfo.adminPinConfigured
-                  ? t("Update Admin PIN", "Perbarui PIN Admin")
-                  : t("Set Admin PIN", "Atur PIN Admin")}
-            </button>
-            {bridgeInfo.adminPinConfigured ? (
-              confirmClearPin ? (
-                <div className="inline-flex items-center gap-1.5">
+              {isRemoteVps && vpsServerUrl ? (
+                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--k3-border-subtle)] px-4 py-3 text-xs">
+                  <span className="truncate font-mono text-[11px] text-sky-300">{vpsServerUrl}</span>
                   <button
                     type="button"
-                    disabled={savingAdminPin}
                     onClick={() => {
-                      setConfirmClearPin(false);
-                      setSavingAdminPin(true);
-                      void onClearBridgeAdminPin(currentAdminPinDraft.trim() || undefined)
-                        .then(async () => {
-                          await loadBiometricPinStatus();
-                          setCurrentAdminPinDraft("");
-                          setAdminPinDraft("");
-                          setAdminPinConfirmDraft("");
-                          onNotify(
-                            t(
-                              "Remote Admin PIN cleared. Privileged mobile edits are now blocked.",
-                              "PIN Admin dihapus. Perubahan sensitif dari HP kini diblokir.",
-                            ),
-                          );
-                        })
-                        .catch((err) => {
-                          onNotify(
-                            err instanceof Error
-                              ? err.message
-                              : t("Failed to clear Admin PIN.", "Gagal menghapus PIN Admin."),
-                          );
-                        })
-                        .finally(() => setSavingAdminPin(false));
+                      const pin = currentAdminPinDraft.trim();
+                      if (isRemoteVps && bridgeInfo.adminPinConfigured && !pin) {
+                        setPinPromptAction({ kind: "rotate" });
+                        return;
+                      }
+                      void executeRotateToken(pin || undefined);
                     }}
-                    className="k3-cta-danger px-3 py-1.5 text-xs font-semibold disabled:opacity-50"
+                    className="k3-cta-secondary shrink-0 rounded-lg px-2.5 py-1 text-[11px] font-medium"
                   >
-                    {t("Confirm Clear PIN?", "Yakin Hapus PIN?")}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setConfirmClearPin(false)}
-                    className="k3-cta-secondary px-2.5 py-1.5 text-xs"
-                  >
-                    {t("Cancel", "Batal")}
+                    {t("Rotate Pairing Token", "Putar Token Pairing")}
                   </button>
                 </div>
-              ) : (
-                <button
-                  type="button"
-                  disabled={savingAdminPin}
-                  onClick={() => setConfirmClearPin(true)}
-                  className="rounded-xl border border-rose-500/40 bg-rose-950/30 px-3 py-1.5 text-xs font-medium text-rose-200 hover:bg-rose-900/40 disabled:opacity-50"
-                >
-                  {t("Clear Admin PIN", "Hapus PIN Admin")}
-                </button>
-              )
-            ) : null}
+              ) : null}
+            </div>
           </div>
-        </form>
-      </SettingsCardGroup>
+        ) : null}
+      </div>
 
       <SettingsCardGroup title={t("Active Devices & Login Sessions", "Perangkat Aktif & Sesi Login")}>
         <SettingsSwitchRow

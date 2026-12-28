@@ -243,7 +243,6 @@ describe("Mobile Settings Category Menu — navigation, search & isolation", () 
     expect(res.visited["Security & PIN"]).toEqual({
       hasBack: true,
       sections: [
-        { name: "AppSecuritySection", sectionMode: "security" },
         { name: "HostTelemetryPolicySection", sectionMode: "security", openPinEditorSignal: 0 },
         { name: "EstopAndMeetingsSection", sectionMode: "estop" },
       ],
@@ -332,7 +331,7 @@ describe("Mobile Settings Category Menu — navigation, search & isolation", () 
       afterLock: { sections: unknown[]; searchValue: string };
     }>("app-lock-reset");
 
-    expect(res.beforeLock.sections.map((s) => s.name)).toContain("AppSecuritySection");
+    expect(res.beforeLock.sections.map((s) => s.name)).toContain("HostTelemetryPolicySection");
     expect(res.afterLock.sections).toEqual([]);
     expect(res.afterLock.searchValue).toBe("");
   });

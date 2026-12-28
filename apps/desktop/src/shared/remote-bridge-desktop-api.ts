@@ -600,6 +600,9 @@ export function createRemoteBridgeDesktopApi(transport: RemoteBridgeTransport): 
       ]);
       return mapBridgeInfo(infoRes, state);
     },
+    async changeOwnerPassword(input: { currentPassword: string; newPassword: string }) {
+      return req<{ ok: boolean; username: string }>("POST", "/api/auth/change-password", input);
+    },
     async openExternalUrl(url) {
       if (transport.openExternalUrl) {
         await transport.openExternalUrl(url);

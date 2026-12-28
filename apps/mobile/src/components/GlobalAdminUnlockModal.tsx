@@ -12,6 +12,7 @@ import {
 import { BridgeHttpError } from "../client";
 import { useHost } from "../context/HostContext";
 import { useI18n } from "../i18n";
+import { setBiometricUnlockEnabled } from "../security/pinLock";
 import { type HorizonPalette, useHorizonPalette } from "../theme";
 import { useOptionalAppPinLock } from "./AppPinLockGate";
 import { MotionPressable, triggerHaptic } from "./MobileMotion";
@@ -87,6 +88,7 @@ export function GlobalAdminUnlockModal() {
   } = useHost();
 
   const [pinInput, setPinInput] = useState("");
+  const [legacyKeyboard, setLegacyKeyboard] = useState(false);
   const [saveForBiometric, setSaveForBiometric] = useState(true);
   const [busy, setBusy] = useState(false);
   const [errorText, setErrorText] = useState<string | null>(null);
@@ -142,6 +144,7 @@ export function GlobalAdminUnlockModal() {
     userTouchedSaveBiometricRef.current = false;
     setBusy(false);
     setPinInput("");
+    setLegacyKeyboard(false);
     setErrorText(null);
     setSaveForBiometric(canBiometricRef.current && !hasStoredBiometricAdminPinRef.current);
     if (!visible || !pendingAdminPinChallenge?.id) {
@@ -173,8 +176,8 @@ export function GlobalAdminUnlockModal() {
         if (isCurrentSession()) {
           setErrorText(
             languageRef.current === "en"
-              ? "Admin PIN must be at least 4 characters."
-              : "PIN Admin minimal 4 karakter.",
+              ? "Security PIN must be at least 4 characters."
+              : "PIN Keamanan minimal 4 karakter.",
           );
         }
         return false;
@@ -194,8 +197,8 @@ export function GlobalAdminUnlockModal() {
             err instanceof Error && err.message
               ? err.message
               : languageRef.current === "en"
-                ? "Failed to verify Admin PIN."
-                : "Gagal memverifikasi PIN Admin.",
+                ? "Failed to verify Security PIN."
+                : "Gagal memverifikasi PIN Keamanan.",
           );
           triggerHaptic("error");
           return false;
@@ -206,6 +209,7 @@ export function GlobalAdminUnlockModal() {
       activeSetSessionAdminPin(cleanPin);
       if (pinVerified && !options.fromBiometric && options.shouldSaveBiometric && canBiometricRef.current) {
         await activeSaveBiometricAdminPin(cleanPin).catch(() => {});
+        await setBiometricUnlockEnabled(true).catch(() => {});
       }
       if (!isCurrentSession()) return false;
       triggerHaptic("success");
@@ -227,8 +231,8 @@ export function GlobalAdminUnlockModal() {
       if (cleanPin.length < 4) {
         setErrorText(
           languageRef.current === "en"
-            ? "Admin PIN must be at least 4 characters."
-            : "PIN Admin minimal 4 karakter.",
+            ? "Security PIN must be at least 4 characters."
+            : "PIN Keamanan minimal 4 karakter.",
         );
         return false;
       }
@@ -258,9 +262,7 @@ export function GlobalAdminUnlockModal() {
     try {
       const label = biometricLabelRef.current;
       const promptMessage =
-        languageRef.current === "en"
-          ? `Unlock SapBot Admin with ${label}`
-          : `Buka akses Admin SapBot dengan ${label}`;
+        languageRef.current === "en" ? `Unlock SapBot with ${label}` : `Buka SapBot dengan ${label}`;
       const runUnlock = () => activeUnlockBiometricAdminPin(promptMessage);
       const res = activePinLock ? await activePinLock.runWithPickerGuard(runUnlock) : await runUnlock();
       if (!isCurrentSession()) return;
@@ -269,8 +271,8 @@ export function GlobalAdminUnlockModal() {
       } else {
         setErrorText(
           languageRef.current === "en"
-            ? `${label} canceled. Try again or enter Admin PIN below.`
-            : `${label} dibatalkan. Coba lagi atau ketik PIN Admin di bawah.`,
+            ? `${label} canceled. Try again or enter Security PIN below.`
+            : `${label} dibatalkan. Coba lagi atau ketik PIN Keamanan di bawah.`,
         );
         triggerHaptic("warning");
       }
@@ -280,8 +282,8 @@ export function GlobalAdminUnlockModal() {
         err instanceof Error && err.message
           ? err.message
           : languageRef.current === "en"
-            ? `${biometricLabelRef.current} failed. Enter Admin PIN below.`
-            : `${biometricLabelRef.current} gagal. Ketik PIN Admin di bawah.`,
+            ? `${biometricLabelRef.current} failed. Enter Security PIN below.`
+            : `${biometricLabelRef.current} gagal. Ketik PIN Keamanan di bawah.`,
       );
       triggerHaptic("warning");
     } finally {
@@ -362,15 +364,15 @@ export function GlobalAdminUnlockModal() {
           <Text style={styles.subtitle}>
             {isCritical
               ? language === "en"
-                ? `This critical action requires direct confirmation via ${canBiometric ? biometricLabel : "Admin PIN"}.`
-                : `Aksi kritis ini selalu memerlukan konfirmasi langsung dengan ${canBiometric ? biometricLabel : "PIN Admin"}.`
+                ? `This critical action requires direct confirmation via ${canBiometric ? biometricLabel : "Security PIN"}.`
+                : `Aksi kritis ini memerlukan konfirmasi langsung dengan ${canBiometric ? biometricLabel : "PIN Keamanan"}.`
               : ttlMinutes > 0
                 ? language === "en"
                   ? `Verify once to keep sensitive actions unlocked on this device for ${ttlMinutes} min.`
-                  : `Verifikasi sekali saja — aksi sensitif akan langsung lancar di perangkat ini selama ${ttlMinutes} menit.`
+                  : `Verifikasi sekali — aksi sensitif langsung lancar di perangkat ini selama ${ttlMinutes} menit.`
                 : language === "en"
-                  ? "Verify Admin PIN to authorize this sensitive action."
-                  : "Verifikasi PIN Admin untuk mengizinkan aksi sensitif ini."}
+                  ? "Verify Security PIN to authorize this sensitive action."
+                  : "Verifikasi PIN Keamanan untuk mengizinkan aksi sensitif ini."}
           </Text>
 
           {canBiometric && hasStoredBiometricAdminPin ? (
@@ -397,15 +399,16 @@ export function GlobalAdminUnlockModal() {
           <TextInput
             value={pinInput}
             onChangeText={(txt) => {
-              setPinInput(txt);
+              setPinInput(legacyKeyboard ? txt : txt.replace(/[^0-9]/g, "").slice(0, 6));
               if (errorText) setErrorText(null);
             }}
             secureTextEntry
             autoCapitalize="none"
             autoCorrect={false}
             editable={!busy}
+            keyboardType={legacyKeyboard ? "default" : "number-pad"}
             autoFocus={!hasStoredBiometricAdminPin}
-            maxLength={32}
+            maxLength={legacyKeyboard ? 32 : 6}
             returnKeyType="done"
             onSubmitEditing={() => {
               if (!busy && pinInput.trim()) {
@@ -416,13 +419,38 @@ export function GlobalAdminUnlockModal() {
               }
             }}
             placeholder={
-              language === "en"
-                ? "Enter Host Admin PIN (4–32 chars)"
-                : "Masukkan PIN Admin Host (4–32 karakter)"
+              legacyKeyboard
+                ? language === "en"
+                  ? "Legacy Admin PIN (4–32 chars)"
+                  : "PIN Admin lama (4–32 karakter)"
+                : language === "en"
+                  ? "Enter 6-digit Security PIN"
+                  : "Masukkan PIN Keamanan 6 angka"
             }
             placeholderTextColor={palette.textSubtle}
             style={styles.input}
           />
+          <MotionPressable
+            haptic="selection"
+            disabled={busy}
+            accessibilityRole="button"
+            onPress={() => {
+              setLegacyKeyboard((prev) => !prev);
+              setPinInput("");
+              if (errorText) setErrorText(null);
+            }}
+            style={{ alignSelf: "flex-end" }}
+          >
+            <Text style={{ color: palette.textMuted, fontSize: 11.5, fontWeight: "600" }}>
+              {legacyKeyboard
+                ? language === "en"
+                  ? "Use 6-digit keypad (123)"
+                  : "Gunakan keypad 6 angka (123)"
+                : language === "en"
+                  ? "Legacy PIN with letters? (ABC)"
+                  : "PIN lama pakai huruf? (ABC)"}
+            </Text>
+          </MotionPressable>
 
           {canBiometric && !hasStoredBiometricAdminPin ? (
             <View style={styles.switchRow}>
@@ -443,8 +471,8 @@ export function GlobalAdminUnlockModal() {
                 palette={palette}
                 accessibilityLabel={
                   language === "en"
-                    ? `Save Admin PIN for ${biometricLabel}`
-                    : `Simpan PIN Admin untuk ${biometricLabel}`
+                    ? `Save Security PIN for ${biometricLabel}`
+                    : `Simpan PIN Keamanan untuk ${biometricLabel}`
                 }
                 onPress={() => {
                   userTouchedSaveBiometricRef.current = true;

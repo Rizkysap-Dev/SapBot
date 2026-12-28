@@ -29,6 +29,7 @@ const localApi: SapBotDesktopApi = {
   engageEmergencyStop: (options) => ipcRenderer.invoke(IPC_CHANNELS.estopEngage, options),
   releaseEmergencyStop: () => ipcRenderer.invoke(IPC_CHANNELS.estopRelease),
   initOwnerAccount: (input) => ipcRenderer.invoke(DESKTOP_AUTH_IPC_CHANNELS.initOwnerAccount, input),
+  changeOwnerPassword: (input) => ipcRenderer.invoke(DESKTOP_AUTH_IPC_CHANNELS.changeOwnerPassword, input),
   listAuthDevices: () => ipcRenderer.invoke(DESKTOP_AUTH_IPC_CHANNELS.listDevices),
   setAuthDeviceApprovalPolicy: (requireApproval) =>
     ipcRenderer.invoke(DESKTOP_AUTH_IPC_CHANNELS.setPolicy, requireApproval),

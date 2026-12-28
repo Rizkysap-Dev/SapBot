@@ -614,6 +614,20 @@ export class SapBotMobileClient {
     });
   }
 
+  async changeOwnerPassword(
+    currentPassword: string,
+    newPassword: string,
+  ): Promise<{ ok: boolean; username: string }> {
+    return this.request<{ ok: boolean; username: string }>("/api/auth/change-password", {
+      method: "POST",
+      skipAdminPinPrompt: true,
+      body: JSON.stringify({
+        currentPassword,
+        newPassword,
+      }),
+    });
+  }
+
   async listAgents(): Promise<Agent[]> {
     const res = await this.request<{ agents: Agent[] }>("/api/agents");
     return res.agents;

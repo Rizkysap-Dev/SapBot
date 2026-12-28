@@ -405,6 +405,7 @@ const pinLockMocks = {
 mock.module("../src/security/pinLock", () => ({
   isAppPinEnabled: () => pinLockMocks.isAppPinEnabled(),
   isBiometricUnlockEnabled: () => pinLockMocks.isBiometricUnlockEnabled(),
+  setBiometricUnlockEnabled: async () => {},
   getBiometricUnlockAvailability: () => pinLockMocks.getBiometricUnlockAvailability(),
   authenticateBiometricUnlock: () => pinLockMocks.authenticateBiometricUnlock(),
   verifyAppPin: (pin: string) => pinLockMocks.verifyAppPin(pin),
@@ -500,7 +501,7 @@ async function main() {
     await flush();
 
     await act(async () => {
-      findInput("Enter Host Admin PIN").onChangeText?.("0000");
+      findInput("Enter 6-digit Security PIN").onChangeText?.("0000");
     });
     act(() => {
       findButton("Unlock & Continue").onPress?.();
@@ -605,7 +606,7 @@ async function main() {
     await flush();
 
     await act(async () => {
-      findInput("Enter Host Admin PIN").onChangeText?.("9999");
+      findInput("Enter 6-digit Security PIN").onChangeText?.("9999");
     });
     await act(async () => {
       findButton("Unlock & Continue").onPress?.();
@@ -639,7 +640,7 @@ async function main() {
     await flush();
 
     await act(async () => {
-      findInput("Enter Host Admin PIN").onChangeText?.("8888");
+      findInput("Enter 6-digit Security PIN").onChangeText?.("8888");
     });
     await act(async () => {
       findButton("Unlock & Continue").onPress?.();
@@ -691,7 +692,7 @@ async function main() {
     await flush();
 
     await act(async () => {
-      findInput("Enter Host Admin PIN").onChangeText?.("246810");
+      findInput("Enter 6-digit Security PIN").onChangeText?.("246810");
     });
 
     const unlockBtn = findButton("Unlock & Continue");
@@ -748,7 +749,7 @@ async function main() {
     await flush();
 
     await act(async () => {
-      findInput("Enter Host Admin PIN").onChangeText?.("111111");
+      findInput("Enter 6-digit Security PIN").onChangeText?.("111111");
     });
     act(() => {
       findButton("Unlock & Continue").onPress?.();
@@ -821,7 +822,7 @@ async function main() {
 
     // Unlock AppPinLockGate first so GlobalAdminUnlockModal becomes visible.
     await act(async () => {
-      findInput("4-12 chars").onChangeText?.("1234");
+      findInput("6-digit PIN").onChangeText?.("1234");
     });
     await act(async () => {
       findButton("Unlock").onPress?.();
@@ -873,7 +874,7 @@ async function main() {
     await flush();
 
     await act(async () => {
-      findInput("Enter Host Admin PIN").onChangeText?.("5555");
+      findInput("Enter 6-digit Security PIN").onChangeText?.("5555");
     });
     act(() => {
       findButton("Unlock & Continue").onPress?.();
@@ -952,7 +953,7 @@ async function main() {
     await flush();
 
     await act(async () => {
-      findInput("Enter Host Admin PIN").onChangeText?.("246810");
+      findInput("Enter 6-digit Security PIN").onChangeText?.("246810");
     });
     await act(async () => {
       findButton("Unlock & Continue").onPress?.();
@@ -990,7 +991,7 @@ async function main() {
     await flush();
 
     await act(async () => {
-      findInput("Enter Host Admin PIN").onChangeText?.("135790");
+      findInput("Enter 6-digit Security PIN").onChangeText?.("135790");
     });
     await act(async () => {
       findButton("Unlock & Continue").onPress?.();
@@ -1034,7 +1035,7 @@ async function main() {
 
     // Unlock gate first.
     await act(async () => {
-      findInput("4-12 chars").onChangeText?.("1234");
+      findInput("6-digit PIN").onChangeText?.("1234");
     });
     await act(async () => {
       findButton("Unlock").onPress?.();
@@ -1090,7 +1091,7 @@ async function main() {
     await flush();
 
     await act(async () => {
-      findInput("4-12 chars").onChangeText?.("1234");
+      findInput("6-digit PIN").onChangeText?.("1234");
     });
     await act(async () => {
       findButton("Unlock").onPress?.();
@@ -1145,10 +1146,10 @@ async function main() {
     // Part A: Biometric auto-prompt is currently active (bioAutoD unresolved).
     // Submitting PIN while biometric unlock is running must be blocked!
     await act(async () => {
-      findInput("4-12 chars").onChangeText?.("1234");
+      findInput("6-digit PIN").onChangeText?.("1234");
     });
     act(() => {
-      findInput("4-12 chars").onSubmitEditing?.();
+      findInput("6-digit PIN").onSubmitEditing?.();
     });
     await flush();
     const verifyCallsDuringBiometric = doubleTapVerifyCalls;
@@ -1211,7 +1212,7 @@ async function main() {
 
     // Unlock app.
     await act(async () => {
-      findInput("4-12 chars").onChangeText?.("1234");
+      findInput("6-digit PIN").onChangeText?.("1234");
     });
     await act(async () => {
       findButton("Unlock").onPress?.();
@@ -1311,7 +1312,7 @@ async function main() {
 
     // Start PIN verification.
     await act(async () => {
-      findInput("4-12 chars").onChangeText?.("1234");
+      findInput("6-digit PIN").onChangeText?.("1234");
     });
     act(() => {
       findButton("Unlock").onPress?.();
@@ -1381,7 +1382,7 @@ async function main() {
 
     // Wrong PIN shows localized error.
     await act(async () => {
-      findInput("4-12 chars").onChangeText?.("0000");
+      findInput("6-digit PIN").onChangeText?.("0000");
     });
     await act(async () => {
       findButton("Unlock").onPress?.();
@@ -1391,7 +1392,7 @@ async function main() {
 
     // Right PIN unlocks.
     await act(async () => {
-      findInput("4-12 chars").onChangeText?.("2468");
+      findInput("6-digit PIN").onChangeText?.("2468");
     });
     await act(async () => {
       findButton("Unlock").onPress?.();

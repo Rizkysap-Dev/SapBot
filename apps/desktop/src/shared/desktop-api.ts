@@ -312,6 +312,7 @@ export const DESKTOP_AUTH_IPC_CHANNELS = {
   approveDevice: "sapbot:desktop:authDevicesApprove",
   revokeDevice: "sapbot:desktop:authDevicesRevoke",
   initOwnerAccount: "sapbot:desktop:authInitOwnerAccount",
+  changeOwnerPassword: "sapbot:desktop:authChangeOwnerPassword",
 } as const;
 
 export interface SapBotDesktopApi {
@@ -335,6 +336,10 @@ export interface SapBotDesktopApi {
   engageEmergencyStop(options?: { reason?: string; abortActiveRuns?: boolean }): Promise<EstopStatus>;
   releaseEmergencyStop(): Promise<EstopStatus>;
   initOwnerAccount?(input: InitOwnerAccountInput, adminPin?: string): Promise<HostBridgeInfo>;
+  changeOwnerPassword?(input: {
+    currentPassword: string;
+    newPassword: string;
+  }): Promise<{ ok: boolean; username: string }>;
   listAuthDevices(): Promise<{ devices: AuthDeviceSession[]; requireApproval: boolean }>;
   setAuthDeviceApprovalPolicy(
     requireApproval: boolean,
