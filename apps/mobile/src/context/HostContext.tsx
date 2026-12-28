@@ -213,9 +213,9 @@ export function HostProvider({ children }: PropsWithChildren) {
   const [agents, agentList] = useLiveList<Agent>();
   const [activeAgentId, setActiveAgentId] = useState<string | null>(null);
   const [estopStatus, setEstopStatus] = useState<EstopStatus | null>(null);
-  const [pendingInteractions, setPendingInteractions] = useState<InteractionRequest[]>([]);
+  const [pendingInteractions, interactionList] = useLiveList<InteractionRequest>();
   const [blockedPermissionNotices, setBlockedPermissionNotices] = useState<BlockedPermissionNotice[]>([]);
-  const [governanceDrafts, setGovernanceDrafts] = useState<AgentGovernanceDraft[]>([]);
+  const [governanceDrafts, draftList] = useLiveList<AgentGovernanceDraft>();
   const [pendingDeepLinkPair, setPendingDeepLinkPair] = useState<DeepLinkPairProposal | null>(null);
   const [unreadNotificationCount, setUnreadNotificationCount] = useState(0);
   const [pushRegistration, setPushRegistration] = useState<PushRegistrationOutcome | null>(null);
@@ -509,40 +509,36 @@ export function HostProvider({ children }: PropsWithChildren) {
   }, [agentList, client, isCurrentHost]);
 
   const refreshInteractions = useCallback(async () => {
-    const activeClient = client;
-    if (!activeClient) return;
-    const list = await activeClient.listInteractions();
-    if (clientRef.current !== activeClient) return;
-    setPendingInteractions(list);
-  }, [client]);
+    if (!client || !isCurrentHost()) return;
+    await interactionList.refresh(() => client.listInteractions(), isCurrentHost);
+  }, [client, interactionList, isCurrentHost]);
 
   const refreshGovernanceDrafts = useCallback(async () => {
-    const activeClient = client;
-    if (!activeClient) return;
-    const drafts = await activeClient.listGovernanceDrafts();
-    if (clientRef.current !== activeClient) return;
-    setGovernanceDrafts(drafts);
-  }, [client]);
+    if (!client || !isCurrentHost()) return;
+    try {
+      await draftList.refresh(() => client.listGovernanceDrafts(), isCurrentHost);
+    } catch (err) {
+      // Older hosts may not expose the governance endpoint.
+      if (err instanceof BridgeHttpError && err.status === 404) return;
+      throw err;
+    }
+  }, [client, draftList, isCurrentHost]);
 
   const resolveGovernanceDraft = useCallback(
     async (input: ResolveGovernanceDraftInput) => {
-      const activeClient = client;
-      if (!activeClient) return null;
+      if (!client || !isCurrentHost()) return null;
       const effectivePin = (input.adminPin ?? sessionAdminPin).trim() || undefined;
-      const res = await activeClient.resolveGovernanceDraft({
+      const res = await client.resolveGovernanceDraft({
         ...input,
         ...(effectivePin ? { adminPin: effectivePin } : {}),
       });
+      if (!isCurrentHost()) return null;
       if (effectivePin) setSessionAdminPin(effectivePin);
-      if (clientRef.current === activeClient) {
-        setGovernanceDrafts((prev) => prev.map((d) => (d.id === res.draft.id ? res.draft : d)));
-        if (res.agent) {
-          agentList.update(res.agent.id, res.agent);
-        }
-      }
+      draftList.update(res.draft.id, res.draft);
+      if (res.agent) agentList.update(res.agent.id, res.agent);
       return res;
     },
-    [agentList, client, sessionAdminPin, setSessionAdminPin],
+    [agentList, client, draftList, isCurrentHost, sessionAdminPin, setSessionAdminPin],
   );
 
   const dismissBlockedPermissionNotice = useCallback((agentId: string, toolName: string) => {
@@ -595,13 +591,12 @@ export function HostProvider({ children }: PropsWithChildren) {
 
   const resolveInteraction = useCallback(
     async (input: ResolveInteractionInput, adminPin?: string | null) => {
-      if (!client) return;
+      if (!client || !isCurrentHost()) return;
       const effectivePin = (adminPin ?? sessionAdminPin).trim() || undefined;
       await client.resolveInteraction(input, effectivePin);
-      if (clientRef.current !== client) return;
-      setPendingInteractions((prev) => prev.filter((item) => item.id !== input.interactionId));
+      if (isCurrentHost()) interactionList.remove(input.interactionId);
     },
-    [client, sessionAdminPin],
+    [client, interactionList, isCurrentHost, sessionAdminPin],
   );
 
   const languageRef = useRef(language);
@@ -686,7 +681,7 @@ export function HostProvider({ children }: PropsWithChildren) {
         if (connectionStateRef.current === "connected") {
           await refreshAgents().catch(() => {});
           if (clientRef.current !== activeClient) return;
-          await refreshInteractions().catch(() => {});
+          await Promise.allSettled([refreshInteractions(), refreshGovernanceDrafts()]);
           if (clientRef.current !== activeClient) return;
           activeClient.nudgeWebSocket();
         } else if (!(connectionStateRef.current === "error" && authErrorRef.current)) {
@@ -722,15 +717,15 @@ export function HostProvider({ children }: PropsWithChildren) {
         g.removeEventListener("online", onWebOnline);
       }
     };
-  }, [client, refreshAgents, refreshInteractions, runRouteFailover]);
+  }, [client, refreshAgents, refreshGovernanceDrafts, refreshInteractions, runRouteFailover]);
 
   useEffect(() => {
     if (!client) {
       agentList.reset();
       setEstopStatus(null);
-      setPendingInteractions([]);
+      interactionList.reset();
       setBlockedPermissionNotices([]);
-      setGovernanceDrafts([]);
+      draftList.reset();
       setPersonalSettings(null);
       setHostPlatform(null);
       setHostVersion(null);
@@ -782,12 +777,9 @@ export function HostProvider({ children }: PropsWithChildren) {
           } else if (event.type === "agent.deleted") {
             agentList.remove(event.agentId);
           } else if (event.type === "interaction.requested") {
-            setPendingInteractions((prev) => {
-              const exists = prev.some((i) => i.id === event.interaction.id);
-              return exists ? prev : [...prev, event.interaction];
-            });
+            interactionList.insert(event.interaction);
           } else if (event.type === "interaction.resolved") {
-            setPendingInteractions((prev) => prev.filter((i) => i.id !== event.interactionId));
+            interactionList.remove(event.interactionId);
           } else if (event.type === "permission.blocked") {
             setBlockedPermissionNotices((prev) => [
               event,
@@ -796,10 +788,7 @@ export function HostProvider({ children }: PropsWithChildren) {
                 .slice(0, 9),
             ]);
           } else if (event.type === "governance.draft.updated") {
-            setGovernanceDrafts((prev) => [
-              event.draft,
-              ...prev.filter((item) => item.id !== event.draft.id),
-            ]);
+            draftList.prepend(event.draft);
           } else if (event.type === "estop.updated") {
             setEstopStatus(event.status);
           } else if (event.type === "notification.created") {
@@ -850,6 +839,8 @@ export function HostProvider({ children }: PropsWithChildren) {
   }, [
     client,
     agentList,
+    draftList,
+    interactionList,
     refreshAgents,
     refreshInteractions,
     refreshGovernanceDrafts,
@@ -869,13 +860,13 @@ export function HostProvider({ children }: PropsWithChildren) {
     setEstopStatus(null);
     agentList.reset();
     setActiveAgentId(null);
-    setPendingInteractions([]);
+    interactionList.reset();
     setPersonalSettings(null);
     setBlockedPermissionNotices([]);
-    setGovernanceDrafts([]);
+    draftList.reset();
     setUnreadNotificationCount(0);
     setPushRegistration(null);
-  }, [agentList]);
+  }, [agentList, draftList, interactionList]);
 
   const pairWithHost = useCallback(
     async (config: PairedHostConfig) => {
@@ -1366,6 +1357,8 @@ export function HostProvider({ children }: PropsWithChildren) {
       engageEmergencyStop,
       releaseEmergencyStop,
       refreshInteractions,
+      refreshGovernanceDrafts,
+      resolveGovernanceDraft,
       resolveInteraction,
       pairWithHost,
       loginWithCredentials,

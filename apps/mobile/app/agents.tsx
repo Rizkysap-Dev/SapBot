@@ -126,6 +126,7 @@ function AgentsWorkspace() {
     blockedPermissionNotices,
     dismissBlockedPermissionNotice,
     governanceDrafts,
+    refreshGovernanceDrafts,
     resolveGovernanceDraft,
     sessionAdminPin,
     setSessionAdminPin,
@@ -224,6 +225,20 @@ function AgentsWorkspace() {
   const [automationAdminPin, setAutomationAdminPin] = useState("");
   const [automationPinError, setAutomationPinError] = useState<string | null>(null);
   const [automationPinBusy, setAutomationPinBusy] = useState(false);
+
+  useEffect(() => {
+    const action = pendingAutomationPinAction;
+    if (action?.kind === "resolve-interaction") {
+      if (pendingInteractions.some((row) => row.id === action.input.interactionId)) return;
+    } else if (action?.kind === "resolve-governance") {
+      if (governanceDrafts.some((row) => row.id === action.draftId && row.status === "pending")) return;
+    } else {
+      return;
+    }
+    setPendingAutomationPinAction(null);
+    setAutomationAdminPin("");
+    setAutomationPinError(null);
+  }, [pendingAutomationPinAction, pendingInteractions, governanceDrafts]);
 
   const isIntendedHost =
     !params.notificationHost || (host && notificationHostKey(host) === params.notificationHost);
@@ -401,6 +416,7 @@ function AgentsWorkspace() {
     setPendingAutomationPinAction(null);
     setAutomationAdminPin("");
     setAutomationPinError(null);
+    setAutomationPinBusy(false);
     setStatusMessage(null);
     setLoadError(null);
     void loadExtras();
@@ -578,6 +594,7 @@ function AgentsWorkspace() {
     const results = await Promise.allSettled([
       refreshAgents(),
       refreshInteractions(),
+      refreshGovernanceDrafts(),
       loadExtras(),
       ...(expandedChannelId ? [fetchChannelMessages(expandedChannelId)] : []),
     ]);
@@ -818,11 +835,13 @@ function AgentsWorkspace() {
     const effectivePin = (pinOverride ?? sessionAdminPin).trim() || undefined;
     try {
       await resolveInteraction(input, effectivePin);
+      if (activeClientRef.current !== client) return false;
       if (pinOverride?.trim()) {
         setSessionAdminPin(pinOverride.trim());
       }
       return true;
     } catch (err) {
+      if (activeClientRef.current !== client) return false;
       if (isAdminPinRequiredError(err)) {
         handleAutomationError(
           err,
@@ -886,8 +905,8 @@ function AgentsWorkspace() {
       return false;
     }
     try {
-      await resolveGovernanceDraft({ draftId, decision, adminPin: effectivePin });
-      if (pinOverride?.trim()) setSessionAdminPin(pinOverride.trim());
+      const result = await resolveGovernanceDraft({ draftId, decision, adminPin: effectivePin });
+      if (!result || activeClientRef.current !== client) return false;
       setStatusMessage(
         language === "id"
           ? decision === "approve"
@@ -899,6 +918,7 @@ function AgentsWorkspace() {
       );
       return true;
     } catch (err) {
+      if (activeClientRef.current !== client) return false;
       handleAutomationError(
         err,
         strings.hubAutomationPinRequired,
@@ -1051,13 +1071,13 @@ function AgentsWorkspace() {
       } else if (action.kind === "resolve-governance") {
         ok = await handleResolveGovernanceDraftWithPin(action.draftId, action.decision, trimmedPin);
       }
-      if (ok) {
+      if (ok && activeClientRef.current === client) {
         setPendingAutomationPinAction(null);
         setAutomationAdminPin("");
         setAutomationPinError(null);
       }
     } finally {
-      setAutomationPinBusy(false);
+      if (activeClientRef.current === client) setAutomationPinBusy(false);
     }
   };
 
