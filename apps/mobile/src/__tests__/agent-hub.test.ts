@@ -235,3 +235,105 @@ describe("Mobile hub PIN decisions", () => {
     expect(result.drafts).toEqual([["item", "invalidated"]]);
   });
 });
+
+describe("Mobile Hub automation confirmations", () => {
+  it("does not authorize a queued deletion with the PIN for a different routine", () => {
+    expect(run("automation-queue")).toMatchObject({
+      labels: ["Run routine “Cleanup”", "Delete routine “Archive”"],
+      counts: [1, 2],
+      routines: ["job"],
+    });
+  });
+  it("keeps cancellation final without opening the fallback sheet", () => {
+    expect(run("automation-cancel")).toMatchObject({ pinVisible: false, retries: [], busy: null });
+  });
+  it("deduplicates rapid taps before rendering the busy state", () => {
+    expect(run("automation-double").attempts).toHaveLength(2);
+  });
+  it("uses a valid session immediately", () => {
+    expect(run("automation-cached")).toMatchObject({ counts: [1, 1], labels: [null, null] });
+  });
+  it("surfaces host policy errors without asking for a PIN", () => {
+    expect(run("automation-denied")).toMatchObject({ denied: true, pinVisible: false, retries: [] });
+  });
+  for (const reason of ["lock", "tab", "changed", "late-pin"]) {
+    it(`withdraws the routine confirmation on ${reason}`, () => {
+      expect(run(`automation-${reason}`)).toMatchObject({
+        attempts: ["/api/routines/job/run"],
+        retries: [],
+        pinVisible: false,
+      });
+    });
+  }
+  for (const reason of ["error", "missing", "mismatch", "host", "changed"]) {
+    it(`skips activation on a stale or unavailable impact preview (${reason})`, () => {
+      expect(run(`automation-activate-${reason}`).attempts).toEqual([]);
+    });
+  }
+  it("discards a late impact preview after switching hosts and returning", () => {
+    expect(run("automation-activate-late-preview")).toMatchObject({ confirmation: false, attempts: [] });
+  });
+  it("ignores a retained confirmation after declining the impact preview", () => {
+    expect(run("automation-activate-decline")).toMatchObject({ previews: 1, attempts: [] });
+  });
+  it("can pause without requesting an activation preview", () => {
+    expect(run("automation-pause")).toMatchObject({
+      previews: 0,
+      labels: ["Pause routine “Cleanup”", null],
+      bodies: [{ enabled: false }, { enabled: false }],
+    });
+  });
+  it("only previews once and consumes the confirmation once", () => {
+    expect(run("automation-activate-double")).toMatchObject({
+      previews: 1,
+      labels: ["Enable routine “Cleanup”", null],
+      bodies: [{ enabled: true }, { enabled: true }],
+    });
+  });
+  it("reads the current session when confirming a preview", () => {
+    expect(run("automation-activate-expire").attempts).toHaveLength(2);
+  });
+  it("keeps workflow input unchanged during a retry", () => {
+    expect(run("automation-workflow-run-double")).toMatchObject({
+      labels: ["Run workflow “Publish”", null],
+      bodies: [{ input: "release" }, { input: "release" }],
+      runs: ["started", "run"],
+    });
+  });
+  it("preserves explicit confirmation of uncertain steps on retry", () => {
+    expect(run("automation-workflow-resume")).toMatchObject({
+      labels: ["Confirm and re-run workflow “Publish”", null],
+      bodies: [{ confirmUncertainSideEffects: true }, { confirmUncertainSideEffects: true }],
+    });
+  });
+  it("does not upgrade a safe resume to a rerun", () => {
+    expect(run("automation-workflow-resume-safe").bodies).toEqual([
+      { confirmUncertainSideEffects: false },
+      { confirmUncertainSideEffects: false },
+    ]);
+  });
+  it("withdraws a run prompt for a revised workflow", () => {
+    expect(run("automation-workflow-run-revised").retries).toEqual([]);
+  });
+  it("keeps a run prompt for an equivalent workflow refresh", () => {
+    expect(run("automation-workflow-run-refresh").retries).toEqual(["/api/workflows/flow/run"]);
+  });
+  it("withdraws a resume prompt when a run is already complete", () => {
+    expect(run("automation-workflow-resume-completed").retries).toEqual([]);
+  });
+  it("names the workflow before deleting it", () => {
+    expect(run("automation-workflow-delete")).toMatchObject({
+      labels: ["Delete workflow “Publish”", null],
+      runs: [],
+    });
+  });
+  it("rejects an old delete callback after returning to the same host", () => {
+    expect(run("automation-workflow-delete-host").attempts).toHaveLength(1);
+  });
+  it("keeps late workflow results out of the new session", () => {
+    expect(run("automation-workflow-run-inflight")).toMatchObject({
+      retries: ["/api/workflows/flow/run"],
+      runs: ["run"],
+    });
+  });
+});
