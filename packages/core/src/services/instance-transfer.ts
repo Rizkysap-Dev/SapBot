@@ -2383,7 +2383,7 @@ export function extractZipArchive(zipBuffer: Buffer, options: ExtractZipOptions 
 export function exportInstanceZipBuffer(
   db: SapBotDatabase,
   workspaceManager: WorkspaceManager,
-  appVersion = "0.10.0",
+  appVersion = "0.11.0",
 ): Buffer {
   const bundle = buildInstanceBundle(db, workspaceManager, appVersion);
   const entries: Array<{ name: string; data: Buffer | string }> = [
