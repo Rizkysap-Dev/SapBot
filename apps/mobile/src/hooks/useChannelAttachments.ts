@@ -227,10 +227,10 @@ export function useChannelAttachments({
     }));
   }, []);
 
-  const clearSentChannelAttachments = useCallback((channelId: string, sentPaths: string[]) => {
+  const clearSentChannelAttachments = useCallback((channelId: string, sentIds: string[]) => {
     setChannelAttachments((prev) => ({
       ...prev,
-      [channelId]: (prev[channelId] ?? []).filter((att) => !sentPaths.includes(att.path)),
+      [channelId]: (prev[channelId] ?? []).filter((att) => !sentIds.includes(att.id)),
     }));
   }, []);
 

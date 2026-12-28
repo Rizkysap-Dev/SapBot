@@ -82,7 +82,7 @@ export interface ChannelStreamingDraft {
   text: string;
 }
 
-interface ChannelReplyTarget {
+export interface ChannelReplyTarget {
   id: string;
   senderName: string;
   content: string;
@@ -119,7 +119,9 @@ interface ChannelsTabViewProps {
   onChangeDraft: (channelId: string, text: string) => void;
   onPickAttachment?: (channelId: string) => void;
   onRemoveAttachment?: (channelId: string, attachmentId: string) => void;
-  onSendPost: (channelId: string, replyToId?: string | null) => void;
+  replyTargetByChannel: Record<string, ChannelReplyTarget | null>;
+  onChangeReplyTarget: (channelId: string, target: ChannelReplyTarget | null) => void;
+  onSendPost: (channelId: string) => void;
   pendingInteractions?: InteractionRequest[];
   onResolveInteraction?: (input: ResolveInteractionInput) => Promise<void>;
 }
@@ -150,6 +152,8 @@ export function ChannelsTabView({
   onChangeDraft,
   onPickAttachment,
   onRemoveAttachment,
+  replyTargetByChannel,
+  onChangeReplyTarget,
   onSendPost,
   pendingInteractions = [],
   onResolveInteraction,
@@ -183,10 +187,6 @@ export function ChannelsTabView({
 
   const [lightboxUri, setLightboxUri] = useState<string | null>(null);
   const [cursorByChannelId, setCursorByChannelId] = useState<Record<string, number>>({});
-  const [replyTargetByChannel, setReplyTargetByChannel] = useState<Record<string, ChannelReplyTarget | null>>(
-    {},
-  );
-
   // Full-screen room drawers & inline message actions
   const [pinnedOpen, setPinnedOpen] = useState(false);
   const feedRef = useRef<ComponentRef<typeof ScrollView> | null>(null);
@@ -228,6 +228,13 @@ export function ChannelsTabView({
     () => (expandedChannelId ? (channels.find((c) => c.id === expandedChannelId) ?? null) : null),
     [channels, expandedChannelId],
   );
+  const canSendExpanded =
+    expandedComposerChannel &&
+    activeChannel?.id === expandedComposerChannel.id &&
+    activeChannel.status === "active" &&
+    sendingChannelId !== activeChannel.id &&
+    stagingChannelId !== activeChannel.id &&
+    Boolean(channelDrafts[activeChannel.id]?.trim() || channelAttachments[activeChannel.id]?.length);
   const activeChannelIdRef = useRef<string | null>(activeChannel?.id ?? null);
   activeChannelIdRef.current = activeChannel?.id ?? null;
   const channelDraftsRef = useRef(channelDrafts);
@@ -1186,10 +1193,11 @@ export function ChannelsTabView({
                       hitSlop={6}
                       onPress={() => {
                         const snippet = msg.content.replace(/\s+/g, " ").trim().slice(0, 140);
-                        setReplyTargetByChannel((prev) => ({
-                          ...prev,
-                          [item.id]: { id: msg.id, senderName: msg.senderName, content: snippet },
-                        }));
+                        onChangeReplyTarget(item.id, {
+                          id: msg.id,
+                          senderName: msg.senderName,
+                          content: snippet,
+                        });
                       }}
                       style={styles.microBtn}
                     >
@@ -1323,10 +1331,7 @@ export function ChannelsTabView({
                   {replyTarget.content}
                 </Text>
               </View>
-              <Pressable
-                hitSlop={8}
-                onPress={() => setReplyTargetByChannel((prev) => ({ ...prev, [item.id]: null }))}
-              >
+              <Pressable hitSlop={8} onPress={() => onChangeReplyTarget(item.id, null)}>
                 <MobileIcon name="x" size={14} color={palette.textSecondary} />
               </Pressable>
             </View>
@@ -1489,11 +1494,7 @@ export function ChannelsTabView({
             <MotionPressable
               haptic="light"
               disabled={isSendingChannel || isStagingChannel || !canSend}
-              onPress={() => {
-                const rId = replyTarget?.id ?? null;
-                setReplyTargetByChannel((prev) => ({ ...prev, [item.id]: null }));
-                onSendPost(item.id, rId);
-              }}
+              onPress={() => onSendPost(item.id)}
               style={[
                 shared.inlineSendBtn,
                 (isSendingChannel || isStagingChannel || !canSend) && { opacity: 0.45 },
@@ -1851,18 +1852,13 @@ export function ChannelsTabView({
             />
             <MotionPressable
               haptic="light"
-              disabled={!(channelDrafts[expandedComposerChannel.id] ?? "").trim()}
+              disabled={!canSendExpanded}
               onPress={() => {
                 const targetId = expandedComposerChannel.id;
-                const rId = replyTargetByChannel[targetId]?.id ?? null;
-                setReplyTargetByChannel((prev) => ({ ...prev, [targetId]: null }));
                 setExpandedComposerChannel(null);
-                onSendPost(targetId, rId);
+                onSendPost(targetId);
               }}
-              style={[
-                styles.primaryActionBtn,
-                !(channelDrafts[expandedComposerChannel.id] ?? "").trim() && { opacity: 0.45 },
-              ]}
+              style={[styles.primaryActionBtn, !canSendExpanded && { opacity: 0.45 }]}
             >
               <Text style={styles.primaryActionText}>{strings.send}</Text>
             </MotionPressable>

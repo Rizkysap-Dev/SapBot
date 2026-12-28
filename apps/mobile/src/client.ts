@@ -653,11 +653,13 @@ export class SapBotMobileClient {
     agentId: string,
     toolName: string,
     adminPin?: string | null,
+    adminPrompt?: AdminPinPrompt,
   ): Promise<boolean> {
     const res = await this.request<{ granted: boolean }>(
       `/api/agents/${encodeURIComponent(agentId)}/permissions`,
       {
         method: "POST",
+        adminPrompt,
         headers: this.adminHeaders(adminPin),
         body: JSON.stringify({ toolName }),
       },
@@ -1098,12 +1100,13 @@ export class SapBotMobileClient {
     content: string,
     adminPin?: string | null,
     attachmentPaths?: string[],
-    options?: { replyToId?: string | null; targetAgentId?: string | null },
+    options?: { replyToId?: string | null; targetAgentId?: string | null; adminPrompt?: AdminPinPrompt },
   ): Promise<ChannelMessage> {
     const res = await this.request<{ message: ChannelMessage }>(
       `/api/channels/${encodeURIComponent(channelId)}/messages`,
       {
         method: "POST",
+        adminPrompt: options?.adminPrompt,
         headers: this.adminHeaders(adminPin),
         body: JSON.stringify({
           content,

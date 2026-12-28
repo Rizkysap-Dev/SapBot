@@ -57,6 +57,6 @@ describe("Stage 4: Mobile Channel Full-Screen Overhaul & Parity", () => {
     const agentsScreen = readMobile("app/agents.tsx");
     assert.ok(agentsScreen.includes('event.type === "channel.message.deleted"'));
     assert.ok(agentsScreen.includes("markChannelRead"));
-    assert.ok(agentsScreen.includes("replyToId: replyToIdOverride"));
+    assert.ok(agentsScreen.includes("replyToId: quote?.id"));
   });
 });

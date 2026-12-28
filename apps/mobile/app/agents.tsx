@@ -33,6 +33,7 @@ import Animated, {
 import { useOptionalAppPinLock } from "../src/components/AppPinLockGate";
 import {
   type ChannelAgentLiveStatus,
+  type ChannelReplyTarget,
   type ChannelStreamingDraft,
   ChannelsTabView,
 } from "../src/components/agents/ChannelsTabView";
@@ -40,15 +41,10 @@ import { CreateAgentModal } from "../src/components/agents/CreateAgentModal";
 import { CreateChannelModal } from "../src/components/agents/CreateChannelModal";
 import { RoutineEditorModal } from "../src/components/agents/RoutineEditorModal";
 import { RoutinesTabView } from "../src/components/agents/RoutinesTabView";
-import {
-  confirmDestructiveAction,
-  createAgentsSharedStyles,
-  isAdminPinRequiredError,
-} from "../src/components/agents/shared";
+import { confirmDestructiveAction, createAgentsSharedStyles } from "../src/components/agents/shared";
 import { WorkflowEditorModal } from "../src/components/agents/WorkflowEditorModal";
 import { WorkflowsTabView } from "../src/components/agents/WorkflowsTabView";
 import { WorkspaceHubTabView } from "../src/components/agents/WorkspaceHubTabView";
-import { BiometricRemotePinButton } from "../src/components/BiometricRemotePinButton";
 import { ExpandableTextArea } from "../src/components/ExpandableTextArea";
 import { KeyboardSheetModal } from "../src/components/KeyboardSheetModal";
 import { MobileBotAvatar, MobileChannelCluster } from "../src/components/MobileBotAvatar";
@@ -68,22 +64,6 @@ import { type HorizonPalette, MOBILE_ACCENT_HEX, useHorizonPalette } from "../sr
 
 type MobileTab = "agents" | "channels" | "workspace" | "routines" | "workflows";
 const TAB_ORDER: MobileTab[] = ["agents", "channels", "workspace", "routines", "workflows"];
-
-type PendingAutomationAction =
-  | {
-      kind: "send-channel-post";
-      channelId: string;
-      content: string;
-      attachmentPaths?: string[];
-      replyToId?: string | null;
-      label: string;
-    }
-  | {
-      kind: "grant-tool-permission";
-      agentId: string;
-      toolName: string;
-      label: string;
-    };
 
 function formatCompactTokens(tokens: number): string {
   if (tokens >= 1_000_000) return `${(tokens / 1_000_000).toFixed(2)}M tok`;
@@ -117,7 +97,6 @@ function AgentsWorkspace() {
     refreshGovernanceDrafts,
     resolveGovernanceDraft,
     sessionAdminPin,
-    setSessionAdminPin,
     addCreatedAgent,
     refreshAgents,
     refreshInteractions,
@@ -176,8 +155,11 @@ function AgentsWorkspace() {
   const [providers, setProviders] = useState<ProviderAvailability[]>([]);
   const [channelDrafts, setChannelDrafts] = useState<Record<string, string>>({});
   const [expandedChannelHistoryIds, setExpandedChannelHistoryIds] = useState<Record<string, boolean>>({});
-  const [sendingChannelId, setSendingChannelId] = useState<string | null>(null);
-  const sendingChannelsRef = useRef(new Set<string>());
+  const [replyTargetByChannel, setReplyTargetByChannel] = useState<Record<string, ChannelReplyTarget | null>>(
+    {},
+  );
+  const sendingChannels = useRef(new Map<string, AbortSignal>());
+  const [sendingIds, setSendingIds] = useState<string[]>([]);
   const mountedRef = useRef(true);
   useEffect(() => {
     mountedRef.current = true;
@@ -201,11 +183,62 @@ function AgentsWorkspace() {
   const [workflowEditorOpen, setWorkflowEditorOpen] = useState(false);
   const [editingWorkflow, setEditingWorkflow] = useState<Workflow | null>(null);
 
-  const [pendingAutomationPinAction, setPendingAutomationPinAction] =
-    useState<PendingAutomationAction | null>(null);
-  const [automationAdminPin, setAutomationAdminPin] = useState("");
-  const [automationPinError, setAutomationPinError] = useState<string | null>(null);
-  const [automationPinBusy, setAutomationPinBusy] = useState(false);
+  const toolRequests = useMemo(
+    () =>
+      blockedPermissionNotices.map((notice) => ({
+        id: JSON.stringify([
+          notice.agentId,
+          notice.toolName,
+          notice.timestamp,
+          notice.threadId,
+          notice.scopeKey,
+        ]),
+        status: notice.allowAlways ? "pending" : "blocked",
+        notice,
+      })),
+    [blockedPermissionNotices],
+  );
+  const grantTool = usePendingDecision(
+    toolRequests,
+    activeTab === "agents" && !pinLock?.locked ? client : null,
+    async ({ notice }, _input: undefined, signal) => {
+      if (!client) return;
+      const { agentId, agentName, toolName } = notice;
+      const label =
+        language === "id"
+          ? `Selalu izinkan “${toolName}” untuk ${agentName}`
+          : `Always allow “${toolName}” for ${agentName}`;
+      let cancelled = false;
+      try {
+        const granted = await client.grantAgentToolPermission(
+          agentId,
+          toolName,
+          sessionAdminPin.trim() || undefined,
+          {
+            signal,
+            label,
+            onCancel: () => {
+              cancelled = true;
+            },
+          },
+        );
+        if (!granted)
+          throw new Error(
+            language === "id" ? "Izin alat tidak diberikan." : "Tool permission was not granted.",
+          );
+        dismissBlockedPermissionNotice(notice);
+        if (!signal.aborted)
+          setStatusMessage(
+            language === "id"
+              ? `Izin permanen "${toolName}" diaktifkan.`
+              : `Enabled "${toolName}" permission.`,
+          );
+      } catch (err) {
+        if (!signal.aborted && !cancelled)
+          setStatusMessage(err instanceof Error ? err.message : strings.chatAdminPinRejected);
+      }
+    },
+  );
 
   const handleResolveInteraction = useInteractionApprovals(pendingInteractions, client);
   const handleResolveGovernanceDraft = usePendingDecision(
@@ -309,6 +342,87 @@ function AgentsWorkspace() {
 
   const activeClientRef = useRef(client);
   activeClientRef.current = client;
+
+  const room = channels.find((channel) => channel.id === expandedChannelId);
+  const draft = room ? (channelDrafts[room.id] ?? "") : "";
+  const quote = room ? replyTargetByChannel[room.id] : null;
+  const attachments = room ? channelAttachments[room.id] : undefined;
+  // Unread counts and activity timestamps do not change the destination.
+  const destination =
+    room && room.status === "active" && !pinLock?.locked && stagingChannelId !== room.id
+      ? JSON.stringify([
+          room.id,
+          room.createdAt,
+          room.name,
+          room.ownerAgentId,
+          room.memberAgentIds,
+          room.routingMode,
+          room.mirrorToBridge,
+        ])
+      : null;
+  const postScope = useMemo(
+    () => (client && destination ? { client, destination, draft, quote, attachments } : null),
+    [client, destination, draft, quote, attachments],
+  );
+  const sendPost = usePendingDecision(
+    room ? [{ id: room.id, status: "pending", name: room.name }] : [],
+    postScope,
+    async ({ id, name }, _input: undefined, signal) => {
+      if (!postScope || sendingChannels.current.has(id)) return;
+      const { client, draft, quote, attachments = [] } = postScope;
+      const text = draft.trim();
+      if (!text && !attachments.length) return;
+      const label = language === "id" ? `Kirim pesan ke “${name}”` : `Send message to “${name}”`;
+      let cancelled = false;
+      sendingChannels.current.set(id, signal);
+      setSendingIds((prev) => [...prev, id]);
+      try {
+        const sent = await client.sendChannelMessage(
+          id,
+          text,
+          sessionAdminPin.trim() || undefined,
+          attachments.map((a) => a.path),
+          {
+            replyToId: quote?.id,
+            adminPrompt: {
+              signal,
+              label,
+              onCancel: () => {
+                cancelled = true;
+              },
+            },
+          },
+        );
+        // A sent message can be acknowledged after leaving the room. Only clear its own draft.
+        if (
+          !mountedRef.current ||
+          activeClientRef.current !== client ||
+          sendingChannels.current.get(id) !== signal
+        )
+          return;
+        setChannelDrafts((prev) => (prev[id] === draft ? { ...prev, [id]: "" } : prev));
+        setReplyTargetByChannel((prev) => (quote && prev[id] === quote ? { ...prev, [id]: null } : prev));
+        clearSentChannelAttachments(
+          id,
+          attachments.map((a) => a.id),
+        );
+        setChannelMessagesById((prev) => {
+          const current = prev[id] ?? [];
+          if (current.some((item) => item.id === sent.id)) return prev;
+          return { ...prev, [id]: [...current, sent] };
+        });
+        if (!signal.aborted) setStatusMessage(strings.hubChannelSentNotice);
+      } catch (err) {
+        if (!signal.aborted && !cancelled)
+          setStatusMessage(err instanceof Error ? err.message : strings.hubChannelSendFailed);
+      } finally {
+        if (sendingChannels.current.get(id) === signal) {
+          sendingChannels.current.delete(id);
+          setSendingIds((prev) => prev.filter((x) => x !== id));
+        }
+      }
+    },
+  );
   const labels = useRef({ t, hostShortLabel, strings });
   labels.current = { t, hostShortLabel, strings };
   const extrasRequest = useRef(0);
@@ -409,8 +523,9 @@ function AgentsWorkspace() {
     setMoreChannels({});
     setLoadingChannelId(null);
     resetChannelAttachments();
-    sendingChannelsRef.current.clear();
-    setSendingChannelId(null);
+    sendingChannels.current.clear();
+    setSendingIds([]);
+    setReplyTargetByChannel({});
     setChannelAgentStatusesByChannel({});
     setChannelStreamingDraftsByChannel({});
     setChannelMessagesById({});
@@ -422,10 +537,6 @@ function AgentsWorkspace() {
     setProviders([]);
     setChannelDrafts({});
     setExpandedChannelHistoryIds({});
-    setPendingAutomationPinAction(null);
-    setAutomationAdminPin("");
-    setAutomationPinError(null);
-    setAutomationPinBusy(false);
     setStatusMessage(null);
     setLoadError(null);
     void loadExtras();
@@ -479,6 +590,9 @@ function AgentsWorkspace() {
           void activeClientRef.current?.markChannelRead(msg.channelId).catch(() => {});
         }
       } else if (event.type === "channel.message.deleted") {
+        setReplyTargetByChannel((prev) =>
+          prev[event.channelId]?.id === event.messageId ? { ...prev, [event.channelId]: null } : prev,
+        );
         if (event.unreadCount !== undefined)
           channelList.update(event.channelId, { unreadCount: event.unreadCount });
         setChannelMessagesById((prev) => {
@@ -541,6 +655,9 @@ function AgentsWorkspace() {
         }
       } else if (event.type === "channel.deleted") {
         channelList.remove(event.channelId);
+        sendingChannels.current.delete(event.channelId);
+        setSendingIds((prev) => prev.filter((id) => id !== event.channelId));
+        setReplyTargetByChannel((prev) => ({ ...prev, [event.channelId]: null }));
         loadedChannels.current.delete(event.channelId);
         channelRequests.current.delete(event.channelId);
         setLoadingChannelId((id) => (id === event.channelId ? null : id));
@@ -636,159 +753,6 @@ function AgentsWorkspace() {
     setRefreshing(false);
   };
 
-  const handleAutomationError = (
-    err: unknown,
-    fallbackMessage: string,
-    retryAction: PendingAutomationAction,
-    usedPinOverride?: boolean,
-  ) => {
-    const msg = err instanceof Error ? err.message : fallbackMessage;
-    if (isAdminPinRequiredError(err)) {
-      if (!usedPinOverride && sessionAdminPin) {
-        setSessionAdminPin("");
-      }
-      setPendingAutomationPinAction(retryAction);
-      setAutomationPinError(usedPinOverride ? msg : null);
-      if (!usedPinOverride) {
-        setAutomationAdminPin("");
-      }
-      return;
-    }
-    setStatusMessage(msg);
-  };
-
-  const handleSendChannelPost = async (
-    channelId: string,
-    pinOverride?: string,
-    contentOverride?: string,
-    attachmentPathsOverride?: string[],
-    replyToIdOverride?: string | null,
-  ): Promise<boolean> => {
-    const text = (contentOverride ?? channelDrafts[channelId] ?? "").trim();
-    const pendingAttachments = channelAttachments[channelId] ?? [];
-    const attachmentPaths = attachmentPathsOverride ?? pendingAttachments.map((att) => att.path);
-    if (
-      !client ||
-      (!text && attachmentPaths.length === 0) ||
-      sendingChannelId === channelId ||
-      sendingChannelsRef.current.has(channelId)
-    ) {
-      return false;
-    }
-    const channelName = channels.find((c) => c.id === channelId)?.name ?? channelId;
-    const effectivePin = (pinOverride ?? sessionAdminPin).trim() || undefined;
-    sendingChannelsRef.current.add(channelId);
-    setSendingChannelId(channelId);
-    try {
-      const sent = await client.sendChannelMessage(
-        channelId,
-        text,
-        effectivePin,
-        attachmentPaths,
-        replyToIdOverride ? { replyToId: replyToIdOverride } : undefined,
-      );
-      if (activeClientRef.current !== client) return false;
-      if (pinOverride?.trim()) {
-        setSessionAdminPin(pinOverride.trim());
-      }
-      setChannelDrafts((prev) =>
-        (prev[channelId] ?? "").trim() === text ? { ...prev, [channelId]: "" } : prev,
-      );
-      clearSentChannelAttachments(channelId, attachmentPaths);
-      setChannelMessagesById((prev) => {
-        const current = prev[channelId] ?? [];
-        if (current.some((item) => item.id === sent.id)) return prev;
-        return { ...prev, [channelId]: [...current, sent] };
-      });
-      setStatusMessage(strings.hubChannelSentNotice);
-      return true;
-    } catch (err) {
-      if (activeClientRef.current !== client) return false;
-      handleAutomationError(
-        err,
-        strings.hubChannelSendFailed,
-        {
-          kind: "send-channel-post",
-          channelId,
-          content: text,
-          attachmentPaths,
-          replyToId: replyToIdOverride ?? null,
-          label: channelName,
-        },
-        Boolean(pinOverride?.trim()),
-      );
-      return false;
-    } finally {
-      sendingChannelsRef.current.delete(channelId);
-      if (activeClientRef.current === client)
-        setSendingChannelId((curr) => (curr === channelId ? null : curr));
-    }
-  };
-
-  const handleGrantBlockedToolPermission = async (
-    agentId: string,
-    toolName: string,
-    pinOverride?: string,
-  ): Promise<boolean> => {
-    if (!client) return false;
-    const effectivePin = (pinOverride ?? sessionAdminPin).trim() || undefined;
-    try {
-      await client.grantAgentToolPermission(agentId, toolName, effectivePin);
-      if (pinOverride?.trim()) setSessionAdminPin(pinOverride.trim());
-      dismissBlockedPermissionNotice(agentId, toolName);
-      setStatusMessage(
-        language === "id" ? `Izin permanen "${toolName}" diaktifkan.` : `Enabled "${toolName}" permission.`,
-      );
-      return true;
-    } catch (err) {
-      handleAutomationError(
-        err,
-        strings.hubAutomationPinRequired,
-        {
-          kind: "grant-tool-permission",
-          agentId,
-          toolName,
-          label: `${toolName}`,
-        },
-        Boolean(pinOverride?.trim()),
-      );
-      return false;
-    }
-  };
-
-  const handleSubmitAutomationPin = async (overridePin?: string) => {
-    if (!pendingAutomationPinAction || automationPinBusy) return;
-    const trimmedPin = (overridePin ?? automationAdminPin).trim();
-    if (!trimmedPin) {
-      setAutomationPinError(strings.hubAutomationPinRequired);
-      return;
-    }
-    setAutomationPinError(null);
-    setAutomationPinBusy(true);
-    try {
-      const action = pendingAutomationPinAction;
-      let ok = false;
-      if (action.kind === "send-channel-post") {
-        ok = await handleSendChannelPost(
-          action.channelId,
-          trimmedPin,
-          action.content,
-          action.attachmentPaths,
-          action.replyToId,
-        );
-      } else if (action.kind === "grant-tool-permission") {
-        ok = await handleGrantBlockedToolPermission(action.agentId, action.toolName, trimmedPin);
-      }
-      if (ok && activeClientRef.current === client) {
-        setPendingAutomationPinAction(null);
-        setAutomationAdminPin("");
-        setAutomationPinError(null);
-      }
-    } finally {
-      if (activeClientRef.current === client) setAutomationPinBusy(false);
-    }
-  };
-
   const handleDockSelect = (tab: MobileDockTab) => {
     if (tab === "hub") {
       setActiveTab("agents");
@@ -831,13 +795,6 @@ function AgentsWorkspace() {
     quotaUsed !== null ? Math.max(0, Math.min(100, Math.round(100 - quotaUsed))) : null;
   const quotaBarPercent = quotaLeftPercent ?? 0;
   const warnBadgeTextColor = palette.mode === "light" ? "#92400E" : "#FBBF24";
-  const pendingKindLabel =
-    pendingAutomationPinAction?.kind === "send-channel-post"
-      ? language === "id"
-        ? "kanal grup"
-        : "group channel"
-      : strings.hubAutomationKindRoutine;
-
   return (
     <HorizonShell activeDock={activeTab === "channels" ? "channels" : "hub"} onSelectDock={handleDockSelect}>
       <View
@@ -1003,11 +960,8 @@ function AgentsWorkspace() {
                       ? `Izin Latar Terblokir (${blockedPermissionNotices.length})`
                       : `Blocked Background Permissions (${blockedPermissionNotices.length})`}
                   </Text>
-                  {blockedPermissionNotices.map((notice) => (
-                    <View
-                      key={`${notice.agentId}:${notice.toolName}:${notice.timestamp}`}
-                      style={styles.govCard}
-                    >
+                  {toolRequests.map(({ notice, id }) => (
+                    <View key={id} style={styles.govCard}>
                       <Text style={shared.cardTitle}>
                         {notice.agentName} · {notice.toolName}
                       </Text>
@@ -1017,9 +971,7 @@ function AgentsWorkspace() {
                         {notice.allowAlways ? (
                           <MotionPressable
                             haptic="success"
-                            onPress={() =>
-                              void handleGrantBlockedToolPermission(notice.agentId, notice.toolName)
-                            }
+                            onPress={() => void grantTool(id, undefined)}
                             style={styles.govApproveBtn}
                           >
                             <Text style={styles.govApproveText}>
@@ -1029,7 +981,7 @@ function AgentsWorkspace() {
                         ) : null}
                         <MotionPressable
                           haptic="light"
-                          onPress={() => dismissBlockedPermissionNotice(notice.agentId, notice.toolName)}
+                          onPress={() => dismissBlockedPermissionNotice(notice)}
                           style={styles.govRejectBtn}
                         >
                           <Text style={styles.govRejectText}>{language === "id" ? "Tutup" : "Dismiss"}</Text>
@@ -1323,7 +1275,9 @@ function AgentsWorkspace() {
           channelStreamingDraftsByChannel={channelStreamingDraftsByChannel}
           expandedChannelHistoryIds={expandedChannelHistoryIds}
           loadingChannelId={loadingChannelId}
-          sendingChannelId={sendingChannelId}
+          sendingChannelId={
+            expandedChannelId && sendingIds.includes(expandedChannelId) ? expandedChannelId : null
+          }
           stagingChannelId={stagingChannelId}
           channelDrafts={channelDrafts}
           channelAttachments={channelAttachments}
@@ -1340,9 +1294,11 @@ function AgentsWorkspace() {
           onChangeDraft={(channelId, text) => setChannelDrafts((prev) => ({ ...prev, [channelId]: text }))}
           onPickAttachment={(channelId) => void handlePickChannelAttachment(channelId)}
           onRemoveAttachment={handleRemoveChannelAttachment}
-          onSendPost={(channelId, replyToId) =>
-            void handleSendChannelPost(channelId, undefined, undefined, undefined, replyToId)
+          replyTargetByChannel={replyTargetByChannel}
+          onChangeReplyTarget={(channelId, target) =>
+            setReplyTargetByChannel((prev) => ({ ...prev, [channelId]: target }))
           }
+          onSendPost={(channelId) => void sendPost(channelId, undefined)}
           pendingInteractions={pendingInteractions}
           onResolveInteraction={handleResolveInteraction}
         />
@@ -1483,76 +1439,6 @@ function AgentsWorkspace() {
         }}
       />
 
-      <KeyboardSheetModal
-        visible={Boolean(pendingAutomationPinAction)}
-        onClose={() => {
-          setPendingAutomationPinAction(null);
-          setAutomationAdminPin("");
-          setAutomationPinError(null);
-        }}
-        header={
-          <View style={shared.agentTopRow}>
-            <Text style={shared.modalTitle}>{strings.hubPinModalTitle}</Text>
-            <Pressable
-              hitSlop={10}
-              accessibilityLabel={strings.hubPinModalCloseA11y}
-              onPress={() => {
-                setPendingAutomationPinAction(null);
-                setAutomationAdminPin("");
-                setAutomationPinError(null);
-              }}
-            >
-              <Text style={shared.closeText}>{strings.close}</Text>
-            </Pressable>
-          </View>
-        }
-      >
-        <Text style={shared.cardSub}>
-          {t("hubAutomationPinPrompt", {
-            host: hostShortLabel,
-            kind: pendingKindLabel,
-            label: pendingAutomationPinAction?.label ?? "",
-          })}
-        </Text>
-        <BiometricRemotePinButton
-          disabled={automationPinBusy}
-          onUnlocked={(pin) => {
-            setAutomationAdminPin(pin);
-            if (automationPinError) setAutomationPinError(null);
-            void handleSubmitAutomationPin(pin);
-          }}
-        />
-        <TextInput
-          value={automationAdminPin}
-          onChangeText={(txt) => {
-            setAutomationAdminPin(txt);
-            if (automationPinError) setAutomationPinError(null);
-          }}
-          secureTextEntry
-          keyboardType="default"
-          autoCapitalize="none"
-          autoCorrect={false}
-          maxLength={32}
-          autoFocus
-          placeholder={strings.hubPinRangePlaceholder}
-          placeholderTextColor={palette.textSubtle}
-          onSubmitEditing={() => void handleSubmitAutomationPin()}
-          style={shared.modalInput}
-        />
-        {automationPinError ? <Text style={shared.errorText}>{automationPinError}</Text> : null}
-        <Pressable
-          disabled={automationPinBusy || !automationAdminPin.trim()}
-          onPress={() => void handleSubmitAutomationPin()}
-          style={[
-            shared.createSubmitBtn,
-            (automationPinBusy || !automationAdminPin.trim()) && { opacity: 0.45 },
-          ]}
-        >
-          <Text style={shared.createSubmitText}>
-            {automationPinBusy ? strings.hubVerifyingRun : strings.hubVerifyAndRun}
-          </Text>
-        </Pressable>
-      </KeyboardSheetModal>
       <KeyboardSheetModal
         visible={Boolean(editingAgentItem)}
         onClose={() => {

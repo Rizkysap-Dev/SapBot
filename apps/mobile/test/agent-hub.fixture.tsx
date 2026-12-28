@@ -12,7 +12,12 @@ let approveDraft: () => void;
 let rejectDraft: () => void;
 let resolveCard: (input: { interactionId: string }) => Promise<void>;
 const draftScreen = scenario?.startsWith("approval-draft-");
-const agentScreen = draftScreen || scenario === "approval-agent";
+const grant = scenario?.startsWith("grant-");
+const post = scenario?.startsWith("post-");
+const grants: Array<() => void> = [];
+let dismiss: () => void;
+let uploads = 0;
+const agentScreen = grant || draftScreen || scenario === "approval-agent";
 
 const automation = scenario?.startsWith("automation-");
 let tab = automation ? (scenario.includes("workflow") ? "workflows" : "routines") : undefined;
@@ -53,7 +58,7 @@ mock.module("react-native", () => ({
   View: children,
   Alert: {},
   Text: ({ children }) => {
-    if (automation && typeof children === "string") notices.push(children);
+    if ((automation || post || grant) && typeof children === "string") notices.push(children);
     if (children === "Agent reload failed" || children === "Draft reload failed") sawError = true;
     return null;
   },
@@ -94,11 +99,13 @@ local("components/AppPinLockGate.tsx", { useOptionalAppPinLock: () => ({ locked 
 local("components/MobileShell.tsx", { HorizonShell: children });
 local("components/MobileMotion.tsx", {
   MotionPressable: ({ children, onPress }) => {
+    if (children?.props?.children === "Always Allow") grants.push(onPress);
+    if (children?.props?.children === "Dismiss") dismiss = onPress;
     if (children?.props?.children === "Approve") approveDraft = onPress;
     if (children?.props?.children === "Reject") rejectDraft = onPress;
     return null;
   },
-  MotionEntrance: automation ? children : empty,
+  MotionEntrance: automation || post || grant ? children : empty,
 });
 local("components/MobileBotAvatar.tsx", { MobileBotAvatar: empty, MobileChannelCluster: empty });
 local("components/MobileIcons.tsx", { MobileIcon: empty });
@@ -136,15 +143,37 @@ local("components/agents/shared.ts", {
   },
   isAdminPinRequiredError: (error) => error.status === 403,
 });
-local("hooks/useChannelAttachments.ts", { useChannelAttachments: () => ({ resetChannelAttachments: noop }) });
+mock.module("expo-document-picker", () => ({
+  getDocumentAsync: async () => ({
+    canceled: false,
+    assets: [{ name: "notes.txt", uri: "file:///notes.txt", size: 3 }],
+  }),
+}));
+mock.module("expo-file-system", () => ({
+  File: class {
+    async arrayBuffer() {
+      return new ArrayBuffer(3);
+    }
+  },
+}));
 local("push/notificationRouting.ts", { notificationHostKey: noop });
 type Row = { id: string; name: string };
 let createAgent: (agent: Row) => Promise<void> | void;
 let createChannel: (channel: Row) => void;
 let view: {
+  onPickAttachment: (id: string) => void;
+  onRemoveAttachment: (id: string, attachmentId: string) => void;
+  channelAttachments: Record<string, { id: string }[]>;
+  onSelectChannel: (id: string) => void;
+  onChangeDraft: (id: string, value: string) => void;
+  onChangeReplyTarget?: (id: string, target: { id: string; senderName: string; content: string }) => void;
+  onSendPost: (id: string, reply?: string) => void;
+  channelDrafts: Record<string, string>;
+  replyTargetByChannel?: Record<string, { id: string } | null>;
+  sendingChannelId: string | null;
   channels: Row[];
   expandedChannelId: string | null;
-  channelMessagesById: Record<string, unknown[]>;
+  channelMessagesById: Record<string, { id: string }[]>;
   onRefresh: () => void;
   onResolveInteraction: (input: { interactionId: string }) => Promise<void>;
   refreshing: boolean;
@@ -205,8 +234,8 @@ local("push/expoPush.ts", { registerMobileExpoPushToken: noop, unregisterMobileE
 local("routes.ts", { selectBestServerRoute: noop });
 const pending = Promise.withResolvers<void>();
 const rows = (name: string) => [
-  { id: "item", name, unreadCount: 0, memberAgentIds: [] },
-  { id: "other", name: "other", memberAgentIds: [] },
+  { id: "item", name, status: "active", unreadCount: 0, memberAgentIds: [] },
+  { id: "other", name: "other", status: "active", memberAgentIds: [] },
 ];
 let event: (value: Record<string, unknown>) => void;
 let agentReads = 0;
@@ -245,6 +274,24 @@ const attempts: string[] = [];
 const retries: string[] = [];
 let pinInBody = false;
 globalThis.fetch = async (url, init) => {
+  if (post || grant) {
+    const path = new URL(url).pathname;
+    const payload = JSON.parse(init.body);
+    const key = grant ? payload.toolName : path;
+    attempts.push(key);
+    bodies.push(payload);
+    if (scenario.endsWith("late")) await latest.promise;
+    if (scenario.endsWith("denied")) return Response.json({ error: "Host policy denied" }, { status: 403 });
+    if (scenario.endsWith("failure")) return Response.json({ error: "Send failed" }, { status: 500 });
+    if (!scenario.endsWith("plain") && init.headers["X-SapBot-Admin-Pin"] !== "valid")
+      return Response.json({ error: "Invalid Admin PIN." }, { status: 403 });
+    retries.push(key);
+    if (scenario.endsWith("flight")) await latest.promise;
+    return Response.json({
+      granted: !scenario.endsWith("false"),
+      message: { id: "sent", channelId: "item", ...payload },
+    });
+  }
   if (automation) {
     const path = new URL(url).pathname;
     if (path.endsWith("/impact")) {
@@ -304,6 +351,13 @@ class Client extends SapBotMobileClient {
     super(host);
     this.id = host.id;
   }
+  stageTempAttachment = async (name: string) => ({
+    id: `file-${++uploads}`,
+    name,
+    path: "/shared/notes.txt",
+    mimeType: "text/plain",
+    sizeBytes: 3,
+  });
   nudgeWebSocket = noop;
   connectWebSocket = (handler, onState) => {
     changeConnection = onState;
@@ -377,16 +431,127 @@ await act(async () =>
     </HostProvider>,
   ),
 );
-if (automation) {
+const redraw = () =>
+  act(async () =>
+    root.render(
+      <HostProvider>
+        <Capture />
+      </HostProvider>,
+    ),
+  );
+if (grant || post) {
   await act(async () => pending.resolve());
-  const redraw = () =>
-    act(async () =>
-      root.render(
-        <HostProvider>
-          <Capture />
-        </HostProvider>,
+  const blocked = {
+    type: "permission.blocked",
+    agentId: "item",
+    agentName: "Planner",
+    threadId: "thread",
+    toolName: "write",
+    timestamp: "first",
+    allowAlways: true,
+  };
+  if (grant) {
+    await act(async () => event(blocked));
+    if (scenario.endsWith("queue")) await act(async () => event({ ...blocked, toolName: "read" }));
+  } else {
+    await act(async () => view.onSelectChannel("item"));
+    await act(async () => {
+      view.onPickAttachment("item");
+      view.onChangeDraft("item", "  Update  ");
+      view.onChangeReplyTarget?.("item", { id: "quote", senderName: "Planner", content: "Earlier" });
+    });
+  }
+  const initial = view;
+  const button = grants[grants.length - 1];
+  const execute = () => (grant ? button() : initial.onSendPost("item", "quote"));
+  if (scenario.endsWith("flight") || scenario.endsWith("cached"))
+    await act(async () => current.setSessionAdminPin("valid"));
+  await act(async () => {
+    execute();
+    if (scenario.endsWith("double")) execute();
+    if (scenario.endsWith("queue")) grants[grants.length - 2]();
+  });
+  const firstLabel = current.pendingAdminPinChallenge?.prompt?.label;
+  if (scenario.endsWith("dismiss")) await act(async () => dismiss());
+  if (scenario.endsWith("replace") || scenario.endsWith("grant-flight"))
+    await act(async () => event({ ...blocked, timestamp: "second" }));
+  if (scenario.endsWith("deleted"))
+    await act(async () =>
+      event(
+        grant ? { type: "agent.deleted", agentId: "item" } : { type: "channel.deleted", channelId: "item" },
       ),
     );
+  if (scenario.endsWith("quote"))
+    await act(async () => event({ type: "channel.message.deleted", channelId: "item", messageId: "quote" }));
+  if (scenario.endsWith("switch") || scenario.endsWith("late"))
+    await act(async () => view.onSelectChannel("other"));
+  if (scenario.endsWith("edited") || scenario.endsWith("post-flight"))
+    await act(async () => view.onChangeDraft("item", "New draft"));
+  if (scenario.endsWith("post-flight"))
+    await act(async () =>
+      view.onChangeReplyTarget?.("item", { id: "new", senderName: "Planner", content: "New" }),
+    );
+  if (scenario.endsWith("attachment") || scenario.endsWith("refile-flight"))
+    await act(async () => view.onRemoveAttachment("item", "file-1"));
+  if (scenario.endsWith("refile-flight")) await act(async () => view.onPickAttachment("item"));
+  if (scenario.endsWith("route"))
+    await act(async () =>
+      event({ type: "channel.upserted", channel: { ...initial.channels[0], mirrorToBridge: true } }),
+    );
+  if (scenario.endsWith("unread"))
+    await act(async () =>
+      event({ type: "channel.message", message: { id: "other", channelId: "item" }, unreadCount: 2 }),
+    );
+  if (scenario.endsWith("lock")) {
+    locked = true;
+    await redraw();
+    locked = false;
+    await redraw();
+    await act(async () => execute());
+  }
+  if (scenario.endsWith("tab")) {
+    tab = grant ? "channels" : "agents";
+    await redraw();
+  }
+  if (scenario.endsWith("host")) {
+    await act(async () => current.switchHost("B"));
+    await act(async () => current.switchHost("A"));
+    await act(async () => execute());
+  }
+  await act(async () => latest.resolve());
+  const counts = [];
+  const labels = [];
+  for (let i = 0; i < 2; i++) {
+    labels.push(current.pendingAdminPinChallenge?.prompt?.label ?? null);
+    if (current.pendingAdminPinChallenge)
+      await act(async () =>
+        current.resolveAdminPinChallenge(scenario.endsWith("cancel") ? null : { pin: "valid" }),
+      );
+    counts.push(retries.length);
+  }
+  console.log(
+    JSON.stringify({
+      attempts,
+      retries,
+      counts,
+      labels,
+      firstLabel,
+      bodies,
+      files: view?.channelAttachments.item?.map((file) => file.id) ?? [],
+      pinVisible,
+      draft: view?.channelDrafts.item,
+      reply: view?.replyTargetByChannel?.item?.id ?? null,
+      messages: view?.channelMessagesById.item?.map((m) => m.id) ?? [],
+      busy: view?.sendingChannelId,
+      remaining: current.blockedPermissionNotices.map((n) => n.timestamp),
+      denied: notices.includes("Host policy denied"),
+    }),
+  );
+  await act(async () => root.unmount());
+  process.exit(0);
+}
+if (automation) {
+  await act(async () => pending.resolve());
   if (scenario.includes("workflow-run"))
     await act(async () => automationView.onChangeWorkflowInput("flow", "  release  "));
   if (scenario.endsWith("cached") || scenario.endsWith("expire") || scenario.endsWith("inflight"))
