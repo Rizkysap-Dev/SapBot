@@ -176,6 +176,10 @@ function AgentsWorkspace() {
 
   const [createModalOpen, setCreateModalOpen] = useState(false);
   const [createChannelModalOpen, setCreateChannelModalOpen] = useState(false);
+  useEffect(() => {
+    if (activeTab !== "agents") setCreateModalOpen(false);
+    if (activeTab !== "channels") setCreateChannelModalOpen(false);
+  }, [activeTab]);
 
   const [routineEditorOpen, setRoutineEditorOpen] = useState(false);
   const [editingRoutine, setEditingRoutine] = useState<RoutineItem | null>(null);
@@ -1367,7 +1371,7 @@ function AgentsWorkspace() {
       )}
 
       <CreateAgentModal
-        visible={createModalOpen}
+        visible={activeTab === "agents" && createModalOpen}
         client={client}
         providers={providers}
         isVpsHost={isVpsHost}
@@ -1381,7 +1385,7 @@ function AgentsWorkspace() {
       />
 
       <CreateChannelModal
-        visible={createChannelModalOpen}
+        visible={activeTab === "channels" && createChannelModalOpen}
         client={client}
         agents={agents}
         onClose={() => setCreateChannelModalOpen(false)}

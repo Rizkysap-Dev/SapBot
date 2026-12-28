@@ -8,15 +8,14 @@ import {
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import type { SapBotMobileClient } from "../../client";
-import { useHost } from "../../context/HostContext";
+import { useCreationAction } from "../../hooks/useCreationAction";
 import { useI18n } from "../../i18n";
 import { useHorizonPalette } from "../../theme";
-import { BiometricRemotePinButton } from "../BiometricRemotePinButton";
 import { ExpandableTextArea } from "../ExpandableTextArea";
 import { KeyboardSheetModal } from "../KeyboardSheetModal";
 import { MobileIcon } from "../MobileIcons";
 import { confirmTurboModeEnable } from "../turboWarning";
-import { createAgentsSharedStyles, isAdminPinRequiredError, isAdminPinUnconfiguredError } from "./shared";
+import { createAgentsSharedStyles } from "./shared";
 
 function isPrivilegedProviderId(providerId: string): boolean {
   const normalized = providerId.trim().toLowerCase();
@@ -47,7 +46,6 @@ export function CreateAgentModal({
   const palette = useHorizonPalette();
   const { language, strings, t } = useI18n();
   const styles = useMemo(() => createAgentsSharedStyles(palette), [palette]);
-  const { sessionAdminPin, setSessionAdminPin } = useHost();
 
   const [newName, setNewName] = useState("");
   const [newRole, setNewRole] = useState("");
@@ -58,36 +56,21 @@ export function CreateAgentModal({
   const [modelQuery, setModelQuery] = useState("");
   const [refreshingProviders, setRefreshingProviders] = useState(false);
   const [adminPinConfigured, setAdminPinConfigured] = useState<boolean | null>(null);
-  const [pinRequiredFromServer, setPinRequiredFromServer] = useState(false);
-  const [creatingBot, setCreatingBot] = useState(false);
-  const [createError, setCreateError] = useState<string | null>(null);
-
   const mountedRef = useRef(true);
   const sessionRef = useRef(0);
-  const createBusySessionRef = useRef<number | null>(null);
   const refreshBusySessionRef = useRef<number | null>(null);
   const turboConfirmSessionRef = useRef<number | null>(null);
   const latestProvidersRef = useRef(providers);
   latestProvidersRef.current = providers;
   const stringsRef = useRef(strings);
   stringsRef.current = strings;
-  const isVpsHostRef = useRef(isVpsHost);
-  isVpsHostRef.current = isVpsHost;
-  const onCloseRef = useRef(onClose);
-  onCloseRef.current = onClose;
-  const onCreatedRef = useRef(onCreated);
-  onCreatedRef.current = onCreated;
   const onProvidersUpdatedRef = useRef(onProvidersUpdated);
   onProvidersUpdatedRef.current = onProvidersUpdated;
-  const setSessionAdminPinRef = useRef(setSessionAdminPin);
-  setSessionAdminPinRef.current = setSessionAdminPin;
-
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
       sessionRef.current += 1;
-      createBusySessionRef.current = null;
       refreshBusySessionRef.current = null;
       turboConfirmSessionRef.current = null;
     };
@@ -95,7 +78,7 @@ export function CreateAgentModal({
 
   const handleRefreshProviders = async (silent = false) => {
     const session = sessionRef.current;
-    if (!client || refreshingProviders || refreshBusySessionRef.current === session) return;
+    if (!client || !isCurrent() || refreshingProviders || refreshBusySessionRef.current === session) return;
     const isCurrentSession = () => mountedRef.current && sessionRef.current === session;
     const activeClient = client;
     refreshBusySessionRef.current = session;
@@ -121,13 +104,9 @@ export function CreateAgentModal({
   useLayoutEffect(() => {
     sessionRef.current += 1;
     const session = sessionRef.current;
-    createBusySessionRef.current = null;
     refreshBusySessionRef.current = null;
     turboConfirmSessionRef.current = null;
-    setCreatingBot(false);
     setRefreshingProviders(false);
-    setCreateError(null);
-    setPinRequiredFromServer(false);
     setAdminPinConfigured(null);
     if (!visible) return;
 
@@ -182,91 +161,61 @@ export function CreateAgentModal({
   })();
 
   const requiresAdminPin =
-    isAutonomousPermissionMode(newPermissionMode) ||
-    isPrivilegedProviderId(newProviderId) ||
-    pinRequiredFromServer;
-
-  const handleCreateBot = async () => {
-    const session = sessionRef.current;
-    if (!client || creatingBot || createBusySessionRef.current === session) return;
-    const isCurrentSession = () => mountedRef.current && sessionRef.current === session;
-    const activeClient = client;
-    const trimmedName = newName.trim();
-    if (!trimmedName) {
-      setCreateError(strings.hubBotNameRequired);
-      return;
-    }
-    if (requiresAdminPin && adminPinConfigured === false) {
-      setCreateError(isVpsHost ? strings.hubBotPinUnsetVps : strings.hubBotPinUnsetMac);
-      return;
-    }
-    const pin = sessionAdminPin.trim();
-    if (requiresAdminPin && !pin) {
-      setCreateError(t("hubBotPinNeededError", { host: hostShortLabel }));
-      return;
-    }
-    createBusySessionRef.current = session;
-    setCreatingBot(true);
-    setCreateError(null);
-    try {
-      const created = await activeClient.createAgent(
-        {
-          name: trimmedName,
-          role: newRole.trim(),
-          accent: "emerald",
-          systemPrompt: newSystemPrompt.trim(),
-          permissionMode: newPermissionMode,
-          ...(newProviderId ? { providerId: newProviderId } : {}),
-          ...(newModel ? { model: newModel } : {}),
-        },
-        pin || undefined,
-      );
-      if (!isCurrentSession()) return;
-      if (pin) {
-        setSessionAdminPinRef.current(pin);
-      }
-      await onCreatedRef.current(created);
-      if (!isCurrentSession()) return;
-      onCloseRef.current();
-    } catch (err) {
-      if (!isCurrentSession()) return;
-      if (isAdminPinUnconfiguredError(err)) {
-        setAdminPinConfigured(false);
-        setPinRequiredFromServer(false);
-        setCreateError(
-          isVpsHostRef.current ? stringsRef.current.hubBotPinUnsetVps : stringsRef.current.hubBotPinUnsetMac,
-        );
-      } else if (isAdminPinRequiredError(err)) {
-        setPinRequiredFromServer(true);
-        if (pin) {
-          setSessionAdminPinRef.current("");
-        }
-        void activeClient
-          .getAdminPinStatus()
-          .then((res) => {
-            if (mountedRef.current && sessionRef.current === session) {
-              setAdminPinConfigured(res.configured);
-            }
-          })
-          .catch(() => {});
-        setCreateError(err instanceof Error ? err.message : stringsRef.current.chatAdminPinRejected);
-      } else {
-        setCreateError(err instanceof Error ? err.message : stringsRef.current.hubCreateBotFailed);
-      }
-    } finally {
-      if (createBusySessionRef.current === session) createBusySessionRef.current = null;
-      if (isCurrentSession()) setCreatingBot(false);
-    }
+    isAutonomousPermissionMode(newPermissionMode) || isPrivilegedProviderId(newProviderId);
+  const input = {
+    name: newName.trim(),
+    role: newRole.trim(),
+    accent: "emerald" as const,
+    systemPrompt: newSystemPrompt.trim(),
+    permissionMode: newPermissionMode,
+    ...(newProviderId ? { providerId: newProviderId } : {}),
+    ...(newModel ? { model: newModel } : {}),
   };
+  const missingProvider = Boolean(newProviderId && !selectedProvider);
+  const pinUnset = requiresAdminPin && adminPinConfigured === false;
+  const unsetMessage = isVpsHost ? strings.hubBotPinUnsetVps : strings.hubBotPinUnsetMac;
+  const title = language === "id" ? `Buat agen “${input.name}”` : `Create agent “${input.name}”`;
+  const modeLabel = newPermissionMode === "turbo" ? strings.hubBotPermTurbo : strings.hubBotPermFull;
+  const {
+    showSheet,
+    busy: creatingBot,
+    error: createError,
+    setError: setCreateError,
+    submit: handleCreateBot,
+    close,
+    isCurrent,
+  } = useCreationAction({
+    client,
+    visible,
+    isVpsHost,
+    onCreated,
+    onClose,
+    requireAgentPin: requiresAdminPin,
+    draftKey: JSON.stringify([input, missingProvider, pinUnset]),
+    label: isAutonomousPermissionMode(newPermissionMode) ? `${title} · ${modeLabel}` : title,
+    validationError: !input.name
+      ? strings.hubBotNameRequired
+      : pinUnset
+        ? unsetMessage
+        : missingProvider
+          ? language === "id"
+            ? "Penyedia tidak tersedia. Pilih penyedia lain."
+            : "Provider unavailable. Select another provider."
+          : undefined,
+    fallbackError: strings.hubCreateBotFailed,
+    create: (host, pin, prompt, confirmed) =>
+      host.createAgent(input, pin, { adminPrompt: prompt, skipAdminPinPrompt: confirmed }),
+  });
 
   return (
     <KeyboardSheetModal
-      visible={visible}
-      onClose={onClose}
+      visible={showSheet}
+      animationType="none"
+      onClose={close}
       header={
         <View style={styles.agentTopRow}>
           <Text style={styles.modalTitle}>{strings.hubCreateBotTitle}</Text>
-          <Pressable hitSlop={10} accessibilityLabel={strings.hubCloseCreateBotA11y} onPress={onClose}>
+          <Pressable hitSlop={10} accessibilityLabel={strings.hubCloseCreateBotA11y} onPress={close}>
             <Text style={styles.closeText}>{strings.close}</Text>
           </Pressable>
         </View>
@@ -278,7 +227,7 @@ export function CreateAgentModal({
         onChangeText={setNewName}
         returnKeyType="done"
         onSubmitEditing={() => {
-          if (!creatingBot && newName.trim() && !(requiresAdminPin && adminPinConfigured === false)) {
+          if (!creatingBot && newName.trim() && !pinUnset) {
             void handleCreateBot();
           }
         }}
@@ -293,7 +242,7 @@ export function CreateAgentModal({
         onChangeText={setNewRole}
         returnKeyType="done"
         onSubmitEditing={() => {
-          if (!creatingBot && newName.trim() && !(requiresAdminPin && adminPinConfigured === false)) {
+          if (!creatingBot && newName.trim() && !pinUnset) {
             void handleCreateBot();
           }
         }}
@@ -411,7 +360,7 @@ export function CreateAgentModal({
             autoCorrect={false}
             returnKeyType="done"
             onSubmitEditing={() => {
-              if (!creatingBot && newName.trim() && !(requiresAdminPin && adminPinConfigured === false)) {
+              if (!creatingBot && newName.trim() && !pinUnset) {
                 void handleCreateBot();
               }
             }}
@@ -435,6 +384,7 @@ export function CreateAgentModal({
           <Pressable
             key={mode.id}
             onPress={() => {
+              if (!isCurrent()) return;
               if (mode.id === "turbo" && newPermissionMode !== "turbo") {
                 const session = sessionRef.current;
                 if (turboConfirmSessionRef.current === session) return;
@@ -445,7 +395,7 @@ export function CreateAgentModal({
                   targetName: newName.trim() || undefined,
                 })
                   .then((ok) => {
-                    if (!mountedRef.current || sessionRef.current !== session) return;
+                    if (!isCurrent() || !mountedRef.current || sessionRef.current !== session) return;
                     if (ok) {
                       setNewPermissionMode("turbo");
                       setCreateError(null);
@@ -473,49 +423,18 @@ export function CreateAgentModal({
       {requiresAdminPin ? (
         <View style={styles.pinGateCard}>
           <Text style={styles.pinGateTitle}>{t("hubBotPinRequiredTitle", { host: hostShortLabel })}</Text>
-          {adminPinConfigured === false ? (
-            <Text style={styles.pinGateWarn}>
-              {isVpsHost ? strings.hubBotPinUnsetVps : strings.hubBotPinUnsetMac}
-            </Text>
-          ) : (
-            <View style={{ gap: 8 }}>
-              <BiometricRemotePinButton
-                disabled={creatingBot}
-                onUnlocked={(pin) => {
-                  setSessionAdminPin(pin);
-                }}
-              />
-              <TextInput
-                value={sessionAdminPin}
-                onChangeText={setSessionAdminPin}
-                secureTextEntry
-                keyboardType="default"
-                autoCapitalize="none"
-                autoCorrect={false}
-                returnKeyType="done"
-                onSubmitEditing={() => {
-                  if (!creatingBot && newName.trim()) {
-                    void handleCreateBot();
-                  }
-                }}
-                maxLength={32}
-                placeholder={strings.hubBotPinPlaceholder}
-                placeholderTextColor={palette.textSubtle}
-                style={styles.modalInput}
-              />
-            </View>
-          )}
+          {pinUnset ? <Text style={styles.pinGateWarn}>{unsetMessage}</Text> : null}
         </View>
       ) : null}
 
       {createError ? <Text style={styles.errorText}>{createError}</Text> : null}
 
       <Pressable
-        disabled={creatingBot || !newName.trim() || (requiresAdminPin && adminPinConfigured === false)}
+        disabled={creatingBot || !newName.trim() || pinUnset}
         onPress={() => void handleCreateBot()}
         style={[
           styles.createSubmitBtn,
-          (creatingBot || !newName.trim() || (requiresAdminPin && adminPinConfigured === false)) && {
+          (creatingBot || !newName.trim() || pinUnset) && {
             opacity: 0.45,
           },
         ]}

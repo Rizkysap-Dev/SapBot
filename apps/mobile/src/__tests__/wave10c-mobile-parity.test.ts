@@ -97,13 +97,19 @@ describe("Wave 10C — Mobile markdown/video parity, biometrics, lock grace & i1
     const appRoot = path.resolve(import.meta.dirname, "../../app");
 
     for (const relPath of [
-      "components/agents/CreateChannelModal.tsx",
       "components/agents/RoutineEditorModal.tsx",
       "components/agents/WorkflowEditorModal.tsx",
     ]) {
       const code = readFileSync(path.join(srcRoot, relPath), "utf8");
       expect(code).toContain("BiometricRemotePinButton");
     }
+    for (const modal of ["CreateChannelModal", "CreateAgentModal"]) {
+      const code = readFileSync(path.join(srcRoot, "components/agents", `${modal}.tsx`), "utf8");
+      expect(code).toContain("useCreationAction");
+    }
+    expect(readFileSync(path.join(srcRoot, "components/GlobalAdminUnlockModal.tsx"), "utf8")).toContain(
+      "unlockBiometricAdminPin",
+    );
     const rdScreen = readFileSync(path.join(appRoot, "remote-desktop.tsx"), "utf8");
     expect(rdScreen).toContain("BiometricRemotePinButton");
 

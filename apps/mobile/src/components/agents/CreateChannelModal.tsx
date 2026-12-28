@@ -1,14 +1,14 @@
 import type { Agent, Channel, ChannelRoutingMode } from "@sapbot/contracts";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Pressable, Switch, Text, TextInput, View } from "react-native";
 import type { SapBotMobileClient } from "../../client";
 import { useHost } from "../../context/HostContext";
+import { useCreationAction } from "../../hooks/useCreationAction";
 import { useI18n } from "../../i18n";
 import { useHorizonPalette } from "../../theme";
-import { BiometricRemotePinButton } from "../BiometricRemotePinButton";
 import { ExpandableTextArea } from "../ExpandableTextArea";
 import { KeyboardSheetModal } from "../KeyboardSheetModal";
-import { createAgentsSharedStyles, isAdminPinRequiredError, isAdminPinUnconfiguredError } from "./shared";
+import { createAgentsSharedStyles } from "./shared";
 
 interface CreateChannelModalProps {
   visible: boolean;
@@ -22,165 +22,98 @@ export function CreateChannelModal({ visible, client, agents, onClose, onCreated
   const palette = useHorizonPalette();
   const { language, strings, t } = useI18n();
   const styles = useMemo(() => createAgentsSharedStyles(palette), [palette]);
-  const { host, hostPlatform, sessionAdminPin, setSessionAdminPin } = useHost();
+  const { host, hostPlatform } = useHost();
   const isVpsHost = host?.mode === "vps" || hostPlatform === "linux";
-  const hostShortLabel = isVpsHost ? "VPS" : hostPlatform === "win32" ? "Windows" : "Mac";
-
   const [newChannelName, setNewChannelName] = useState("");
   const [newChannelTopic, setNewChannelTopic] = useState("");
   const [newChannelInstructions, setNewChannelInstructions] = useState("");
-  const [newChannelMembers, setNewChannelMembers] = useState<string[]>([]);
-  const [newChannelLeadId, setNewChannelLeadId] = useState<string | null>(null);
+  const [{ members: newChannelMembers, lead: newChannelLeadId }, setMembership] = useState<{
+    members: string[];
+    lead: string | null;
+  }>({ members: [], lead: null });
   const [newRoutingMode, setNewRoutingMode] = useState<ChannelRoutingMode>("lead");
   const [newBrowserPolicy, setNewBrowserPolicy] = useState<"shared" | "unrestricted" | "restricted">(
     "shared",
   );
   const [newKeepMemories, setNewKeepMemories] = useState(true);
   const [newMirrorToBridge, setNewMirrorToBridge] = useState(false);
-  const [creatingChannel, setCreatingChannel] = useState(false);
-  const [createChannelError, setCreateChannelError] = useState<string | null>(null);
-  const [pinRequired, setPinRequired] = useState(false);
-  const [adminPinConfigured, setAdminPinConfigured] = useState<boolean | null>(null);
-
-  const mountedRef = useRef(true);
-  const sessionRef = useRef(0);
-  const createBusySessionRef = useRef<number | null>(null);
   const latestAgentsRef = useRef(agents);
   latestAgentsRef.current = agents;
-  const stringsRef = useRef(strings);
-  stringsRef.current = strings;
-  const isVpsHostRef = useRef(isVpsHost);
-  isVpsHostRef.current = isVpsHost;
-  const onCloseRef = useRef(onClose);
-  onCloseRef.current = onClose;
-  const onCreatedRef = useRef(onCreated);
-  onCreatedRef.current = onCreated;
-  const setSessionAdminPinRef = useRef(setSessionAdminPin);
-  setSessionAdminPinRef.current = setSessionAdminPin;
-
-  useEffect(() => {
-    mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-      sessionRef.current += 1;
-      createBusySessionRef.current = null;
-    };
-  }, []);
 
   useLayoutEffect(() => {
-    sessionRef.current += 1;
-    createBusySessionRef.current = null;
-    setCreatingChannel(false);
-    setCreateChannelError(null);
-    setPinRequired(false);
-    setAdminPinConfigured(null);
     if (!visible) return;
 
     setNewChannelName("");
     setNewChannelTopic("");
     setNewChannelInstructions("");
     const initialMembers = latestAgentsRef.current.slice(0, 2).map((a) => a.id);
-    setNewChannelMembers(initialMembers);
-    setNewChannelLeadId(initialMembers[0] ?? null);
+    setMembership({ members: initialMembers, lead: initialMembers[0] ?? null });
     setNewRoutingMode("lead");
     setNewBrowserPolicy("shared");
     setNewKeepMemories(true);
     setNewMirrorToBridge(false);
   }, [visible, client]);
 
-  const toggleChannelMember = (agentId: string) => {
-    const next = newChannelMembers.includes(agentId)
-      ? newChannelMembers.filter((id) => id !== agentId)
-      : [...newChannelMembers, agentId];
-    setNewChannelMembers(next);
-    setNewChannelLeadId((lead) => (lead && next.includes(lead) ? lead : (next[0] ?? null)));
+  const toggleChannelMember = (agentId: string, makeLead = false) => {
+    setMembership(({ members, lead }) => {
+      const next = members.includes(agentId)
+        ? makeLead
+          ? members
+          : members.filter((key) => key !== agentId)
+        : [...members, agentId];
+      return {
+        members: next,
+        lead: makeLead ? agentId : lead && next.includes(lead) ? lead : (next[0] ?? null),
+      };
+    });
   };
 
-  const handleCreateChannel = async () => {
-    const session = sessionRef.current;
-    if (!client || creatingChannel || createBusySessionRef.current === session) return;
-    const isCurrentSession = () => mountedRef.current && sessionRef.current === session;
-    const activeClient = client;
-    const trimmedName = newChannelName.trim();
-    if (!trimmedName) {
-      setCreateChannelError(strings.hubChannelNameRequired);
-      return;
-    }
-    if (pinRequired && adminPinConfigured === false) {
-      setCreateChannelError(isVpsHost ? strings.hubBotPinUnsetVps : strings.hubBotPinUnsetMac);
-      return;
-    }
-    const pin = sessionAdminPin.trim();
-    if (pinRequired && !pin) {
-      setCreateChannelError(t("hubBotPinNeededError", { host: hostShortLabel }));
-      return;
-    }
-    createBusySessionRef.current = session;
-    setCreatingChannel(true);
-    setCreateChannelError(null);
-    try {
-      const created = await activeClient.createChannel(
-        {
-          name: trimmedName,
-          topic: newChannelTopic.trim(),
-          instructions: newChannelInstructions.trim(),
-          ownerAgentId:
-            newChannelLeadId && newChannelMembers.includes(newChannelLeadId)
-              ? newChannelLeadId
-              : (newChannelMembers[0] ?? null),
-          memberAgentIds: newChannelMembers,
-          routingMode: newRoutingMode,
-          browserPolicy: newBrowserPolicy,
-          keepMemoriesInChannel: newKeepMemories,
-          mirrorToBridge: newMirrorToBridge,
-        },
-        pin || undefined,
-      );
-      if (!isCurrentSession()) return;
-      if (pin) {
-        setSessionAdminPinRef.current(pin);
-      }
-      onCreatedRef.current(created);
-      onCloseRef.current();
-    } catch (err) {
-      if (!isCurrentSession()) return;
-      if (isAdminPinUnconfiguredError(err)) {
-        setPinRequired(false);
-        setAdminPinConfigured(false);
-        setCreateChannelError(
-          isVpsHostRef.current ? stringsRef.current.hubBotPinUnsetVps : stringsRef.current.hubBotPinUnsetMac,
-        );
-      } else if (isAdminPinRequiredError(err)) {
-        setPinRequired(true);
-        if (pin) {
-          setSessionAdminPinRef.current("");
-        }
-        void activeClient
-          .getAdminPinStatus()
-          .then((res) => {
-            if (mountedRef.current && sessionRef.current === session) {
-              setAdminPinConfigured(res.configured);
-            }
-          })
-          .catch(() => {});
-        setCreateChannelError(err instanceof Error ? err.message : stringsRef.current.chatAdminPinRejected);
-      } else {
-        setCreateChannelError(err instanceof Error ? err.message : stringsRef.current.hubCreateChannelFailed);
-      }
-    } finally {
-      if (createBusySessionRef.current === session) createBusySessionRef.current = null;
-      if (isCurrentSession()) setCreatingChannel(false);
-    }
+  const input = {
+    name: newChannelName.trim(),
+    topic: newChannelTopic.trim(),
+    instructions: newChannelInstructions.trim(),
+    ownerAgentId: newChannelLeadId,
+    memberAgentIds: newChannelMembers,
+    routingMode: newRoutingMode,
+    browserPolicy: newBrowserPolicy,
+    keepMemoriesInChannel: newKeepMemories,
+    mirrorToBridge: newMirrorToBridge,
   };
+  const missing = newChannelMembers.filter((key) => !agents.some((agent) => agent.id === key));
+  const {
+    showSheet,
+    busy: creatingChannel,
+    error: createChannelError,
+    submit,
+    close,
+  } = useCreationAction({
+    client,
+    visible,
+    isVpsHost,
+    onCreated,
+    onClose,
+    draftKey: JSON.stringify([input, missing]),
+    label: language === "id" ? `Buat kanal “${input.name}”` : `Create channel “${input.name}”`,
+    validationError: !input.name
+      ? strings.hubChannelNameRequired
+      : missing.length
+        ? language === "id"
+          ? "Periksa anggota yang tidak tersedia."
+          : "Review unavailable members."
+        : undefined,
+    fallbackError: strings.hubCreateChannelFailed,
+    create: (activeClient, pin, prompt) => activeClient.createChannel(input, pin, prompt),
+  });
 
   return (
     <KeyboardSheetModal
-      visible={visible}
-      onClose={onClose}
+      visible={showSheet}
+      animationType="none"
+      onClose={close}
       header={
         <View style={styles.agentTopRow}>
           <Text style={styles.modalTitle}>{strings.hubCreateChannelTitle}</Text>
-          <Pressable hitSlop={10} accessibilityLabel={strings.hubCloseCreateChannelA11y} onPress={onClose}>
+          <Pressable hitSlop={10} accessibilityLabel={strings.hubCloseCreateChannelA11y} onPress={close}>
             <Text style={styles.closeText}>{strings.close}</Text>
           </Pressable>
         </View>
@@ -241,13 +174,22 @@ export function CreateChannelModal({ visible, client, agents, onClose, onCreated
         })}
       </View>
 
-      {agents.length > 0 ? (
+      {agents.length > 0 || missing.length > 0 ? (
         <>
           <Text style={styles.modalLabel}>
             {t("hubChannelMembersLabel", { count: newChannelMembers.length })}
             {language === "id" ? " · Tekan lama untuk Ketua" : " · Long-press for Lead"}
           </Text>
           <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+            {missing.map((key) => (
+              <Pressable key={key} onPress={() => toggleChannelMember(key)} style={styles.modalChip}>
+                <Text style={styles.errorText}>
+                  {language === "id"
+                    ? `Keluarkan agen yang tidak tersedia (${key})`
+                    : `Remove unavailable agent (${key})`}
+                </Text>
+              </Pressable>
+            ))}
             {agents.map((a) => {
               const active = newChannelMembers.includes(a.id);
               const isLead = newChannelLeadId === a.id && active;
@@ -255,10 +197,7 @@ export function CreateChannelModal({ visible, client, agents, onClose, onCreated
                 <Pressable
                   key={a.id}
                   onPress={() => toggleChannelMember(a.id)}
-                  onLongPress={() => {
-                    setNewChannelMembers((prev) => (prev.includes(a.id) ? prev : [...prev, a.id]));
-                    setNewChannelLeadId(a.id);
-                  }}
+                  onLongPress={() => toggleChannelMember(a.id, true)}
                   style={[styles.modalChip, active && styles.modalChipActive]}
                 >
                   <Text style={[styles.modalChipText, active && styles.modalChipTextActive]}>
@@ -308,47 +247,14 @@ export function CreateChannelModal({ visible, client, agents, onClose, onCreated
         <Switch value={newMirrorToBridge} onValueChange={setNewMirrorToBridge} />
       </View>
 
-      {pinRequired ? (
-        <View style={styles.pinGateCard}>
-          <Text style={styles.pinGateTitle}>{strings.chatAdminPinRequiredTitle}</Text>
-          {adminPinConfigured === false ? (
-            <Text style={styles.pinGateWarn}>
-              {isVpsHost ? strings.hubBotPinUnsetVps : strings.hubBotPinUnsetMac}
-            </Text>
-          ) : (
-            <>
-              <BiometricRemotePinButton
-                disabled={creatingChannel}
-                onUnlocked={(unlockedPin) => {
-                  setSessionAdminPin(unlockedPin);
-                  setCreateChannelError(null);
-                }}
-              />
-              <TextInput
-                value={sessionAdminPin}
-                onChangeText={setSessionAdminPin}
-                secureTextEntry
-                keyboardType="default"
-                autoCapitalize="none"
-                autoCorrect={false}
-                maxLength={32}
-                placeholder={strings.hubBotPinPlaceholder}
-                placeholderTextColor={palette.textSubtle}
-                style={styles.modalInput}
-              />
-            </>
-          )}
-        </View>
-      ) : null}
-
       {createChannelError ? <Text style={styles.errorText}>{createChannelError}</Text> : null}
 
       <Pressable
-        disabled={creatingChannel || !newChannelName.trim() || (pinRequired && adminPinConfigured === false)}
-        onPress={() => void handleCreateChannel()}
+        disabled={creatingChannel || !newChannelName.trim()}
+        onPress={() => void submit()}
         style={[
           styles.createSubmitBtn,
-          (creatingChannel || !newChannelName.trim() || (pinRequired && adminPinConfigured === false)) && {
+          (creatingChannel || !newChannelName.trim()) && {
             opacity: 0.45,
           },
         ]}

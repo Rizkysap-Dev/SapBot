@@ -182,6 +182,7 @@ mock.module("../src/components/KeyboardSheetModal", () => ({
     header?: ReactNode;
     children?: ReactNode;
   }) => {
+    sheetVisible = visible;
     if (!visible) return null;
     resetRecorded();
     return (
@@ -239,20 +240,11 @@ mock.module("../src/components/turboWarning", () => ({
   confirmTurboModeEnable: () => turboConfirmImpl(),
 }));
 
-class MockBridgeHttpError extends Error {
-  status: number;
-  code?: string;
-  constructor(status: number, message: string, code?: string) {
-    super(message);
-    this.name = "BridgeHttpError";
-    this.status = status;
-    this.code = code;
-  }
-}
-
-mock.module("../src/client", () => ({
-  BridgeHttpError: MockBridgeHttpError,
-}));
+let locked = false;
+let sheetVisible = false;
+mock.module("../src/components/AppPinLockGate", () => ({ useOptionalAppPinLock: () => ({ locked }) }));
+mock.module("../src/pairingDiagnostics", () => ({ assertAllowedEndpointTransport: noop }));
+const { BridgeHttpError, SapBotMobileClient } = await import("../src/client");
 
 mock.module("../src/theme", () => ({
   useHorizonPalette: () => ({
@@ -434,7 +426,7 @@ function makeChannel(id = "ch-1", name = "Room"): Channel {
 }
 
 function makePinError(code: "ADMIN_PIN_REQUIRED" | "ADMIN_PIN_NOT_CONFIGURED", msg: string) {
-  return new MockBridgeHttpError(403, msg, code);
+  return new BridgeHttpError(403, msg, { code });
 }
 
 function makeMockClient(overrides: Record<string, unknown> = {}) {
@@ -454,6 +446,192 @@ function makeMockClient(overrides: Record<string, unknown> = {}) {
 async function main() {
   const { CreateAgentModal } = await import("../src/components/agents/CreateAgentModal");
   const { CreateChannelModal } = await import("../src/components/agents/CreateChannelModal");
+
+  if (scenario.startsWith("creation:")) {
+    const [, kind, mode] = scenario.split(":");
+    const agent = kind === "agent";
+    const pin = deferred<{ pin: string } | null>();
+    const response = deferred<void>();
+    const labels: string[] = [];
+    const signals: AbortSignal[] = [];
+    const attempts: { name: string; pin: string; permissionMode?: string; memberAgentIds?: string[] }[] = [];
+    let created = 0;
+    let closed = 0;
+    let visible = true;
+    let pinWrites = 0;
+    let agents = AGENTS_A;
+    let providers = mode === "custom" ? [{ ...PROVIDERS_A[0], id: "custom:local" }] : PROVIDERS_A;
+    const prompt = async ({ prompt }: { prompt?: { label: string; signal: AbortSignal } }) => {
+      labels.push(prompt?.label ?? "unnamed");
+      if (prompt) signals.push(prompt.signal);
+      return pin.promise;
+    };
+    currentHostCtx.sessionAdminPin = ["replace", "expire", "cleared", "denied"].includes(mode) ? "old" : "";
+    currentHostCtx.setSessionAdminPin = () => {
+      pinWrites++;
+    };
+    currentHostCtx.requestAdminUnlock = prompt;
+    function makeClient(host: string) {
+      const client = new SapBotMobileClient({ url: `https://${host}.invalid`, token: "test" } as never);
+      client.setAdminPinChallengeHandler(prompt);
+      client.listProviders = async () => [];
+      client.getAdminPinStatus = async () => ({ configured: mode !== "unconfigured" });
+      return client;
+    }
+    const first = makeClient("a");
+    let client = first;
+    globalThis.fetch = (async (_url: string, init: { body: string; headers: Record<string, string> }) => {
+      const body = JSON.parse(init.body);
+      const header = init.headers["X-SapBot-Admin-Pin"] ?? "";
+      attempts.push({ ...body, pin: header });
+      if (["late", "flight", "cleared", "resubmit"].includes(mode)) await response.promise;
+      if (mode === "denied") return Response.json({ error: "Host policy denied" }, { status: 403 });
+      if (mode === "unset")
+        return Response.json(
+          { code: "ADMIN_PIN_NOT_CONFIGURED", error: "Admin PIN not configured" },
+          { status: 403 },
+        );
+      if (
+        mode === "reject" ||
+        (!["plain", "flight", "cleared", "resubmit"].includes(mode) && header !== "valid")
+      )
+        return Response.json({ code: "ADMIN_PIN_REQUIRED", error: "Admin PIN required" }, { status: 403 });
+      if (mode === "invalid") return Response.json({});
+      return Response.json({ [kind]: { id: "new", ...body } });
+    }) as unknown as typeof fetch;
+
+    const render = () =>
+      act(async () => {
+        const props = {
+          visible,
+          client,
+          onClose: () => {
+            closed++;
+          },
+          onCreated: () => {
+            created++;
+          },
+        };
+        root.render(
+          agent ? (
+            <CreateAgentModal
+              {...props}
+              providers={providers}
+              isVpsHost
+              hostShortLabel="Host"
+              onProvidersUpdated={noop}
+            />
+          ) : (
+            <CreateChannelModal {...props} agents={agents} />
+          ),
+        );
+      });
+    const nameField = agent ? "Enter agent name" : "Enter channel name";
+    const name = agent ? "Builder" : "Release";
+    const submitTitle = agent ? "Create Bot" : "Create Channel Submit";
+    await render();
+    await act(async () => findInput(nameField).onChangeText?.(name));
+    if (["turbo", "turboCancel", "unconfigured", "reject", "turboSwitch"].includes(mode))
+      await act(async () => findButton("Turbo").onPress?.());
+    if (mode === "removedBefore" || mode === "recover") {
+      agents = AGENTS_A.slice(1);
+      await render();
+    }
+    if (mode === "recover")
+      await act(async () =>
+        recorded.pressables.find((p) => p.label.includes("Remove unavailable agent"))?.onPress?.(),
+      );
+    if (mode === "members") {
+      await act(async () => {
+        findButton("Alpha").onPress?.();
+        findButton("Beta").onPress?.();
+      });
+    }
+    const submit = findButton(submitTitle).onPress;
+    if (!submit) throw new Error("Missing creation handler");
+    const reopen = async () => {
+      visible = false;
+      await render();
+      visible = true;
+      await render();
+      await act(async () => findInput(nameField).onChangeText?.("New draft"));
+    };
+    if (mode === "stale") await reopen();
+    if (mode === "expire") {
+      currentHostCtx.sessionAdminPin = "";
+      await render();
+    }
+    await act(async () => {
+      submit();
+      if (mode === "double") submit();
+    });
+    const before = attempts.length;
+    let hidden = false;
+    if (mode === "cancel") {
+      currentHostCtx.pendingAdminPinChallenge = { id: "test" };
+      await render();
+      hidden = !sheetVisible;
+      currentHostCtx.pendingAdminPinChallenge = null;
+      await render();
+    }
+    if (mode === "host" || mode === "late" || mode === "turboSwitch") {
+      client = makeClient("b");
+      await render();
+      client = first;
+      await render();
+    }
+    if (mode === "lock") {
+      locked = true;
+      await render();
+      locked = false;
+      await render();
+    }
+    if (mode === "reopen") await reopen();
+    if (mode === "close") await act(async () => findButton("Close Create").onPress?.());
+    if (mode === "edit" || mode === "flight" || mode === "resubmit")
+      await act(async () => findInput(nameField).onChangeText?.("Revised"));
+    if (mode === "resubmit") {
+      const button = recorded.pressables.find((p) => p.label === submitTitle || p.label === "Creating...");
+      if (!button) throw new Error("Missing submit button");
+      await act(async () => button.onPress?.());
+    }
+    if (mode === "option") await act(async () => findButton(agent ? "Ask" : "Restricted").onPress?.());
+    if (mode === "refresh") {
+      agents = AGENTS_A.map((a) => ({ ...a }));
+      providers = PROVIDERS_A.map((p) => ({ ...p }));
+      await render();
+    }
+    if (mode === "gone") {
+      agents = AGENTS_A.slice(1);
+      providers = PROVIDERS_B;
+      await render();
+    }
+    if (mode === "cleared") {
+      currentHostCtx.sessionAdminPin = "";
+      await render();
+    }
+    if (mode === "unmount") await act(async () => root.unmount());
+    await act(async () => response.resolve());
+    const aborted = signals.map((signal) => signal.aborted);
+    await act(async () => pin.resolve(mode === "cancel" || mode === "turboCancel" ? null : { pin: "valid" }));
+    console.log(
+      JSON.stringify({
+        created,
+        closed,
+        attempts,
+        labels,
+        aborted,
+        before,
+        pinWrites,
+        hidden,
+        name: recorded.inputs.find((i) => i.placeholder.includes(nameField))?.value,
+        inline: recorded.inputs.some((i) => i.placeholder.includes("Host Admin PIN")),
+        denied: recorded.texts.includes("Host policy denied"),
+        unset: recorded.texts.includes("Admin PIN unset on VPS"),
+      }),
+    );
+    return;
+  }
 
   // ---------------------------------------------------------------------------
   // CreateAgentModal scenarios
