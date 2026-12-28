@@ -122,7 +122,8 @@ describe("Wave 14D — Mobile Ergonomics, Native Clipboard, File Chips & Expanda
     assert.ok(chatScreen.includes("scrollableOverflow"));
 
     const agentsHub = readMobile("app/agents.tsx");
-    assert.ok(agentsHub.includes("editingAgentItem") && agentsHub.includes("ExpandableTextArea"));
+    assert.ok(agentsHub.includes("onPress={() => agentActions.open(item)}"));
+    assert.ok(agentsHub.includes("ExpandableTextArea") && agentsHub.includes("editor?.draft.systemPrompt"));
 
     const md = readMobile("src/components/MobileMarkdown.tsx");
     assert.ok(md.includes("<ScrollView horizontal showsHorizontalScrollIndicator nestedScrollEnabled>"));

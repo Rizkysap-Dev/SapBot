@@ -156,6 +156,7 @@ interface HostContextValue {
   setChatVoiceActive: (busy: boolean) => void;
   dismissDeepLinkPair: () => void;
   addCreatedAgent: (agent: Agent) => void;
+  applyAgentChange: (id: string, patch: Partial<Agent> | null) => void;
   refreshAgents: () => Promise<void>;
   refreshEstopStatus: () => Promise<void>;
   engageEmergencyStop: (reason?: string, adminPin?: string | null) => Promise<EstopStatus | null>;
@@ -520,6 +521,19 @@ export function HostProvider({ children }: PropsWithChildren) {
     [agentList, isCurrentHost],
   );
 
+  const applyAgentChange = useCallback(
+    (id: string, patch: Partial<Agent> | null) => {
+      if (!isCurrentHost()) return;
+      if (patch) {
+        agentList.update(id, patch);
+      } else {
+        agentList.remove(id);
+        setBlockedPermissionNotices((prev) => prev.filter((item) => item.agentId !== id));
+      }
+    },
+    [agentList, isCurrentHost],
+  );
+
   const refreshAgents = useCallback(async () => {
     if (!client || !isCurrentHost()) return;
     try {
@@ -799,8 +813,7 @@ export function HostProvider({ children }: PropsWithChildren) {
           if (event.type === "agent.upserted") {
             agentList.upsert(event.agent);
           } else if (event.type === "agent.deleted") {
-            agentList.remove(event.agentId);
-            setBlockedPermissionNotices((prev) => prev.filter((item) => item.agentId !== event.agentId));
+            applyAgentChange(event.agentId, null);
           } else if (event.type === "interaction.requested") {
             interactionList.insert(event.interaction);
           } else if (event.type === "interaction.resolved") {
@@ -864,6 +877,7 @@ export function HostProvider({ children }: PropsWithChildren) {
   }, [
     client,
     agentList,
+    applyAgentChange,
     draftList,
     interactionList,
     refreshAgents,
@@ -1306,6 +1320,7 @@ export function HostProvider({ children }: PropsWithChildren) {
       setChatVoiceActive,
       dismissDeepLinkPair,
       addCreatedAgent,
+      applyAgentChange,
       refreshAgents,
       refreshEstopStatus,
       engageEmergencyStop,
@@ -1377,6 +1392,7 @@ export function HostProvider({ children }: PropsWithChildren) {
       setChatVoiceActive,
       dismissDeepLinkPair,
       addCreatedAgent,
+      applyAgentChange,
       refreshAgents,
       refreshEstopStatus,
       engageEmergencyStop,

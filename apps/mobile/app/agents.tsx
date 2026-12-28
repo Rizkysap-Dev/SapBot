@@ -1,5 +1,4 @@
 import type {
-  Agent,
   AutomationHealthSummary,
   Channel,
   ChannelMessage,
@@ -41,7 +40,7 @@ import { CreateAgentModal } from "../src/components/agents/CreateAgentModal";
 import { CreateChannelModal } from "../src/components/agents/CreateChannelModal";
 import { RoutineEditorModal } from "../src/components/agents/RoutineEditorModal";
 import { RoutinesTabView } from "../src/components/agents/RoutinesTabView";
-import { confirmDestructiveAction, createAgentsSharedStyles } from "../src/components/agents/shared";
+import { createAgentsSharedStyles } from "../src/components/agents/shared";
 import { WorkflowEditorModal } from "../src/components/agents/WorkflowEditorModal";
 import { WorkflowsTabView } from "../src/components/agents/WorkflowsTabView";
 import { WorkspaceHubTabView } from "../src/components/agents/WorkspaceHubTabView";
@@ -55,6 +54,7 @@ import { HorizonShell, type MobileDockTab } from "../src/components/MobileShell"
 import { useHost } from "../src/context/HostContext";
 import { useAutomationActions } from "../src/hooks/useAutomationActions";
 import { useChannelAttachments } from "../src/hooks/useChannelAttachments";
+import { useHubAgentActions } from "../src/hooks/useHubAgentActions";
 import { useLiveList } from "../src/hooks/useLiveList";
 import { useInteractionApprovals, usePendingDecision } from "../src/hooks/usePendingDecision";
 import { useI18n } from "../src/i18n";
@@ -133,12 +133,6 @@ function AgentsWorkspace() {
   const [usage, setUsage] = useState<UsageSummary | null>(null);
   const [channels, channelList] = useLiveList<Channel>();
   const [selectedChannelId, setSelectedChannelId] = useState<string | null>(null);
-  const [editingAgentItem, setEditingAgentItem] = useState<Agent | null>(null);
-  const [editHubAgentName, setEditHubAgentName] = useState("");
-  const [editHubAgentRole, setEditHubAgentRole] = useState("");
-  const [editHubAgentPrompt, setEditHubAgentPrompt] = useState("");
-  const [savingHubAgentEdit, setSavingHubAgentEdit] = useState(false);
-  const [editHubAgentError, setEditHubAgentError] = useState<string | null>(null);
   const [channelMessagesById, setChannelMessagesById] = useState<Record<string, ChannelMessage[]>>({});
   const [channelAgentStatusesByChannel, setChannelAgentStatusesByChannel] = useState<
     Record<string, Record<string, ChannelAgentLiveStatus>>
@@ -172,6 +166,8 @@ function AgentsWorkspace() {
   const [workflowInputs, setWorkflowInputs] = useState<Record<string, string>>({});
 
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const agentActions = useHubAgentActions(activeTab === "agents", !!pinLock?.locked, setStatusMessage);
+  const { editor, saving, canSave } = agentActions;
   const [loadError, setLoadError] = useState<string | null>(null);
 
   const [createModalOpen, setCreateModalOpen] = useState(false);
@@ -1192,14 +1188,8 @@ function AgentsWorkspace() {
                   <MotionPressable
                     haptic="selection"
                     hitSlop={8}
-                    accessibilityLabel={language === "id" ? `Edit ${item.name}` : `Edit ${item.name}`}
-                    onPress={() => {
-                      setEditingAgentItem(item);
-                      setEditHubAgentName(item.name);
-                      setEditHubAgentRole(item.role ?? "");
-                      setEditHubAgentPrompt(item.systemPrompt ?? "");
-                      setEditHubAgentError(null);
-                    }}
+                    accessibilityLabel={`Edit ${item.name}`}
+                    onPress={() => agentActions.open(item)}
                     style={shared.secondaryPillBtn}
                   >
                     <Text style={shared.secondaryPillText}>{language === "id" ? "Edit" : "Edit"}</Text>
@@ -1216,15 +1206,7 @@ function AgentsWorkspace() {
                           ? `Sematkan ${item.name}`
                           : `Pin ${item.name}`
                     }
-                    onPress={() => {
-                      if (!client) return;
-                      void client
-                        .updateAgent(item.id, { pinned: !item.pinned }, sessionAdminPin || undefined)
-                        .then(() => refreshAgents())
-                        .catch((err) => {
-                          setStatusMessage(err instanceof Error ? err.message : "Failed to update bot.");
-                        });
-                    }}
+                    onPress={() => void agentActions.togglePin(item)}
                   >
                     <MobileIcon
                       name="star"
@@ -1236,26 +1218,7 @@ function AgentsWorkspace() {
                     haptic="warning"
                     hitSlop={8}
                     accessibilityLabel={language === "id" ? `Hapus ${item.name}` : `Delete ${item.name}`}
-                    onPress={() => {
-                      if (!client) return;
-                      confirmDestructiveAction({
-                        title: language === "id" ? `Hapus ${item.name}?` : `Delete ${item.name}?`,
-                        message:
-                          language === "id"
-                            ? "Agen dan riwayatnya akan dihapus."
-                            : "This agent and its history will be removed.",
-                        cancelLabel: strings.cancel,
-                        confirmLabel: strings.deleteText,
-                        onConfirm: () => {
-                          void client
-                            .deleteAgent(item.id, sessionAdminPin || undefined)
-                            .then(() => refreshAgents())
-                            .catch((err) => {
-                              setStatusMessage(err instanceof Error ? err.message : "Failed to delete bot.");
-                            });
-                        },
-                      });
-                    }}
+                    onPress={() => void agentActions.remove(item)}
                   >
                     <MobileIcon name="trash" size={14} color={palette.textSubtle} />
                   </MotionPressable>
@@ -1444,88 +1407,52 @@ function AgentsWorkspace() {
       />
 
       <KeyboardSheetModal
-        visible={Boolean(editingAgentItem)}
-        onClose={() => {
-          if (!savingHubAgentEdit) setEditingAgentItem(null);
-        }}
+        visible={agentActions.visible}
+        onClose={agentActions.close}
         contentContainerStyle={{ gap: 12, paddingBottom: 14 }}
         header={
           <View style={shared.agentTopRow}>
             <Text style={shared.modalTitle} numberOfLines={1}>
               {language === "id" ? "Edit Instruksi Agen" : "Edit Agent Instructions"}
             </Text>
-            <Pressable
-              hitSlop={10}
-              onPress={() => {
-                if (!savingHubAgentEdit) setEditingAgentItem(null);
-              }}
-            >
+            <Pressable hitSlop={10} onPress={agentActions.close}>
               <Text style={shared.closeText}>{strings.close}</Text>
             </Pressable>
           </View>
         }
       >
-        {editHubAgentError ? <Text style={shared.errorText}>{editHubAgentError}</Text> : null}
+        {editor?.error ? <Text style={shared.errorText}>{editor.error}</Text> : null}
         <Text style={shared.modalLabel}>{strings.hubBotNameLabel}</Text>
         <TextInput
-          value={editHubAgentName}
-          onChangeText={setEditHubAgentName}
+          value={editor?.draft.name ?? ""}
+          onChangeText={(name) => agentActions.change({ name })}
           placeholder={strings.hubBotNamePlaceholder}
           placeholderTextColor={palette.textSubtle}
           style={shared.modalInput}
         />
         <Text style={shared.modalLabel}>{strings.hubBotRoleLabel}</Text>
         <TextInput
-          value={editHubAgentRole}
-          onChangeText={setEditHubAgentRole}
+          value={editor?.draft.role ?? ""}
+          onChangeText={(role) => agentActions.change({ role })}
           placeholder={strings.hubBotRolePlaceholder}
           placeholderTextColor={palette.textSubtle}
           style={shared.modalInput}
         />
         <ExpandableTextArea
           label={language === "id" ? "Instruksi Agen (System Prompt)" : "Agent System Instructions"}
-          modalTitle={editingAgentItem ? `${editingAgentItem.name} · Instructions` : "Agent Instructions"}
+          modalTitle={editor ? `${editor.source.name} · Instructions` : "Agent Instructions"}
           minHeight={110}
           maxLength={16_000}
-          value={editHubAgentPrompt}
-          onChangeText={setEditHubAgentPrompt}
+          value={editor?.draft.systemPrompt ?? ""}
+          onChangeText={(systemPrompt) => agentActions.change({ systemPrompt })}
           placeholder={strings.settingsSystemPromptPlaceholder}
         />
         <Pressable
-          disabled={savingHubAgentEdit || !editHubAgentName.trim()}
-          onPress={async () => {
-            if (!client || !editingAgentItem || savingHubAgentEdit) return;
-            const trimmedName = editHubAgentName.trim();
-            if (!trimmedName) return;
-            setSavingHubAgentEdit(true);
-            setEditHubAgentError(null);
-            try {
-              await client.updateAgent(
-                editingAgentItem.id,
-                {
-                  name: trimmedName,
-                  role: editHubAgentRole.trim(),
-                  systemPrompt: editHubAgentPrompt,
-                },
-                sessionAdminPin.trim() || undefined,
-              );
-              await refreshAgents();
-              setEditingAgentItem(null);
-              setStatusMessage(
-                language === "id" ? "Instruksi agen diperbarui." : "Agent instructions updated.",
-              );
-            } catch (err) {
-              setEditHubAgentError(err instanceof Error ? err.message : "Failed to update agent.");
-            } finally {
-              setSavingHubAgentEdit(false);
-            }
-          }}
-          style={[
-            shared.createSubmitBtn,
-            (savingHubAgentEdit || !editHubAgentName.trim()) && { opacity: 0.45 },
-          ]}
+          disabled={!canSave}
+          onPress={() => void agentActions.save()}
+          style={[shared.createSubmitBtn, !canSave && { opacity: 0.45 }]}
         >
-          <Text style={shared.createSubmitText}>{savingHubAgentEdit ? "..." : strings.save}</Text>
+          <Text style={shared.createSubmitText}>{saving ? "..." : strings.save}</Text>
         </Pressable>
       </KeyboardSheetModal>
     </HorizonShell>

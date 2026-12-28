@@ -1,6 +1,6 @@
 // Exercise the provider and hub together with controlled network and socket ordering.
 import { mock } from "bun:test";
-import { act } from "react";
+import { act, Fragment } from "react";
 import { createRoot } from "react-dom/client";
 
 const scenario = Bun.argv.at(-1);
@@ -17,7 +17,15 @@ const post = scenario?.startsWith("post-");
 const grants: Array<() => void> = [];
 let dismiss: () => void;
 let uploads = 0;
-const agentScreen = grant || draftScreen || scenario === "approval-agent";
+const managing = scenario?.startsWith("manage-");
+const buttons = new Map<string, () => void>();
+let alerts = 0;
+let editorVisible = false;
+let draftName: string;
+let editName: (value: string) => void;
+let editRole: (value: string) => void;
+let editPrompt: (value: string) => void;
+const agentScreen = managing || grant || draftScreen || scenario === "approval-agent";
 
 const automation = scenario?.startsWith("automation-");
 let tab = automation ? (scenario.includes("workflow") ? "workflows" : "routines") : undefined;
@@ -58,13 +66,33 @@ mock.module("react-native", () => ({
   View: children,
   Alert: {},
   Text: ({ children }) => {
-    if ((automation || post || grant) && typeof children === "string") notices.push(children);
+    if ((managing || automation || post || grant) && typeof children === "string") notices.push(children);
     if (children === "Agent reload failed" || children === "Draft reload failed") sawError = true;
     return null;
   },
-  TextInput: empty,
-  Pressable: empty,
-  FlatList: ({ ListHeaderComponent }) => ListHeaderComponent,
+  TextInput: ({ placeholder, value, onChangeText }) => {
+    if (placeholder === "Name") {
+      draftName = value;
+      editName = onChangeText;
+    }
+    if (placeholder === "Role") editRole = onChangeText;
+    return null;
+  },
+  Pressable: ({ children, onPress }) => {
+    if (managing) buttons.set(children?.props?.children, onPress);
+    return null;
+  },
+  FlatList: ({ ListHeaderComponent, data, renderItem }) =>
+    managing ? (
+      <>
+        {ListHeaderComponent}
+        {data.map((item) => (
+          <Fragment key={item.id}>{renderItem({ item })}</Fragment>
+        ))}
+      </>
+    ) : (
+      ListHeaderComponent
+    ),
   RefreshControl: empty,
   ActivityIndicator: empty,
   Platform: { OS: "ios" },
@@ -94,18 +122,30 @@ mock.module("react-native-reanimated", () => ({
   withTiming: noop,
 }));
 local("theme.ts", { useHorizonPalette: () => ({}), MOBILE_ACCENT_HEX: {}, setMobileThemePreference: noop });
-local("i18n.ts", { useI18n: () => ({ language: "en", strings: {}, t: noop }) });
+local("i18n.ts", {
+  useI18n: () => ({
+    language: "en",
+    strings: managing
+      ? { save: "Save", close: "Close", hubBotNamePlaceholder: "Name", hubBotRolePlaceholder: "Role" }
+      : {},
+    t: noop,
+  }),
+});
 local("components/AppPinLockGate.tsx", { useOptionalAppPinLock: () => ({ locked }) });
 local("components/MobileShell.tsx", { HorizonShell: children });
 local("components/MobileMotion.tsx", {
-  MotionPressable: ({ children, onPress }) => {
+  MotionPressable: ({ children, onPress, accessibilityLabel }) => {
+    if (managing) {
+      if (accessibilityLabel) buttons.set(accessibilityLabel, onPress);
+      return children;
+    }
     if (children?.props?.children === "Always Allow") grants.push(onPress);
     if (children?.props?.children === "Dismiss") dismiss = onPress;
     if (children?.props?.children === "Approve") approveDraft = onPress;
     if (children?.props?.children === "Reject") rejectDraft = onPress;
     return null;
   },
-  MotionEntrance: automation || post || grant ? children : empty,
+  MotionEntrance: managing || automation || post || grant ? children : empty,
 });
 local("components/MobileBotAvatar.tsx", { MobileBotAvatar: empty, MobileChannelCluster: empty });
 local("components/MobileIcons.tsx", { MobileIcon: empty });
@@ -115,9 +155,13 @@ local("components/MobileInteractionCard.tsx", {
     return null;
   },
 });
-for (const name of ["BiometricRemotePinButton", "ExpandableTextArea"]) {
-  local(`components/${name}.tsx`, { [name]: empty });
-}
+local("components/BiometricRemotePinButton.tsx", { BiometricRemotePinButton: empty });
+local("components/ExpandableTextArea.tsx", {
+  ExpandableTextArea: ({ onChangeText }) => {
+    editPrompt = onChangeText;
+    return null;
+  },
+});
 for (const name of ["RoutineEditorModal", "WorkflowEditorModal", "WorkspaceHubTabView"]) {
   local(`components/agents/${name}.tsx`, { [name]: empty });
 }
@@ -130,7 +174,16 @@ for (const name of ["RoutinesTabView", "WorkflowsTabView"]) {
   });
 }
 local("components/KeyboardSheetModal.tsx", {
-  KeyboardSheetModal: ({ visible, contentContainerStyle }) => {
+  KeyboardSheetModal: ({ visible, contentContainerStyle, header, children }) => {
+    if (managing && header?.props.children[0]?.props.children === "Edit Agent Instructions") {
+      editorVisible = visible;
+      return visible ? (
+        <>
+          {header}
+          {children}
+        </>
+      ) : null;
+    }
     if (!contentContainerStyle) pinVisible = visible;
     return null;
   },
@@ -138,6 +191,7 @@ local("components/KeyboardSheetModal.tsx", {
 local("components/agents/shared.ts", {
   createAgentsSharedStyles: () => ({}),
   confirmDestructiveAction: ({ onConfirm, onCancel }) => {
+    alerts++;
     cancelImpact = onCancel;
     confirmImpact = onConfirm;
   },
@@ -274,6 +328,25 @@ const attempts: string[] = [];
 const retries: string[] = [];
 let pinInBody = false;
 globalThis.fetch = async (url, init) => {
+  if (managing) {
+    const path = new URL(url).pathname;
+    const body = JSON.parse(init.body ?? "{}");
+    attempts.push(`${init.method} ${path}`);
+    bodies.push(body);
+    if (scenario.endsWith("-late")) await latest.promise;
+    if (scenario.endsWith("-denied")) return Response.json({ error: "Host policy denied" }, { status: 403 });
+    if (!scenario.endsWith("-plain") && init.headers["X-SapBot-Admin-Pin"] !== "valid")
+      return Response.json({ error: "Invalid Admin PIN." }, { status: 403 });
+    retries.push(path);
+    if (scenario.endsWith("flight") && path.endsWith("/item")) await latest.promise;
+    const row = rows("old").find((item) => path.endsWith(`/${item.id}`));
+    return Response.json({
+      agent: scenario.endsWith("-wrong")
+        ? rows("old")[1]
+        : { ...row, ...body, ...(scenario.endsWith("-false") ? { pinned: false } : {}) },
+      deleted: !scenario.endsWith("-false"),
+    });
+  }
   if (post || grant) {
     const path = new URL(url).pathname;
     const payload = JSON.parse(init.body);
@@ -382,12 +455,17 @@ class Client extends SapBotMobileClient {
   getDescriptor = async () => ({ version: "1" });
   listAgents = async () => {
     const n = ++agentReads;
+    if (scenario === "manage-delete-parentflight" && n > 1)
+      return [{ ...rows("old")[1], parentAgentId: null }];
+    if (managing && n > 1 && scenario.endsWith("-plain")) throw new Error("Agent reload failed");
     if (scenario === "manual-error" && n > 1) throw new Error("Agent reload failed");
     if (scenario === "created-offline" && n > 1) throw new Error("Offline");
     if (n === 1) {
       await pending.promise;
       if (scenario === "late-auth" || scenario === "current-auth") throw new BridgeHttpError(401, "Revoked");
     }
+    if (scenario === "manage-delete-parentflight")
+      return [rows("old")[0], { ...rows("old")[1], parentAgentId: "item" }];
     return rows(n === 1 ? "old" : "latest");
   };
   listChannels = async () => {
@@ -439,6 +517,123 @@ const redraw = () =>
       </HostProvider>,
     ),
   );
+if (managing) {
+  await act(async () => pending.resolve());
+  const [, action, mode] = scenario.split("-");
+  const press = (key: string) => {
+    const button = buttons.get(key);
+    if (!button) throw new Error(`Missing button ${key}`);
+    button();
+  };
+  const upsert = (patch: object) =>
+    act(async () => event({ type: "agent.upserted", agent: { ...rows("old")[0], ...patch } }));
+  if (action === "unpin") await upsert({ pinned: true });
+  if (action === "edit") {
+    await act(async () => press("Edit old"));
+    if (mode !== "noop")
+      await act(async () => {
+        editName(mode === "empty" ? "   " : "  New  ");
+        if (mode === "fields") {
+          editRole("  Lead  ");
+          editPrompt("  Keep spaces  ");
+        }
+      });
+  }
+  if (mode.endsWith("flight") || mode === "clear") await act(async () => current.setSessionAdminPin("valid"));
+  const key = { edit: "Save", pin: "Pin old", unpin: "Unpin old", delete: "Delete old" }[action];
+  const execute = buttons.get(key);
+  if (!execute) throw new Error(`Missing button ${key}`);
+  await act(async () => {
+    execute();
+    if (mode === "double") execute();
+    if (mode === "queue") press("Pin other");
+    if (mode === "compete") press("Pin old");
+  });
+  const delayed = mode.startsWith("alert");
+  if (mode === "clear") await act(async () => current.setSessionAdminPin(""));
+  if (mode === "fresh") await act(async () => current.setSessionAdminPin("valid"));
+  if (mode === "alertcancel") await act(async () => cancelImpact?.());
+  if (action === "delete" && !delayed)
+    await act(async () => {
+      confirmImpact?.();
+      if (mode === "double") confirmImpact?.();
+    });
+  const visibleDuring = editorVisible;
+  if (mode === "otherflight") {
+    await act(async () => press("Close"));
+    await act(async () => press("Edit other"));
+    await act(async () => editName("Second"));
+    await act(async () => press("Save"));
+  }
+  if (mode === "echoflight") {
+    await upsert({ name: "New" });
+    await upsert({ name: "Remote" });
+  }
+  if (mode === "edited" || mode === "flight" || mode === "draftflight")
+    await act(async () => editName("Later"));
+  if (mode === "flight")
+    await act(async () => {
+      buttons.get("Save")?.();
+    });
+  if (mode === "draftflight") await upsert({ name: "New" });
+  if (mode === "close" || mode === "reopen") await act(async () => press("Close"));
+  if (mode === "reopen") {
+    await act(async () => press("Edit old"));
+    await act(async () => {
+      execute();
+    });
+  }
+  if (mode.endsWith("removed") || mode === "parentflight")
+    await act(async () => event({ type: "agent.deleted", agentId: "item" }));
+  if (mode.endsWith("renamed")) await upsert({ name: "Remote" });
+  if (mode === "role") await upsert({ role: "Engineer" });
+  if (mode === "policy") await upsert({ systemPromptLocked: true });
+  if (mode === "echo") await upsert({ name: "New" });
+  if (mode === "status") await upsert({ status: "running" });
+  if (mode === "pinned") await upsert({ pinned: true });
+  if (mode.endsWith("lock") || mode === "late") {
+    locked = true;
+    await redraw();
+    locked = false;
+    await redraw();
+    if (!delayed && mode !== "late")
+      await act(async () => {
+        execute();
+      });
+  }
+  if (mode.endsWith("tab")) {
+    tab = "channels";
+    await redraw();
+  }
+  if (mode.endsWith("host")) {
+    await act(async () => current.switchHost("B"));
+    await act(async () => current.switchHost("A"));
+  }
+  if (delayed) await act(async () => confirmImpact?.());
+  await act(async () => latest.resolve());
+  const labels = [];
+  for (let i = 0; i < 2 && current.pendingAdminPinChallenge; i++) {
+    labels.push(current.pendingAdminPinChallenge.prompt?.label);
+    await act(async () => current.resolveAdminPinChallenge(mode === "cancel" ? null : { pin: "valid" }));
+  }
+  console.log(
+    JSON.stringify({
+      attempts,
+      retries,
+      bodies,
+      alerts,
+      labels,
+      editorVisible,
+      visibleDuring,
+      draftName,
+      agents: current.agents,
+      agentReads,
+      notices: [...new Set(notices)],
+    }),
+  );
+  await act(async () => root.unmount());
+  process.exit(0);
+}
 if (grant || post) {
   await act(async () => pending.resolve());
   const blocked = {
