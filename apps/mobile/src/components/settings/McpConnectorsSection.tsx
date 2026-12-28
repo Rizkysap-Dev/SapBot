@@ -7,7 +7,7 @@ import {
   type McpServer,
   REMOTE_OAUTH_MCP_PRESETS,
 } from "@sapbot/contracts";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Linking, Text, TextInput, View } from "react-native";
 import type { SapBotMobileClient } from "../../client";
 import { useHost } from "../../context/HostContext";
@@ -67,7 +67,14 @@ export function McpConnectorsSection({
   const [linkedinClientId, setLinkedinClientId] = useState("");
   const [linkedinClientSecret, setLinkedinClientSecret] = useState("");
   const mountedRef = useRef(true);
+  const hostSessionRef = useRef(0);
+  const loadSeqRef = useRef(0);
   const oauthPollGenRef = useRef(0);
+  const busySessionRef = useRef<number | null>(null);
+  const stringsRef = useRef(strings);
+  stringsRef.current = strings;
+  const tRef = useRef(t);
+  tRef.current = t;
   const pinLock = useOptionalAppPinLock();
   const guardOAuth = <T,>(fn: () => Promise<T>) =>
     pinLock ? pinLock.runWithExternalAuthGuard(fn, 180_000) : fn();
@@ -80,30 +87,89 @@ export function McpConnectorsSection({
   const [bwTwoFactorCode, setBwTwoFactorCode] = useState("");
   const [bwShowUnlock, setBwShowUnlock] = useState(false);
 
+  const isCurrentSession = useCallback(
+    (session: number) => mountedRef.current && hostSessionRef.current === session,
+    [],
+  );
+
+  const acquireBusy = useCallback((session: number, id: string): boolean => {
+    if (busySessionRef.current === session) return false;
+    busySessionRef.current = session;
+    setBusyId(id);
+    return true;
+  }, []);
+
+  const releaseBusy = useCallback(
+    (session: number) => {
+      if (busySessionRef.current === session) {
+        busySessionRef.current = null;
+      }
+      if (isCurrentSession(session)) {
+        setBusyId(null);
+      }
+    },
+    [isCurrentSession],
+  );
+
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      hostSessionRef.current += 1;
+      loadSeqRef.current += 1;
       oauthPollGenRef.current += 1;
+      busySessionRef.current = null;
     };
   }, []);
 
+  useLayoutEffect(() => {
+    hostSessionRef.current += 1;
+    loadSeqRef.current += 1;
+    oauthPollGenRef.current += 1;
+    busySessionRef.current = null;
+    setServers([]);
+    setGhStatus(null);
+    setBwStatus(null);
+    setGoogleStatus(null);
+    setLinkedinStatus(null);
+    setGhFlow(null);
+    setBusyId(null);
+    setActiveOAuthFlowId(null);
+    setPinDraft("");
+    setNeedsPinPrompt(false);
+    setGoogleShowConfig(false);
+    setGoogleClientId("");
+    setGoogleClientSecret("");
+    setLinkedinShowConfig(false);
+    setLinkedinClientId("");
+    setLinkedinClientSecret("");
+    setNotice(null);
+    setBwEmail("");
+    setBwPassword("");
+    setBwTwoFactorMethod("authenticator");
+    setBwTwoFactorCode("");
+    setBwShowUnlock(false);
+  }, [client]);
+
   const loadData = useCallback(async () => {
     if (!client) return;
+    const session = hostSessionRef.current;
+    const seq = ++loadSeqRef.current;
     const [mcpRes, connRes] = await Promise.allSettled([
       client.listMcpServers(),
       client.getConnectorsStatus(),
     ]);
-    if (!mountedRef.current) return;
+    if (!mountedRef.current || hostSessionRef.current !== session || loadSeqRef.current !== seq) {
+      return;
+    }
     if (mcpRes.status === "fulfilled") {
       setServers(mcpRes.value);
     }
     if (connRes.status === "fulfilled") {
       setGhStatus(connRes.value.github);
       setBwStatus(connRes.value.bitwarden);
-      if (connRes.value.googleWorkspace) setGoogleStatus(connRes.value.googleWorkspace);
-      const nextLinkedIn = connRes.value.linkedIn ?? connRes.value.linkedin;
-      if (nextLinkedIn) setLinkedinStatus(nextLinkedIn);
+      setGoogleStatus(connRes.value.googleWorkspace ?? null);
+      setLinkedinStatus(connRes.value.linkedIn ?? connRes.value.linkedin ?? null);
     }
   }, [client]);
 
@@ -113,18 +179,21 @@ export function McpConnectorsSection({
 
   useEffect(() => {
     if (!client || !ghFlow || ghFlow.status !== "pending") return;
+    const session = hostSessionRef.current;
     let active = true;
     const timer = setInterval(() => {
+      if (!active || !isCurrentSession(session)) return;
       void client
         .getGitHubDeviceFlow(ghFlow.flowId)
         .then(async (latest) => {
-          if (!active || !latest) return;
+          if (!active || !latest || !isCurrentSession(session)) return;
           setGhFlow(latest);
           if (latest.status === "completed") {
             await loadData();
-            setNotice(strings.mcpGitHubBrowserConnected);
+            if (!active || !isCurrentSession(session)) return;
+            setNotice(stringsRef.current.mcpGitHubBrowserConnected);
           } else if (latest.status === "failed" || latest.status === "cancelled") {
-            setNotice(latest.error ?? strings.mcpGitHubOAuthCancelled);
+            setNotice(latest.error ?? stringsRef.current.mcpGitHubOAuthCancelled);
           }
         })
         .catch(() => {});
@@ -133,26 +202,26 @@ export function McpConnectorsSection({
       active = false;
       clearInterval(timer);
     };
-  }, [client, ghFlow, loadData]);
+  }, [client, ghFlow, loadData, isCurrentSession]);
 
   if (!client) return null;
 
   const pin = pinDraft.trim() || sessionAdminPin || undefined;
 
-  const handleActionError = (err: unknown, fallbackMsg: string) => {
+  const handleActionError = (err: unknown, fallbackMsg: string, session: number) => {
+    if (!isCurrentSession(session)) return;
     if (isAdminPinRequiredError(err)) {
       setNeedsPinPrompt(true);
     }
-    if (mountedRef.current) {
-      setNotice(err instanceof Error ? err.message : fallbackMsg);
-    }
+    setNotice(err instanceof Error ? err.message : fallbackMsg);
   };
 
   const handleCancelActiveOAuth = () => {
+    const session = hostSessionRef.current;
     oauthPollGenRef.current += 1;
     const active = activeOAuthFlowId;
     setActiveOAuthFlowId(null);
-    setBusyId(null);
+    releaseBusy(session);
     if (active) {
       if (active.kind === "mcp") {
         void client.cancelMcpOAuth(active.flowId).catch(() => {});
@@ -160,115 +229,181 @@ export function McpConnectorsSection({
         void client.cancelConnectorOAuth(active.flowId).catch(() => {});
       }
     }
-    setNotice(t("OAuth sign-in cancelled.", "Login OAuth dibatalkan."));
+    setNotice(tRef.current("OAuth sign-in cancelled.", "Login OAuth dibatalkan."));
   };
 
-  const startBrowserOAuthForServer = async (srv: McpServer) => {
+  const runBrowserOAuthForServer = async (srv: McpServer, session: number) => {
     const myGen = ++oauthPollGenRef.current;
-    setBusyId(srv.id);
-    setNotice(null);
     try {
       await guardOAuth(async () => {
         const flow = await client.startMcpOAuth({ serverId: srv.id }, pin);
-        if (!mountedRef.current || oauthPollGenRef.current !== myGen) return;
+        if (!isCurrentSession(session) || oauthPollGenRef.current !== myGen) return;
         setActiveOAuthFlowId({ kind: "mcp", flowId: flow.flowId });
-        setNotice(t("mcpOpeningOAuthBrowser", { name: srv.name }));
+        setNotice(tRef.current("mcpOpeningOAuthBrowser", { name: srv.name }));
         await Linking.openURL(flow.authUrl);
 
         const deadline = Date.now() + 180_000;
-        while (mountedRef.current && oauthPollGenRef.current === myGen && Date.now() < deadline) {
+        while (isCurrentSession(session) && oauthPollGenRef.current === myGen && Date.now() < deadline) {
           await new Promise<void>((resolve) => setTimeout(() => resolve(), 1500));
-          if (!mountedRef.current || oauthPollGenRef.current !== myGen) return;
+          if (!isCurrentSession(session) || oauthPollGenRef.current !== myGen) return;
           const latest = await client.getMcpOAuthFlow(flow.flowId);
-          if (!latest || oauthPollGenRef.current !== myGen) continue;
+          if (!latest || !isCurrentSession(session) || oauthPollGenRef.current !== myGen) continue;
           if (latest.status === "completed") {
             await client.toggleMcpServer(srv.id, true, pin).catch(() => null);
+            if (!isCurrentSession(session) || oauthPollGenRef.current !== myGen) return;
             await loadData();
-            if (mountedRef.current) {
-              setNotice(t("mcpOAuthConnectedSuccess", { name: srv.name }));
+            if (isCurrentSession(session) && oauthPollGenRef.current === myGen) {
+              setNotice(tRef.current("mcpOAuthConnectedSuccess", { name: srv.name }));
             }
             return;
           }
           if (latest.status === "failed" || latest.status === "cancelled") {
-            throw new Error(latest.error ?? strings.mcpOAuthSignInFailed);
+            throw new Error(latest.error ?? stringsRef.current.mcpOAuthSignInFailed);
           }
         }
-        if (mountedRef.current && oauthPollGenRef.current === myGen) {
-          throw new Error(strings.mcpOAuthTimeout);
+        if (isCurrentSession(session) && oauthPollGenRef.current === myGen) {
+          throw new Error(stringsRef.current.mcpOAuthTimeout);
         }
       });
     } catch (err) {
-      if (oauthPollGenRef.current === myGen) {
-        handleActionError(err, strings.mcpOAuthSignInFailed);
+      if (isCurrentSession(session) && oauthPollGenRef.current === myGen) {
+        handleActionError(err, stringsRef.current.mcpOAuthSignInFailed, session);
       }
     } finally {
-      if (mountedRef.current && oauthPollGenRef.current === myGen) {
+      if (isCurrentSession(session) && oauthPollGenRef.current === myGen) {
         setActiveOAuthFlowId(null);
-        setBusyId(null);
       }
+    }
+  };
+
+  const startBrowserOAuthForServer = async (srv: McpServer) => {
+    const session = hostSessionRef.current;
+    if (!acquireBusy(session, srv.id)) return;
+    setNotice(null);
+    try {
+      await runBrowserOAuthForServer(srv, session);
+    } finally {
+      releaseBusy(session);
+    }
+  };
+
+  const handleProbeMcpServer = async (srv: McpServer) => {
+    const session = hostSessionRef.current;
+    if (!acquireBusy(session, `probe:${srv.id}`)) return;
+    try {
+      await client.probeMcpServer(srv.id).catch(() => {});
+      if (!isCurrentSession(session)) return;
+      await loadData();
+    } finally {
+      releaseBusy(session);
     }
   };
 
   const handleDeleteMcpServer = async (srv: McpServer) => {
-    setBusyId(`del:${srv.id}`);
+    const session = hostSessionRef.current;
+    if (!acquireBusy(session, `del:${srv.id}`)) return;
     setNotice(null);
     try {
       await client.deleteMcpServer(srv.id, pin);
+      if (!isCurrentSession(session)) return;
       await loadData();
-      setNotice(t("Removed MCP server {name}.", "Server MCP {name} dihapus.", { name: srv.name }));
+      if (!isCurrentSession(session)) return;
+      setNotice(tRef.current("Removed MCP server {name}.", "Server MCP {name} dihapus.", { name: srv.name }));
     } catch (err) {
-      handleActionError(err, strings.mcpConnectFailed);
+      handleActionError(err, stringsRef.current.mcpConnectFailed, session);
     } finally {
-      if (mountedRef.current) setBusyId(null);
+      releaseBusy(session);
     }
   };
 
   const handleDisconnectMcpOAuth = async (srv: McpServer) => {
-    setBusyId(`disc:${srv.id}`);
+    const session = hostSessionRef.current;
+    if (!acquireBusy(session, `disc:${srv.id}`)) return;
     setNotice(null);
     try {
       await client.disconnectMcpOAuth(srv.id, pin);
+      if (!isCurrentSession(session)) return;
       await loadData();
-      setNotice(t("Disconnected OAuth for {name}.", "OAuth untuk {name} diputus.", { name: srv.name }));
+      if (!isCurrentSession(session)) return;
+      setNotice(
+        tRef.current("Disconnected OAuth for {name}.", "OAuth untuk {name} diputus.", { name: srv.name }),
+      );
     } catch (err) {
-      handleActionError(err, strings.mcpConnectFailed);
+      handleActionError(err, stringsRef.current.mcpConnectFailed, session);
     } finally {
-      if (mountedRef.current) setBusyId(null);
+      releaseBusy(session);
     }
   };
 
   const handleDisconnectGitHub = async () => {
-    setBusyId("github-disc");
+    const session = hostSessionRef.current;
+    if (!acquireBusy(session, "github-disc")) return;
     setNotice(null);
     try {
       const next = await client.disconnectGitHubConnector(pin);
+      if (!isCurrentSession(session)) return;
       setGhStatus(next);
       setGhFlow(null);
-      setNotice(t("GitHub connector disconnected.", "Konektor GitHub diputus."));
+      setNotice(tRef.current("GitHub connector disconnected.", "Konektor GitHub diputus."));
     } catch (err) {
-      handleActionError(err, strings.mcpConnectFailed);
+      handleActionError(err, stringsRef.current.mcpConnectFailed, session);
     } finally {
-      if (mountedRef.current) setBusyId(null);
+      releaseBusy(session);
     }
   };
 
   const handleDisconnectBitwarden = async () => {
-    setBusyId("bitwarden-disc");
+    const session = hostSessionRef.current;
+    if (!acquireBusy(session, "bitwarden-disc")) return;
     setNotice(null);
     try {
       const next = await client.disconnectBitwarden(pin);
+      if (!isCurrentSession(session)) return;
       setBwStatus(next);
-      setNotice(t("Bitwarden vault locked.", "Brankas Bitwarden dikunci."));
+      setNotice(tRef.current("Bitwarden vault locked.", "Brankas Bitwarden dikunci."));
     } catch (err) {
-      handleActionError(err, strings.mcpConnectFailed);
+      handleActionError(err, stringsRef.current.mcpConnectFailed, session);
     } finally {
-      if (mountedRef.current) setBusyId(null);
+      releaseBusy(session);
+    }
+  };
+
+  const handleDisconnectGoogleWorkspace = async () => {
+    const session = hostSessionRef.current;
+    if (!acquireBusy(session, "google-disc")) return;
+    setNotice(null);
+    try {
+      const next = await client.disconnectGoogleWorkspace(false, pin);
+      if (!isCurrentSession(session)) return;
+      setGoogleStatus(next);
+      setNotice(tRef.current("Google Workspace disconnected.", "Google Workspace diputuskan."));
+    } catch (err) {
+      handleActionError(err, tRef.current("Disconnect failed.", "Gagal memutuskan."), session);
+    } finally {
+      releaseBusy(session);
+    }
+  };
+
+  const handleDisconnectLinkedIn = async () => {
+    const session = hostSessionRef.current;
+    if (!acquireBusy(session, "linkedin-disc")) return;
+    setNotice(null);
+    try {
+      const next = await client.disconnectLinkedIn(false, pin);
+      if (!isCurrentSession(session)) return;
+      setLinkedinStatus(next);
+      setNotice(tRef.current("LinkedIn disconnected.", "LinkedIn diputuskan."));
+    } catch (err) {
+      handleActionError(err, tRef.current("Disconnect failed.", "Gagal memutuskan."), session);
+    } finally {
+      releaseBusy(session);
     }
   };
 
   const handleExternalConnectorOAuth = async (kind: "google" | "linkedin") => {
+    const session = hostSessionRef.current;
+    if (!acquireBusy(session, kind)) return;
     const myGen = ++oauthPollGenRef.current;
-    setBusyId(kind);
     setNotice(null);
     try {
       if (kind === "google" && googleClientId.trim()) {
@@ -279,6 +414,7 @@ export function McpConnectorsSection({
           },
           pin,
         );
+        if (!isCurrentSession(session) || oauthPollGenRef.current !== myGen) return;
         setGoogleStatus(updated);
         setGoogleShowConfig(false);
         setGoogleClientSecret("");
@@ -290,59 +426,62 @@ export function McpConnectorsSection({
           },
           pin,
         );
+        if (!isCurrentSession(session) || oauthPollGenRef.current !== myGen) return;
         setLinkedinStatus(updated);
         setLinkedinShowConfig(false);
         setLinkedinClientSecret("");
       }
       await guardOAuth(async () => {
+        if (!isCurrentSession(session) || oauthPollGenRef.current !== myGen) return;
         const flow =
           kind === "google"
             ? await client.startGoogleWorkspaceOAuth(undefined, pin)
             : await client.startLinkedInOAuth(undefined, pin);
-        if (!mountedRef.current || oauthPollGenRef.current !== myGen) return;
+        if (!isCurrentSession(session) || oauthPollGenRef.current !== myGen) return;
         setActiveOAuthFlowId({ kind: "connector", flowId: flow.flowId });
         if (flow.authUrl) {
           await Linking.openURL(flow.authUrl);
         }
         const deadline = Date.now() + 180_000;
-        while (mountedRef.current && oauthPollGenRef.current === myGen && Date.now() < deadline) {
+        while (isCurrentSession(session) && oauthPollGenRef.current === myGen && Date.now() < deadline) {
           await new Promise<void>((resolve) => setTimeout(() => resolve(), 1500));
-          if (!mountedRef.current || oauthPollGenRef.current !== myGen) return;
+          if (!isCurrentSession(session) || oauthPollGenRef.current !== myGen) return;
           const latest = await client.getConnectorOAuthFlow(flow.flowId);
-          if (!latest || oauthPollGenRef.current !== myGen) continue;
+          if (!latest || !isCurrentSession(session) || oauthPollGenRef.current !== myGen) continue;
           if (latest.status === "completed") {
             await loadData();
-            if (mountedRef.current) {
+            if (isCurrentSession(session) && oauthPollGenRef.current === myGen) {
               setNotice(
                 kind === "google"
-                  ? t("Google Workspace connected.", "Google Workspace terhubung.")
-                  : t("LinkedIn connected.", "LinkedIn terhubung."),
+                  ? tRef.current("Google Workspace connected.", "Google Workspace terhubung.")
+                  : tRef.current("LinkedIn connected.", "LinkedIn terhubung."),
               );
             }
             return;
           }
           if (latest.status === "error" || latest.status === "cancelled") {
-            throw new Error(latest.error ?? strings.mcpOAuthSignInFailed);
+            throw new Error(latest.error ?? stringsRef.current.mcpOAuthSignInFailed);
           }
         }
-        if (mountedRef.current && oauthPollGenRef.current === myGen) {
-          throw new Error(strings.mcpOAuthTimeout);
+        if (isCurrentSession(session) && oauthPollGenRef.current === myGen) {
+          throw new Error(stringsRef.current.mcpOAuthTimeout);
         }
       });
     } catch (err) {
-      if (oauthPollGenRef.current === myGen) {
-        handleActionError(err, strings.mcpOAuthSignInFailed);
+      if (isCurrentSession(session) && oauthPollGenRef.current === myGen) {
+        handleActionError(err, stringsRef.current.mcpOAuthSignInFailed, session);
       }
     } finally {
-      if (mountedRef.current && oauthPollGenRef.current === myGen) {
+      if (isCurrentSession(session) && oauthPollGenRef.current === myGen) {
         setActiveOAuthFlowId(null);
-        setBusyId(null);
       }
+      releaseBusy(session);
     }
   };
 
   const handlePresetTap = async (preset: RemoteMcpPreset) => {
-    setBusyId(preset.name);
+    const session = hostSessionRef.current;
+    if (!acquireBusy(session, preset.name)) return;
     setNotice(null);
     try {
       let target = servers.find((s) => s.name === preset.name) ?? null;
@@ -364,8 +503,10 @@ export function McpConnectorsSection({
         } else {
           await client.probeMcpServer(target.id);
         }
+        if (!isCurrentSession(session)) return;
         await loadData();
-        setNotice(t("mcpPresetSyncReady", { name: preset.name }));
+        if (!isCurrentSession(session)) return;
+        setNotice(tRef.current("mcpPresetSyncReady", { name: preset.name }));
         return;
       }
 
@@ -399,35 +540,42 @@ export function McpConnectorsSection({
         );
         if (updated) target = updated;
       }
-      await startBrowserOAuthForServer(target);
+      if (!isCurrentSession(session)) return;
+      setBusyId(target.id);
+      await runBrowserOAuthForServer(target, session);
     } catch (err) {
-      handleActionError(err, strings.mcpConnectFailed);
-      setBusyId(null);
+      handleActionError(err, stringsRef.current.mcpConnectFailed, session);
+    } finally {
+      releaseBusy(session);
     }
   };
 
   const handleGitHubBrowserLogin = async () => {
-    setBusyId("github");
+    const session = hostSessionRef.current;
+    if (!acquireBusy(session, "github")) return;
     setNotice(null);
     try {
       await guardOAuth(async () => {
         const flow = await client.startGitHubDeviceFlow(pin);
+        if (!isCurrentSession(session)) return;
         setGhFlow(flow);
         await Linking.openURL(flow.verificationUri);
       });
     } catch (err) {
-      handleActionError(err, strings.mcpGitHubStartFailed);
+      handleActionError(err, stringsRef.current.mcpGitHubStartFailed, session);
     } finally {
-      if (mountedRef.current) setBusyId(null);
+      releaseBusy(session);
     }
   };
 
   const handleBitwardenUnlock = async () => {
+    const session = hostSessionRef.current;
+    if (busySessionRef.current === session) return;
     if (!bwPassword) {
-      setNotice(strings.mcpBwEnterPasswordFirst);
+      setNotice(stringsRef.current.mcpBwEnterPasswordFirst);
       return;
     }
-    setBusyId("bitwarden");
+    if (!acquireBusy(session, "bitwarden")) return;
     setNotice(null);
     const password = bwPassword;
     const twoFactorCode = bwTwoFactorCode.trim();
@@ -447,13 +595,14 @@ export function McpConnectorsSection({
         },
         pin,
       );
+      if (!isCurrentSession(session)) return;
       setBwStatus(next);
       setBwShowUnlock(false);
-      setNotice(t("mcpBwUnlockedCount", { count: next.itemCount }));
+      setNotice(tRef.current("mcpBwUnlockedCount", { count: next.itemCount }));
     } catch (err) {
-      handleActionError(err, strings.mcpConnectFailed);
+      handleActionError(err, stringsRef.current.mcpConnectFailed, session);
     } finally {
-      if (mountedRef.current) setBusyId(null);
+      releaseBusy(session);
     }
   };
 
@@ -619,10 +768,7 @@ export function McpConnectorsSection({
                   <MotionPressable
                     haptic="light"
                     disabled={busyId !== null}
-                    onPress={async () => {
-                      await client.probeMcpServer(srv.id).catch(() => {});
-                      await loadData();
-                    }}
+                    onPress={() => void handleProbeMcpServer(srv)}
                     style={styles.pillBtn}
                   >
                     <Text style={styles.pillBtnText}>{t("Test", "Uji")}</Text>
@@ -882,18 +1028,7 @@ export function McpConnectorsSection({
             <MotionPressable
               haptic="medium"
               disabled={busyId !== null}
-              onPress={() => {
-                if (!client) return;
-                setBusyId("google");
-                void client
-                  .disconnectGoogleWorkspace(false, pin)
-                  .then((next) => {
-                    setGoogleStatus(next);
-                    setNotice(t("Google Workspace disconnected.", "Google Workspace diputuskan."));
-                  })
-                  .catch((err) => handleActionError(err, t("Disconnect failed.", "Gagal memutuskan.")))
-                  .finally(() => setBusyId(null));
-              }}
+              onPress={() => void handleDisconnectGoogleWorkspace()}
               style={styles.pillBtn}
             >
               <Text style={styles.pillBtnText}>{t("Disconnect", "Putus")}</Text>
@@ -981,18 +1116,7 @@ export function McpConnectorsSection({
             <MotionPressable
               haptic="medium"
               disabled={busyId !== null}
-              onPress={() => {
-                if (!client) return;
-                setBusyId("linkedin");
-                void client
-                  .disconnectLinkedIn(false, pin)
-                  .then((next) => {
-                    setLinkedinStatus(next);
-                    setNotice(t("LinkedIn disconnected.", "LinkedIn diputuskan."));
-                  })
-                  .catch((err) => handleActionError(err, t("Disconnect failed.", "Gagal memutuskan.")))
-                  .finally(() => setBusyId(null));
-              }}
+              onPress={() => void handleDisconnectLinkedIn()}
               style={styles.pillBtn}
             >
               <Text style={styles.pillBtnText}>{t("Disconnect", "Putus")}</Text>
