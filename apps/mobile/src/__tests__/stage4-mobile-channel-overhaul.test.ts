@@ -40,9 +40,9 @@ describe("Stage 4: Mobile Channel Full-Screen Overhaul & Parity", () => {
     assert.ok(view.includes("useChatVoice"));
     assert.ok(view.includes("handleVoiceDictation"));
     assert.ok(view.includes("showAllChip"));
-    assert.ok(view.includes("pendingPinAction"));
+    assert.ok(view.includes("useChannelActions"));
     assert.ok(view.includes("compactedSummary"));
-    assert.ok(view.includes("handleInviteGuestMember"));
+    assert.ok(view.includes('kind: "invite"'));
   });
 
   it("wires CreateChannelModal and agents.tsx with Lead, routing modes, mirrorToBridge, markChannelRead, channel.message.deleted, and replyToId", () => {
