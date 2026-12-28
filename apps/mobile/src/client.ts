@@ -1028,9 +1028,14 @@ export class SapBotMobileClient {
     return res.channel;
   }
 
-  async deleteChannel(channelId: string, adminPin?: string | null): Promise<boolean> {
+  async deleteChannel(
+    channelId: string,
+    adminPin?: string | null,
+    adminPrompt?: AdminPinPrompt,
+  ): Promise<boolean> {
     const res = await this.request<{ deleted: boolean }>(`/api/channels/${encodeURIComponent(channelId)}`, {
       method: "DELETE",
+      adminPrompt,
       headers: this.adminHeaders(adminPin),
     });
     return res.deleted;
