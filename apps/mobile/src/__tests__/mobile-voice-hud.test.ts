@@ -120,3 +120,78 @@ describe("MobileVoiceHudModal recording, TTS, and cross-host isolation", () => {
     expect(res.tempReplyDeleted).toBe(true);
   });
 });
+
+describe("Voice HUD approvals", () => {
+  it("shows only pending requests belonging to the current coordinator", () => {
+    expect(runScenario("approval-refresh").visibleCards).toEqual(["first"]);
+  });
+  it("does not expose other agents' requests while the coordinator is missing", () => {
+    expect(runScenario("approval-no-agent").visibleCards).toEqual([]);
+  });
+  it("retains the prompt and action label across an equivalent refresh", () => {
+    const result = runScenario("approval-refresh");
+    expect(result.label).toBe("Review task");
+    expect(result.aborted).toEqual([false]);
+  });
+  it("ignores repeated taps while an approval is pending", () => {
+    expect(runScenario("approval-double").aborted).toEqual([false]);
+  });
+  for (const event of ["lock", "unmount", "resolved", "switch"]) {
+    it(`withdraws the prompt on ${event}`, () => {
+      expect(runScenario(`approval-${event}`).aborted).toEqual([true]);
+    });
+  }
+  for (const event of ["host", "close"]) {
+    it(`ignores old callbacks but accepts a fresh approval after ${event}`, () => {
+      expect(runScenario(`approval-${event}`).aborted).toEqual([true, false]);
+    });
+  }
+  it("keeps current errors visible to the card", () => {
+    expect(runScenario("approval-error").errors).toEqual(["Host only"]);
+  });
+  it("places the unlock dialog inside the full-screen HUD when open", () => {
+    expect(runScenario("pin-timer")).toMatchObject({ outside: true, inside: true });
+  });
+  it("blocks auto-record and stale mic presses until unlock ends", () => {
+    expect(runScenario("pin-timer")).toMatchObject({ during: 0, after: 0, resumed: 1 });
+  });
+  it("discards a late microphone grant even if unlock has finished", () => {
+    expect(runScenario("pin-permission").after).toBe(0);
+  });
+  it("reports a failed send that was already in flight when the PIN opened", () => {
+    expect(runScenario("pin-send-failure")).toMatchObject({
+      sentCommands: ["Run diagnostics"],
+      sendError: true,
+      thinking: false,
+    });
+  });
+  it("pauses standby capture during PIN entry and resumes it afterward", () => {
+    expect(runScenario("pin-standby")).toMatchObject({ during: 0, resumed: 1 });
+  });
+  it("stops a standby slice already recording before PIN entry", () => {
+    expect(runScenario("pin-standby-active")).toMatchObject({
+      started: 1,
+      stopped: 1,
+      transcribeCalls: 0,
+      discarded: true,
+      resumed: 2,
+    });
+  });
+  for (const platform of ["ios", "web"] as const) {
+    it(`stops ${platform} recording without transcription during PIN entry`, () => {
+      const result = runScenario("pin-recording", platform);
+      if (platform === "ios") expect(result.discarded).toBe(true);
+      expect(result).toMatchObject({
+        started: 1,
+        stopped: 1,
+        transcribeCalls: 0,
+      });
+    });
+    it(`discards a late ${platform} transcript after PIN entry`, () => {
+      expect(runScenario("pin-transcribing", platform)).toMatchObject({
+        transcribeCalls: 1,
+        sentCommands: [],
+      });
+    });
+  }
+});

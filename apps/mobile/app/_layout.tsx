@@ -129,7 +129,7 @@ function RootLayoutContent() {
   return (
     <HostProvider>
       <AppPinLockGate>
-        <MobileVoiceHudProvider>
+        <MobileVoiceHudProvider adminUnlockModal={<GlobalAdminUnlockModal />}>
           <StatusBar style={palette.mode === "light" ? "dark" : "light"} />
           <Stack
             screenOptions={{
@@ -146,7 +146,6 @@ function RootLayoutContent() {
           </Stack>
           <NotificationHostPrompt />
           <GlobalDeepLinkPairModal />
-          <GlobalAdminUnlockModal />
         </MobileVoiceHudProvider>
       </AppPinLockGate>
     </HostProvider>
