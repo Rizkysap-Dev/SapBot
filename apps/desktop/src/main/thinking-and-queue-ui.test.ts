@@ -162,6 +162,52 @@ describe("Live Thinking Indicator & Queue UI State", () => {
     assert.equal(finishedWithError.showSteps, true);
   });
 
+  for (const [prevStatus, currentStatus] of [
+    ["streaming", "streaming"],
+    ["streaming", "completed"],
+    ["completed", "completed"],
+  ] as const) {
+    it(`preserves manual step toggles with expansion enabled (${prevStatus} to ${currentStatus})`, () => {
+      const input = {
+        defaultExpandSteps: true,
+        prevDefaultExpandSteps: true,
+        prevStatus,
+        currentStatus,
+        hasSteps: true,
+        hasErrorStep: false,
+      };
+      assert.deepEqual(reduceStepsAutoExpand({ ...input, prevShowSteps: false, userOverrode: false }), {
+        showSteps: true,
+        userOverrode: false,
+      });
+      for (const prevShowSteps of [false, true]) {
+        assert.deepEqual(reduceStepsAutoExpand({ ...input, prevShowSteps, userOverrode: true }), {
+          showSteps: prevShowSteps,
+          userOverrode: true,
+        });
+      }
+    });
+  }
+
+  it("resets manual step toggles when the global expansion preference changes", () => {
+    const input = {
+      prevStatus: "completed",
+      currentStatus: "completed",
+      hasSteps: true,
+      hasErrorStep: false,
+      userOverrode: true,
+    };
+    for (const defaultExpandSteps of [true, false]) {
+      const next = reduceStepsAutoExpand({
+        ...input,
+        defaultExpandSteps,
+        prevDefaultExpandSteps: !defaultExpandSteps,
+        prevShowSteps: !defaultExpandSteps,
+      });
+      assert.deepEqual(next, { showSteps: defaultExpandSteps, userOverrode: false });
+    }
+  });
+
   it("wires live thinking helpers into MessageCard and ChatWorkspaceView", () => {
     const rendererRoot = path.resolve(import.meta.dirname, "../renderer/src");
     const messageCard = readFileSync(path.join(rendererRoot, "components/chat/MessageCard.tsx"), "utf8");

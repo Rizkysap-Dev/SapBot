@@ -126,9 +126,9 @@ export interface StepsAutoExpandInput {
 }
 
 /**
- * Auto-expands tool/reasoning steps while a message is actively streaming and
- * auto-collapses them upon clean completion unless the user toggled manually
- * or enabled `defaultExpandSteps`.
+ * A manual toggle takes precedence until the global expansion preference changes.
+ * Otherwise, show steps by default or expand them during streaming and collapse
+ * them on clean completion.
  */
 export function reduceStepsAutoExpand(input: StepsAutoExpandInput): {
   showSteps: boolean;
@@ -140,11 +140,11 @@ export function reduceStepsAutoExpand(input: StepsAutoExpandInput): {
       userOverrode: false,
     };
   }
-  if (input.defaultExpandSteps) {
-    return { showSteps: true, userOverrode: input.userOverrode };
-  }
   if (input.userOverrode) {
     return { showSteps: input.prevShowSteps, userOverrode: true };
+  }
+  if (input.defaultExpandSteps) {
+    return { showSteps: true, userOverrode: false };
   }
   if (input.currentStatus === "streaming") {
     return {
