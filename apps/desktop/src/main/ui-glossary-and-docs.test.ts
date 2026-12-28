@@ -65,10 +65,11 @@ describe("Desktop UI glossary, platform shortcuts, mobile pairing hierarchy, and
     const arch = readFileSync(path.join(REPO_ROOT, "docs/ARCHITECTURE.md"), "utf8");
     const security = readFileSync(path.join(REPO_ROOT, "SECURITY.md"), "utf8");
 
+    const [major, minor] = pkg.version.split(".");
     assert.ok(readme.includes(`Release-v${pkg.version}-`));
     assert.ok(readme.includes(`v1\`–\`v${latestMigration}\``));
     assert.ok(!readme.includes("927 Passing"));
     assert.ok(!arch.includes("927 tests across 173 files"));
-    assert.ok(security.includes("v0.10.x"));
+    assert.ok(security.includes(`v${major}.${minor}.x`));
   });
 });

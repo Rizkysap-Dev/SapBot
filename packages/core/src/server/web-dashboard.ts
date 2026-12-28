@@ -5387,7 +5387,7 @@ async function boot() {
     $("host-meta").textContent =
       (desc.name || desc.hostName || "SapBot Host") +
       " · v" +
-      (desc.version || "0.11.0") +
+      (desc.version || "0.12.0") +
       " · " +
       (desc.authConfigured === false ? "Setup Required" : (desc.mode || "local").toUpperCase());
     const dot = $("host-meta-dot");

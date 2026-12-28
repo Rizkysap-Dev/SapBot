@@ -4,6 +4,36 @@ All notable changes to **SapBot** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.12.0] - 2026-12-29
+
+### Added & Improved
+- **Unified 2-Secret Security Model & Compact Security UI (`#265`)**:
+  - Simplified SapBot authentication and protection across **Core, Desktop, Mobile, and Hosted Web Console** into two clearly bounded secrets: (1) **Owner Account Password** (device sign-in, `POST /api/auth/change-password`, and forgotten PIN reset via `POST /api/admin/pin` with strict rate-limit lockouts and audit logs) and (2) a single **6-Digit Numeric Security PIN (`/^\d{6}$/`) + single Biometric / Passkey toggle** (100% backward-compatible with legacy 4–32 character PINs during verification and rotation, with automatic Mobile App Screen Lock sync via `syncAppLockPinIfEnabled`).
+  - Redesigned Security Settings on Mobile, Desktop, and the Hosted Web Console into **1 Compact Security Status Card** paired with a collapsible **Advanced Security** accordion while keeping strict CSP and Mode Turbo intact.
+- **Mobile Settings iOS-Style 6-Category Redesign & Search (`#263`)**:
+  - Reorganized Mobile Settings from 12 stacked vertical sections into 6 focused categories (**Host & Devices**, **Security & PIN**, **Appearance & Voice**, **AI Providers & Vault**, **Connectors, MCP & Bridges**, and **Meetings & Audit Log**) with live status summaries, bilingual EN/ID local search, clean Back navigation, and full host-switch / app-lock state resets.
+- **Mobile Remote Desktop Single-Canvas, Live Keyboard & Natural Gestures Overhaul (`#267`)**:
+  - Replaced the competing scroll view, lock toggle, separate fullscreen modal, and 6 manual pointer modes with a unified single-canvas live screen featuring an auto-hideable `VPS | Mac` header and 5 core actions (`Keyboard`, `Touch/Trackpad`, `Apps`, `Ask Sap`, `More`).
+  - Added real-time **Live Keyboard** input (native typing, repeated Backspace sentinel, Enter/Return, one-shot sticky `Cmd`/`Ctrl`, arrow keys, and 1-tap Paste) with ordered `RemoteInputQueue` delivery, natural multi-touch gestures (tap, double-tap, long-press / 2-finger right-click, tap-hold drag, 2-finger scroll in both Touch and Trackpad modes, pinch zoom, 3-finger reset), inline **Ask Sap** target-scoped prompts, and unified 2-secret biometric/PIN unlock.
+- **Semantic Contrast Tokens & Automated WCAG 2.1 AA Audits (`#262`)**:
+  - Added semantic contrast tokens across Mobile (`themePalette.ts`: `onAccent`, `accentSurface`, `emeraldSolid`/`onEmerald`, `dangerSolid`/`onDanger`, `amberSolid`/`onAmber`, `skySolid`/`onSky`), Desktop (`--sapbot-on-accent`, Light Mode remappings), and Hosted Web Console (`--k3-on-warn`, `--k3-on-accent`, `--k3-accent-soft`), backed by automated WCAG 2.1 (`>= 4.5:1`) contrast & static regression tests.
+
+### Fixed & Hardened
+- **Voice HUD Remote Sync Loop & CLI Version Probe Cache (`#264`)**:
+  - Eliminated a P0 infinite HTTP feedback loop when Desktop Voice Standby synced remote `GET /api/settings/personal` payloads, deduplicated `DesktopHudManager.syncWithSettings` IPC broadcasts, and added 60s/10s TTL caching + in-flight coalescing to `readCommandVersion()` and `ProviderRegistry.listAvailability()`.
+- **Desktop Steps Drawer Manual Collapse Override (`#266`)**:
+  - Prioritized manual per-message steps toggles (`userOverrode`) over `defaultExpandSteps` in `reduceStepsAutoExpand` so clicking `• N steps` cleanly collapses the drawer even when *"Show agent steps"* is enabled.
+- **3-Wave Production Stability, Anti-Freeze & VPS Resource Hardening (`#268`, `#269`, `#270`)**:
+  - **Client & Web Console Loops (`#268`):** Memoized `WindowPagesView` notifications across 6 Desktop panels, prevented Web Console WebSocket 4-second churn loops with monotonic sequence guards and jittered exponential backoff (stopping on close code `4001`), applied stream events directly to Desktop's status pill, deduplicated remote connection broadcasts and local settings sync writes, removed `channel.agent.delta` failed-load storms, and hardened Mobile WS/Remote Desktop reconnects and route failover cooldowns.
+  - **Core Server Anti-Freeze & VPS Guards (`#269`):** Cached & coalesced Connectors CLI probes, coalesced `?refresh=1` with bounded provider/account worker pools, converted Knowledge RAG (`pdftotext`/`inflate`/walk) and Git subagent worktrees to async with single-flight serialization, served `GET /health` from memory (0 SQLite queries) with lightweight `curl` Docker healthchecks, switched Chromium to on-demand launch (`SAPBOT_BROWSER_PREWARM=0` default) with LRU tab/context caps (`8`/`2`) and idle reaping, added configurable Docker memory/PID limits (`2g` / `3g` / `512`), centralized `SIGTERM`→`SIGKILL` subprocess teardown + `stderr` draining, moved Admin PIN verification to async `scrypt` and archive/backup/bundle processing to a dedicated worker thread (`transfer-worker.mjs`), and added `cloudflared`/Caddy external-TLS diagnostics in `vps-doctor.sh`.
+  - **Long-Running Hygiene (`#270`):** Added Desktop automation refresh cooldowns, per-tab channel inspector loading, chained provider polling, `document.hidden` browser frame pauses, direct Voice HUD agent updates, Mobile initial handshake deduplication, 60s negative caching for missing Docker binaries, 45s workspace disk metric caching, bounded in-memory caches, `/ws/voice-realtime` socket caps (`4`) & backpressure (`1 MiB`) + turn cancellation, and 1 MiB capped daemon log draining in `sapbot-entrypoint.sh`.
+
+### Upgrade
+- No SQLite schema migration is required from `v0.11.0` (schema remains **`v45`**).
+- Existing 4–32 character Admin PINs continue verifying seamlessly until rotated to a standard **6-digit numeric Security PIN**; backup `.zip` passphrases remain separate.
+- VPS deployments using `docker-compose.yml` now default to `SAPBOT_BROWSER_PREWARM=0`, `SAPBOT_MEM_LIMIT=2g`, `SAPBOT_MEMSWAP_LIMIT=3g`, and `SAPBOT_PIDS_LIMIT=512` (override in `.env` if needed). Deploy `apps/server/dist/transfer-worker.mjs` alongside `index.mjs` (handled automatically by Docker builds and `stage-server-bundle.mjs`).
+- Mode Turbo (`permissionMode === "turbo"` / `globalTurboModeEnabled`) and Hosted Web Console strict CSP remain intact.
+
 ## [0.11.0] - 2026-12-28
 
 ### Added & Improved

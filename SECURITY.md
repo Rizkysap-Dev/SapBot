@@ -2,14 +2,14 @@
 
 ## Supported Versions
 
-Support status (reviewed December 28, 2026):
+Support status (reviewed December 29, 2026):
 
 | Version Line | Status | Notes |
 | --- | --- | --- |
 | `main` | Active development | Receives all fixes and security hardening |
-| `v0.11.x` | Supported (current) | Receives security and stability patch releases |
-| `v0.10.x` | Security fixes only | Maintained until superseded by the next minor release |
-| `< v0.10.0` | Unsupported | Upgrade to the latest `v0.11.x` release |
+| `v0.12.x` | Supported (current) | Receives security and stability patch releases |
+| `v0.11.x` | Security fixes only | Maintained until superseded by the next minor release |
+| `< v0.11.0` | Unsupported | Upgrade to the latest `v0.12.x` release |
 
 ## Architecture & Threat Model
 
