@@ -1703,13 +1703,17 @@ export class SapBotMobileClient {
 
   async resolveGovernanceDraft(
     input: ResolveGovernanceDraftInput,
+    adminPrompt?: AdminPinPrompt,
   ): Promise<{ draft: AgentGovernanceDraft; agent: Agent | null }> {
+    // The server prioritizes a body PIN over the header replaced on retry.
+    const { adminPin, ...decision } = input;
     return this.request<{ draft: AgentGovernanceDraft; agent: Agent | null }>(
       "/api/governance-drafts/resolve",
       {
         method: "POST",
-        headers: this.adminHeaders(input.adminPin),
-        body: JSON.stringify({ ...input, uiOrigin: "owner-ui" }),
+        adminPrompt,
+        headers: this.adminHeaders(adminPin),
+        body: JSON.stringify({ ...decision, uiOrigin: "owner-ui" }),
       },
     );
   }

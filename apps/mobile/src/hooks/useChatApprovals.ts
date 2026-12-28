@@ -1,8 +1,9 @@
-import type { InteractionRequest, ResolveInteractionInput, TurnCheckpoint } from "@sapbot/contracts";
+import type { TurnCheckpoint } from "@sapbot/contracts";
 import { type Dispatch, type SetStateAction, useLayoutEffect, useMemo, useState } from "react";
 import { useHost } from "../context/HostContext";
 import { useI18n } from "../i18n";
 import { confirmDestructiveAction } from "../utils/chatHelpers";
+import { useInteractionApprovals } from "./usePendingDecision";
 
 export function useChatApprovals({
   agentId,
@@ -17,7 +18,7 @@ export function useChatApprovals({
   setSendError: (error: string | null) => void;
   showActionNotice: (message: string) => void;
 }) {
-  const { client, pendingInteractions, resolveInteraction, sessionAdminPin } = useHost();
+  const { client, pendingInteractions, sessionAdminPin } = useHost();
   const { strings, t } = useI18n();
   const [restoringCheckpointId, setRestoringCheckpointId] = useState<string | null>(null);
   const agentInteractions = useMemo(
@@ -31,8 +32,6 @@ export function useChatApprovals({
       agentId,
       active: false,
       pin: "",
-      requests: new Map<string, InteractionRequest>(),
-      decisions: new Map<string, AbortController>(),
       checkpoint: null as AbortController | null,
       previewing: false,
       restoring: false,
@@ -46,8 +45,6 @@ export function useChatApprovals({
     return () => {
       session.active = false;
       session.checkpoint?.abort();
-      for (const controller of session.decisions.values()) controller.abort();
-      session.decisions.clear();
     };
   }, [session]);
 
@@ -59,31 +56,7 @@ export function useChatApprovals({
     };
   }, [session, sessionAdminPin]);
 
-  useLayoutEffect(() => {
-    session.requests = new Map(agentInteractions.map((item) => [item.id, item]));
-    for (const [id, controller] of session.decisions) {
-      if (session.requests.has(id)) continue;
-      controller.abort();
-      session.decisions.delete(id);
-    }
-  }, [session, agentInteractions]);
-
-  async function handleResolveChatInteraction(input: ResolveInteractionInput) {
-    const id = input.interactionId;
-    const target = session.requests.get(id);
-    if (!session.active || !target || session.decisions.has(id)) return;
-    const label =
-      "actionSummary" in target ? target.actionSummary : "title" in target ? target.title : target.keyName;
-    const controller = new AbortController();
-    session.decisions.set(id, controller);
-    try {
-      await resolveInteraction(input, undefined, { signal: controller.signal, label });
-    } catch (err) {
-      if (!controller.signal.aborted) throw err;
-    } finally {
-      if (session.decisions.get(id) === controller) session.decisions.delete(id);
-    }
-  }
+  const handleResolveChatInteraction = useInteractionApprovals(agentInteractions, session);
 
   async function handleRequestRestoreCheckpoint(checkpoint: TurnCheckpoint) {
     if (

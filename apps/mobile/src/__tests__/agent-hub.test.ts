@@ -145,3 +145,93 @@ describe("Mobile approval refresh", () => {
     expect(result.submissions).toBe(0);
   });
 });
+
+describe("Mobile hub PIN decisions", () => {
+  it("identifies the request from the agent card in the global prompt", () => {
+    const result = run("approval-agent");
+    expect(result.labels[0]).toBe("Request");
+    expect(result.retries).toEqual(["item"]);
+    expect(result.requests).toEqual([]);
+  });
+  it("keeps channel decisions separate even when both require a PIN", () => {
+    const result = run("approval-queue");
+    expect(result.retryCounts[2]).toBe(1);
+    expect(result.labels[2]).toBe("Other");
+    expect(result.retries).toEqual(["item", "other"]);
+  });
+  it("ignores a late confirmation after advancing to the next request", () => {
+    const result = run("approval-next");
+    expect(result.retryCounts[1]).toBe(0);
+    expect(result.labels[1]).toBe("Other");
+    expect(result.retries).toEqual(["other"]);
+  });
+  it("does not submit a second decision on rapid taps", () => {
+    expect(run("approval-double").attempts).toEqual(["item", "item"]);
+  });
+  for (const [scenario, reason] of [
+    ["pin", "a socket resolution"],
+    ["late", "resolution before a delayed challenge"],
+    ["refresh", "a refresh removing the request"],
+    ["host", "switching hosts and back"],
+  ]) {
+    it(`discards the pending retry after ${reason}`, () => {
+      const result = run(`approval-${scenario}`);
+      expect(result.attempts).toEqual(["item"]);
+      expect(result.errors).toEqual([]);
+      expect(result.pinVisible).toBe(false);
+    });
+  }
+  it("does not open a second sheet on cancellation", () => {
+    const result = run("approval-cancel");
+    expect(result.prompted).toBe(true);
+    expect(result.pinVisible).toBe(false);
+    expect(result.attempts).toEqual(["item"]);
+  });
+  it("reports a host-only denial without a PIN retry", () => {
+    const result = run("approval-denied");
+    expect(result.errors).toEqual(["Host only"]);
+    expect(result.prompted).toBe(false);
+  });
+  it("uses the replacement PIN on a governance retry without restoring a rejected PIN", () => {
+    const result = run("approval-draft-retry");
+    expect(result.attempts).toEqual(["approve", "approve"]);
+    expect(result.pinInBody).toBe(false);
+    expect(result.sessionUpdated).toBe(true);
+    expect(result.drafts).toEqual([["item", "approved"]]);
+  });
+  it("uses an existing session PIN for a single governance submission", () => {
+    const result = run("approval-draft-cached");
+    expect(result.prompted).toBe(false);
+    expect(result.attempts).toEqual(["approve"]);
+    expect(result.drafts).toEqual([["item", "approved"]]);
+  });
+  it("does not reuse a cleared PIN through an older approval button", () => {
+    const result = run("approval-draft-lock");
+    expect(result.prompted).toBe(true);
+    expect(result.attempts).toEqual([]);
+  });
+  it("keeps the first governance choice on competing taps", () => {
+    const result = run("approval-draft-double");
+    expect(result.labels[0]).toContain("Approve");
+    expect(result.attempts).toEqual(["approve"]);
+    expect(result.drafts).toEqual([["item", "approved"]]);
+  });
+  it("confirms rejection with the proposal name and decision", () => {
+    const result = run("approval-draft-reject");
+    expect(result.labels[0]).toContain("Reject");
+    expect(result.labels[0]).toContain("Planner");
+    expect(result.attempts).toEqual(["reject"]);
+    expect(result.drafts).toEqual([["item", "rejected"]]);
+  });
+  it("does not send a governance decision after cancellation", () => {
+    const result = run("approval-draft-cancel");
+    expect(result.prompted).toBe(true);
+    expect(result.pinVisible).toBe(false);
+    expect(result.attempts).toEqual([]);
+  });
+  it("drops the PIN retry for an invalidated draft", () => {
+    const result = run("approval-draft-expire");
+    expect(result.attempts).toEqual(["approve"]);
+    expect(result.drafts).toEqual([["item", "invalidated"]]);
+  });
+});
