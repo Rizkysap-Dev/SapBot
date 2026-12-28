@@ -77,7 +77,9 @@ export function AdminPinUnlockModal({ request, onResolve }: AdminPinUnlockModalP
     if (submitting) return;
     const clean = pin.trim();
     if (clean.length < 4) {
-      setValidationError(t("Admin PIN must be at least 4 characters.", "Admin PIN minimal 4 karakter."));
+      setValidationError(
+        t("Security PIN must be at least 4 characters.", "PIN Keamanan minimal 4 karakter."),
+      );
       return;
     }
     setSubmitting(true);
@@ -109,7 +111,7 @@ export function AdminPinUnlockModal({ request, onResolve }: AdminPinUnlockModalP
       open={Boolean(request)}
       onClose={() => onResolve(null)}
       zIndexClassName="z-[100]"
-      ariaLabel={t("Remote Admin PIN Required", "Memerlukan Admin PIN Remote")}
+      ariaLabel={t("Security PIN Required", "PIN Keamanan Diperlukan")}
       panelClassName="k3-pane w-full max-w-md p-5 shadow-2xl"
     >
       {request ? (
@@ -124,7 +126,7 @@ export function AdminPinUnlockModal({ request, onResolve }: AdminPinUnlockModalP
                   id="admin-pin-unlock-title"
                   className="text-sm font-semibold text-[var(--k3-text-primary)]"
                 >
-                  {t("Remote Admin PIN Required", "Memerlukan Admin PIN Remote")}
+                  {t("Security PIN Required", "PIN Keamanan Diperlukan")}
                 </h2>
                 <p className="text-[11px] text-[var(--k3-text-secondary)]">
                   {request.profileName} ·{" "}
@@ -137,7 +139,7 @@ export function AdminPinUnlockModal({ request, onResolve }: AdminPinUnlockModalP
             <button
               type="button"
               onClick={() => onResolve(null)}
-              aria-label={t("Close Admin PIN prompt", "Tutup dialog Admin PIN")}
+              aria-label={t("Close Security PIN prompt", "Tutup dialog PIN Keamanan")}
               className="rounded-[8px] p-1 text-[var(--k3-text-secondary)] hover:bg-[var(--k3-bg-hover)] hover:text-[var(--k3-text-primary)]"
             >
               <X className="h-4 w-4" />
@@ -152,7 +154,7 @@ export function AdminPinUnlockModal({ request, onResolve }: AdminPinUnlockModalP
 
             <BiometricAdminPinControl
               targetId={request.profileId}
-              reason={t("unlock SapBot Admin PIN", "buka Admin PIN SapBot")}
+              reason={t("unlock SapBot Security PIN", "buka PIN Keamanan SapBot")}
               triggerKey={`${request.profileId}:${request.method}:${request.path}`}
               autoPromptTouchId
               disabled={submitting}
@@ -170,17 +172,21 @@ export function AdminPinUnlockModal({ request, onResolve }: AdminPinUnlockModalP
                 htmlFor="global-admin-pin-input"
                 className="mb-1 block text-[11px] font-medium text-[var(--k3-text-secondary)]"
               >
-                {t("Enter Remote Admin PIN", "Masukkan Admin PIN Remote")}
+                {t("Enter 6-Digit Security PIN", "Masukkan PIN Keamanan 6 Angka")}
               </label>
               <PasswordInput
                 ref={pinInputRef}
                 id="global-admin-pin-input"
+                inputMode="numeric"
                 value={pin}
                 onChange={(e) => {
                   setPin(e.target.value);
                   setValidationError(null);
                 }}
-                placeholder={t("4–32 digit/character PIN", "PIN 4–32 karakter")}
+                placeholder={t(
+                  "6-digit PIN (or legacy 4–32 chars)",
+                  "PIN 6 angka (atau PIN lama 4–32 karakter)",
+                )}
                 className="k3-input w-full px-3 py-2 font-mono text-xs"
               />
             </div>

@@ -399,6 +399,39 @@ export function createSettingsStyles(palette: HorizonPalette) {
       color: palette.textMuted,
       fontSize: 12,
     },
+    accordionHeader: {
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "space-between",
+      gap: 10,
+      paddingVertical: 2,
+    },
+    statusSummaryGrid: {
+      flexDirection: "row",
+      flexWrap: "wrap",
+      gap: 8,
+    },
+    statusSummaryPill: {
+      flex: 1,
+      minWidth: 92,
+      backgroundColor: palette.surface,
+      borderColor: palette.borderStrong,
+      borderWidth: 1,
+      borderRadius: 12,
+      paddingHorizontal: 10,
+      paddingVertical: 8,
+      gap: 2,
+    },
+    statusSummaryLabel: {
+      color: palette.textMuted,
+      fontSize: 10.5,
+      fontWeight: "600",
+    },
+    statusSummaryValue: {
+      color: palette.text,
+      fontSize: 12.5,
+      fontWeight: "700",
+    },
   });
 }
 

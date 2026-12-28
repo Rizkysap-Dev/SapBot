@@ -106,6 +106,7 @@ export function AppPinLockGate({ children }: PropsWithChildren) {
   const [locked, setLocked] = useState(false);
   const [storageReadError, setStorageReadError] = useState<string | null>(null);
   const [pinInput, setPinInput] = useState("");
+  const [legacyKeyboard, setLegacyKeyboard] = useState(false);
   const [errorText, setErrorText] = useState<string | null>(null);
   const [verifying, setVerifying] = useState(false);
   const [resetting, setResetting] = useState(false);
@@ -395,6 +396,7 @@ export function AppPinLockGate({ children }: PropsWithChildren) {
         triggerHaptic("success");
         setLocked(false);
         setPinInput("");
+        setLegacyKeyboard(false);
         setErrorText(null);
       } else if (res.error) {
         setErrorText(res.error);
@@ -450,6 +452,7 @@ export function AppPinLockGate({ children }: PropsWithChildren) {
         triggerHaptic("success");
         setLocked(false);
         setPinInput("");
+        setLegacyKeyboard(false);
         setErrorText(null);
       } else {
         triggerHaptic("error");
@@ -550,21 +553,48 @@ export function AppPinLockGate({ children }: PropsWithChildren) {
                       <TextInput
                         value={pinInput}
                         onChangeText={(txt) => {
-                          setPinInput(txt);
+                          setPinInput(legacyKeyboard ? txt : txt.replace(/[^0-9]/g, "").slice(0, 6));
                           if (errorText) setErrorText(null);
                         }}
                         secureTextEntry
                         autoCapitalize="none"
                         autoCorrect={false}
                         editable={!verifying && !resetting}
-                        keyboardType="default"
-                        maxLength={12}
+                        keyboardType={legacyKeyboard ? "default" : "number-pad"}
+                        maxLength={legacyKeyboard ? 32 : 6}
                         autoFocus={!biometricReady}
-                        placeholder={strings.pinRangePlaceholder}
+                        placeholder={
+                          legacyKeyboard
+                            ? strings.pinRangePlaceholder
+                            : language === "en"
+                              ? "6-digit PIN"
+                              : "PIN 6 angka"
+                        }
                         placeholderTextColor={palette.textSubtle}
                         onSubmitEditing={() => void handleUnlock()}
                         style={styles.pinInput}
                       />
+                      <MotionPressable
+                        disabled={verifying || resetting}
+                        haptic="selection"
+                        accessibilityRole="button"
+                        onPress={() => {
+                          setLegacyKeyboard((prev) => !prev);
+                          setPinInput("");
+                          if (errorText) setErrorText(null);
+                        }}
+                        style={{ alignSelf: "flex-end", paddingVertical: 2 }}
+                      >
+                        <Text style={{ color: palette.textMuted, fontSize: 11.5, fontWeight: "600" }}>
+                          {legacyKeyboard
+                            ? language === "en"
+                              ? "Use 6-digit keypad (123)"
+                              : "Gunakan keypad 6 angka (123)"
+                            : language === "en"
+                              ? "Legacy PIN with letters? (ABC)"
+                              : "PIN lama pakai huruf? (ABC)"}
+                        </Text>
+                      </MotionPressable>
 
                       <MotionPressable
                         disabled={verifying || resetting || !pinInput.trim()}

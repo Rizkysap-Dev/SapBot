@@ -199,6 +199,8 @@ mock.module("../src/security/pinLock", () => ({
   getBiometricUnlockAvailability: async () => ({ supported: false, enrolled: false, label: "Biometrics" }),
   isBiometricUnlockEnabled: async () => false,
   setBiometricUnlockEnabled: async () => {},
+  isValidSixDigitPin: (pin: string) => /^\d{6}$/.test(pin.trim()),
+  syncAppLockPinIfEnabled: async () => false,
   verifyAppPin: async () => ({ ok: true }),
   setAppPin: async () => {
     counts.setAppPin += 1;
@@ -755,7 +757,7 @@ async function main() {
     act(() => findButton("Save Host Personality").onPress?.());
     // Also toggle configured=false briefly to enter owner password on Host A
     renderHostSec("A", { configured: false, isDeviceSession: true });
-    act(() => findInput("Owner account password").onChangeText?.("OWNER-PW-A"));
+    act(() => findInput("Owner Account Password").onChangeText?.("OWNER-PW-A"));
 
     // Switch to Host B
     renderHostSec("B", {
@@ -779,7 +781,7 @@ async function main() {
     const currentPinAfterReopen = findInput("Current Remote PIN").value;
     const newPinAfterReopen = findInput("New Remote PIN").value;
     renderHostSec("B", { configured: false, isDeviceSession: true });
-    const ownerPasswordAfterReopen = findInput("Owner account password").value;
+    const ownerPasswordAfterReopen = findInput("Owner Account Password").value;
 
     console.log(
       JSON.stringify({
@@ -799,8 +801,9 @@ async function main() {
     renderHostSec("A", { configured: true, pin: "" });
     await flush();
     act(() => findButton("Manage PIN").onPress?.());
+    act(() => findButton("Legacy PIN with letters? (ABC)").onPress?.());
     act(() => findInput("Current Remote PIN").onChangeText?.("OLD-A"));
-    act(() => findInput("New Remote PIN").onChangeText?.("NEW-PIN-A"));
+    act(() => findInput("New Remote PIN").onChangeText?.("654321"));
     act(() => findButton("Update Admin PIN").onPress?.());
 
     renderHostSec("B", { configured: true, pin: "PIN-B" });
@@ -822,6 +825,7 @@ async function main() {
     renderHostSec("A", { configured: true, pin: "PIN-A" });
     await flush();
     act(() => findButton("Manage PIN").onPress?.());
+    act(() => findButton("Legacy PIN with letters? (ABC)").onPress?.());
     act(() => findInput("Current Remote PIN").onChangeText?.("PIN-A"));
     act(() => findButton("Clear Admin PIN").onPress?.());
 
@@ -844,7 +848,7 @@ async function main() {
     renderHostSec("A", { configured: false, isDeviceSession: false });
     await flush();
     act(() => findButton("Manage PIN").onPress?.());
-    act(() => findInput("New Remote PIN").onChangeText?.("5678"));
+    act(() => findInput("New Remote PIN").onChangeText?.("567890"));
     const btn = findButton("Enable Admin PIN");
     act(() => {
       btn.onPress?.();
@@ -1016,15 +1020,15 @@ async function main() {
     });
     await flush();
     act(() => findButton("Manage PIN").onPress?.());
-    act(() => findInput("New Remote PIN").onChangeText?.("9999"));
+    act(() => findInput("New Remote PIN").onChangeText?.("999988"));
     act(() => findButton("Enable Admin PIN").onPress?.());
     await flush();
     const pinConfiguredAfterSet = currentConfigured;
 
-    renderHostSec("A", { configured: true, pin: "9999" });
+    renderHostSec("A", { configured: true, pin: "999988" });
     await flush();
     act(() => findButton("Manage PIN").onPress?.());
-    act(() => findInput("Current Remote PIN").onChangeText?.("9999"));
+    act(() => findInput("Current Remote PIN").onChangeText?.("999988"));
     act(() => findButton("Clear Admin PIN").onPress?.());
     await flush();
     const pinConfiguredAfterClear = currentConfigured;

@@ -6,7 +6,13 @@ import { deleteStorageItem, readStorageItemStrict, writeStorageItem } from "../s
 const PIN_LOCK_STORAGE_KEY = "sapbot.mobile_app_pin.v1";
 const BIOMETRIC_OPT_IN_STORAGE_KEY = "sapbot.mobile_biometric_unlock.v1";
 const MIN_PIN_LENGTH = 4;
-const MAX_PIN_LENGTH = 12;
+const MAX_PIN_LENGTH = 32;
+export const SIX_DIGIT_PIN_REGEX = /^\d{6}$/;
+
+/** Check whether a new or updated Security PIN uses the standard 6-digit numeric format. */
+export function isValidSixDigitPin(pin: string): boolean {
+  return SIX_DIGIT_PIN_REGEX.test(pin.trim());
+}
 const CURRENT_PIN_RECORD_VERSION = 3;
 const PBKDF2_ITERATIONS_V3 = 20_000;
 const LEGACY_V2_KDF_ROUNDS = 12_000;
@@ -391,6 +397,17 @@ export async function disableAppPin(): Promise<void> {
     await deleteStorageItem(PIN_LOCK_STORAGE_KEY);
     await deleteStorageItem(BIOMETRIC_OPT_IN_STORAGE_KEY).catch(() => {});
   });
+}
+
+/**
+ * Keeps local App Screen Lock synchronized with the unified 6-digit Security PIN
+ * whenever the user updates or resets their host PIN while App Screen Lock is enabled.
+ */
+export async function syncAppLockPinIfEnabled(pin: string): Promise<boolean> {
+  const enabled = await isAppPinEnabled().catch(() => false);
+  if (!enabled) return false;
+  await setAppPin(pin);
+  return true;
 }
 
 export interface BiometricAvailability {

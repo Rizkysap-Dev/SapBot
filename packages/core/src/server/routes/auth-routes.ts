@@ -22,6 +22,7 @@ import {
   BRIDGE_REQUIRE_DEVICE_APPROVAL_KEY,
   decodeRouteParam,
   isLoopbackIp,
+  isValidSixDigitPin,
   readBinaryBody,
   readJsonBody,
   writeJson,
@@ -1015,24 +1016,134 @@ export async function handleAuthRoutes(ctx: RouteContext): Promise<boolean> {
     return true;
   }
 
+  if (method === "POST" && pathname === "/api/auth/change-password") {
+    const rate = auth.checkLoginRateLimit(req);
+    if (!rate.ok) {
+      res.setHeader("Retry-After", String(rate.retryAfterSeconds));
+      writeJson(res, 429, {
+        error: `Too many password attempts. Try again in ${rate.retryAfterSeconds}s.`,
+        retryAfterSeconds: rate.retryAfterSeconds,
+      });
+      return true;
+    }
+    if (!orchestrator.db.hasAuthUsers()) {
+      writeJson(res, 400, { error: "Owner account is not configured yet on this host." });
+      return true;
+    }
+    try {
+      const body = z
+        .object({
+          currentPassword: z.string().min(1),
+          newPassword: z.string().min(8).max(200),
+        })
+        .parse(await readJsonBody(req));
+      const updated = await orchestrator.db.updateOwnerPasswordAsync(body.currentPassword, body.newPassword);
+      if (!updated) {
+        auth.recordLoginResult(req, false);
+        const afterRate = auth.checkLoginRateLimit(req);
+        if (!afterRate.ok) {
+          res.setHeader("Retry-After", String(afterRate.retryAfterSeconds));
+          writeJson(res, 429, {
+            error: `Current owner password is incorrect. Locked for ${afterRate.retryAfterSeconds}s.`,
+            retryAfterSeconds: afterRate.retryAfterSeconds,
+          });
+          return true;
+        }
+        writeJson(res, 403, { error: "Current owner password is incorrect." });
+        return true;
+      }
+      auth.recordLoginResult(req, true);
+      orchestrator.db.appendAuditLog({
+        actor: updated.username,
+        category: "security",
+        action: "Owner Password Changed",
+        detail: `Updated owner account password for "${updated.username}" from ${auth.getClientIp(req)}.`,
+      });
+      writeJson(res, 200, { ok: true, username: updated.username });
+    } catch (err) {
+      if (err instanceof ZodError) {
+        writeJson(res, 400, {
+          error: "New owner password must be between 8 and 200 characters.",
+        });
+        return true;
+      }
+      writeJson(res, 400, {
+        error: err instanceof Error ? err.message : "Failed to update owner password.",
+      });
+    }
+    return true;
+  }
+
   if (pathname === "/api/admin/pin" && (method === "POST" || method === "DELETE")) {
     const hostLabel = ctx.mode === "vps" ? "VPS" : "host Mac";
     if (method === "POST") {
-      const body = z
+      const rawBody = z
         .object({
           pin: z.string().trim().min(ADMIN_PIN_MIN_LENGTH).max(ADMIN_PIN_MAX_LENGTH),
           currentPin: z.string().optional(),
           ownerPassword: z.string().optional(),
         })
-        .parse(await readJsonBody(req));
+        .safeParse(await readJsonBody(req));
+      if (!rawBody.success || !isValidSixDigitPin(rawBody.data.pin)) {
+        writeJson(res, 400, {
+          error: "Security PIN must be exactly 6 numeric digits (0-9).",
+        });
+        return true;
+      }
+      const body = rawBody.data;
       if (auth.hasAdminPin()) {
         const headerPin =
           typeof req.headers["x-sapbot-admin-pin"] === "string"
             ? req.headers["x-sapbot-admin-pin"].trim()
             : "";
+        const explicitCurrentPin = typeof body.currentPin === "string" ? body.currentPin.trim() : "";
+        const suppliedCurrentPin = (explicitCurrentPin || headerPin).trim();
+        const suppliedOwnerPassword = typeof body.ownerPassword === "string" ? body.ownerPassword : "";
+        if (!explicitCurrentPin && suppliedOwnerPassword.length > 0 && orchestrator.db.hasAuthUsers()) {
+          const rate = auth.checkAdminPinRateLimit(req);
+          if (!rate.ok) {
+            res.setHeader("Retry-After", String(rate.retryAfterSeconds));
+            writeJson(res, 429, {
+              error: `Too many incorrect owner password attempts. Try again in ${rate.retryAfterSeconds}s.`,
+              retryAfterSeconds: rate.retryAfterSeconds,
+            });
+            return true;
+          }
+          const validOwnerPassword = await orchestrator.db.verifyOwnerPasswordAsync(suppliedOwnerPassword);
+          if (!validOwnerPassword) {
+            const failure = auth.recordAdminPinResult(
+              req,
+              false,
+              `Reset Security PIN on ${hostLabel}`,
+              "Security PIN Reset Blocked",
+            );
+            if (failure.locked) {
+              res.setHeader("Retry-After", String(failure.retryAfterSeconds));
+              writeJson(res, 429, {
+                error: `Invalid owner password. Locked for ${failure.retryAfterSeconds}s.`,
+                retryAfterSeconds: failure.retryAfterSeconds,
+              });
+              return true;
+            }
+            writeJson(res, 403, {
+              error: "Invalid owner password. Enter your Owner Account Password to reset the 6-digit PIN.",
+            });
+            return true;
+          }
+          auth.recordAdminPinResult(req, true, `Reset Security PIN on ${hostLabel}`);
+          auth.setAdminPin(body.pin);
+          orchestrator.db.appendAuditLog({
+            actor: "Owner",
+            category: "security",
+            action: "Reset Security PIN via Owner Password",
+            detail: `Reset 6-digit Security PIN on ${hostLabel} using Owner Account Password.`,
+          });
+          writeJson(res, 200, { configured: true });
+          return true;
+        }
         const check = auth.verifyAdminPinValue(
           req,
-          (body.currentPin ?? headerPin).trim(),
+          suppliedCurrentPin,
           `Update Remote Admin PIN on ${hostLabel}`,
         );
         if (!check.ok) {

@@ -454,7 +454,11 @@ export function registerIpcHandlers(options: RegisterIpcOptions): RegisteredIpcC
     return bridge.getInfo();
   });
   handleTrusted(IPC_CHANNELS.bridgeSetAdminPin, (_ev, rawPin: unknown) => {
-    const pin = z.string().trim().min(4).max(32).parse(rawPin);
+    const pin = z
+      .string()
+      .trim()
+      .regex(/^\d{6}$/, "Security PIN must be exactly 6 numeric digits (0-9).")
+      .parse(rawPin);
     bridge.setAdminPin(pin);
     return bridge.getInfo();
   });
@@ -2685,6 +2689,29 @@ export function registerIpcHandlers(options: RegisterIpcOptions): RegisteredIpcC
       detail: `Initialized owner login "${user.username}" from desktop settings.`,
     });
     return bridge.getInfo();
+  });
+
+  handleTrusted(DESKTOP_AUTH_IPC_CHANNELS.changeOwnerPassword, async (_ev, rawInput: unknown) => {
+    if (!orchestrator.db.hasAuthUsers()) {
+      throw new Error("Owner account is not configured on this host.");
+    }
+    const input = z
+      .object({
+        currentPassword: z.string().min(1),
+        newPassword: z.string().min(8).max(200),
+      })
+      .parse(rawInput);
+    const updated = await orchestrator.db.updateOwnerPasswordAsync(input.currentPassword, input.newPassword);
+    if (!updated) {
+      throw new Error("Current owner password is incorrect.");
+    }
+    orchestrator.db.appendAuditLog({
+      actor: updated.username,
+      category: "security",
+      action: "Owner Password Changed",
+      detail: `Updated owner account password for "${updated.username}" from desktop settings.`,
+    });
+    return { ok: true, username: updated.username };
   });
 
   handleTrusted(DESKTOP_AUTH_IPC_CHANNELS.listDevices, () => {

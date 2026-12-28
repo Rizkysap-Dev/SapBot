@@ -2374,8 +2374,8 @@ export class DesktopRemoteManager {
       throw new Error("Server profile not found.");
     }
     const storedPin = decryptSecret(profile.adminPinEnc, profile.adminPinPlain);
-    const currentPin = input.currentPin?.trim() || storedPin || undefined;
     const ownerPassword = input.ownerPassword?.trim() || undefined;
+    const currentPin = input.currentPin?.trim() || (ownerPassword ? undefined : storedPin) || undefined;
     const res = (await this.#requestOnProfile(profile, {
       method: "POST",
       path: "/api/admin/pin",

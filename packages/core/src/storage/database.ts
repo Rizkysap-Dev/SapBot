@@ -4115,6 +4115,13 @@ export class SapBotDatabase {
     return this.#authStore.verifyOwnerPasswordAsync(password);
   }
 
+  updateOwnerPasswordAsync(
+    currentPassword: string,
+    newPassword: string,
+  ): Promise<{ id: string; username: string } | null> {
+    return this.#authStore.updateOwnerPasswordAsync(currentPassword, newPassword);
+  }
+
   createAuthDeviceSession(input: {
     userId: string;
     deviceName: string;

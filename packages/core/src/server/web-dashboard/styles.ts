@@ -1824,6 +1824,96 @@ html[data-theme="light"] .alert-estop {
   justify-content: space-between;
   gap: 10px;
 }
+.security-status-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+.security-status-tile {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--k3-bg-surface);
+  border: 1px solid var(--k3-border-subtle);
+  min-width: 0;
+}
+.security-status-val {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--k3-text-primary);
+}
+.security-accordion {
+  padding: 0;
+  overflow: hidden;
+}
+.security-accordion-summary {
+  list-style: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 15px 18px;
+  cursor: pointer;
+  user-select: none;
+  transition-property: background-color;
+  transition-duration: 140ms;
+}
+.security-accordion-summary::-webkit-details-marker {
+  display: none;
+}
+.security-accordion-summary:hover {
+  background: var(--k3-bg-surface);
+}
+.security-accordion-chevron {
+  color: var(--k3-text-secondary);
+  transition-property: transform;
+  transition-duration: 150ms;
+}
+.security-accordion[open] > .security-accordion-summary {
+  border-bottom: 1px solid var(--k3-border-subtle);
+}
+.security-accordion[open] .security-accordion-chevron {
+  transform: rotate(90deg);
+}
+.security-accordion-body {
+  padding: 16px 18px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+.security-subsection {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 16px;
+  border-top: 1px solid var(--k3-border-subtle);
+}
+.security-subsection:first-child {
+  padding-top: 0;
+  border-top: 0;
+}
+.security-inline-link {
+  border: 0;
+  background: transparent;
+  padding: 2px 0;
+  color: var(--k3-accent);
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  text-align: left;
+  width: fit-content;
+}
+.security-inline-link:hover {
+  text-decoration: underline;
+}
+@media (max-width: 640px) {
+  .security-status-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
 .provider-pill-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));

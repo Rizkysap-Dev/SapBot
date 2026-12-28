@@ -212,6 +212,33 @@ export class AuthStore {
     return false;
   }
 
+  async updateOwnerPasswordAsync(
+    currentPassword: string,
+    newPassword: string,
+  ): Promise<{ id: string; username: string } | null> {
+    if (!currentPassword) {
+      return null;
+    }
+    if (newPassword.length < 8 || newPassword.length > 200) {
+      throw new Error("New password must be between 8 and 200 characters.");
+    }
+    const row = this.#db
+      .prepare("SELECT id, username, password_hash FROM auth_users ORDER BY created_at ASC LIMIT 1")
+      .get() as { id: string; username: string; password_hash: string } | undefined;
+    if (!row) {
+      throw new Error("Owner account is not configured on this host.");
+    }
+    if (!(await verifyAuthPasswordHashAsync(currentPassword, row.password_hash))) {
+      return null;
+    }
+    const nextHash = hashAuthPassword(newPassword);
+    const now = nowIso();
+    this.#db
+      .prepare("UPDATE auth_users SET password_hash = ?, updated_at = ? WHERE id = ?")
+      .run(nextHash, now, row.id);
+    return { id: row.id, username: row.username };
+  }
+
   createAuthDeviceSession(input: {
     userId: string;
     deviceName: string;

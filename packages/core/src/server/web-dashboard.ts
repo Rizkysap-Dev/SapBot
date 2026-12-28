@@ -54,6 +54,8 @@ const state = {
   passkeys: [],
   passkeyRpId: "",
   bridgePaused: false,
+  advancedSecurityOpen: false,
+  securityPinResetMode: false,
   devices: [],
   providers: [],
   descriptor: null,
@@ -801,6 +803,8 @@ function disconnectSession(reason) {
   state.messages = [];
   state.channelMessages = [];
   state.adminPin = "";
+  state.advancedSecurityOpen = false;
+  state.securityPinResetMode = false;
   localStorage.removeItem(STORAGE_TOKEN_KEY);
   sessionStorage.removeItem(STORAGE_TOKEN_KEY);
   setDrawerOpen(false);
@@ -4091,7 +4095,6 @@ function renderSecurityPanel() {
     ]),
   );
 
-  // 0. Security Comfort Level & Timed Unlock Session card
   const currentComfort =
     state.adminUnlockStatus?.comfortLevel || state.hostInfo?.securityComfortLevel || "comfortable";
   const currentTtl =
@@ -4104,27 +4107,569 @@ function renderSecurityPanel() {
   const remainingMins = sessionUnlocked
     ? Math.max(1, Math.ceil((state.adminUnlockStatus?.remainingSeconds || 0) / 60))
     : 0;
+  const comfortLabel =
+    currentComfort === "comfortable"
+      ? "Comfortable"
+      : currentComfort === "balanced"
+        ? "Balanced"
+        : "Strict";
+  const ttlLabel =
+    currentTtl === 0
+      ? "Always ask"
+      : currentTtl >= 60
+        ? Math.round(currentTtl / 60) + "h"
+        : currentTtl + "m";
+  const hasPasskey = state.passkeys.length > 0;
+  const overallStatusClass = state.bridgePaused
+    ? "pill-danger"
+    : state.adminPinConfigured
+      ? "pill-ok"
+      : "pill-warn";
+  const overallStatusText = state.bridgePaused
+    ? "Bridge Paused"
+    : state.adminPinConfigured
+      ? "Protected"
+      : "PIN Setup Needed";
 
-  const comfortCard = el("div", { className: "card stack-sm" }, [
+  // 1. Compact Security Status Card (Always Visible)
+  const primaryActions = [];
+  if (!hasPasskey) {
+    primaryActions.push(
+      el(
+        "button",
+        {
+          type: "button",
+          className: "btn btn-primary btn-sm",
+          disabled: !webauthnSupported(),
+          onClick: async () => {
+            try {
+              await registerPasskeyFlow(defaultPasskeyDeviceLabel());
+              showToast("Passkey enabled! You can now sign in and unlock with Face ID / Touch ID.");
+              await loadSecurityPanel();
+            } catch (err) {
+              showToast(err.message || "Passkey registration failed.");
+            }
+          },
+        },
+        [svgIcon("shieldCheck", 13), el("span", { text: "Enable Passkey (Face ID / Touch ID)" })],
+      ),
+    );
+  }
+  if (!state.adminPinConfigured) {
+    primaryActions.push(
+      el(
+        "button",
+        {
+          type: "button",
+          className: hasPasskey ? "btn btn-primary btn-sm" : "btn btn-secondary btn-sm",
+          onClick: () => {
+            state.advancedSecurityOpen = true;
+            renderSecurityPanel();
+            const detailsEl = $("advanced-security-accordion");
+            if (detailsEl) detailsEl.setAttribute("open", "");
+            const pinField = $("security-new-pin-input");
+            if (pinField) pinField.focus();
+          },
+        },
+        [svgIcon("key", 13), el("span", { text: "Set 6-Digit PIN" })],
+      ),
+    );
+  } else if (sessionUnlocked) {
+    primaryActions.push(
+      el("button", {
+        type: "button",
+        className: "btn btn-secondary btn-sm",
+        text: "Lock Session Now",
+        onClick: async () => {
+          try {
+            state.adminPin = "";
+            const sideInput = $("admin-pin-input");
+            if (sideInput) sideInput.value = "";
+            await api("POST", "/api/admin/lock", {}, { skipPinPrompt: true });
+            showToast("Security session locked on this browser.");
+            await loadSecurityPanel();
+          } catch (err) {
+            showToast(err.message);
+          }
+        },
+      }),
+    );
+  } else {
+    primaryActions.push(
+      el("button", {
+        type: "button",
+        className: hasPasskey ? "btn btn-primary btn-sm" : "btn btn-secondary btn-sm",
+        text:
+          webauthnSupported() && (state.hasPasskeys || hasPasskey)
+            ? "Unlock with Passkey / PIN"
+            : "Unlock Session",
+        onClick: async () => {
+          const unlocked = await requestAdminUnlockModal(
+            "Verify once with Passkey (Face ID / Touch ID) or your 6-digit Security PIN to unlock sensitive actions.",
+            "sensitive",
+          );
+          if (unlocked) {
+            showToast("Security session unlocked.");
+            await loadSecurityPanel();
+          }
+        },
+      }),
+    );
+  }
+
+  const statusCard = el("div", { id: "security-status-card", className: "card stack-sm" }, [
     el("div", { className: "security-card-head" }, [
       el("div", { className: "row-gap" }, [
         el("span", { className: "agent-avatar role-emerald" }, [svgIcon("shieldCheck", 15)]),
         el("div", {}, [
-          el("strong", { text: "Security Comfort & Timed Unlock" }),
+          el("strong", { text: "Security Status" }),
           el("div", {
             className: "muted tiny",
-            text:
-              currentComfort === "comfortable"
-                ? "Comfortable: daily chat, channels, workflows, MCP & skills run without PIN; Vault & host settings unlock once per session."
-                : currentComfort === "balanced"
-                  ? "Balanced: daily workspace runs without PIN; integrations, Vault & settings unlock once per session."
-                  : "Strict: all protected host mutations require an unlocked session or direct PIN confirmation.",
+            text: "2-Secret Model: Owner Password for account & PIN reset · 1 6-digit PIN + Passkey for everything else.",
           }),
         ]),
       ]),
       el("span", {
-        className: "pill tiny " + (sessionUnlocked ? "pill-ok" : "pill-muted"),
-        text: sessionUnlocked ? "Unlocked · ~" + remainingMins + "m" : "Session Locked",
+        className: "pill tiny " + overallStatusClass,
+        text: overallStatusText,
+      }),
+    ]),
+    el("div", { className: "security-status-grid" }, [
+      el("div", { className: "security-status-tile" }, [
+        el("span", { className: "eyebrow", text: "6-Digit PIN" }),
+        el("span", {
+          className: "security-status-val",
+          text: state.adminPinConfigured
+            ? sessionUnlocked
+              ? "Unlocked · ~" + remainingMins + "m"
+              : "Active · Locked"
+            : "Not Set",
+        }),
+      ]),
+      el("div", { className: "security-status-tile" }, [
+        el("span", { className: "eyebrow", text: "Passkey" }),
+        el("span", {
+          className: "security-status-val",
+          text: hasPasskey
+            ? "Active (" + state.passkeys.length + ")"
+            : webauthnSupported()
+              ? "Off"
+              : "HTTPS Needed",
+        }),
+      ]),
+      el("div", { className: "security-status-tile" }, [
+        el("span", { className: "eyebrow", text: "Comfort Mode" }),
+        el("span", {
+          className: "security-status-val",
+          text: comfortLabel + " · " + ttlLabel,
+        }),
+      ]),
+    ]),
+    el("div", { className: "row-gap" }, primaryActions),
+  ]);
+
+  // 2. Advanced Security Collapsible Accordion (Collapsed by default)
+  // 2a. 6-Digit Security PIN Subsection (supports legacy PIN verification & Owner Password reset)
+  let newPinVal = "";
+  let confirmPinVal = "";
+  let ownerPwVal = "";
+  let currentPinVal = state.adminPin || "";
+
+  const pinForm = el("form", {
+    className: "stack-sm",
+    onSubmit: async (ev) => {
+      ev.preventDefault();
+      const pin = newPinVal.trim();
+      if (!/^\\d{6}$/.test(pin)) {
+        showToast("Security PIN must be exactly 6 numeric digits.");
+        return;
+      }
+      if (pin !== confirmPinVal.trim()) {
+        showToast("Security PIN confirmation does not match.");
+        return;
+      }
+      const useOwnerReset = !state.adminPinConfigured || state.securityPinResetMode;
+      if (state.adminPinConfigured && !useOwnerReset && !currentPinVal.trim()) {
+        showToast("Enter your current PIN, or switch to Reset with Owner Password.");
+        return;
+      }
+      if (state.adminPinConfigured && useOwnerReset && !ownerPwVal.trim()) {
+        showToast("Enter your Owner Account Password to reset the Security PIN.");
+        return;
+      }
+      try {
+        const body = { pin };
+        if (useOwnerReset) {
+          if (ownerPwVal.trim()) body.ownerPassword = ownerPwVal.trim();
+        } else {
+          body.currentPin = currentPinVal.trim();
+          state.adminPin = currentPinVal.trim();
+          const sideInput = $("admin-pin-input");
+          if (sideInput) sideInput.value = state.adminPin;
+        }
+        await api("POST", "/api/admin/pin", body, { skipPinPrompt: useOwnerReset });
+        state.adminPin = pin;
+        state.adminPinConfigured = true;
+        state.securityPinResetMode = false;
+        const sideInput = $("admin-pin-input");
+        if (sideInput) sideInput.value = pin;
+        updatePinSetupBanner();
+        showToast("6-digit Security PIN saved and unlocked for this session.");
+        await loadSecurityPanel();
+      } catch (err) {
+        showToast(err.message);
+      }
+    },
+  });
+
+  if (state.adminPinConfigured) {
+    if (state.securityPinResetMode) {
+      pinForm.appendChild(
+        el("label", { className: "field" }, [
+          el("span", { className: "eyebrow", text: "Owner Account Password (for PIN Reset)" }),
+          el("input", {
+            type: "password",
+            className: "input",
+            required: true,
+            placeholder: "Enter Owner Account Password",
+            onInput: (ev) => {
+              ownerPwVal = ev.target.value;
+            },
+          }),
+        ]),
+      );
+      pinForm.appendChild(
+        el("button", {
+          type: "button",
+          className: "security-inline-link",
+          text: "Use current PIN instead",
+          onClick: () => {
+            state.securityPinResetMode = false;
+            renderSecurityPanel();
+          },
+        }),
+      );
+    } else {
+      pinForm.appendChild(
+        el("label", { className: "field" }, [
+          el("span", { className: "eyebrow", text: "Current PIN (6 digits or legacy 4–32 chars)" }),
+          el("input", {
+            type: "password",
+            inputmode: "numeric",
+            className: "input",
+            value: currentPinVal,
+            placeholder: "Enter current PIN",
+            onInput: (ev) => {
+              currentPinVal = ev.target.value;
+            },
+          }),
+        ]),
+      );
+      pinForm.appendChild(
+        el("button", {
+          type: "button",
+          className: "security-inline-link",
+          text: "Forgot PIN? Reset with Owner Password",
+          onClick: () => {
+            state.securityPinResetMode = true;
+            renderSecurityPanel();
+          },
+        }),
+      );
+    }
+  } else {
+    pinForm.appendChild(
+      el("label", { className: "field" }, [
+        el("span", { className: "eyebrow", text: "Owner Password (required when signed in with Owner account)" }),
+        el("input", {
+          type: "password",
+          className: "input",
+          placeholder: "Enter Owner password (leave blank if using master token)",
+          onInput: (ev) => {
+            ownerPwVal = ev.target.value;
+          },
+        }),
+      ]),
+    );
+  }
+
+  pinForm.appendChild(
+    el("label", { className: "field" }, [
+      el("span", {
+        className: "eyebrow",
+        text: state.adminPinConfigured ? "New 6-Digit Security PIN" : "Set 6-Digit Security PIN",
+      }),
+      el("input", {
+        id: "security-new-pin-input",
+        type: "password",
+        inputmode: "numeric",
+        maxlength: 6,
+        className: "input",
+        required: true,
+        placeholder: "6 digits (e.g. 482910)",
+        onInput: (ev) => {
+          newPinVal = ev.target.value;
+        },
+      }),
+    ]),
+  );
+  pinForm.appendChild(
+    el("label", { className: "field" }, [
+      el("span", { className: "eyebrow", text: "Confirm 6-Digit Security PIN" }),
+      el("input", {
+        type: "password",
+        inputmode: "numeric",
+        maxlength: 6,
+        className: "input",
+        required: true,
+        placeholder: "Re-enter 6 digits",
+        onInput: (ev) => {
+          confirmPinVal = ev.target.value;
+        },
+      }),
+    ]),
+  );
+  pinForm.appendChild(
+    el("div", { className: "row-gap" }, [
+      el(
+        "button",
+        { type: "submit", className: "btn btn-primary btn-sm" },
+        [
+          svgIcon("check", 13),
+          el("span", {
+            text: state.adminPinConfigured
+              ? state.securityPinResetMode
+                ? "Reset 6-Digit PIN"
+                : "Update 6-Digit PIN"
+              : "Set 6-Digit PIN",
+          }),
+        ],
+      ),
+    ]),
+  );
+
+  const pinSubsection = el("div", { className: "security-subsection" }, [
+    el("div", { className: "security-card-head" }, [
+      el("div", {}, [
+        el("strong", { text: "6-Digit Security PIN" }),
+        el("div", {
+          className: "muted tiny",
+          text: "Used for Vault, host settings, approvals, ESTOP, and checkpoint restores. Legacy 4–32 char PINs still verify until replaced.",
+        }),
+      ]),
+      el("span", {
+        className: "pill tiny " + (state.adminPinConfigured ? "pill-ok" : "pill-warn"),
+        text: state.adminPinConfigured ? "Configured" : "Not Set",
+      }),
+    ]),
+    pinForm,
+  ]);
+
+  // 2b. Owner Account Password Subsection
+  let curOwnerPwVal = "";
+  let newOwnerPwVal = "";
+  let confirmOwnerPwVal = "";
+  const ownerPwForm = el(
+    "form",
+    {
+      className: "stack-sm",
+      onSubmit: async (ev) => {
+        ev.preventDefault();
+        if (!curOwnerPwVal) {
+          showToast("Enter your current Owner Account Password.");
+          return;
+        }
+        if (newOwnerPwVal.length < 8) {
+          showToast("New Owner Password must be at least 8 characters.");
+          return;
+        }
+        if (newOwnerPwVal !== confirmOwnerPwVal) {
+          showToast("New Owner Password confirmation does not match.");
+          return;
+        }
+        try {
+          await api(
+            "POST",
+            "/api/auth/change-password",
+            { currentPassword: curOwnerPwVal, newPassword: newOwnerPwVal },
+            { skipPinPrompt: true },
+          );
+          curOwnerPwVal = "";
+          newOwnerPwVal = "";
+          confirmOwnerPwVal = "";
+          showToast("Owner Account Password updated.");
+          renderSecurityPanel();
+        } catch (err) {
+          showToast(err.message);
+        }
+      },
+    },
+    [
+      el("label", { className: "field" }, [
+        el("span", { className: "eyebrow", text: "Current Owner Password" }),
+        el("input", {
+          type: "password",
+          className: "input",
+          required: true,
+          placeholder: "Current Owner Password",
+          onInput: (ev) => {
+            curOwnerPwVal = ev.target.value;
+          },
+        }),
+      ]),
+      el("label", { className: "field" }, [
+        el("span", { className: "eyebrow", text: "New Owner Password (min 8 chars)" }),
+        el("input", {
+          type: "password",
+          className: "input",
+          required: true,
+          minlength: 8,
+          placeholder: "Letters, numbers & symbols",
+          onInput: (ev) => {
+            newOwnerPwVal = ev.target.value;
+          },
+        }),
+      ]),
+      el("label", { className: "field" }, [
+        el("span", { className: "eyebrow", text: "Confirm New Owner Password" }),
+        el("input", {
+          type: "password",
+          className: "input",
+          required: true,
+          minlength: 8,
+          placeholder: "Re-enter new password",
+          onInput: (ev) => {
+            confirmOwnerPwVal = ev.target.value;
+          },
+        }),
+      ]),
+      el("div", { className: "row-gap" }, [
+        el("button", { type: "submit", className: "btn btn-secondary btn-sm" }, [
+          svgIcon("lock", 13),
+          el("span", { text: "Update Owner Password" }),
+        ]),
+      ]),
+    ],
+  );
+
+  const ownerPwSubsection = el("div", { className: "security-subsection" }, [
+    el("div", {}, [
+      el("strong", { text: "Owner Account Password" }),
+      el("div", {
+        className: "muted tiny",
+        text: "Reserved for new device sign-ins, updating your Owner Password, and resetting a forgotten 6-digit PIN.",
+      }),
+    ]),
+    ownerPwForm,
+  ]);
+
+  // 2c. Passkeys Management Subsection
+  let passkeyLabelVal = defaultPasskeyDeviceLabel();
+  const passkeyListWrap = el("div", { className: "device-list" });
+  if (state.passkeys.length === 0) {
+    passkeyListWrap.appendChild(
+      el("div", {
+        className: "muted tiny",
+        text: "No passkeys registered yet. Add one on this device to sign in and unlock with Face ID / Touch ID.",
+      }),
+    );
+  } else {
+    for (const pk of state.passkeys) {
+      passkeyListWrap.appendChild(
+        el("div", { className: "device-row" }, [
+          el("div", { className: "min-w-0" }, [
+            el("strong", { text: pk.label || "Passkey" }),
+            el("div", {
+              className: "muted tiny mono",
+              text:
+                "Added " +
+                String(pk.createdAt || "").slice(0, 10) +
+                (pk.lastUsedAt ? " · Last used " + String(pk.lastUsedAt).slice(0, 10) : ""),
+            }),
+          ]),
+          el("button", {
+            type: "button",
+            className: "btn btn-danger btn-sm",
+            text: "Remove",
+            onClick: async () => {
+              try {
+                await api("DELETE", "/api/auth/passkeys/" + encodeURIComponent(pk.id));
+                showToast("Passkey removed.");
+                await loadSecurityPanel();
+              } catch (err) {
+                showToast(err.message);
+              }
+            },
+          }),
+        ]),
+      );
+    }
+  }
+
+  const passkeySubsection = el("div", { className: "security-subsection" }, [
+    el("div", { className: "security-card-head" }, [
+      el("div", {}, [
+        el("strong", { text: "Passkeys (Face ID / Touch ID)" }),
+        el("div", {
+          className: "muted tiny",
+          text: webauthnSupported()
+            ? "WebAuthn passkeys on " + (state.passkeyRpId || window.location.hostname) + " for 1-tap sign-in & unlock."
+            : "Passkeys require HTTPS (or localhost) in a WebAuthn-compatible browser.",
+        }),
+      ]),
+      el("span", {
+        className: "pill tiny " + (hasPasskey ? "pill-ok" : "pill-muted"),
+        text: state.passkeys.length + " Active",
+      }),
+    ]),
+    passkeyListWrap,
+    el(
+      "form",
+      {
+        className: "row-gap",
+        onSubmit: async (ev) => {
+          ev.preventDefault();
+          try {
+            await registerPasskeyFlow(passkeyLabelVal);
+            showToast("Passkey registered! You can now use Face ID / Touch ID on this device.");
+            await loadSecurityPanel();
+          } catch (err) {
+            showToast(err.message || "Passkey registration failed.");
+          }
+        },
+      },
+      [
+        el("input", {
+          type: "text",
+          className: "input flex-1",
+          value: passkeyLabelVal,
+          placeholder: "Device label (e.g. iPhone Safari)",
+          onInput: (ev) => {
+            passkeyLabelVal = ev.target.value;
+          },
+        }),
+        el("button", {
+          type: "submit",
+          className: "btn btn-secondary btn-sm",
+          disabled: !webauthnSupported(),
+          text: "Add Passkey",
+        }),
+      ],
+    ),
+  ]);
+
+  // 2d. Security Comfort Level & Unlock Session Duration Subsection
+  const comfortSubsection = el("div", { className: "security-subsection" }, [
+    el("div", {}, [
+      el("strong", { text: "Comfort Level & Session Duration" }),
+      el("div", {
+        className: "muted tiny",
+        text:
+          currentComfort === "comfortable"
+            ? "Comfortable: daily chat, channels, workflows, MCP & skills run without PIN; Vault & host settings unlock once per session."
+            : currentComfort === "balanced"
+              ? "Balanced: daily workspace runs without PIN; integrations, Vault & settings unlock once per session."
+              : "Strict: all protected host mutations require an unlocked session or direct PIN confirmation.",
       }),
     ]),
     el("div", { className: "stack-xs" }, [
@@ -4175,7 +4720,7 @@ function renderSecurityPanel() {
               if (currentTtl === opt.ttl) return;
               try {
                 await api("PATCH", "/api/settings/server", { adminUnlockTtlMinutes: opt.ttl });
-                showToast("Admin unlock session duration updated.");
+                showToast("Unlock session duration updated.");
                 await loadSecurityPanel();
               } catch (err) {
                 showToast(err.message);
@@ -4185,282 +4730,19 @@ function renderSecurityPanel() {
         ),
       ),
     ]),
-    el("div", { className: "row-gap" }, [
-      sessionUnlocked
-        ? el("button", {
-            type: "button",
-            className: "btn btn-secondary btn-sm",
-            text: "Lock Session Now",
-            onClick: async () => {
-              try {
-                state.adminPin = "";
-                const sideInput = $("admin-pin-input");
-                if (sideInput) sideInput.value = "";
-                await api("POST", "/api/admin/lock", {}, { skipPinPrompt: true });
-                showToast("Admin session locked on this browser.");
-                await loadSecurityPanel();
-              } catch (err) {
-                showToast(err.message);
-              }
-            },
-          })
-        : el("button", {
-            type: "button",
-            className: "btn btn-primary btn-sm",
-            text:
-              webauthnSupported() && state.hasPasskeys
-                ? "Unlock with Passkey / PIN"
-                : "Unlock Session",
-            onClick: async () => {
-              const unlocked = await requestAdminUnlockModal(
-                "Verify once with Passkey (Face ID / Touch ID) or Admin PIN to unlock sensitive actions.",
-                "sensitive",
-              );
-              if (unlocked) {
-                showToast("Admin session unlocked.");
-                await loadSecurityPanel();
-              }
-            },
-          }),
-    ]),
   ]);
 
-  // 0b. Passkeys (Face ID / Touch ID via WebAuthn) card
-  let passkeyLabelVal = defaultPasskeyDeviceLabel();
-  const passkeyListWrap = el("div", { className: "device-list" });
-  if (state.passkeys.length === 0) {
-    passkeyListWrap.appendChild(
-      el("div", {
-        className: "muted tiny",
-        text: "No passkeys registered yet. Add one on this iPhone or Mac to sign in and unlock Admin sessions with Face ID / Touch ID.",
-      }),
-    );
-  } else {
-    for (const pk of state.passkeys) {
-      passkeyListWrap.appendChild(
-        el("div", { className: "device-row" }, [
-          el("div", { className: "min-w-0" }, [
-            el("strong", { text: pk.label || "Passkey" }),
-            el("div", {
-              className: "muted tiny mono",
-              text:
-                "Added " +
-                String(pk.createdAt || "").slice(0, 10) +
-                (pk.lastUsedAt ? " · Last used " + String(pk.lastUsedAt).slice(0, 10) : ""),
-            }),
-          ]),
-          el("button", {
-            type: "button",
-            className: "btn btn-danger btn-sm",
-            text: "Remove",
-            onClick: async () => {
-              try {
-                await api("DELETE", "/api/auth/passkeys/" + encodeURIComponent(pk.id));
-                showToast("Passkey removed.");
-                await loadSecurityPanel();
-              } catch (err) {
-                showToast(err.message);
-              }
-            },
-          }),
-        ]),
-      );
-    }
-  }
-
-  const passkeyCard = el("div", { className: "card stack-sm" }, [
+  // 2e. Remote Bridge Kill-Switch Subsection
+  const bridgeSubsection = el("div", { className: "security-subsection" }, [
     el("div", { className: "security-card-head" }, [
-      el("div", { className: "row-gap" }, [
-        el("span", { className: "agent-avatar role-indigo" }, [svgIcon("key", 15)]),
-        el("div", {}, [
-          el("strong", { text: "Passkeys (Face ID / Touch ID)" }),
-          el("div", {
-            className: "muted tiny",
-            text: webauthnSupported()
-              ? "Use Safari / Chrome Passkeys on " + (state.passkeyRpId || window.location.hostname) + " for 1-tap sign-in and Admin unlock."
-              : "Passkeys require HTTPS (or localhost) in a WebAuthn-compatible browser.",
-          }),
-        ]),
-      ]),
-      el("span", {
-        className: "pill tiny " + (state.passkeys.length > 0 ? "pill-ok" : "pill-muted"),
-        text: state.passkeys.length + " Active",
-      }),
-    ]),
-    passkeyListWrap,
-    el(
-      "form",
-      {
-        className: "row-gap",
-        onSubmit: async (ev) => {
-          ev.preventDefault();
-          try {
-            await registerPasskeyFlow(passkeyLabelVal);
-            showToast("Passkey registered! You can now use Face ID / Touch ID on this device.");
-            await loadSecurityPanel();
-          } catch (err) {
-            showToast(err.message || "Passkey registration failed.");
-          }
-        },
-      },
-      [
-        el("input", {
-          type: "text",
-          className: "input flex-1",
-          value: passkeyLabelVal,
-          placeholder: "Device label (e.g. iPhone Safari)",
-          onInput: (ev) => {
-            passkeyLabelVal = ev.target.value;
-          },
+      el("div", {}, [
+        el("strong", { text: "Bridge Kill-Switch" }),
+        el("div", {
+          className: "muted tiny",
+          text: state.bridgePaused
+            ? "Bridge is currently PAUSED. Remote clients are blocked until resumed."
+            : "Bridge is active and accepting authenticated clients.",
         }),
-        el("button", {
-          type: "submit",
-          className: "btn btn-primary btn-sm",
-          disabled: !webauthnSupported(),
-          text: "Add Passkey",
-        }),
-      ],
-    ),
-  ]);
-
-  // 1. Admin PIN setup & update card
-  const pinCard = el("div", { className: "card stack-sm" });
-  pinCard.appendChild(
-    el("div", { className: "security-card-head" }, [
-      el("div", { className: "row-gap" }, [
-        el("span", { className: "agent-avatar role-emerald" }, [svgIcon("shieldCheck", 15)]),
-        el("div", {}, [
-          el("strong", { text: "Remote Admin PIN" }),
-          el("div", {
-            className: "muted tiny",
-            text: "Required on remote VPS hosts for ESTOP, privileged approvals, Daily Brief edits, provider keys, and device management.",
-          }),
-        ]),
-      ]),
-      el("span", {
-        className: "pill tiny " + (state.adminPinConfigured ? "pill-ok" : "pill-warn"),
-        text: state.adminPinConfigured ? "Configured" : "Not Configured",
-      }),
-    ]),
-  );
-
-  let newPinVal = "";
-  let confirmPinVal = "";
-  let ownerPwVal = "";
-  let currentPinVal = state.adminPin || "";
-
-  const pinForm = el("form", {
-    className: "stack-sm",
-    onSubmit: async (ev) => {
-      ev.preventDefault();
-      const pin = newPinVal.trim();
-      if (pin.length < 4 || pin.length > 32) {
-        showToast("Admin PIN must be 4 to 32 characters.");
-        return;
-      }
-      if (pin !== confirmPinVal.trim()) {
-        showToast("Admin PIN confirmation does not match.");
-        return;
-      }
-      try {
-        if (currentPinVal.trim()) {
-          state.adminPin = currentPinVal.trim();
-          const sideInput = $("admin-pin-input");
-          if (sideInput) sideInput.value = state.adminPin;
-        }
-        await api("POST", "/api/admin/pin", {
-          pin,
-          ...(ownerPwVal.trim() ? { ownerPassword: ownerPwVal.trim() } : {}),
-        });
-        state.adminPin = pin;
-        state.adminPinConfigured = true;
-        const sideInput = $("admin-pin-input");
-        if (sideInput) sideInput.value = pin;
-        updatePinSetupBanner();
-        showToast("Remote Admin PIN saved and unlocked for this session.");
-        await loadSecurityPanel();
-      } catch (err) {
-        showToast(err.message);
-      }
-    },
-  });
-
-  if (state.adminPinConfigured) {
-    pinForm.appendChild(
-      el("label", { className: "field" }, [
-        el("span", { className: "eyebrow", text: "Current Admin PIN" }),
-        el("input", {
-          type: "password",
-          className: "input",
-          value: currentPinVal,
-          placeholder: "Current Admin PIN",
-          onInput: (ev) => { currentPinVal = ev.target.value; },
-        }),
-      ]),
-    );
-  } else {
-    pinForm.appendChild(
-      el("label", { className: "field" }, [
-        el("span", { className: "eyebrow", text: "Owner Password (required when signed in with Owner account)" }),
-        el("input", {
-          type: "password",
-          className: "input",
-          placeholder: "Enter Owner password (leave blank if using master token)",
-          onInput: (ev) => { ownerPwVal = ev.target.value; },
-        }),
-      ]),
-    );
-  }
-
-  pinForm.appendChild(
-    el("label", { className: "field" }, [
-      el("span", { className: "eyebrow", text: state.adminPinConfigured ? "New Admin PIN (4–32 chars)" : "Set Admin PIN (4–32 chars)" }),
-      el("input", {
-        type: "password",
-        className: "input",
-        required: true,
-        placeholder: "••••••",
-        onInput: (ev) => { newPinVal = ev.target.value; },
-      }),
-    ]),
-  );
-  pinForm.appendChild(
-    el("label", { className: "field" }, [
-      el("span", { className: "eyebrow", text: "Confirm Admin PIN" }),
-      el("input", {
-        type: "password",
-        className: "input",
-        required: true,
-        placeholder: "••••••",
-        onInput: (ev) => { confirmPinVal = ev.target.value; },
-      }),
-    ]),
-  );
-  pinForm.appendChild(
-    el("div", { className: "row-gap" }, [
-      el(
-        "button",
-        { type: "submit", className: "btn btn-primary btn-sm" },
-        [svgIcon("check", 13), el("span", { text: state.adminPinConfigured ? "Update Admin PIN" : "Set Admin PIN" })],
-      ),
-    ]),
-  );
-  pinCard.appendChild(pinForm);
-
-  // 2. Remote Bridge Pause / Resume card
-  const bridgeCard = el("div", { className: "card stack-sm" }, [
-    el("div", { className: "security-card-head" }, [
-      el("div", { className: "row-gap" }, [
-        el("span", { className: "agent-avatar role-indigo" }, [svgIcon("link", 15)]),
-        el("div", {}, [
-          el("strong", { text: "Remote Bridge Access" }),
-          el("div", {
-            className: "muted tiny",
-            text: state.bridgePaused
-              ? "Bridge is currently PAUSED. Remote clients are blocked until resumed."
-              : "Bridge is active and accepting authenticated clients.",
-          }),
-        ]),
       ]),
       el("span", {
         className: "pill tiny " + (state.bridgePaused ? "pill-danger" : "pill-ok"),
@@ -4483,10 +4765,47 @@ function renderSecurityPanel() {
             }
           },
         },
-        [svgIcon(state.bridgePaused ? "play" : "pause", 13), el("span", { text: state.bridgePaused ? "Resume Bridge" : "Pause Bridge" })],
+        [
+          svgIcon(state.bridgePaused ? "play" : "pause", 13),
+          el("span", { text: state.bridgePaused ? "Resume Bridge" : "Pause Bridge" }),
+        ],
       ),
     ]),
   ]);
+
+  const advancedAccordion = el(
+    "details",
+    {
+      id: "advanced-security-accordion",
+      className: "card security-accordion",
+      ...(state.advancedSecurityOpen ? { open: "" } : {}),
+      onToggle: (ev) => {
+        state.advancedSecurityOpen = Boolean(ev.target && ev.target.open);
+      },
+    },
+    [
+      el("summary", { className: "security-accordion-summary" }, [
+        el("div", { className: "row-gap min-w-0" }, [
+          el("span", { className: "agent-avatar role-indigo" }, [svgIcon("lock", 15)]),
+          el("div", { className: "min-w-0" }, [
+            el("strong", { text: "Advanced Security" }),
+            el("div", {
+              className: "muted tiny",
+              text: "6-digit PIN, Owner Password, Passkeys, Comfort Mode & Bridge Kill-Switch",
+            }),
+          ]),
+        ]),
+        el("span", { className: "security-accordion-chevron" }, [svgIcon("chevronRight", 15)]),
+      ]),
+      el("div", { className: "security-accordion-body" }, [
+        pinSubsection,
+        ownerPwSubsection,
+        passkeySubsection,
+        comfortSubsection,
+        bridgeSubsection,
+      ]),
+    ],
+  );
 
   // 3. Quick Provider API Key card + 6-provider monochrome glyph grid
   const provCard = el("div", { className: "card stack-sm" });
@@ -4683,7 +5002,7 @@ function renderSecurityPanel() {
     devCard.appendChild(devList);
   }
 
-  const leftCol = el("div", { className: "security-col" }, [comfortCard, passkeyCard, pinCard, bridgeCard]);
+  const leftCol = el("div", { className: "security-col" }, [statusCard, advancedAccordion]);
   const rightCol = el("div", { className: "security-col" }, [provCard, devCard]);
   shell.appendChild(el("div", { className: "security-grid" }, [leftCol, rightCol]));
   panel.appendChild(shell);
@@ -4917,7 +5236,13 @@ function wireEvents() {
   });
 
   const pinBannerBtn = $("pin-setup-banner-btn");
-  if (pinBannerBtn) pinBannerBtn.addEventListener("click", () => switchNav("security"));
+  if (pinBannerBtn) {
+    pinBannerBtn.addEventListener("click", () => {
+      state.advancedSecurityOpen = true;
+      switchNav("security");
+      renderSecurityPanel();
+    });
+  }
 
   const wsRetryBtn = $("ws-retry-btn");
   if (wsRetryBtn) wsRetryBtn.addEventListener("click", () => void connectWebSocket());

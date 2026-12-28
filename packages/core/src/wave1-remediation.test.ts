@@ -1193,7 +1193,7 @@ describe("Wave 1 — Core, Bridge & Security Remediation", () => {
           Authorization: `Bearer ${srv.info.token}`,
           "Content-Type": "application/json",
         },
-        body: JSON.stringify({ pin: "9988" }),
+        body: JSON.stringify({ pin: "998877" }),
       });
       srv.orchestrator.setBrowserStateHandler(async () => ({
         open: true,

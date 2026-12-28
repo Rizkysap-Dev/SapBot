@@ -154,12 +154,12 @@ describe("Remote Desktop Bridge Parity & 1-Click Full Portable Backup Pull (VPS 
       assert.equal(appInfo.platform, process.platform);
 
       // Initial Admin PIN setup from device token without ownerPassword must be rejected with 403
-      await assert.rejects(() => remoteApi.setBridgeAdminPin("4321"), /403/);
+      await assert.rejects(() => remoteApi.setBridgeAdminPin("432109"), /403/);
 
       // Configure Remote Admin PIN on VPS via remoteApi with verified owner password
-      const bridgeWithPin = await remoteApi.setBridgeAdminPin("4321", "SuperSecretVpsPassword1!");
+      const bridgeWithPin = await remoteApi.setBridgeAdminPin("432109", "SuperSecretVpsPassword1!");
       assert.equal(bridgeWithPin.adminPinConfigured, true);
-      currentAdminPin = "4321";
+      currentAdminPin = "432109";
 
       const createdAgent = await remoteApi.createAgent({
         name: "VPS Research Bot",

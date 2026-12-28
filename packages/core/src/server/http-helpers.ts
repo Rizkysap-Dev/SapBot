@@ -21,7 +21,14 @@ export const BRIDGE_ADMIN_PIN_HASH_KEY = "bridge_admin_pin_hash";
 export const BRIDGE_REQUIRE_DEVICE_APPROVAL_KEY = "bridge_require_device_approval";
 export const ADMIN_PIN_MIN_LENGTH = 4;
 export const ADMIN_PIN_MAX_LENGTH = 32;
+export const ADMIN_PIN_NUMERIC_LENGTH = 6;
+export const ADMIN_PIN_NUMERIC_REGEX = /^\d{6}$/;
 export const MAX_BODY_BYTES = 1_048_576;
+
+/** Check whether a new or updated Security PIN matches the standard 6-digit numeric format. */
+export function isValidSixDigitPin(pin: string): boolean {
+  return ADMIN_PIN_NUMERIC_REGEX.test(pin.trim());
+}
 
 export const JsonRecordSchema = z.record(z.string(), z.unknown());
 
