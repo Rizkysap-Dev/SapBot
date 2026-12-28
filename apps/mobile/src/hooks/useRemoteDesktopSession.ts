@@ -9,24 +9,21 @@ import type {
 } from "@sapbot/contracts";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Alert, AppState, Platform } from "react-native";
-import type { SapBotMobileClient } from "../client";
+import type { AdminPinChallengeHandler, SapBotMobileClient } from "../client";
 import { triggerHaptic } from "../components/MobileMotion";
 import type { RunningMacApp } from "../constants/remoteHotkeys";
 import type { MobileTranslator, SapBotMobileStrings } from "../i18n";
-import type { PairedHostConfig } from "../pairing";
 
 export function useRemoteDesktopSession({
   client,
-  host,
   remoteDesktopAdminPin,
-  setRemoteDesktopAdminPin,
+  requestAdminUnlock,
   strings,
   t,
 }: {
   client: SapBotMobileClient | null;
-  host: PairedHostConfig | null;
   remoteDesktopAdminPin: string;
-  setRemoteDesktopAdminPin: (pin: string) => void;
+  requestAdminUnlock: AdminPinChallengeHandler;
   strings: SapBotMobileStrings;
   t: MobileTranslator;
 }) {
@@ -61,6 +58,7 @@ export function useRemoteDesktopSession({
   const [errorText, setErrorText] = useState<string | null>(null);
   const [ackNote, setAckNote] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const [switchingDisplay, setSwitchingDisplay] = useState(false);
 
   const [runningApps, setRunningApps] = useState<RunningMacApp[]>([]);
   const [activeWindowTitle, setActiveWindowTitle] = useState<string | null>(null);
@@ -68,20 +66,26 @@ export function useRemoteDesktopSession({
 
   const clientRef = useRef(client);
   clientRef.current = client;
-  const hostRef = useRef(host);
-  hostRef.current = host;
   const adminPinRef = useRef(remoteDesktopAdminPin);
   adminPinRef.current = remoteDesktopAdminPin;
-  const setRemoteDesktopAdminPinRef = useRef(setRemoteDesktopAdminPin);
-  setRemoteDesktopAdminPinRef.current = setRemoteDesktopAdminPin;
+  const unlockRef = useRef(requestAdminUnlock);
+  unlockRef.current = requestAdminUnlock;
+  const [initialScope] = useState(() => new AbortController());
+  const scopeRef = useRef(initialScope);
+  const targetRef = useRef<"host" | "mac-node">("host");
+  const busyRef = useRef(false);
   const stringsRef = useRef(strings);
   stringsRef.current = strings;
   const tRef = useRef(t);
   tRef.current = t;
 
-  const [adminPinPromptOpen, setAdminPinPromptOpen] = useState(false);
-  const [adminPinDraft, setAdminPinDraft] = useState("");
-  const [adminPinPromptNote, setAdminPinPromptNote] = useState<string | null>(null);
+  const prompt = useCallback(
+    () => ({
+      label: stringsRef.current.rdAuthorize,
+      signal: scopeRef.current.signal,
+    }),
+    [],
+  );
 
   const sessionIdRef = useRef<string | null>(null);
   const sessionPinRef = useRef<string | undefined>(undefined);
@@ -174,7 +178,9 @@ export function useRemoteDesktopSession({
   const getBufferedH264Gop = useCallback(() => h264GopBufferRef.current, []);
 
   const loadAndConnect = useCallback(
-    async (overrideTarget?: RemoteDesktopTarget): Promise<boolean> => {
+    async (overrideTarget?: RemoteDesktopTarget, unlockedPin?: string): Promise<boolean> => {
+      scopeRef.current.abort();
+      scopeRef.current = new AbortController();
       const seq = ++connectSeqRef.current;
       displaySwitchSeqRef.current += 1;
       appsRefreshSeqRef.current += 1;
@@ -187,12 +193,15 @@ export function useRemoteDesktopSession({
         mountedRef.current && connectSeqRef.current === seq && clientRef.current === client;
       const targetToUse = typeof overrideTarget === "string" ? overrideTarget : selectedTargetRef.current;
       setLoading(true);
+      setSwitchingDisplay(false);
+      setStreamState("connecting");
       setErrorText(null);
-      const activePin = adminPinRef.current.trim() || undefined;
+      busyRef.current = true;
+      const activePin = unlockedPin || adminPinRef.current.trim() || undefined;
 
       try {
         const [nextStatus, nextMacNode] = await Promise.all([
-          client.getRemoteDesktopStatus(activePin, targetToUse),
+          client.getRemoteDesktopStatus(activePin, targetToUse, prompt()),
           client.getMacNodeStatus().catch(() => null),
         ]);
         if (!isCurrent()) return true;
@@ -203,6 +212,7 @@ export function useRemoteDesktopSession({
             : nextMacNode?.connected && nextMacNode.allowRemoteDesktopRelay
               ? "mac-node"
               : "host");
+        targetRef.current = resolvedTarget;
         setStatus(nextStatus);
         setMacNodeStatus(nextMacNode);
         if (!nextStatus.enabled) {
@@ -252,18 +262,18 @@ export function useRemoteDesktopSession({
             maxWidth: 1080,
             target: resolvedTarget,
           },
-          activePin,
+          unlockedPin || adminPinRef.current.trim() || undefined,
+          prompt(),
         );
         if (!isCurrent()) {
           await client.closeRemoteDesktopSession(created.id, activePin).catch(() => {});
           return true;
         }
-        if (activePin) {
-          setRemoteDesktopAdminPinRef.current(activePin);
-        }
+        const streamPin = unlockedPin || adminPinRef.current.trim() || undefined;
+        setFrame(null);
         setSession(created);
         sessionIdRef.current = created.id;
-        sessionPinRef.current = activePin;
+        sessionPinRef.current = streamPin;
 
         h264GopBufferRef.current = [];
         clearPendingFrame();
@@ -279,7 +289,7 @@ export function useRemoteDesktopSession({
             maxWidth: created.maxWidth,
             encoding: preferJpegFallbackRef.current ? "binary" : "h264",
             target: resolvedTarget,
-            adminPin: activePin,
+            adminPin: streamPin,
           },
           {
             onFrame: (nextFrame) => {
@@ -308,16 +318,23 @@ export function useRemoteDesktopSession({
                 listener(packet);
               }
             },
-            onAck: (_ok, summary) => {
+            onAck: (ok, summary) => {
               if (!isCurrent()) return;
-              setAckNote(summary);
+              if (ok) setAckNote(summary);
+              else setErrorText(summary);
             },
-            onAdminPinRequired: (reason) => {
+            onAdminPinRequired: async (reason) => {
+              if (!isCurrent() || busyRef.current) return;
+              busyRef.current = true;
+              const result = await unlockRef.current({
+                path: "/ws/remote-desktop",
+                method: "GET",
+                error: reason,
+                prompt: prompt(),
+              });
               if (!isCurrent()) return;
-              adminPinRef.current = "";
-              setRemoteDesktopAdminPinRef.current("");
-              setAdminPinPromptNote(reason);
-              setAdminPinPromptOpen(true);
+              busyRef.current = false;
+              if (result?.pin) void loadAndConnect(targetToUse, result.pin);
             },
             onSessionExpired: () => {
               if (!isCurrent()) return;
@@ -341,21 +358,17 @@ export function useRemoteDesktopSession({
       } catch (err) {
         if (!isCurrent()) return true;
         const msg = err instanceof Error ? err.message : stringsRef.current.rdFailedStartSession;
+        setStreamState("error");
         setErrorText(msg);
-        if (msg.toLowerCase().includes("admin pin")) {
-          adminPinRef.current = "";
-          setRemoteDesktopAdminPinRef.current("");
-          setAdminPinPromptNote(msg);
-          setAdminPinPromptOpen(true);
-        }
         return false;
       } finally {
         if (isCurrent()) {
+          busyRef.current = false;
           setLoading(false);
         }
       }
     },
-    [clearPendingFrame, client, recordStreamStats, scheduleFrameFlush],
+    [clearPendingFrame, client, prompt, recordStreamStats, scheduleFrameFlush],
   );
 
   useEffect(() => {
@@ -383,12 +396,10 @@ export function useRemoteDesktopSession({
     setLoadingApps(false);
     setErrorText(null);
     setAckNote(null);
-    setAdminPinPromptOpen(false);
-    setAdminPinDraft("");
-    setAdminPinPromptNote(null);
     void loadAndConnect("auto");
     return () => {
       mountedRef.current = false;
+      scopeRef.current.abort();
       connectSeqRef.current += 1;
       displaySwitchSeqRef.current += 1;
       appsRefreshSeqRef.current += 1;
@@ -408,7 +419,7 @@ export function useRemoteDesktopSession({
 
   useEffect(() => {
     const sub = AppState.addEventListener("change", (nextState) => {
-      if (nextState !== "active" || !mountedRef.current || !client) return;
+      if (nextState !== "active" || !mountedRef.current || !client || busyRef.current) return;
       if (streamStateRef.current === "connected" && socketRef.current) {
         socketRef.current.probe();
         return;
@@ -423,13 +434,20 @@ export function useRemoteDesktopSession({
 
   const sendRdInput = useCallback(
     async (input: RemoteDesktopInput, options?: { preferHttp?: boolean; silent?: boolean }) => {
-      if (!client) return null;
+      if (
+        !client ||
+        clientRef.current !== client ||
+        !mountedRef.current ||
+        scopeRef.current.signal.aborted ||
+        (input.sessionId && input.sessionId !== sessionIdRef.current) ||
+        (input.target && input.target !== targetRef.current) ||
+        (input.type === "mouse" && input.displayId && input.displayId !== selectedDisplayIdRef.current)
+      )
+        return null;
       const connSeq = connectSeqRef.current;
       const isCurrent = () =>
         mountedRef.current && clientRef.current === client && connectSeqRef.current === connSeq;
-      const pinnedTarget = selectedTargetRef.current;
-      const payloadWithTarget: RemoteDesktopInput =
-        pinnedTarget !== "auto" && !input.target ? { ...input, target: pinnedTarget } : input;
+      const payloadWithTarget = { ...input, target: targetRef.current };
       if (!options?.preferHttp && socketRef.current?.sendInput(payloadWithTarget)) {
         return null;
       }
@@ -437,6 +455,7 @@ export function useRemoteDesktopSession({
         const res = await client.sendRemoteDesktopInput(
           payloadWithTarget,
           adminPinRef.current.trim() || undefined,
+          prompt(),
         );
         if (!isCurrent()) return null;
         if (!options?.silent) {
@@ -446,22 +465,19 @@ export function useRemoteDesktopSession({
       } catch (err) {
         if (!isCurrent()) return null;
         const msg = err instanceof Error ? err.message : stringsRef.current.rdFailedSendInput;
-        if (msg.toLowerCase().includes("admin pin")) {
-          setAdminPinPromptNote(msg);
-          setAdminPinPromptOpen(true);
-        }
         if (!options?.silent) {
           setErrorText(msg);
         }
         throw err;
       }
     },
-    [client],
+    [client, prompt],
   );
 
   const handleSwitchDisplay = async (displayId: string) => {
     const activeClient = client;
     const activeSessionId = session?.id;
+    if (displayId === selectedDisplayIdRef.current) return;
     const connSeq = connectSeqRef.current;
     const reqSeq = ++displaySwitchSeqRef.current;
     const isCurrent = () =>
@@ -470,33 +486,33 @@ export function useRemoteDesktopSession({
       connectSeqRef.current === connSeq &&
       displaySwitchSeqRef.current === reqSeq;
     const prevDisplayId = selectedDisplayIdRef.current;
+    setSwitchingDisplay(true);
     selectedDisplayIdRef.current = displayId;
     setSelectedDisplayId(displayId);
     if (activeClient && activeSessionId) {
-      const targetArg = selectedTargetRef.current !== "auto" ? selectedTargetRef.current : undefined;
+      const targetArg = targetRef.current;
       try {
         await activeClient.selectRemoteDesktopDisplay(
           activeSessionId,
           displayId,
           adminPinRef.current.trim() || undefined,
           targetArg,
+          prompt(),
         );
         if (!isCurrent()) return;
       } catch (err) {
         if (!isCurrent()) return;
         selectedDisplayIdRef.current = prevDisplayId;
         setSelectedDisplayId(prevDisplayId);
+        setSwitchingDisplay(false);
         const msg = err instanceof Error ? err.message : stringsRef.current.rdFailedSwitchDisplay;
-        if (msg.toLowerCase().includes("admin pin")) {
-          setAdminPinPromptNote(msg);
-          setAdminPinPromptOpen(true);
-        }
         setErrorText(msg);
         return;
       }
     }
     if (isCurrent()) {
       socketRef.current?.updateParams({ displayId });
+      setSwitchingDisplay(false);
     }
   };
 
@@ -607,33 +623,40 @@ export function useRemoteDesktopSession({
     }
   };
 
-  const handleSubmitAdminPin = () => {
-    const trimmed = adminPinDraft.trim();
-    if (!trimmed) return;
-    adminPinRef.current = trimmed;
-    setRemoteDesktopAdminPinRef.current(trimmed);
-    setAdminPinDraft("");
-    setAdminPinPromptOpen(false);
-    setAdminPinPromptNote(null);
-    void loadAndConnect();
-  };
-
-  const handleClearAdminPin = () => {
-    adminPinRef.current = "";
-    setRemoteDesktopAdminPinRef.current("");
-    setAdminPinDraft("");
-    setAdminPinPromptOpen(false);
+  const enableRemoteDesktop = async () => {
+    if (!client || busyRef.current || targetRef.current !== "host") return;
+    const scope = prompt();
+    setLoading(true);
+    busyRef.current = true;
+    try {
+      await client.updateServerSettings(
+        { remoteDesktopEnabled: true },
+        adminPinRef.current || undefined,
+        scope,
+      );
+      if (!scope.signal.aborted) await loadAndConnect();
+    } catch (err) {
+      if (scope.signal.aborted) return;
+      setErrorText(err instanceof Error ? err.message : stringsRef.current.rdEnableFailed);
+      busyRef.current = false;
+      setLoading(false);
+    }
   };
 
   const executeMacNodeKillSwitch = async () => {
     const activeClient = client;
-    if (!activeClient) return;
-    const connSeq = connectSeqRef.current;
     const isCurrent = () =>
-      mountedRef.current && clientRef.current === activeClient && connectSeqRef.current === connSeq;
+      mountedRef.current &&
+      clientRef.current === activeClient &&
+      targetRef.current === "mac-node" &&
+      sessionIdRef.current === session?.id;
+    if (!activeClient || !isCurrent() || selectedTargetRef.current === "host") return;
     triggerHaptic("warning");
     try {
-      const next = await activeClient.triggerMacNodeKillSwitch(stringsRef.current.rdKillSwitchReason);
+      const next = await activeClient.triggerMacNodeKillSwitch(
+        stringsRef.current.rdKillSwitchReason,
+        prompt(),
+      );
       if (!isCurrent()) return;
       setMacNodeStatus(next);
       socketRef.current?.close();
@@ -693,6 +716,7 @@ export function useRemoteDesktopSession({
 
   return {
     status,
+    activeTarget: targetRef.current,
     macNodeStatus,
     session,
     frame,
@@ -709,14 +733,11 @@ export function useRemoteDesktopSession({
     ackNote,
     setAckNote,
     loading,
+    switchingDisplay,
     runningApps,
     activeWindowTitle,
     loadingApps,
-    adminPinPromptOpen,
-    setAdminPinPromptOpen,
-    adminPinDraft,
-    setAdminPinDraft,
-    adminPinPromptNote,
+    enableRemoteDesktop,
     loadAndConnect,
     subscribeH264Packets,
     getBufferedH264Gop,
@@ -727,8 +748,8 @@ export function useRemoteDesktopSession({
     handleSwitchTarget,
     refreshRunningApps,
     handleOpenApp,
-    handleSubmitAdminPin,
-    handleClearAdminPin,
     handleMacNodeKillSwitch,
   };
 }
+
+export type RemoteSession = ReturnType<typeof useRemoteDesktopSession>;

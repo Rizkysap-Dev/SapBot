@@ -18,7 +18,7 @@ describe("UI Audit Phase 3 — Mobile Ergonomics, Icons & Channel Management", (
       "src/components/settings/UsageSummarySection.tsx",
       "src/components/chat/ModelPickerSheet.tsx",
       "src/components/agents/CreateAgentModal.tsx",
-      "src/components/remote-desktop/FullscreenDesktopModal.tsx",
+      "app/remote-desktop.tsx",
     ]) {
       const content = readMobileFile(rel);
       expect(content).not.toContain("🎬");

@@ -1,4 +1,4 @@
-import { Pressable, ScrollView, Text, TextInput, View } from "react-native";
+import { Pressable, Text, TextInput, View } from "react-native";
 import type { RunningMacApp } from "../../constants/remoteHotkeys";
 import type { SapBotMobileStrings } from "../../i18n";
 import type { RemoteDesktopStyles } from "../../styles/remoteDesktopStyles";
@@ -15,7 +15,6 @@ export function QuickLaunchSheet({
   runningApps,
   quickLaunchApps,
   customAppName,
-  keyboardVisible,
   palette,
   strings,
   styles,
@@ -33,7 +32,6 @@ export function QuickLaunchSheet({
   runningApps: RunningMacApp[];
   quickLaunchApps: string[];
   customAppName: string;
-  keyboardVisible: boolean;
   palette: HorizonPalette;
   strings: SapBotMobileStrings;
   styles: RemoteDesktopStyles;
@@ -49,39 +47,35 @@ export function QuickLaunchSheet({
   return (
     <KeyboardSheetModal
       visible={visible}
-      scrollable={false}
       onClose={onClose}
       header={
         <View style={styles.remHeader}>
           <Text style={styles.modalTitle}>{t("rdAppsSheetTitle", { target: targetShortName })}</Text>
           <View style={{ flexDirection: "row", gap: 6 }}>
-            <Pressable hitSlop={6} onPress={onRefreshApps} style={styles.miniPill}>
-              <Text style={styles.miniPillText}>
+            <Pressable accessibilityRole="button" onPress={onRefreshApps} style={styles.chip}>
+              <Text style={styles.chipText}>
                 {loadingApps ? strings.loading : strings.settingsUsageRefresh}
               </Text>
             </Pressable>
-            <Pressable hitSlop={6} onPress={onClose} style={styles.miniPill}>
-              <Text style={styles.miniPillText}>{strings.close}</Text>
+            <Pressable accessibilityRole="button" onPress={onClose} style={styles.chip}>
+              <Text style={styles.chipText}>{strings.close}</Text>
             </Pressable>
           </View>
         </View>
       }
     >
       {activeWindowTitle ? (
-        <Text style={styles.activeWindowText} numberOfLines={2}>
+        <Text style={styles.hintText} numberOfLines={2}>
           {t("rdActiveWindowPrefix", { title: activeWindowTitle })}
         </Text>
       ) : null}
 
       <Text style={styles.sectionLabel}>{strings.rdRunningAppsLabel}</Text>
-      <ScrollView
-        style={[styles.appsScrollList, keyboardVisible && { maxHeight: 110 }]}
-        showsVerticalScrollIndicator
-        keyboardShouldPersistTaps="handled"
-      >
+      <View>
         {runningApps.length > 0 ? (
           runningApps.map((app) => (
             <MotionPressable
+              accessibilityRole="button"
               key={`${app.bundleId ?? app.name}`}
               haptic="light"
               onPress={() => onOpenApp(app.name)}
@@ -97,7 +91,7 @@ export function QuickLaunchSheet({
                   </Text>
                 ) : null}
               </View>
-              <Text style={[styles.miniPillText, app.active && styles.miniPillTextLocked]}>
+              <Text style={styles.chipText}>
                 {app.active ? strings.rdAppStatusActive : strings.rdAppStatusSwitch}
               </Text>
             </MotionPressable>
@@ -107,12 +101,13 @@ export function QuickLaunchSheet({
             {loadingApps ? t("rdLoadingAppsMsg", { target: targetShortName }) : strings.rdNoAppsLoadedMsg}
           </Text>
         )}
-      </ScrollView>
+      </View>
 
       <Text style={styles.sectionLabel}>{strings.rdQuickLaunchLabel}</Text>
       <View style={styles.wrapRow}>
         {quickLaunchApps.map((appName) => (
           <MotionPressable
+            accessibilityRole="button"
             key={appName}
             haptic="light"
             style={styles.chip}
@@ -127,6 +122,8 @@ export function QuickLaunchSheet({
       <View style={styles.inputRow}>
         <TextInput
           style={styles.input}
+          accessibilityLabel={strings.rdOpenOtherAppLabel}
+          maxLength={160}
           placeholder={isLinuxHostTarget ? strings.rdLinuxAppPlaceholder : strings.rdMacAppPlaceholder}
           placeholderTextColor={palette.textSubtle}
           value={customAppName}
@@ -134,6 +131,7 @@ export function QuickLaunchSheet({
           onSubmitEditing={() => onOpenApp(customAppName)}
         />
         <MotionPressable
+          accessibilityRole="button"
           disabled={!customAppName.trim()}
           haptic="light"
           style={[styles.primaryBtn, !customAppName.trim() && { opacity: 0.45 }]}

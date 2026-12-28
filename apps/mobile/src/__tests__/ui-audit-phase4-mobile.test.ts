@@ -24,7 +24,7 @@ describe("UI Audit Phase 4 — Mobile Reduced Motion, Tablet Layout & Accessibil
     expect(shell).toContain("tabletMaxWidthStyle");
   });
 
-  it("adds accessibilityRole and accessibilityLabel across VoiceRecorderBar, ChatMessageBubble, FullscreenDesktopModal & Agents tabs", () => {
+  it("adds accessibilityRole and accessibilityLabel across VoiceRecorderBar, ChatMessageBubble, Remote Desktop & Agents tabs", () => {
     const voiceBar = readMobileFile("src/components/chat/VoiceRecorderBar.tsx");
     expect(voiceBar).toContain('accessibilityRole="button"');
     expect(voiceBar).toContain("accessibilityLabel={strings.chatUseVoiceBtn}");
@@ -35,9 +35,11 @@ describe("UI Audit Phase 4 — Mobile Reduced Motion, Tablet Layout & Accessibil
     );
     expect(bubble).toContain("accessibilityLabel={strings.chatQuoteBtn}");
 
-    const fsModal = readMobileFile("src/components/remote-desktop/FullscreenDesktopModal.tsx");
-    expect(fsModal).toContain("accessibilityLabel={dragMode ? strings.rdFsDragActive : strings.rdFsDrag}");
-    expect(fsModal).toContain("accessibilityLabel={strings.close}");
+    const canvas = readMobileFile("app/remote-desktop.tsx");
+    expect(canvas).toContain('accessibilityRole="button"');
+    expect(canvas).toContain("accessibilityLabel={description}");
+    expect(canvas).toContain('t("rdPointerToggle",');
+    expect(canvas).toContain('icon("chevron-left", strings.close, exit)');
 
     const routines = readMobileFile("src/components/agents/RoutinesTabView.tsx");
     expect(routines).toContain('accessibilityRole="tablist"');
