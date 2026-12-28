@@ -312,13 +312,13 @@ export function HorizonShell({
                             minWidth: 16,
                             height: 16,
                             borderRadius: 8,
-                            backgroundColor: palette.danger,
+                            backgroundColor: palette.dangerSolid,
                             alignItems: "center",
                             justifyContent: "center",
                             paddingHorizontal: 3,
                           }}
                         >
-                          <Text style={{ color: "#FFFFFF", fontSize: 9, fontWeight: "800" }}>
+                          <Text style={{ color: palette.onDanger, fontSize: 9, fontWeight: "800" }}>
                             {bellBadgeCount > 99 ? "99+" : bellBadgeCount}
                           </Text>
                         </View>

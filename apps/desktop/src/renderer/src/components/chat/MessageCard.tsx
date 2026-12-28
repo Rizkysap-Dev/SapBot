@@ -898,7 +898,7 @@ export function MessageCard({
                       setMoreActionsOpen(false);
                       onDelete(message.id);
                     }}
-                    className="flex w-full items-center gap-2 rounded-lg bg-rose-600 px-2.5 py-1.5 text-left font-semibold text-white hover:bg-rose-500"
+                    className="sapbot-solid-accent flex w-full items-center gap-2 rounded-lg bg-rose-600 px-2.5 py-1.5 text-left font-semibold text-white hover:bg-rose-700"
                   >
                     <Trash2 className="h-3 w-3 shrink-0" />
                     <span>{t("Confirm delete", "Konfirmasi hapus")}</span>

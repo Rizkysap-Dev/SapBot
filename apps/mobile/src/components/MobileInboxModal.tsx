@@ -307,8 +307,8 @@ function InboxContent({ visible, onClose }: MobileInboxModalProps) {
             {t("Notifications & Push", "Notifikasi & Push")}
           </Text>
           {summary && summary.unreadCount > 0 ? (
-            <View style={[styles.badge, { backgroundColor: palette.danger }]}>
-              <Text style={styles.badgeText}>{summary.unreadCount}</Text>
+            <View style={[styles.badge, { backgroundColor: palette.dangerSolid }]}>
+              <Text style={[styles.badgeText, { color: palette.onDanger }]}>{summary.unreadCount}</Text>
             </View>
           ) : null}
         </View>
@@ -349,7 +349,7 @@ function InboxContent({ visible, onClose }: MobileInboxModalProps) {
               onPress={() => void handleEnablePush()}
               style={[styles.primaryBtn, { backgroundColor: palette.accent }]}
             >
-              <Text style={styles.primaryBtnText}>
+              <Text style={[styles.primaryBtnText, { color: palette.onAccent }]}>
                 {pushRegistration?.ok
                   ? t("Refresh Push Token", "Segarkan Token Push")
                   : t("Enable Push Alerts", "Aktifkan Push")}
@@ -364,11 +364,16 @@ function InboxContent({ visible, onClose }: MobileInboxModalProps) {
                   styles.secondaryBtn,
                   {
                     borderColor: summary.preferences.dndEnabled ? palette.accent : palette.border,
-                    backgroundColor: summary.preferences.dndEnabled ? palette.accentSoft : palette.surface,
+                    backgroundColor: summary.preferences.dndEnabled ? palette.accent : palette.surface,
                   },
                 ]}
               >
-                <Text style={[styles.secondaryBtnText, { color: palette.text }]}>
+                <Text
+                  style={[
+                    styles.secondaryBtnText,
+                    { color: summary.preferences.dndEnabled ? palette.onAccent : palette.text },
+                  ]}
+                >
                   {summary.preferences.dndEnabled ? t("DND: On", "DND: Aktif") : t("DND: Off", "DND: Mati")}
                 </Text>
               </MotionPressable>
@@ -483,9 +488,9 @@ function InboxContent({ visible, onClose }: MobileInboxModalProps) {
                 haptic="light"
                 disabled={busy}
                 onPress={() => void handleSaveQuietHours()}
-                style={[styles.primaryBtn, { backgroundColor: palette.emerald, alignSelf: "flex-end" }]}
+                style={[styles.primaryBtn, { backgroundColor: palette.emeraldSolid, alignSelf: "flex-end" }]}
               >
-                <Text style={[styles.primaryBtnText, { color: "#05060A" }]}>
+                <Text style={[styles.primaryBtnText, { color: palette.onEmerald }]}>
                   {t("Save Quiet Hours", "Simpan Jam Tenang")}
                 </Text>
               </MotionPressable>
@@ -655,7 +660,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 6,
     paddingVertical: 1,
   },
-  badgeText: { color: "#FFFFFF", fontSize: 11, fontWeight: "700" },
+  badgeText: { fontSize: 11, fontWeight: "700" },
   iconBtn: { padding: 6 },
   scroll: { maxHeight: 520 },
   scrollContent: { gap: 10, paddingBottom: 16 },
@@ -666,7 +671,7 @@ const styles = StyleSheet.create({
   pillText: { fontSize: 11, fontWeight: "700" },
   actionRow: { flexDirection: "row", flexWrap: "wrap", gap: 8, marginTop: 2 },
   primaryBtn: { borderRadius: 10, paddingHorizontal: 12, paddingVertical: 8 },
-  primaryBtnText: { color: "#FFFFFF", fontSize: 12, fontWeight: "700" },
+  primaryBtnText: { fontSize: 12, fontWeight: "700" },
   secondaryBtn: { borderWidth: 1, borderRadius: 10, paddingHorizontal: 10, paddingVertical: 7 },
   secondaryBtnText: { fontSize: 12, fontWeight: "600" },
   quietBox: { borderTopWidth: 1, paddingTop: 10, gap: 8 },

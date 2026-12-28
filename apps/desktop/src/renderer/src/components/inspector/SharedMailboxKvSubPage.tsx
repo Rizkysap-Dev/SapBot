@@ -241,7 +241,7 @@ export function SharedMailboxKvSubPage({
                             );
                           }
                         }}
-                        className="rounded bg-rose-600 px-1.5 py-0.5 text-[10px] font-semibold text-white hover:bg-rose-500"
+                        className="sapbot-solid-accent rounded bg-rose-600 px-1.5 py-0.5 text-[10px] font-semibold text-white hover:bg-rose-700"
                       >
                         {t("Delete?", "Hapus?")}
                       </button>

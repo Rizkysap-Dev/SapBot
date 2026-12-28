@@ -617,7 +617,7 @@ function createStyles(palette: HorizonPalette) {
       alignItems: "center",
     },
     primaryBtnText: {
-      color: "#FFFFFF",
+      color: palette.onAccent,
       fontSize: 14,
       fontWeight: "700",
     },

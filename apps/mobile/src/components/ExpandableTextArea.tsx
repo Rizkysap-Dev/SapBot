@@ -261,7 +261,7 @@ function createStyles(palette: HorizonPalette, monospace: boolean) {
       justifyContent: "center",
     },
     primaryBtnText: {
-      color: palette.dockActiveFg,
+      color: palette.onAccent,
       fontSize: 13.5,
       fontWeight: "700",
     },

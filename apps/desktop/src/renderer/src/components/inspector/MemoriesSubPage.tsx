@@ -384,7 +384,7 @@ export function MemoriesSubPage({
                           );
                         }
                       }}
-                      className="rounded-md bg-rose-600 px-2 py-0.5 text-[10px] font-semibold text-white hover:bg-rose-500"
+                      className="sapbot-solid-accent rounded-md bg-rose-600 px-2 py-0.5 text-[10px] font-semibold text-white hover:bg-rose-700"
                     >
                       {t("Confirm Delete", "Hapus")}
                     </button>

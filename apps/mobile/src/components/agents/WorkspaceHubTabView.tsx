@@ -349,7 +349,7 @@ export function WorkspaceHubTabView({
                   }}
                   style={[styles.smallPrimaryBtn, { backgroundColor: palette.accent }]}
                 >
-                  <Text style={styles.smallBtnText}>
+                  <Text style={[styles.smallBtnText, { color: palette.onAccent }]}>
                     {generatingBrief ? t("Generating...", "Membuat...") : t("Generate Now", "Buat Sekarang")}
                   </Text>
                 </MotionPressable>
@@ -410,7 +410,7 @@ export function WorkspaceHubTabView({
                         styles.filterChip,
                         {
                           borderColor: active ? palette.accent : palette.border,
-                          backgroundColor: active ? palette.accentSoft : palette.surface,
+                          backgroundColor: active ? palette.accentSurface : palette.surface,
                         },
                       ]}
                     >
@@ -437,7 +437,7 @@ export function WorkspaceHubTabView({
                         styles.filterChip,
                         {
                           borderColor: selectedBriefId === b.id ? palette.accent : palette.border,
-                          backgroundColor: selectedBriefId === b.id ? palette.accentSoft : palette.surface,
+                          backgroundColor: selectedBriefId === b.id ? palette.accentSurface : palette.surface,
                         },
                       ]}
                     >
@@ -567,7 +567,9 @@ export function WorkspaceHubTabView({
                   }}
                   style={[styles.smallPrimaryBtn, { backgroundColor: palette.accent }]}
                 >
-                  <Text style={styles.smallBtnText}>+ {t("Project", "Proyek")}</Text>
+                  <Text style={[styles.smallBtnText, { color: palette.onAccent }]}>
+                    + {t("Project", "Proyek")}
+                  </Text>
                 </MotionPressable>
               </View>
 
@@ -583,7 +585,7 @@ export function WorkspaceHubTabView({
                     styles.filterChip,
                     {
                       borderColor: selectedProjectId === "all" ? palette.accent : palette.border,
-                      backgroundColor: selectedProjectId === "all" ? palette.accentSoft : palette.surface,
+                      backgroundColor: selectedProjectId === "all" ? palette.accentSurface : palette.surface,
                     },
                   ]}
                 >
@@ -600,7 +602,7 @@ export function WorkspaceHubTabView({
                       styles.filterChip,
                       {
                         borderColor: selectedProjectId === p.id ? palette.accent : palette.border,
-                        backgroundColor: selectedProjectId === p.id ? palette.accentSoft : palette.surface,
+                        backgroundColor: selectedProjectId === p.id ? palette.accentSurface : palette.surface,
                       },
                     ]}
                   >
@@ -665,9 +667,11 @@ export function WorkspaceHubTabView({
                       }
                     }
                   }}
-                  style={[styles.smallPrimaryBtn, { backgroundColor: palette.emerald }]}
+                  style={[styles.smallPrimaryBtn, { backgroundColor: palette.emeraldSolid }]}
                 >
-                  <Text style={[styles.smallBtnText, { color: "#05060A" }]}>+ {t("Issue", "Tiket")}</Text>
+                  <Text style={[styles.smallBtnText, { color: palette.onEmerald }]}>
+                    + {t("Issue", "Tiket")}
+                  </Text>
                 </MotionPressable>
               </View>
             </View>
@@ -775,9 +779,9 @@ export function WorkspaceHubTabView({
                                 }
                               }
                             }}
-                            style={[styles.smallPrimaryBtn, { backgroundColor: palette.emerald }]}
+                            style={[styles.smallPrimaryBtn, { backgroundColor: palette.emeraldSolid }]}
                           >
-                            <Text style={[styles.smallBtnText, { color: "#05060A" }]}>
+                            <Text style={[styles.smallBtnText, { color: palette.onEmerald }]}>
                               {t("Save", "Simpan")}
                             </Text>
                           </MotionPressable>
@@ -837,14 +841,14 @@ export function WorkspaceHubTabView({
                                   styles.filterChip,
                                   {
                                     borderColor: active ? palette.accent : palette.border,
-                                    backgroundColor: active ? palette.accentSoft : palette.surface,
+                                    backgroundColor: active ? palette.accentSurface : palette.surface,
                                   },
                                 ]}
                               >
                                 <Text
                                   style={[
                                     styles.chipText,
-                                    { color: active ? palette.accent : palette.textMuted },
+                                    { color: active ? palette.text : palette.textMuted },
                                   ]}
                                 >
                                   {st.replace("_", " ")}
@@ -985,7 +989,9 @@ export function WorkspaceHubTabView({
                 }}
                 style={[styles.smallPrimaryBtn, { backgroundColor: palette.accent, alignSelf: "flex-start" }]}
               >
-                <Text style={styles.smallBtnText}>{t("Launch Swarm", "Mulai Swarm")}</Text>
+                <Text style={[styles.smallBtnText, { color: palette.onAccent }]}>
+                  {t("Launch Swarm", "Mulai Swarm")}
+                </Text>
               </MotionPressable>
             </View>
 
@@ -1066,9 +1072,11 @@ export function WorkspaceHubTabView({
                             );
                           }
                         }}
-                        style={[styles.smallPrimaryBtn, { backgroundColor: palette.danger }]}
+                        style={[styles.smallPrimaryBtn, { backgroundColor: palette.dangerSolid }]}
                       >
-                        <Text style={styles.smallBtnText}>{t("Confirm Cancel", "Konfirmasi Batal")}</Text>
+                        <Text style={[styles.smallBtnText, { color: palette.onDanger }]}>
+                          {t("Confirm Cancel", "Konfirmasi Batal")}
+                        </Text>
                       </MotionPressable>
                     ) : (
                       <MotionPressable
@@ -1199,7 +1207,9 @@ export function WorkspaceHubTabView({
                   }}
                   style={[styles.smallPrimaryBtn, { backgroundColor: palette.accent }]}
                 >
-                  <Text style={styles.smallBtnText}>{t("Search", "Cari")}</Text>
+                  <Text style={[styles.smallBtnText, { color: palette.onAccent }]}>
+                    {t("Search", "Cari")}
+                  </Text>
                 </MotionPressable>
               </View>
             </View>
@@ -1237,7 +1247,9 @@ export function WorkspaceHubTabView({
                 }}
                 style={[styles.smallPrimaryBtn, { backgroundColor: palette.accent }]}
               >
-                <Text style={styles.smallBtnText}>+ {t("New Artifact", "Artifak Baru")}</Text>
+                <Text style={[styles.smallBtnText, { color: palette.onAccent }]}>
+                  + {t("New Artifact", "Artifak Baru")}
+                </Text>
               </MotionPressable>
               {activeArtifact && !editingArtifact ? (
                 <MotionPressable
@@ -1335,9 +1347,11 @@ export function WorkspaceHubTabView({
                         }
                       }
                     }}
-                    style={[styles.smallPrimaryBtn, { backgroundColor: palette.emerald }]}
+                    style={[styles.smallPrimaryBtn, { backgroundColor: palette.emeraldSolid }]}
                   >
-                    <Text style={[styles.smallBtnText, { color: "#05060A" }]}>{t("Save", "Simpan")}</Text>
+                    <Text style={[styles.smallBtnText, { color: palette.onEmerald }]}>
+                      {t("Save", "Simpan")}
+                    </Text>
                   </MotionPressable>
                 </View>
               </View>
@@ -1360,7 +1374,7 @@ export function WorkspaceHubTabView({
                     styles.filterChip,
                     {
                       borderColor: activeArtifact?.id === a.id ? palette.accent : palette.border,
-                      backgroundColor: activeArtifact?.id === a.id ? palette.accentSoft : palette.card,
+                      backgroundColor: activeArtifact?.id === a.id ? palette.accentSurface : palette.card,
                     },
                   ]}
                 >
@@ -1427,7 +1441,7 @@ const styles = StyleSheet.create({
   textAreaLarge: { minHeight: 140, textAlignVertical: "top", fontFamily: "monospace" },
   smallPrimaryBtn: { borderRadius: 10, paddingHorizontal: 11, paddingVertical: 8 },
   smallSecondaryBtn: { borderWidth: 1, borderRadius: 10, paddingHorizontal: 10, paddingVertical: 7 },
-  smallBtnText: { color: "#FFFFFF", fontSize: 11.5, fontWeight: "700" },
+  smallBtnText: { fontSize: 11.5, fontWeight: "700" },
   emptyText: { fontSize: 12.5, textAlign: "center", paddingVertical: 24 },
   codePreview: { fontSize: 12, lineHeight: 18 },
 });

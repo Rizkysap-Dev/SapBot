@@ -479,7 +479,7 @@ export function AgentInspectorModal({ visible, agent, client, onClose }: AgentIn
               onPress={() => void handleAddMemory()}
               style={[styles.addBtn, { backgroundColor: palette.accent }]}
             >
-              <Text style={{ color: palette.dockActiveFg, fontSize: 12, fontWeight: "700" }}>
+              <Text style={{ color: palette.onAccent, fontSize: 12, fontWeight: "700" }}>
                 {savingMem ? "..." : tr("Save", "Simpan")}
               </Text>
             </Pressable>
@@ -514,7 +514,7 @@ export function AgentInspectorModal({ visible, agent, client, onClose }: AgentIn
                 onPress={() => void handleApplyScopedCorrection(correctionMode)}
                 style={[styles.addBtn, { backgroundColor: palette.accent }]}
               >
-                <Text style={{ color: palette.dockActiveFg }}>
+                <Text style={{ color: palette.onAccent, fontSize: 12, fontWeight: "700" }}>
                   {tr("Apply reviewed correction", "Terapkan koreksi yang ditinjau")}
                 </Text>
               </Pressable>
@@ -580,7 +580,7 @@ export function AgentInspectorModal({ visible, agent, client, onClose }: AgentIn
                 },
               ]}
             >
-              <Text style={{ color: "#fff", fontSize: 12, fontWeight: "700" }}>
+              <Text style={{ color: palette.onAccent, fontSize: 12, fontWeight: "700" }}>
                 {installingSkill ? "..." : tr("Install", "Pasang")}
               </Text>
             </Pressable>

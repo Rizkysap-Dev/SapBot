@@ -1208,7 +1208,7 @@ export function HostTelemetryPolicySection({
                   (comfortBusy || !client) && styles.disabled,
                 ]}
               >
-                <Text style={[styles.pillBtnText, active && { color: "#FFFFFF", fontWeight: "700" }]}>
+                <Text style={[styles.pillBtnText, active && { color: palette.onAccent, fontWeight: "700" }]}>
                   {language === "en" ? opt.en : opt.idLabel}
                 </Text>
               </MotionPressable>
@@ -1305,7 +1305,7 @@ export function HostTelemetryPolicySection({
                   (comfortBusy || !client) && styles.disabled,
                 ]}
               >
-                <Text style={[styles.pillBtnText, active && { color: "#FFFFFF", fontWeight: "700" }]}>
+                <Text style={[styles.pillBtnText, active && { color: palette.onAccent, fontWeight: "700" }]}>
                   {language === "en" ? opt.en : opt.idLabel}
                 </Text>
               </MotionPressable>

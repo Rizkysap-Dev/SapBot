@@ -625,13 +625,13 @@ export function EstopAndMeetingsSection({
               {
                 flex: 1,
                 alignItems: "center",
-                borderColor: recording ? palette.danger : palette.accent,
-                backgroundColor: recording ? palette.danger : palette.surface,
+                borderColor: recording ? palette.dangerSolid : palette.accent,
+                backgroundColor: recording ? palette.dangerSolid : palette.surface,
               },
               (!client || summarizing) && styles.disabled,
             ]}
           >
-            <Text style={[styles.pillBtnText, recording && { color: "#FFFFFF" }]}>
+            <Text style={[styles.pillBtnText, recording && { color: palette.onDanger }]}>
               {summarizing
                 ? isEn
                   ? "Summarizing..."

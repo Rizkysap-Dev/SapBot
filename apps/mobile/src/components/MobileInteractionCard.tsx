@@ -555,14 +555,14 @@ function createStyles(palette: HorizonPalette) {
     actions: { flexDirection: "row", flexWrap: "wrap", gap: 8, marginTop: 2 },
     flexAction: { flex: 1, alignItems: "center" },
     emeraldBtn: {
-      backgroundColor: palette.emerald,
+      backgroundColor: palette.emeraldSolid,
       paddingHorizontal: 12,
       paddingVertical: 8,
       borderRadius: 10,
       alignItems: "center",
     },
     emeraldBtnText: {
-      color: isLight ? "#FFFFFF" : "#08090A",
+      color: palette.onEmerald,
       fontSize: 12,
       fontWeight: "700",
     },

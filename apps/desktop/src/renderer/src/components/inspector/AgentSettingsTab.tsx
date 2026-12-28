@@ -407,7 +407,7 @@ export function AgentSettingsTab({
                   <button
                     type="button"
                     onClick={() => onReviewGovernanceDraft(draft)}
-                    className="w-full rounded-lg bg-amber-500 px-2.5 py-1.5 text-[11px] font-semibold text-zinc-950 transition hover:bg-amber-400"
+                    className="w-full rounded-lg bg-amber-500 px-2.5 py-1.5 text-[11px] font-semibold text-[#090A0C] transition hover:bg-amber-400"
                   >
                     {t("Review Full Draft & Enter Admin PIN", "Tinjau Draf Penuh & Masukkan Admin PIN")}
                   </button>
@@ -807,7 +807,7 @@ export function AgentSettingsTab({
                     setConfirmDeleteAgent(false);
                     void onDeleteAgent(agent.id);
                   }}
-                  className="sapbot-solid-accent flex-1 rounded-xl bg-rose-600 py-1.5 text-xs font-semibold text-white hover:bg-rose-500"
+                  className="sapbot-solid-accent flex-1 rounded-xl bg-rose-600 py-1.5 text-xs font-semibold text-white hover:bg-rose-700"
                 >
                   {t("Confirm Delete", "Konfirmasi Hapus")}
                 </button>

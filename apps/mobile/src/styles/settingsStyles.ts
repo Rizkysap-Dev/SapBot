@@ -220,7 +220,7 @@ export function createSettingsStyles(palette: HorizonPalette) {
       paddingHorizontal: 12,
       paddingVertical: 10,
     },
-    errorBannerText: { color: isLight ? "#DC2626" : "#FCA5A5", fontSize: 12, flex: 1 },
+    errorBannerText: { color: isLight ? "#B91C1C" : "#FCA5A5", fontSize: 12, flex: 1 },
     agentChipsRow: { flexDirection: "row", gap: 6, paddingVertical: 2 },
     agentChip: {
       flexDirection: "row",
@@ -260,7 +260,7 @@ export function createSettingsStyles(palette: HorizonPalette) {
       alignItems: "center",
       marginTop: 4,
     },
-    dangerText: { color: isLight ? "#DC2626" : "#F05252", fontSize: 14, fontWeight: "700" },
+    dangerText: { color: isLight ? "#B91C1C" : "#F05252", fontSize: 14, fontWeight: "700" },
   });
 }
 

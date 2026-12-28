@@ -25,7 +25,6 @@ export function MemoryTab({
   memorySearchQuery,
   onChangeMemorySearchQuery,
   memorySearchHits,
-  resolvedColor,
   onAddMemory,
   onReloadMemories,
   onOpenMemoriesSubPage,
@@ -89,8 +88,7 @@ export function MemoryTab({
         <button
           type="submit"
           aria-label={t("Save memory", "Simpan memori")}
-          style={{ backgroundColor: resolvedColor }}
-          className="sapbot-solid-accent shrink-0 rounded-xl px-3 py-2 text-xs font-semibold text-white transition hover:brightness-110"
+          className="k3-cta-primary shrink-0 rounded-xl px-3 py-2 text-xs font-semibold transition"
         >
           <Plus className="h-3.5 w-3.5" />
         </button>

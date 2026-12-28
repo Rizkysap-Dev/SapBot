@@ -67,7 +67,9 @@ export function Voice3DTab({
             onClick={() => onToggleDictation?.()}
             disabled={!onToggleDictation}
             className={`shrink-0 inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[11px] font-semibold transition disabled:opacity-50 ${
-              dictating ? "bg-rose-500 text-white" : "bg-[#F5F7FA] text-[#05060A] hover:bg-white"
+              dictating
+                ? "sapbot-solid-accent bg-rose-600 text-white hover:bg-rose-700"
+                : "bg-[#F5F7FA] text-[#05060A] hover:bg-white"
             }`}
           >
             {dictating ? <MicOff className="h-3 w-3" /> : <Mic className="h-3 w-3" />}
