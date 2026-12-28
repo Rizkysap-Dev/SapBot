@@ -19,9 +19,11 @@ Object.assign(globalThis, {
 });
 mock.module("react-native", () => ({
   View: passthrough,
-  Text: passthrough,
+  Text: empty,
+  TextInput: empty,
   ScrollView: passthrough,
   ActivityIndicator: empty,
+  BackHandler: { addEventListener: () => ({ remove: noop }) },
   Platform: { OS: "ios" },
   AppState: { addEventListener: () => ({ remove: noop }) },
 }));
@@ -31,10 +33,28 @@ mock.module("expo-linking", () => ({
 }));
 mock.module("expo-router", () => ({ router: {}, Redirect: empty, Stack: { Screen: empty } }));
 local("i18n.ts", { useI18n: () => ({ language: "en", strings: {}, t: noop, setLanguage: noop }) });
-local("theme.ts", { useHorizonPalette: () => ({}), setMobileThemePreference: noop });
+local("theme.ts", {
+  useHorizonPalette: () => ({}),
+  useMobileThemePreference: () => "system",
+  setMobileThemePreference: noop,
+});
 local("styles/settingsStyles.ts", { createSettingsStyles: () => ({}) });
 local("components/AppPinLockGate.tsx", { useAppPinLock: () => ({}) });
-local("components/MobileMotion.tsx", { MotionPressable: empty });
+local("components/MobileIcons.tsx", { MobileIcon: empty });
+const pressHandlers = new Map<string, () => void>();
+local("components/MobileMotion.tsx", {
+  MotionEntrance: passthrough,
+  MotionPressable: ({
+    accessibilityLabel,
+    onPress,
+    children,
+  }: PropsWithChildren<{ accessibilityLabel?: string; onPress?: () => void }>) => {
+    if (accessibilityLabel && onPress) {
+      pressHandlers.set(accessibilityLabel, onPress);
+    }
+    return children ?? null;
+  },
+});
 local("components/MobileShell.tsx", { HorizonShell: passthrough });
 
 const seen: Record<string, unknown> = {};
@@ -239,9 +259,20 @@ if (scenario?.startsWith("outbox-")) {
 }
 const original = current;
 const oldSocket = sockets.get("A");
+const openCategory = async (label: string) => {
+  const press = pressHandlers.get(label);
+  if (!press) throw new Error(`Missing category press handler: ${label}`);
+  await act(async () => press());
+};
+const backToSettings = async () => {
+  const back = pressHandlers.get("Back to Settings");
+  if (back) await act(async () => back());
+};
 const unpair = scenario === "unpair" || scenario === "confirmed" ? original.unpair() : null;
 if (scenario === "reload") {
+  await openCategory("Host & Devices");
   await act(async () => reload());
+  await backToSettings();
 } else if (scenario !== "confirmed") {
   await act(async () => original.switchHost("B"));
 }
@@ -269,6 +300,14 @@ if (scenario === "socket") {
     oldSocket.state("connected");
     sockets.get("B").state("connected");
   });
+}
+if (current.host) {
+  await openCategory("Host & Devices");
+  await backToSettings();
+  await openCategory("AI Providers & Vault");
+  await backToSettings();
+  await openCategory("Meetings & Audit Log");
+  await backToSettings();
 }
 console.log(
   JSON.stringify({

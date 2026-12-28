@@ -83,6 +83,16 @@ describe("Mobile WCAG 2.1 button & surface contrast audit", () => {
         ["surface / textMuted", palette.surface, palette.textMuted],
         ["card / danger status text", palette.card, palette.danger],
         ["surface / danger status text", palette.surface, palette.danger],
+        [
+          "card / settings category ok summary",
+          palette.card,
+          palette.mode === "light" ? "#047857" : palette.emerald,
+        ],
+        [
+          "card / settings category warn summary",
+          palette.card,
+          palette.mode === "light" ? "#92400E" : palette.amber,
+        ],
       ];
 
       for (const [label, bg, fg, minRatio = 4.5] of pairs) {
