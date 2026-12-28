@@ -734,11 +734,87 @@ async function isIndexedDocumentFreshOnDisk(
   }
 }
 
+export interface KnowledgeSearchDiagnostics {
+  autoIndex: boolean;
+  reindexed: boolean;
+  sourceFilter: KnowledgeSourceKind | "all";
+  obsidianConfigured: boolean;
+  obsidianVaultExists: boolean;
+  totalIndexedDocuments: number;
+  indexedDocumentsInScope: number;
+  indexedBySource: Record<string, number>;
+  lastIndexedAt: string | null;
+  indexAgeSeconds: number | null;
+  staleDocumentCount: number;
+  missingDocumentCount: number;
+  unindexedFileCount: number;
+  filteredOutStaleHitCount: number;
+  status: "ok" | "empty" | "stale_index" | "unindexed_sources" | "unconfigured";
+  hint?: string;
+}
+
+export interface KnowledgeSearchWithDiagnosticsResult {
+  hits: KnowledgeSearchHit[];
+  diagnostics: KnowledgeSearchDiagnostics;
+}
+
+async function countUnindexedFilesInScope(params: {
+  db: SapBotDatabase;
+  workspaceManager: WorkspaceManager;
+  sourceKind?: KnowledgeSourceKind;
+  indexedPaths: ReadonlySet<string>;
+}): Promise<number> {
+  const config = params.db.getKnowledgeSyncConfig();
+  const discoveredPaths = new Set<string>();
+
+  if (
+    (!params.sourceKind || params.sourceKind === "obsidian") &&
+    config.obsidianVaultPath &&
+    (await exists(config.obsidianVaultPath))
+  ) {
+    const obsRes = await discoverFilesInRoot({
+      rootDir: config.obsidianVaultPath,
+      sourceKind: "obsidian",
+      sharedRoot: params.workspaceManager.sharedRoot,
+      maxFiles: MAX_FILES_PER_SCAN,
+    });
+    for (const file of obsRes.files) {
+      discoveredPaths.add(file.absPath);
+    }
+  }
+
+  if (!params.sourceKind || params.sourceKind === "shared") {
+    const sharedDocsDir = path.join(params.workspaceManager.sharedRoot, "Shared");
+    const effectiveSharedRoot = (await exists(sharedDocsDir))
+      ? sharedDocsDir
+      : params.workspaceManager.sharedRoot;
+    const sharedRes = await discoverFilesInRoot({
+      rootDir: effectiveSharedRoot,
+      sourceKind: "shared",
+      sharedRoot: params.workspaceManager.sharedRoot,
+      maxFiles: MAX_FILES_PER_SCAN,
+    });
+    for (const file of sharedRes.files) {
+      discoveredPaths.add(file.absPath);
+    }
+  }
+
+  let unindexed = 0;
+  for (const absPath of discoveredPaths) {
+    if (!params.indexedPaths.has(absPath)) {
+      unindexed += 1;
+    }
+  }
+  return unindexed;
+}
+
 /**
  * Hybrid RAG search over indexed Obsidian + `Shared/` documents combining SQLite FTS5 BM25
- * and Cosine Vector Similarity via Reciprocal Rank Fusion (RRF), returning exact file & line citations.
+ * and Cosine Vector Similarity via Reciprocal Rank Fusion (RRF), returning both cited hits
+ * and read-only index freshness/coverage diagnostics without mutating existing indexes when
+ * `autoIndex` is false.
  */
-export async function searchKnowledgeBase(params: {
+export async function searchKnowledgeBaseWithDiagnostics(params: {
   db: SapBotDatabase;
   workspaceManager: WorkspaceManager;
   query: string;
@@ -746,13 +822,55 @@ export async function searchKnowledgeBase(params: {
   sourceKind?: KnowledgeSourceKind;
   autoIndex?: boolean;
   embeddingConfig?: EmbeddingProviderConfig;
-}): Promise<KnowledgeSearchHit[]> {
+}): Promise<KnowledgeSearchWithDiagnosticsResult> {
   const query = params.query.trim();
   const limit = Math.max(1, Math.min(30, Math.floor(params.limit ?? 8)));
-  if (!query) return [];
+  const autoIndex = params.autoIndex !== false;
+  const sourceFilter: KnowledgeSourceKind | "all" = params.sourceKind ?? "all";
+  const config = params.db.getKnowledgeSyncConfig();
+  const obsidianConfigured = Boolean(config.obsidianVaultPath?.trim());
+  const obsidianVaultExists = Boolean(config.obsidianVaultPath && (await exists(config.obsidianVaultPath)));
+
+  const buildEmptyDiagnostics = (
+    overrides?: Partial<KnowledgeSearchDiagnostics>,
+  ): KnowledgeSearchDiagnostics => {
+    const ragStatus = getKnowledgeRagStatus({
+      db: params.db,
+      workspaceManager: params.workspaceManager,
+    });
+    const lastMs = ragStatus.lastIndexedAt ? Date.parse(ragStatus.lastIndexedAt) : Number.NaN;
+    const indexAgeSeconds = Number.isFinite(lastMs)
+      ? Math.max(0, Math.round((Date.now() - lastMs) / 1000))
+      : null;
+    const indexedDocumentsInScope = params.sourceKind
+      ? Number(ragStatus.bySource[params.sourceKind] ?? 0)
+      : ragStatus.totalDocuments;
+    return {
+      autoIndex,
+      reindexed: false,
+      sourceFilter,
+      obsidianConfigured,
+      obsidianVaultExists,
+      totalIndexedDocuments: ragStatus.totalDocuments,
+      indexedDocumentsInScope,
+      indexedBySource: ragStatus.bySource,
+      lastIndexedAt: ragStatus.lastIndexedAt,
+      indexAgeSeconds,
+      staleDocumentCount: 0,
+      missingDocumentCount: 0,
+      unindexedFileCount: 0,
+      filteredOutStaleHitCount: 0,
+      status: "empty",
+      ...overrides,
+    };
+  };
+
+  if (!query) {
+    return { hits: [], diagnostics: buildEmptyDiagnostics() };
+  }
 
   let reindexedThisCall = false;
-  if (params.autoIndex !== false) {
+  if (autoIndex) {
     const status = getKnowledgeRagStatus({
       db: params.db,
       workspaceManager: params.workspaceManager,
@@ -769,9 +887,18 @@ export async function searchKnowledgeBase(params: {
     }
   }
 
-  const runQueryPass = async (allowReindexOnDrift: boolean): Promise<KnowledgeSearchHit[]> => {
+  const runQueryPass = async (
+    allowReindexOnDrift: boolean,
+  ): Promise<{
+    hits: KnowledgeSearchHit[];
+    staleDocumentCount: number;
+    missingDocumentCount: number;
+    filteredOutStaleHitCount: number;
+    indexedPaths: Set<string>;
+  }> => {
     const docs = params.db.knowledgeRag.listDocuments(params.sourceKind);
     const docById = new Map(docs.map((d) => [d.id, d]));
+    const indexedPaths = new Set(docs.map((d) => d.filePath));
 
     // 1. FTS5 BM25 retrieval
     const ftsHits = params.db.knowledgeRag.searchChunksFts(query, {
@@ -860,25 +987,27 @@ export async function searchKnowledgeBase(params: {
     // Verify source file existence & version (mtime + size) before returning citations.
     // Also detect newly modified/deleted indexed docs even if the new content hasn't been indexed yet.
     const freshnessCache = new Map<string, "fresh" | "changed" | "missing">();
-    let driftDetected = false;
+    let staleDocumentCount = 0;
+    let missingDocumentCount = 0;
     for (const doc of docs) {
       const state = await isIndexedDocumentFreshOnDisk(doc, doc.filePath);
       freshnessCache.set(doc.id, state);
-      if (state !== "fresh") {
-        driftDetected = true;
-      }
+      if (state === "changed") staleDocumentCount += 1;
+      else if (state === "missing") missingDocumentCount += 1;
     }
 
-    if (driftDetected && allowReindexOnDrift) {
+    if ((staleDocumentCount > 0 || missingDocumentCount > 0) && allowReindexOnDrift) {
       await reindexKnowledgeBase({
         db: params.db,
         workspaceManager: params.workspaceManager,
         embeddingConfig: params.embeddingConfig,
       });
+      reindexedThisCall = true;
       return runQueryPass(false);
     }
 
     const out: KnowledgeSearchHit[] = [];
+    let filteredOutStaleHitCount = 0;
     for (const item of ranked) {
       const ch = chunkById.get(item.id);
       if (!ch) continue;
@@ -888,7 +1017,10 @@ export async function searchKnowledgeBase(params: {
         state = await isIndexedDocumentFreshOnDisk(doc, ch.filePath);
         freshnessCache.set(ch.documentId, state);
       }
-      if (state !== "fresh") continue;
+      if (state !== "fresh") {
+        filteredOutStaleHitCount += 1;
+        continue;
+      }
 
       const hasBm25 = bm25ScoreById.has(ch.id);
       const hasVec = vectorScoreById.has(ch.id);
@@ -913,8 +1045,77 @@ export async function searchKnowledgeBase(params: {
       if (out.length >= limit) break;
     }
 
-    return out;
+    return {
+      hits: out,
+      staleDocumentCount,
+      missingDocumentCount,
+      filteredOutStaleHitCount,
+      indexedPaths,
+    };
   };
 
-  return runQueryPass(params.autoIndex !== false && !reindexedThisCall);
+  const pass = await runQueryPass(autoIndex && !reindexedThisCall);
+  const unindexedFileCount = await countUnindexedFilesInScope({
+    db: params.db,
+    workspaceManager: params.workspaceManager,
+    sourceKind: params.sourceKind,
+    indexedPaths: pass.indexedPaths,
+  });
+
+  let status: KnowledgeSearchDiagnostics["status"];
+  let hint: string | undefined;
+
+  if (params.sourceKind === "obsidian" && (!obsidianConfigured || !obsidianVaultExists)) {
+    status = "unconfigured";
+    hint = !obsidianConfigured
+      ? "Obsidian vault path is not configured in Knowledge Sync settings."
+      : "Configured Obsidian vault directory does not exist on disk.";
+  } else if (pass.hits.length > 0) {
+    status = "ok";
+    if (pass.staleDocumentCount > 0 || pass.missingDocumentCount > 0 || unindexedFileCount > 0) {
+      hint = `Some files in scope are out of sync with the index (${pass.staleDocumentCount} modified, ${pass.missingDocumentCount} missing, ${unindexedFileCount} unindexed). Re-run with autoIndex=true or reindex after verifying embedding settings.`;
+    }
+  } else if (
+    pass.staleDocumentCount > 0 ||
+    pass.missingDocumentCount > 0 ||
+    pass.filteredOutStaleHitCount > 0
+  ) {
+    status = "stale_index";
+    hint = `Index drift detected (${pass.staleDocumentCount} modified, ${pass.missingDocumentCount} missing, ${pass.filteredOutStaleHitCount} matched hit(s) filtered out) while autoIndex=${String(autoIndex)}. Re-run with autoIndex=true or reindex after verifying embedding settings.`;
+  } else if (unindexedFileCount > 0) {
+    status = "unindexed_sources";
+    hint = `Found ${unindexedFileCount} indexable file(s) on disk not yet in the index while autoIndex=${String(autoIndex)}. Re-run with autoIndex=true or reindex after verifying embedding settings.`;
+  } else {
+    status = "empty";
+  }
+
+  return {
+    hits: pass.hits,
+    diagnostics: buildEmptyDiagnostics({
+      reindexed: reindexedThisCall,
+      staleDocumentCount: pass.staleDocumentCount,
+      missingDocumentCount: pass.missingDocumentCount,
+      unindexedFileCount,
+      filteredOutStaleHitCount: pass.filteredOutStaleHitCount,
+      status,
+      ...(hint ? { hint } : {}),
+    }),
+  };
+}
+
+/**
+ * Hybrid RAG search over indexed Obsidian + `Shared/` documents combining SQLite FTS5 BM25
+ * and Cosine Vector Similarity via Reciprocal Rank Fusion (RRF), returning exact file & line citations.
+ */
+export async function searchKnowledgeBase(params: {
+  db: SapBotDatabase;
+  workspaceManager: WorkspaceManager;
+  query: string;
+  limit?: number;
+  sourceKind?: KnowledgeSourceKind;
+  autoIndex?: boolean;
+  embeddingConfig?: EmbeddingProviderConfig;
+}): Promise<KnowledgeSearchHit[]> {
+  const result = await searchKnowledgeBaseWithDiagnostics(params);
+  return result.hits;
 }

@@ -13,7 +13,7 @@ import {
   type WsServerEvent,
 } from "@sapbot/contracts";
 import type { TurnHistoryEntry } from "../providers/driver.js";
-import { ensureMemoryEmbedding } from "../services/hybrid-memory-service.js";
+import { ensureMemoryEmbedding, isMemoryActive } from "../services/hybrid-memory-service.js";
 import { installSkillMarkdown } from "../services/instance-transfer.js";
 import type { MacNodeTriggerOrigin } from "../services/mac-node-hub.js";
 import {
@@ -759,20 +759,13 @@ export class CompactionAndReviewService {
     const embCfg = this.deps.db.resolveEmbeddingProviderConfig();
     const hasRemoteEmbed = Boolean(embCfg.openaiApiKey || embCfg.geminiApiKey || embCfg.ollamaBaseUrl);
     const allAgentMemories = this.deps.db.listMemories(agent.id);
-    const existingMemoryContents = allAgentMemories.map((m) => m.content);
+    const reviewNowMs = Date.now();
+    const activeAgentMemories = allAgentMemories.filter((m) => isMemoryActive(m, reviewNowMs));
+    const existingMemoryContents = activeAgentMemories.map((m) => m.content);
     const targetChannelId = channelId ?? null;
     const targetThreadId = channelId ? null : (threadId ?? null);
-    const reviewNowMs = Date.now();
-    const scopedActiveMemoryContents = allAgentMemories
+    const scopedActiveMemoryContents = activeAgentMemories
       .filter((m) => {
-        if (m.supersededById) return false;
-        if (
-          m.validUntil &&
-          Number.isFinite(Date.parse(m.validUntil)) &&
-          Date.parse(m.validUntil) <= reviewNowMs
-        ) {
-          return false;
-        }
         return (
           (m.scope ?? "private") === originScope &&
           (m.channelId ?? null) === targetChannelId &&
@@ -814,7 +807,9 @@ export class CompactionAndReviewService {
       const existingProfile =
         this.deps.db
           .listMemories(agent.id)
-          .find((m) => m.tags.some((t) => t.toLowerCase() === "user-profile"))?.content ?? "";
+          .find(
+            (m) => isMemoryActive(m, reviewNowMs) && m.tags.some((t) => t.toLowerCase() === "user-profile"),
+          )?.content ?? "";
       updatedProfile = extractUserProfileUpdates(trimmedPrompt, existingProfile);
       if (updatedProfile) {
         const profileMem = this.deps.db.upsertTaggedSingletonMemory(
@@ -1055,8 +1050,10 @@ export class CompactionAndReviewService {
     parentSystemPrompt?: string;
     expectedGeneration: number;
   }): Promise<void> {
+    const nowMs = Date.now();
     const existingContents = this.deps.db
       .listMemories(params.agent.id)
+      .filter((m) => isMemoryActive(m, nowMs))
       .slice(0, 60)
       .map((m) => m.content);
     const existingSnippet = existingContents

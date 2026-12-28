@@ -254,17 +254,43 @@ export class SapBotToolEngine {
   }
 
   #createToolSearchBuiltin(): BuiltinTool {
+    const MAX_TOOL_SEARCH_LIMIT = 50;
+    const encodeCursor = (offset: number, query: string, source: string): string =>
+      Buffer.from(JSON.stringify({ v: 1, o: offset, q: query, s: source }), "utf8").toString("base64url");
+    const decodeCursor = (raw: string, expectedQuery: string, expectedSource: string): number => {
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(Buffer.from(raw.trim(), "base64url").toString("utf8"));
+      } catch {
+        throw new Error("Invalid tool_search pagination cursor.");
+      }
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+        throw new Error("Invalid tool_search pagination cursor.");
+      }
+      const record = parsed as Record<string, unknown>;
+      if (record.v !== 1 || typeof record.o !== "number" || !Number.isInteger(record.o) || record.o < 0) {
+        throw new Error("Invalid tool_search pagination cursor.");
+      }
+      if (record.q !== expectedQuery || record.s !== expectedSource) {
+        throw new Error(
+          "tool_search cursor does not match the current query/source; restart pagination without cursor.",
+        );
+      }
+      return record.o;
+    };
+
     return {
       name: "tool_search",
       description:
-        "Search and unlock deferred builtin & connected MCP tools (including Gmail/Calendar/Drive/Sheets, GitHub PRs/issues/code search, LinkedIn, Composio 250+ apps, macOS Apple Apps, RSS/Atom feeds, PDF/Office/OCR documents, Git diffs/patches, AI image/voice media generation, interactive artifacts, SQL tables, routines/workflows, governance `list_governance_drafts`, hosted sites, Mac Node remote tools, vault/secrets, multi-agent channels/delegation, and skill authoring) by keyword or capability.",
+        "Search and unlock deferred builtin & connected MCP tools (including Gmail/Calendar/Drive/Sheets, GitHub PRs/issues/code search, LinkedIn, Composio 250+ apps, macOS Apple Apps, RSS/Atom feeds, PDF/Office/OCR documents, Git diffs/patches, AI image/voice media generation, interactive artifacts, SQL tables, routines/workflows, governance `list_governance_drafts`, hosted sites, Mac Node remote tools, vault/secrets, multi-agent channels/delegation, and skill authoring) by keyword or capability. Supports paginated browsing via cursor or offset.",
       risk: "read",
       parameters: {
         type: "object",
         properties: {
           query: {
             type: "string",
-            description: "Keyword, capability, or tool name fragment to search for (leave empty to list all)",
+            description:
+              "Keyword, capability, or tool name fragment to search for (leave empty to browse paginated inventory; up to 50 tools per page, pass nextCursor or offset to continue)",
           },
           source: {
             type: "string",
@@ -273,7 +299,15 @@ export class SapBotToolEngine {
           },
           limit: {
             type: "number",
-            description: "Maximum number of matching tools to return (default: 15)",
+            description: "Maximum number of matching tools to return per page (default: 15, max: 50)",
+          },
+          offset: {
+            type: "number",
+            description: "Zero-based pagination offset into matching tools (default: 0)",
+          },
+          cursor: {
+            type: "string",
+            description: "Opaque pagination cursor returned as nextCursor by a previous tool_search call",
           },
         },
       },
@@ -282,8 +316,23 @@ export class SapBotToolEngine {
           .trim()
           .toLowerCase();
         const terms = rawQuery.split(/\s+/).filter(Boolean);
-        const sourceFilter = String(args.source ?? "all").toLowerCase();
-        const limit = Math.min(50, Math.max(1, Number(args.limit ?? 15)));
+        const rawSource = String(args.source ?? "all")
+          .trim()
+          .toLowerCase();
+        const sourceFilter =
+          rawSource === "builtin" || rawSource === "mcp" || rawSource === "all" ? rawSource : "all";
+        const rawLimit = Number(args.limit);
+        const limit = Math.min(
+          MAX_TOOL_SEARCH_LIMIT,
+          Math.max(1, Number.isFinite(rawLimit) ? Math.floor(rawLimit) : 15),
+        );
+        const rawCursor = typeof args.cursor === "string" && args.cursor.trim() ? args.cursor.trim() : "";
+        const rawOffset = Number(args.offset);
+        const effectiveOffset = rawCursor
+          ? decodeCursor(rawCursor, rawQuery, sourceFilter)
+          : Number.isFinite(rawOffset) && rawOffset > 0
+            ? Math.floor(rawOffset)
+            : 0;
 
         interface CandidateMatch {
           name: string;
@@ -348,22 +397,35 @@ export class SapBotToolEngine {
           }
         }
 
-        matches.sort((a, b) => b.score - a.score || a.name.localeCompare(b.name));
-        const selectedMatches = matches.slice(0, limit);
+        matches.sort(
+          (a, b) => b.score - a.score || a.name.localeCompare(b.name) || a.source.localeCompare(b.source),
+        );
+        const selectedMatches = matches.slice(effectiveOffset, effectiveOffset + limit);
         if (terms.length > 0) {
           for (const item of selectedMatches) {
             this.unlockToolForScope(ctx.agent.id, ctx.threadId, item.name);
           }
         }
         const selected = selectedMatches.map(({ score: _score, ...rest }) => rest);
+        const nextIdx = effectiveOffset + selected.length;
+        const hasMore = nextIdx < matches.length;
+        const nextOffset = hasMore ? nextIdx : null;
+        const nextCursor = hasMore ? encodeCursor(nextIdx, rawQuery, sourceFilter) : null;
 
         return JSON.stringify(
           {
             query: rawQuery,
+            source: sourceFilter,
             totalMatches: matches.length,
             returnedCount: selected.length,
+            offset: effectiveOffset,
+            limit,
+            maxLimit: MAX_TOOL_SEARCH_LIMIT,
+            hasMore,
+            nextOffset,
+            nextCursor,
             usageNote:
-              "If a discovered MCP tool is not directly callable in your active tool list, call it using `call_mcp_tool` with `{ toolName, arguments }`.",
+              "Results are paginated (max 50 per page); pass `cursor: nextCursor` or `offset: nextOffset` to fetch additional pages. If a discovered MCP tool is not directly callable in your active tool list, call it using `call_mcp_tool` with `{ toolName, arguments }`.",
             tools: selected,
           },
           null,
