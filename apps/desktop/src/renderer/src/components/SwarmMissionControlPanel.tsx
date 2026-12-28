@@ -7,7 +7,7 @@ import type {
 } from "@sapbot/contracts";
 import { Bot, GitBranch, Globe, Play, Plus, RefreshCw, Send, Square, Trash2, Users } from "lucide-react";
 import type React from "react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useI18n } from "../i18n";
 import { K3Checkbox } from "./K3Primitives.js";
 import { K3SegmentControl, K3StatusDot, type K3StatusTone } from "./ui/HorizonPrimitives";
@@ -35,6 +35,8 @@ export function SwarmMissionControlPanel({
   agents,
   onFlash,
 }: SwarmMissionControlPanelProps): React.JSX.Element {
+  const onFlashRef = useRef(onFlash);
+  onFlashRef.current = onFlash;
   const { t } = useI18n();
   const [subView, setSubView] = useState<"swarms" | "external">("swarms");
 
@@ -96,27 +98,22 @@ export function SwarmMissionControlPanel({
       const list = await window.sapbot.listSwarmSessions(30);
       setSwarms(list);
       const first = list[0];
-      if (first && !selectedSwarmId) {
-        setSelectedSwarmId(first.id);
-      }
+      if (first) setSelectedSwarmId((current) => current ?? first.id);
     } catch (err) {
-      onFlash(err instanceof Error ? err.message : String(err));
+      onFlashRef.current(err instanceof Error ? err.message : String(err));
     } finally {
       setLoadingSwarms(false);
     }
-  }, [onFlash, selectedSwarmId]);
+  }, []);
 
-  const loadDetail = useCallback(
-    async (id: string) => {
-      try {
-        const detail = await window.sapbot.getSwarmDetail(id);
-        setSelectedDetail(detail);
-      } catch (err) {
-        onFlash(err instanceof Error ? err.message : String(err));
-      }
-    },
-    [onFlash],
-  );
+  const loadDetail = useCallback(async (id: string) => {
+    try {
+      const detail = await window.sapbot.getSwarmDetail(id);
+      setSelectedDetail(detail);
+    } catch (err) {
+      onFlashRef.current(err instanceof Error ? err.message : String(err));
+    }
+  }, []);
 
   const loadExternalAgents = useCallback(async () => {
     setLoadingExternal(true);
@@ -124,11 +121,11 @@ export function SwarmMissionControlPanel({
       const list = await window.sapbot.listExternalAgents();
       setExternalAgents(list);
     } catch (err) {
-      onFlash(err instanceof Error ? err.message : String(err));
+      onFlashRef.current(err instanceof Error ? err.message : String(err));
     } finally {
       setLoadingExternal(false);
     }
-  }, [onFlash]);
+  }, []);
 
   useEffect(() => {
     if (subView === "swarms") {
@@ -146,9 +143,9 @@ export function SwarmMissionControlPanel({
     void loadDetail(selectedSwarmId);
   }, [selectedSwarmId, loadDetail]);
 
-  // Poll active swarm every 3s while running
+  const isRunning = selectedDetail?.status === "running";
   useEffect(() => {
-    if (subView !== "swarms" || !selectedSwarmId || !selectedDetail || selectedDetail.status !== "running") {
+    if (subView !== "swarms" || !selectedSwarmId || !isRunning) {
       return;
     }
     const timer = window.setInterval(() => {
@@ -156,7 +153,7 @@ export function SwarmMissionControlPanel({
       void loadSwarms();
     }, 3000);
     return () => window.clearInterval(timer);
-  }, [subView, selectedSwarmId, selectedDetail, loadDetail, loadSwarms]);
+  }, [subView, selectedSwarmId, isRunning, loadDetail, loadSwarms]);
 
   const handleLaunchSwarm = async (e: React.FormEvent) => {
     e.preventDefault();

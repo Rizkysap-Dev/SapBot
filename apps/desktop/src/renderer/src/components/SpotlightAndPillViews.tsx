@@ -1,6 +1,5 @@
 import type {
   Agent,
-  EstopStatus,
   MeetingNoteRecord,
   PersonalSettings,
   ScreenContextCaptureResult,
@@ -32,6 +31,7 @@ import {
   type SpotlightQuickActionId,
   spotlightSource,
 } from "../../../shared/productivity-helpers.js";
+import { emptyPill, subscribeStatusPill } from "../../../shared/status-pill.js";
 import { type ActiveMeetingRecorderHandle, startMeetingAudioRecording } from "../lib/meeting-recorder.js";
 import { BotAvatar } from "./BotAvatar.js";
 import { K3Checkbox } from "./K3Primitives.js";
@@ -874,68 +874,21 @@ export function QuickSpotlightHud() {
 }
 
 export function NonFocusStatusPillHud() {
-  const [agents, setAgents] = useState<Agent[]>([]);
-  const [estop, setEstop] = useState<EstopStatus | null>(null);
-  const [openInteractionsCount, setOpenInteractionsCount] = useState(0);
-  const [language, setLanguage] = useState<"en" | "id">("id");
+  const [{ agents, estop, pending, language }, setSnapshot] = useState(emptyPill);
+  const openInteractionsCount = pending.size;
   const isId = language !== "en";
 
-  const sync = useCallback(async () => {
-    try {
-      const [list, estopStatus, interactions, personal] = await Promise.all([
-        window.sapbot.listAgents(),
-        window.sapbot.getEstopStatus(),
-        window.sapbot.listInteractions(),
-        window.sapbot.getPersonalSettings().catch(() => null),
-      ]);
-      setAgents(list);
-      setEstop(estopStatus);
-      setOpenInteractionsCount(interactions.length);
-      if (personal?.language === "en" || personal?.language === "id") {
-        setLanguage(personal.language);
-      }
-    } catch {
-      // Ignore sync race
-    }
-  }, []);
-
   useEffect(() => {
-    const syncIfVisible = () => {
-      if (typeof document === "undefined" || !document.hidden) {
-        void sync();
-      }
-    };
-    syncIfVisible();
-    const offStream = window.sapbot.onStreamEvent((event) => {
-      if (
-        event.type === "agent.upserted" ||
-        event.type === "agent.deleted" ||
-        event.type === "interaction.requested" ||
-        event.type === "interaction.resolved" ||
-        event.type === "estop.updated"
-      ) {
-        syncIfVisible();
-      }
-    });
-    const offRemoteConn = window.sapbot.remote?.onConnectionState(() => {
-      syncIfVisible();
-    });
-    const onVisibility = () => {
-      if (!document.hidden) {
-        void sync();
-      }
-    };
-    document.addEventListener("visibilitychange", onVisibility);
-    const timer = setInterval(() => {
-      syncIfVisible();
-    }, 8_000);
+    const pill = subscribeStatusPill(window.sapbot, () => !document.hidden, setSnapshot);
+    const sync = () => void pill.sync();
+    document.addEventListener("visibilitychange", sync);
+    const timer = setInterval(sync, 45_000);
     return () => {
-      offStream();
-      offRemoteConn?.();
-      document.removeEventListener("visibilitychange", onVisibility);
+      pill.dispose();
+      document.removeEventListener("visibilitychange", sync);
       clearInterval(timer);
     };
-  }, [sync]);
+  }, []);
 
   const runningAgents = useMemo(() => agents.filter((a) => a.status === "running"), [agents]);
   const primaryRunning = runningAgents[0] ?? null;

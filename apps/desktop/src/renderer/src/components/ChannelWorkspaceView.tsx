@@ -1624,8 +1624,7 @@ export function ChannelWorkspaceView({
       if (loadFailedRef.current) {
         const matchesChannel =
           (event.type === "channel.message" && event.message.channelId === channel.id) ||
-          ((event.type === "channel.agent.status" || event.type === "channel.agent.delta") &&
-            event.channelId === channel.id);
+          (event.type === "channel.agent.status" && event.channelId === channel.id);
         if (matchesChannel) {
           void loadMessages();
         }

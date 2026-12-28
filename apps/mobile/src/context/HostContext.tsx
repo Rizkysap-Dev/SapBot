@@ -242,6 +242,7 @@ export function HostProvider({ children }: PropsWithChildren) {
   const authErrorRef = useRef<string | null>(authError);
   authErrorRef.current = authError;
   const failoverInFlightRef = useRef(false);
+  const lastFailoverRef = useRef<{ epoch: number; at: number } | null>(null);
   const chatVoiceBusyRef = useRef(false);
   const appStateRef = useRef<AppStateStatus | string | null | undefined>(AppState.currentState);
 
@@ -712,10 +713,7 @@ export function HostProvider({ children }: PropsWithChildren) {
       const activeClient = clientRef.current;
       if (!activeClient) return;
       void (async () => {
-        const cur = hostRef.current;
-        if (cur && (cur.fallbackUrls?.length ?? 0) > 0 && cur.routeMode !== "pinned") {
-          await runRouteFailover().catch(() => {});
-        }
+        // Probe the current connection first. Repeated failures trigger route discovery.
         if (connectionStateRef.current === "connected") {
           await refreshAgents().catch(() => {});
           if (clientRef.current !== activeClient) return;
@@ -755,7 +753,7 @@ export function HostProvider({ children }: PropsWithChildren) {
         g.removeEventListener("online", onWebOnline);
       }
     };
-  }, [client, refreshAgents, refreshGovernanceDrafts, refreshInteractions, runRouteFailover]);
+  }, [client, refreshAgents, refreshGovernanceDrafts, refreshInteractions]);
 
   useEffect(() => {
     if (!client) {
@@ -857,12 +855,15 @@ export function HostProvider({ children }: PropsWithChildren) {
           if (isStale()) return;
           setAuthError(reason);
         },
-        () => {
-          if (isStale()) return;
+        (attempt) => {
+          if (isStale() || attempt < 2 || manualChange.current || failoverInFlightRef.current) return;
           const cur = hostRef.current;
-          if (cur && (cur.fallbackUrls?.length ?? 0) > 0 && cur.routeMode !== "pinned") {
-            void runRouteFailover().catch(() => {});
-          }
+          if (!cur?.fallbackUrls?.length || cur.routeMode === "pinned") return;
+          const now = Date.now();
+          const last = lastFailoverRef.current;
+          if (last && last.epoch === hostEpoch.current && now - last.at < 30_000) return;
+          lastFailoverRef.current = { epoch: hostEpoch.current, at: now };
+          void runRouteFailover().catch(() => {});
         },
       );
     } catch (err) {

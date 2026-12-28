@@ -42,7 +42,7 @@ import {
   X,
 } from "lucide-react";
 import type React from "react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { RemoteConnectionState } from "../../../shared/desktop-api.js";
 import { useI18n } from "../i18n";
 import { formatFileSize } from "../utils/account-format";
@@ -416,7 +416,7 @@ export function WindowPagesView({
     };
   }, [page, librarySourceTab, agentIdsKey]);
 
-  const flash = (msg: string, tone?: "success" | "error") => {
+  const flash = useCallback((msg: string, tone?: "success" | "error") => {
     const inferredTone: "success" | "error" =
       tone ??
       (/failed|error|denied|invalid|required|must|cannot|unable|timeout|assign an agent|create an agent|gagal|ditolak|salah|tidak valid|wajib|harus|tidak dapat|pilih agen|buat agen/i.test(
@@ -433,7 +433,7 @@ export function WindowPagesView({
         3600,
       );
     }
-  };
+  }, []);
 
   const handleExportRoutinesIcs = async () => {
     try {

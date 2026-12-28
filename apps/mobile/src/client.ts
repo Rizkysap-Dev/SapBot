@@ -177,6 +177,11 @@ const DEFAULT_REQUEST_TIMEOUT_MS = 15_000;
 const UPLOAD_REQUEST_TIMEOUT_MS = 45_000;
 const WS_TICKET_TIMEOUT_MS = 3_000;
 
+function reconnectDelayMs(attempt: number): number {
+  const base = Math.min(30_000, 1500 * 2 ** Math.min(attempt, 5));
+  return Math.min(30_000, Math.round(base * (0.8 + Math.random() * 0.4)));
+}
+
 async function publicRequest<T>(
   baseUrl: string,
   path: string,
@@ -512,6 +517,7 @@ export class SapBotMobileClient {
     return this.request<WsTicketResponse>("/api/auth/ws-ticket", {
       method: "POST",
       timeoutMs: WS_TICKET_TIMEOUT_MS,
+      skipAdminPinPrompt: true,
     });
   }
 
@@ -1603,6 +1609,17 @@ export class SapBotMobileClient {
       .replace(/^http:/i, "ws:")
       .replace(/^https:/i, "wss:");
 
+    const scheduleReconnect = () => {
+      if (closedByCaller || reconnectTimer !== null) return;
+      const delayMs = reconnectDelayMs(reconnectAttempt++);
+      reconnectTimer = setTimeout(() => {
+        reconnectTimer = null;
+        void connect();
+      }, delayMs);
+      onStateChange?.("disconnected");
+      onReconnectDisconnect?.(reconnectAttempt);
+    };
+
     const connect = async () => {
       if (closedByCaller) return;
       onStateChange?.("connecting");
@@ -1610,21 +1627,29 @@ export class SapBotMobileClient {
       let ticket: string | null = null;
       try {
         const res = await this.requestWsTicket();
-        ticket = res.ticket;
+        ticket = res.ticket?.trim() || null;
+        if (!ticket) return scheduleReconnect();
       } catch (err) {
+        if (closedByCaller) return;
         if (err instanceof BridgeHttpError && (err.status === 401 || err.status === 403)) {
           closedByCaller = true;
           onStateChange?.("error");
           onTerminalAuthError?.(err.message || "Sesi atau token perangkat tidak valid. Silakan masuk ulang.");
           return;
         }
-        ticket = null;
+        // Only a legacy host without the ticket endpoint accepts first-frame authentication.
+        if (!(err instanceof BridgeHttpError && err.status === 404)) return scheduleReconnect();
       }
       if (closedByCaller) return;
 
       let authenticated = false;
       const wsUrl = ticket ? `${wsBase}/ws?ticket=${encodeURIComponent(ticket)}` : `${wsBase}/ws`;
-      const currentSocket = new WebSocket(wsUrl);
+      let currentSocket: WebSocket;
+      try {
+        currentSocket = new WebSocket(wsUrl);
+      } catch {
+        return scheduleReconnect();
+      }
       socket = currentSocket;
 
       currentSocket.onopen = () => {
@@ -1680,12 +1705,9 @@ export class SapBotMobileClient {
       };
 
       currentSocket.onclose = (ev) => {
-        if (socket === currentSocket) {
-          clearHeartbeat();
-        }
-        if (closedByCaller || socket !== currentSocket) {
-          return;
-        }
+        if (closedByCaller || socket !== currentSocket) return;
+        socket = null;
+        clearHeartbeat();
         const reason = typeof ev.reason === "string" ? ev.reason : "";
         const isTerminalAuth = ev.code === 4001 && reason !== "Authentication timeout";
         if (isTerminalAuth) {
@@ -1697,13 +1719,7 @@ export class SapBotMobileClient {
         if (ev.code === 4002 || reason.toLowerCase().includes("paused")) {
           onTerminalAuthError?.(reason || "Mobile bridge paused");
         }
-        onStateChange?.("disconnected");
-        reconnectAttempt += 1;
-        onReconnectDisconnect?.(reconnectAttempt);
-        const delayMs = Math.min(30_000, 1500 * 2 ** Math.min(reconnectAttempt - 1, 5));
-        reconnectTimer = setTimeout(() => {
-          void connect();
-        }, delayMs);
+        scheduleReconnect();
       };
     };
 
@@ -2557,6 +2573,7 @@ export class SapBotMobileClient {
     let heartbeatTimer: ReturnType<typeof setInterval> | null = null;
     let pongWatchdogTimer: ReturnType<typeof setTimeout> | null = null;
     let reconnectAttempt = 0;
+    let connecting = false;
     let authenticated = false;
     let lastStreamError: string | null = null;
 
@@ -2594,8 +2611,28 @@ export class SapBotMobileClient {
       return queryStr ? `${wsBase}/ws/remote-desktop?${queryStr}` : `${wsBase}/ws/remote-desktop`;
     };
 
-    const connect = async () => {
+    const clearReconnect = () => {
+      if (reconnectTimer !== null) clearTimeout(reconnectTimer);
+      reconnectTimer = null;
+    };
+
+    const scheduleReconnect = () => {
       if (closedByCaller) return;
+      clearReconnect();
+      const delayMs = reconnectDelayMs(reconnectAttempt++);
+      reconnectTimer = setTimeout(() => {
+        reconnectTimer = null;
+        void connect();
+      }, delayMs);
+      handlers.onStateChange?.("disconnected");
+    };
+
+    const connect = async () => {
+      if (closedByCaller || connecting || (socket && socket.readyState !== WebSocket.CLOSED)) return;
+      clearReconnect();
+      clearHeartbeat();
+      socket = null;
+      connecting = true;
       authenticated = false;
       lastStreamError = null;
       handlers.onStateChange?.("connecting");
@@ -2608,6 +2645,8 @@ export class SapBotMobileClient {
       } catch (err) {
         ticket = null;
         ticketError = err;
+      } finally {
+        connecting = false;
       }
       if (closedByCaller) return;
 
@@ -2625,16 +2664,15 @@ export class SapBotMobileClient {
           handlers.onError?.(errMsg);
           return;
         }
-        handlers.onStateChange?.("disconnected");
-        const delayMs = Math.min(30_000, 1500 * 2 ** Math.min(reconnectAttempt, 5));
-        reconnectAttempt += 1;
-        reconnectTimer = setTimeout(() => {
-          void connect();
-        }, delayMs);
-        return;
+        return scheduleReconnect();
       }
 
-      const currentSocket = new WebSocket(buildWsUrl(ticket));
+      let currentSocket: WebSocket;
+      try {
+        currentSocket = new WebSocket(buildWsUrl(ticket));
+      } catch {
+        return scheduleReconnect();
+      }
       socket = currentSocket;
       try {
         (currentSocket as WebSocket & { binaryType?: string }).binaryType = "arraybuffer";
@@ -2675,6 +2713,7 @@ export class SapBotMobileClient {
       };
 
       currentSocket.onopen = () => {
+        if (closedByCaller || socket !== currentSocket) return;
         if (currentSocket.readyState === WebSocket.OPEN) {
           const authPayload: Record<string, string> = { type: "auth" };
           if (params.adminPin && params.adminPin.trim().length > 0) {
@@ -2685,6 +2724,7 @@ export class SapBotMobileClient {
       };
 
       currentSocket.onmessage = (event) => {
+        if (closedByCaller || socket !== currentSocket) return;
         clearPongWatchdog();
         const data = event.data as unknown;
         if (data instanceof ArrayBuffer) {
@@ -2724,11 +2764,19 @@ export class SapBotMobileClient {
             handlers.onStateChange?.("connected");
             clearHeartbeat();
             heartbeatTimer = setInterval(() => {
-              if (currentSocket.readyState === WebSocket.OPEN) {
+              if (
+                !closedByCaller &&
+                socket === currentSocket &&
+                currentSocket.readyState === WebSocket.OPEN
+              ) {
                 currentSocket.send("ping");
                 clearPongWatchdog();
                 pongWatchdogTimer = setTimeout(() => {
-                  if (!closedByCaller && currentSocket.readyState === WebSocket.OPEN) {
+                  if (
+                    !closedByCaller &&
+                    socket === currentSocket &&
+                    currentSocket.readyState === WebSocket.OPEN
+                  ) {
                     currentSocket.close(4000, "Heartbeat timeout");
                   }
                 }, 12_000);
@@ -2752,10 +2800,13 @@ export class SapBotMobileClient {
       };
 
       currentSocket.onerror = () => {
+        if (closedByCaller || socket !== currentSocket) return;
         handlers.onStateChange?.("error");
       };
 
       currentSocket.onclose = (ev) => {
+        if (closedByCaller || socket !== currentSocket) return;
+        socket = null;
         clearHeartbeat();
         authenticated = false;
         const reason = typeof ev.reason === "string" ? ev.reason : "";
@@ -2775,14 +2826,7 @@ export class SapBotMobileClient {
           handlers.onError?.(lastStreamError || reason || `Stream closed (${ev.code}).`);
           return;
         }
-        handlers.onStateChange?.("disconnected");
-        if (!closedByCaller) {
-          const delayMs = Math.min(30_000, 1500 * 2 ** Math.min(reconnectAttempt, 5));
-          reconnectAttempt += 1;
-          reconnectTimer = setTimeout(() => {
-            void connect();
-          }, delayMs);
-        }
+        scheduleReconnect();
       };
     };
 
@@ -2806,6 +2850,7 @@ export class SapBotMobileClient {
       },
       probe: () => {
         if (closedByCaller) return;
+        clearReconnect();
         const activeSock = socket;
         if (!activeSock || activeSock.readyState === WebSocket.CLOSED) {
           void connect();
@@ -2828,7 +2873,7 @@ export class SapBotMobileClient {
       close: () => {
         closedByCaller = true;
         authenticated = false;
-        if (reconnectTimer) clearTimeout(reconnectTimer);
+        clearReconnect();
         clearHeartbeat();
         socket?.close();
       },

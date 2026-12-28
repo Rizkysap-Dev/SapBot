@@ -40,6 +40,8 @@ export function MeetingsPageView({
   onOpenAgentChat,
   onFlash,
 }: MeetingsPageViewProps): React.JSX.Element {
+  const onFlashRef = useRef(onFlash);
+  onFlashRef.current = onFlash;
   const { t } = useI18n();
   const [notes, setNotes] = useState<MeetingNoteRecord[]>([]);
   const [loading, setLoading] = useState(true);
@@ -130,7 +132,7 @@ export function MeetingsPageView({
       setNotes(list);
       setSelectedId((prev) => (prev && list.some((n) => n.id === prev) ? prev : (list[0]?.id ?? null)));
     } catch (err) {
-      onFlash(
+      onFlashRef.current(
         err instanceof Error
           ? err.message
           : t("Failed to load meeting notes.", "Gagal memuat catatan rapat."),
@@ -138,7 +140,7 @@ export function MeetingsPageView({
     } finally {
       setLoading(false);
     }
-  }, [onFlash, t]);
+  }, [t]);
 
   useEffect(() => {
     void loadNotes();

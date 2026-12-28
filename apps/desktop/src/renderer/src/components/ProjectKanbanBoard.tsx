@@ -25,7 +25,7 @@ import {
   X,
 } from "lucide-react";
 import type React from "react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { suggestIssueAutoTriage } from "../../../shared/productivity-helpers.js";
 import { useI18n } from "../i18n.js";
 import { MotionDialog } from "./MotionPrimitives.js";
@@ -61,6 +61,8 @@ export function ProjectKanbanBoard({
   onOpenAgentChat,
   onFlash,
 }: ProjectKanbanBoardProps): React.JSX.Element {
+  const onFlashRef = useRef(onFlash);
+  onFlashRef.current = onFlash;
   const { t } = useI18n();
   const [projects, setProjects] = useState<Project[]>([]);
   const [issues, setIssues] = useState<ProjectIssue[]>([]);
@@ -111,11 +113,13 @@ export function ProjectKanbanBoard({
       setProjects(projList);
       setIssues(issueList);
     } catch (err) {
-      onFlash(err instanceof Error ? err.message : t("Failed to load board.", "Gagal memuat papan tugas."));
+      onFlashRef.current(
+        err instanceof Error ? err.message : t("Failed to load board.", "Gagal memuat papan tugas."),
+      );
     } finally {
       setLoading(false);
     }
-  }, [onFlash, t]);
+  }, [t]);
 
   useEffect(() => {
     void loadData();
