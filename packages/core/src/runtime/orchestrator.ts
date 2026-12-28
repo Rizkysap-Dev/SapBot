@@ -1992,6 +1992,18 @@ export class SapBotOrchestrator {
 
   deleteAgent(agentId: string): boolean {
     const existing = this.db.getAgent(agentId);
+    const affectedChannelIds = existing
+      ? this.db
+          .listChannels()
+          .filter((ch) => ch.ownerAgentId === agentId || ch.memberAgentIds.includes(agentId))
+          .map((ch) => ch.id)
+      : [];
+    const affectedChildIds = existing
+      ? this.db
+          .listAgents()
+          .filter((a) => a.parentAgentId === agentId)
+          .map((a) => a.id)
+      : [];
     this.abortAgent(agentId);
     this.toolEngine.clearAgentScope(agentId);
     this.turnRunner.clearAgentState(agentId);
@@ -2005,6 +2017,18 @@ export class SapBotOrchestrator {
         detail: `Deleted agent "${existing?.name ?? agentId}"`,
       });
       this.emit({ type: "agent.deleted", agentId });
+      for (const childId of affectedChildIds) {
+        const updatedChild = this.db.getAgent(childId);
+        if (updatedChild) {
+          this.emit({ type: "agent.upserted", agent: updatedChild });
+        }
+      }
+      for (const channelId of affectedChannelIds) {
+        const updatedChannel = this.db.getChannel(channelId);
+        if (updatedChannel) {
+          this.emit({ type: "channel.upserted", channel: updatedChannel });
+        }
+      }
     }
     return ok;
   }

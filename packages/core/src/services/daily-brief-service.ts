@@ -92,6 +92,66 @@ function summarizeInteraction(req: InteractionRequest): string {
 
 type BriefInput = Partial<GenerateDailyBriefInput> & { now?: Date };
 
+function buildContentConfigFingerprint(
+  config: DailyBriefConfig,
+  overrides?: {
+    mode?: DailyBriefConfig["briefMode"];
+    language?: DailyBriefConfig["language"];
+    requireDailyProof?: boolean;
+  },
+): string {
+  return JSON.stringify({
+    briefMode: overrides?.mode ?? config.briefMode,
+    language: overrides?.language ?? config.language ?? "id",
+    requireDailyProof: overrides?.requireDailyProof ?? config.requireDailyProof,
+    chiefAgentId: config.chiefAgentId ?? null,
+    includePendingApprovals: config.includePendingApprovals,
+    includeKanbanSummary: config.includeKanbanSummary,
+    includeUsageSpend: config.includeUsageSpend,
+    includeAgentStatus: config.includeAgentStatus,
+    includeRoutinesHealth: config.includeRoutinesHealth,
+    includeMeetings: config.includeMeetings,
+  });
+}
+
+function hasDisallowedContentForConfig(brief: DailyBriefRecord, config: DailyBriefConfig): boolean {
+  const sectionIds = new Set(brief.sections.map((section) => section.id));
+  if (
+    !config.includeKanbanSummary &&
+    (brief.stats.openIssues > 0 ||
+      brief.stats.blockedIssues > 0 ||
+      brief.stats.inProgressIssues > 0 ||
+      (brief.stats.openIssueFingerprints?.length ?? 0) > 0 ||
+      sectionIds.has("kanban") ||
+      sectionIds.has("decisions") ||
+      sectionIds.has("changes"))
+  ) {
+    return true;
+  }
+  if (!config.includePendingApprovals && (brief.stats.pendingApprovals > 0 || sectionIds.has("approvals"))) {
+    return true;
+  }
+  if (
+    !config.includeUsageSpend &&
+    (brief.stats.spend24hUsd > 0 || brief.stats.spend30dUsd > 0 || sectionIds.has("spend"))
+  ) {
+    return true;
+  }
+  if (
+    !config.includeAgentStatus &&
+    (brief.stats.activeAgents > 0 || brief.stats.errorAgents > 0 || sectionIds.has("agents"))
+  ) {
+    return true;
+  }
+  if (!config.includeRoutinesHealth && (brief.stats.enabledRoutines > 0 || sectionIds.has("routines"))) {
+    return true;
+  }
+  if (!config.includeMeetings && (brief.stats.recentMeetings > 0 || sectionIds.has("meetings"))) {
+    return true;
+  }
+  return false;
+}
+
 export interface DailyBriefServiceDeps {
   db: SapBotDatabase;
   bridgeManager: MessagingBridgeManager;
@@ -140,6 +200,52 @@ export class DailyBriefService {
     const config = this.#deps.db.dailyBriefs.getConfig();
     const now = input?.now ?? new Date();
     const kind: DailyBriefKind = input?.kind ?? "manual";
+    const effectiveMode = input.mode ?? config.briefMode;
+    const previousBrief = effectiveMode === "delta" ? this.#deps.db.dailyBriefs.findPreviousBrief() : null;
+    const composed = await this.#composeBriefContent(input, previousBrief, config);
+    if (skipQuiet && !composed.shouldNotify) return null;
+
+    let brief = this.#deps.db.dailyBriefs.createBrief({
+      kind,
+      dateKey: composed.dateKey,
+      title: composed.title,
+      summary: composed.summary,
+      markdown: composed.markdown,
+      sections: composed.sections,
+      stats: composed.stats,
+      deliveredInbox: false,
+      deliveredBridges: [],
+      createdAt: now.toISOString(),
+    });
+    this.#deps.db.dailyBriefs.setBriefContentFingerprint(brief.id, composed.fingerprint);
+
+    const shouldDeliver = input?.deliver !== false && composed.shouldNotify;
+    if (shouldDeliver) {
+      const delivered = await this.#deliverBrief(brief, config, composed.stats, composed.estopEngaged, now);
+      brief = delivered.brief;
+    }
+
+    this.#deps.emit({ type: "brief.created", brief });
+    return brief;
+  }
+
+  async #composeBriefContent(
+    input: BriefInput,
+    previousBrief: DailyBriefRecord | null,
+    config: DailyBriefConfig,
+  ): Promise<{
+    dateKey: string;
+    title: string;
+    summary: string;
+    markdown: string;
+    sections: DailyBriefSection[];
+    stats: DailyBriefStats;
+    shouldNotify: boolean;
+    estopEngaged: boolean;
+    fingerprint: string;
+  }> {
+    const now = input?.now ?? new Date();
+    const kind: DailyBriefKind = input?.kind ?? "manual";
     const lang = input?.language ?? config.language ?? "id";
     const isId = lang === "id";
     const localParts = resolveLocalDateParts(now, config.timezone);
@@ -149,8 +255,12 @@ export class DailyBriefService {
       ? this.#deps.listPendingInteractions().filter((item) => item.status === "pending")
       : [];
     const effectiveMode = input.mode ?? config.briefMode;
-    const previousBrief =
-      effectiveMode === "delta" ? (this.#deps.db.dailyBriefs.listBriefs(1)[0] ?? null) : null;
+    const effectiveRequireDailyProof = input?.requireDailyProof ?? config.requireDailyProof;
+    const fingerprint = buildContentConfigFingerprint(config, {
+      mode: effectiveMode,
+      language: lang,
+      requireDailyProof: effectiveRequireDailyProof,
+    });
     const issues = config.includeKanbanSummary ? this.#deps.db.dailyBriefs.issueSnapshot(previousBrief) : [];
     const usage24h = this.#deps.db.getUsageSummary(1);
     const usage30d = this.#deps.db.getUsageSummary(30);
@@ -198,11 +308,10 @@ export class DailyBriefService {
           previousBrief,
           now,
           language: lang,
-          requireDailyProof: input?.requireDailyProof ?? config.requireDailyProof,
+          requireDailyProof: effectiveRequireDailyProof,
         },
         issues,
       );
-      if (skipQuiet && !delta.shouldNotify) return null;
       const deltaSections: DailyBriefSection[] = [];
       if (delta.decisionsRequired.length > 0) {
         deltaSections.push({
@@ -247,26 +356,17 @@ export class DailyBriefService {
                 ? "Tidak ada perubahan baru sejak brief terakhir."
                 : "No new changes since the last brief.";
 
-      let deltaBrief = this.#deps.db.dailyBriefs.createBrief({
-        kind,
+      return {
         dateKey: localParts.dateKey,
         title: deltaTitle,
         summary: deltaSummary,
         markdown: delta.markdown,
         sections: deltaSections,
         stats,
-        deliveredInbox: false,
-        deliveredBridges: [],
-        createdAt: now.toISOString(),
-      });
-
-      const shouldDeliver = input?.deliver !== false && delta.shouldNotify;
-      if (shouldDeliver) {
-        const delivered = await this.#deliverBrief(deltaBrief, config, stats, estopEngaged, now);
-        deltaBrief = delivered.brief;
-      }
-      this.#deps.emit({ type: "brief.created", brief: deltaBrief });
-      return deltaBrief;
+        shouldNotify: delta.shouldNotify,
+        estopEngaged,
+        fingerprint,
+      };
     }
 
     const sections: DailyBriefSection[] = [];
@@ -511,27 +611,17 @@ export class DailyBriefService {
     }
     const markdown = mdLines.join("\n").trim();
 
-    let brief = this.#deps.db.dailyBriefs.createBrief({
-      kind,
+    return {
       dateKey: localParts.dateKey,
       title,
       summary,
       markdown,
       sections,
       stats,
-      deliveredInbox: false,
-      deliveredBridges: [],
-      createdAt: now.toISOString(),
-    });
-
-    const shouldDeliver = input?.deliver !== false;
-    if (shouldDeliver) {
-      const delivered = await this.#deliverBrief(brief, config, stats, estopEngaged, now);
-      brief = delivered.brief;
-    }
-
-    this.#deps.emit({ type: "brief.created", brief });
-    return brief;
+      shouldNotify: true,
+      estopEngaged,
+      fingerprint,
+    };
   }
 
   async #deliverBrief(
@@ -636,6 +726,7 @@ export class DailyBriefService {
 
       const processSlot = async (
         slot: "morning" | "evening",
+        slotConfig: DailyBriefConfig,
         targetMinutes: number,
         lastDeliveredKey: string | null,
       ): Promise<DailyBriefRecord | null> => {
@@ -644,11 +735,41 @@ export class DailyBriefService {
         }
         const existing = this.#deps.db.dailyBriefs.findBriefBySlot(slot, local.dateKey);
         if (existing) {
-          const estopEngaged = this.#deps.isEstopEngaged();
+          const currentFingerprint = buildContentConfigFingerprint(slotConfig);
+          const storedFingerprint = this.#deps.db.dailyBriefs.getBriefContentFingerprint(existing.id);
+          const needsRebuild =
+            storedFingerprint !== null
+              ? storedFingerprint !== currentFingerprint
+              : hasDisallowedContentForConfig(existing, slotConfig);
+
+          let candidate = existing;
+          let estopEngaged = this.#deps.isEstopEngaged();
+          if (needsRebuild) {
+            const previousBrief =
+              slotConfig.briefMode === "delta"
+                ? this.#deps.db.dailyBriefs.findPreviousBrief(existing.id)
+                : null;
+            const composed = await this.#composeBriefContent({ kind: slot, now }, previousBrief, slotConfig);
+            estopEngaged = composed.estopEngaged;
+            candidate =
+              this.#deps.db.dailyBriefs.updateBriefContent(existing.id, {
+                title: composed.title,
+                summary: composed.summary,
+                markdown: composed.markdown,
+                sections: composed.sections,
+                stats: composed.stats,
+              }) ?? existing;
+            this.#deps.db.dailyBriefs.setBriefContentFingerprint(candidate.id, composed.fingerprint);
+            if (!composed.shouldNotify) {
+              this.#deps.db.dailyBriefs.markSlotDelivered(slot, local.dateKey);
+              return candidate;
+            }
+          }
+
           const { brief, allDestinationsDelivered } = await this.#deliverBrief(
-            existing,
-            config,
-            existing.stats,
+            candidate,
+            slotConfig,
+            candidate.stats,
             estopEngaged,
             now,
           );
@@ -666,7 +787,7 @@ export class DailyBriefService {
         const estopEngaged = this.#deps.isEstopEngaged();
         const { brief: deliveredBrief, allDestinationsDelivered } = await this.#deliverBrief(
           brief,
-          config,
+          slotConfig,
           brief.stats,
           estopEngaged,
           now,
@@ -677,25 +798,29 @@ export class DailyBriefService {
         return deliveredBrief;
       };
 
+      let morning: DailyBriefRecord | null = null;
+      let evening: DailyBriefRecord | null = null;
+
       if (config.enabled) {
-        const morning = await processSlot(
+        morning = await processSlot(
           "morning",
+          config,
           config.hour * 60 + config.minute,
           config.lastScheduledDateKey ?? null,
         );
-        if (morning) return morning;
       }
 
-      if (config.eveningEnabled) {
-        const evening = await processSlot(
+      const eveningConfig = this.#deps.db.dailyBriefs.getConfig();
+      if (eveningConfig.eveningEnabled) {
+        evening = await processSlot(
           "evening",
-          config.eveningHour * 60 + config.eveningMinute,
-          config.lastEveningDateKey ?? null,
+          eveningConfig,
+          eveningConfig.eveningHour * 60 + eveningConfig.eveningMinute,
+          eveningConfig.lastEveningDateKey ?? null,
         );
-        if (evening) return evening;
       }
 
-      return null;
+      return evening ?? morning;
     } finally {
       this.#checkingSchedule = false;
     }
