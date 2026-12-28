@@ -5,7 +5,7 @@ import {
   type PersonalSettings,
   type ProviderAvailability,
 } from "@sapbot/contracts";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ScrollView, Text, TextInput, View } from "react-native";
 import type { SapBotMobileClient } from "../../client";
 import type { MobileTranslator, SapBotMobileStrings } from "../../i18n";
@@ -84,10 +84,55 @@ export function BotStyleConfigSection({
   const [savingAgentConfig, setSavingAgentConfig] = useState(false);
   const [showAgentPinPrompt, setShowAgentPinPrompt] = useState(false);
 
+  const mountedRef = useRef(true);
+  const hostSessionRef = useRef(0);
+  const refreshBusySessionRef = useRef<number | null>(null);
+  const saveBusySessionRef = useRef<number | null>(null);
+  const targetAgentIdRef = useRef<string | null>(null);
+  const stringsRef = useRef(strings);
+  stringsRef.current = strings;
+  const tRef = useRef(t);
+  tRef.current = t;
+  const onSetProvidersRef = useRef(onSetProviders);
+  onSetProvidersRef.current = onSetProviders;
+  const onSetBotStyleNoticeRef = useRef(onSetBotStyleNotice);
+  onSetBotStyleNoticeRef.current = onSetBotStyleNotice;
+  const onSetSessionAdminPinRef = useRef(onSetSessionAdminPin);
+  onSetSessionAdminPinRef.current = onSetSessionAdminPin;
+  const onUpdatePersonalSettingsRef = useRef(onUpdatePersonalSettings);
+  onUpdatePersonalSettingsRef.current = onUpdatePersonalSettings;
+  const onRefreshAgentsRef = useRef(onRefreshAgents);
+  onRefreshAgentsRef.current = onRefreshAgents;
+
   const targetAgent = useMemo(
     () => agents.find((a) => a.id === selectedAgentId) ?? agents[0] ?? null,
     [agents, selectedAgentId],
   );
+  targetAgentIdRef.current = targetAgent?.id ?? null;
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      hostSessionRef.current += 1;
+      refreshBusySessionRef.current = null;
+      saveBusySessionRef.current = null;
+    };
+  }, []);
+
+  useLayoutEffect(() => {
+    hostSessionRef.current += 1;
+    refreshBusySessionRef.current = null;
+    saveBusySessionRef.current = null;
+    setSelectedAgentId(null);
+    setProviderDraft("");
+    setModelDraft("");
+    setModelQuery("");
+    setRefreshingProviders(false);
+    setPromptDraft("");
+    setSavingAgentConfig(false);
+    setShowAgentPinPrompt(false);
+  }, [client]);
 
   useEffect(() => {
     setProviderDraft(targetAgent?.providerId ?? "");
@@ -95,7 +140,7 @@ export function BotStyleConfigSection({
     setModelQuery("");
     setPromptDraft(targetAgent?.systemPrompt ?? "");
     setShowAgentPinPrompt(false);
-  }, [targetAgent?.id, targetAgent?.providerId, targetAgent?.model, targetAgent?.systemPrompt]);
+  }, [client, targetAgent?.id, targetAgent?.providerId, targetAgent?.model, targetAgent?.systemPrompt]);
 
   const activeShape: BotShape = targetAgent?.avatarShape ?? personalSettings?.defaultBotShape ?? "bulat";
   const activeBotColor =
@@ -120,62 +165,94 @@ export function BotStyleConfigSection({
   })();
 
   const handleRefreshProviders = async () => {
-    if (!client || refreshingProviders) return;
-    onSetBotStyleNotice(null);
+    const session = hostSessionRef.current;
+    if (!client || refreshingProviders || refreshBusySessionRef.current === session) return;
+    const isCurrentSession = () => mountedRef.current && hostSessionRef.current === session;
+    refreshBusySessionRef.current = session;
+    onSetBotStyleNoticeRef.current(null);
     setRefreshingProviders(true);
     try {
       const fresh = await client.listProviders(true);
+      if (!isCurrentSession()) return;
       if (fresh.length > 0) {
-        onSetProviders(fresh);
+        onSetProvidersRef.current(fresh);
         const match = fresh.find((p) => p.id === effectiveProviderId);
         if (match) {
-          onSetBotStyleNotice(
-            `${match.displayName}: ${match.models.length} model (${match.modelSource === "live" ? strings.settingsProviderLiveTag : strings.settingsProviderCatalogTag}).`,
+          onSetBotStyleNoticeRef.current(
+            `${match.displayName}: ${match.models.length} model (${match.modelSource === "live" ? stringsRef.current.settingsProviderLiveTag : stringsRef.current.settingsProviderCatalogTag}).`,
           );
         }
       }
     } catch (err) {
-      onSetBotStyleNotice(err instanceof Error ? err.message : strings.settingsRefreshModelsFailed);
+      if (!isCurrentSession()) return;
+      onSetBotStyleNoticeRef.current(
+        err instanceof Error ? err.message : stringsRef.current.settingsRefreshModelsFailed,
+      );
     } finally {
-      setRefreshingProviders(false);
+      if (refreshBusySessionRef.current === session) refreshBusySessionRef.current = null;
+      if (isCurrentSession()) setRefreshingProviders(false);
     }
   };
 
   const handleSelectBotShape = async (shape: BotShape) => {
+    const session = hostSessionRef.current;
     if (!client) return;
-    onSetBotStyleNotice(null);
+    const isCurrentSession = () => mountedRef.current && hostSessionRef.current === session;
+    const agent = targetAgent;
+    onSetBotStyleNoticeRef.current(null);
     try {
-      await onUpdatePersonalSettings({ defaultBotShape: shape });
-      if (targetAgent) {
-        await client.updateAgent(targetAgent.id, { avatarShape: shape });
-        await onRefreshAgents();
-        onSetBotStyleNotice(t("settingsShapeUpdatedAgent", { name: targetAgent.name, shape }));
+      await onUpdatePersonalSettingsRef.current({ defaultBotShape: shape });
+      if (!isCurrentSession()) return;
+      if (agent) {
+        await client.updateAgent(agent.id, { avatarShape: shape });
+        if (!isCurrentSession()) return;
+        await onRefreshAgentsRef.current();
+        if (!isCurrentSession()) return;
+        onSetBotStyleNoticeRef.current(
+          tRef.current("settingsShapeUpdatedAgent", { name: agent.name, shape }),
+        );
       } else {
-        onSetBotStyleNotice(t("settingsShapeUpdatedDefault", { shape }));
+        onSetBotStyleNoticeRef.current(tRef.current("settingsShapeUpdatedDefault", { shape }));
       }
     } catch (err) {
-      onSetBotStyleNotice(err instanceof Error ? err.message : strings.settingsShapeUpdateFailed);
+      if (!isCurrentSession()) return;
+      onSetBotStyleNoticeRef.current(
+        err instanceof Error ? err.message : stringsRef.current.settingsShapeUpdateFailed,
+      );
     }
   };
 
   const handleSelectBotColor = async (hex: string) => {
+    const session = hostSessionRef.current;
     if (!client) return;
-    onSetBotStyleNotice(null);
-    if (!targetAgent) {
-      onSetBotStyleNotice(strings.settingsSelectAgentFirstForColor);
+    const isCurrentSession = () => mountedRef.current && hostSessionRef.current === session;
+    const agent = targetAgent;
+    onSetBotStyleNoticeRef.current(null);
+    if (!agent) {
+      onSetBotStyleNoticeRef.current(stringsRef.current.settingsSelectAgentFirstForColor);
       return;
     }
     try {
-      await client.updateAgent(targetAgent.id, { chatColor: hex });
-      await onRefreshAgents();
-      onSetBotStyleNotice(t("settingsColorUpdated", { name: targetAgent.name }));
+      await client.updateAgent(agent.id, { chatColor: hex });
+      if (!isCurrentSession()) return;
+      await onRefreshAgentsRef.current();
+      if (!isCurrentSession()) return;
+      onSetBotStyleNoticeRef.current(tRef.current("settingsColorUpdated", { name: agent.name }));
     } catch (err) {
-      onSetBotStyleNotice(err instanceof Error ? err.message : strings.settingsColorUpdateFailed);
+      if (!isCurrentSession()) return;
+      onSetBotStyleNoticeRef.current(
+        err instanceof Error ? err.message : stringsRef.current.settingsColorUpdateFailed,
+      );
     }
   };
 
   const handleSaveAgentConfig = async (pinOverride?: string) => {
-    if (!client || !targetAgent) return;
+    const session = hostSessionRef.current;
+    if (!client || !targetAgent || saveBusySessionRef.current === session) return;
+    const agentId = targetAgent.id;
+    const agentName = targetAgent.name;
+    const isCurrentSession = () => mountedRef.current && hostSessionRef.current === session;
+    const isCurrentTarget = () => isCurrentSession() && targetAgentIdRef.current === agentId;
     const isFullAccessPromptEdit =
       targetAgent.permissionMode === "full-access" && promptDraft !== targetAgent.systemPrompt;
     const isPrivilegedProviderSwitch =
@@ -188,20 +265,21 @@ export function BotStyleConfigSection({
 
     if ((isFullAccessPromptEdit || isPrivilegedProviderSwitch) && adminPinConfigured === true && !pinToUse) {
       setShowAgentPinPrompt(true);
-      onSetBotStyleNotice(
+      onSetBotStyleNoticeRef.current(
         isFullAccessPromptEdit
-          ? strings.settingsFullAccessPromptNeedPin
-          : strings.settingsPrivilegedProviderNeedPin,
+          ? stringsRef.current.settingsFullAccessPromptNeedPin
+          : stringsRef.current.settingsPrivilegedProviderNeedPin,
       );
       triggerHaptic("warning");
       return;
     }
 
+    saveBusySessionRef.current = session;
     setSavingAgentConfig(true);
-    onSetBotStyleNotice(null);
+    onSetBotStyleNoticeRef.current(null);
     try {
       await client.updateAgent(
-        targetAgent.id,
+        agentId,
         {
           ...(providerDraft ? { providerId: providerDraft } : {}),
           model: modelDraft.trim(),
@@ -209,27 +287,35 @@ export function BotStyleConfigSection({
         },
         pinToUse,
       );
+      if (!isCurrentSession()) return;
       if (pinToUse) {
-        onSetSessionAdminPin(pinToUse);
+        onSetSessionAdminPinRef.current(pinToUse);
       }
-      setShowAgentPinPrompt(false);
-      await onRefreshAgents();
-      onSetBotStyleNotice(t("settingsAgentConfigSaved", { name: targetAgent.name }));
+      if (isCurrentTarget()) {
+        setShowAgentPinPrompt(false);
+      }
+      await onRefreshAgentsRef.current();
+      if (!isCurrentSession()) return;
+      onSetBotStyleNoticeRef.current(tRef.current("settingsAgentConfigSaved", { name: agentName }));
       triggerHaptic("success");
     } catch (err) {
-      const message = err instanceof Error ? err.message : strings.settingsAgentConfigFailed;
+      if (!isCurrentSession()) return;
+      const message = err instanceof Error ? err.message : stringsRef.current.settingsAgentConfigFailed;
       if (isAdminPinUnconfiguredError(err)) {
-        setShowAgentPinPrompt(false);
-        onSetBotStyleNotice(message);
+        if (isCurrentTarget()) setShowAgentPinPrompt(false);
+        onSetBotStyleNoticeRef.current(message);
       } else if (isAdminPinRequiredError(err)) {
-        setShowAgentPinPrompt(true);
-        onSetBotStyleNotice(strings.settingsAgentPinRequired403);
-      } else {
-        onSetBotStyleNotice(message);
+        if (isCurrentTarget()) {
+          setShowAgentPinPrompt(true);
+          onSetBotStyleNoticeRef.current(stringsRef.current.settingsAgentPinRequired403);
+        }
+      } else if (isCurrentTarget()) {
+        onSetBotStyleNoticeRef.current(message);
       }
       triggerHaptic("error");
     } finally {
-      setSavingAgentConfig(false);
+      if (saveBusySessionRef.current === session) saveBusySessionRef.current = null;
+      if (isCurrentSession()) setSavingAgentConfig(false);
     }
   };
 
@@ -498,6 +584,7 @@ const VOICE_EN_OPTIONS = ["Samantha", "Victoria", "Alex", "Daniel", "Damayanti"]
 const SPEECH_SPEED_OPTIONS = [0.85, 1, 1.15, 1.3, 1.5] as const;
 
 export function VoiceHandsFreeSection({
+  client = null,
   personalSettings,
   agents = [],
   isVpsHost = false,
@@ -506,6 +593,7 @@ export function VoiceHandsFreeSection({
   styles,
   onUpdatePersonalSettings,
 }: {
+  client?: SapBotMobileClient | null;
   personalSettings: PersonalSettings;
   agents?: Agent[];
   isVpsHost?: boolean;
@@ -521,11 +609,35 @@ export function VoiceHandsFreeSection({
   const activeSpeed = personalSettings.speechSpeed ?? 1;
   const [previewWaveActive, setPreviewWaveActive] = useState(false);
   const [voiceSaveError, setVoiceSaveError] = useState<string | null>(null);
+  const mountedRef = useRef(true);
+  const hostSessionRef = useRef(0);
+  const saveSeqRef = useRef(0);
+  const stringsRef = useRef(strings);
+  stringsRef.current = strings;
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      hostSessionRef.current += 1;
+      saveSeqRef.current += 1;
+    };
+  }, []);
+
+  useLayoutEffect(() => {
+    hostSessionRef.current += 1;
+    saveSeqRef.current += 1;
+    setVoiceSaveError(null);
+    setPreviewWaveActive(false);
+  }, [client]);
 
   const updateVoiceSetting = (patch: Partial<PersonalSettings>) => {
+    const session = hostSessionRef.current;
+    const seq = ++saveSeqRef.current;
     setVoiceSaveError(null);
     void onUpdatePersonalSettings(patch).catch((err) => {
-      setVoiceSaveError(err instanceof Error ? err.message : strings.settingsAppPinSaveFailed);
+      if (!mountedRef.current || hostSessionRef.current !== session || saveSeqRef.current !== seq) return;
+      setVoiceSaveError(err instanceof Error ? err.message : stringsRef.current.settingsAppPinSaveFailed);
     });
   };
 

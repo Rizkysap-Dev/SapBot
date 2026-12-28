@@ -1,6 +1,6 @@
 import type { AuthDeviceSession } from "@sapbot/contracts";
 import { router } from "expo-router";
-import { useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Text, TextInput, View } from "react-native";
 import type { SapBotMobileClient } from "../../client";
 import type { MobileTranslator, SapBotMobileStrings } from "../../i18n";
@@ -44,6 +44,7 @@ export function DeviceApprovalSection({
   onUnpair: () => Promise<boolean>;
 }) {
   const [deviceActionId, setDeviceActionId] = useState<string | null>(null);
+  const [policyBusy, setPolicyBusy] = useState(false);
   const [pendingPinAction, setPendingPinAction] = useState<
     | { kind: "policy"; nextVal: boolean }
     | { kind: "approve"; deviceId: string }
@@ -51,102 +52,175 @@ export function DeviceApprovalSection({
     | null
   >(null);
 
+  const mountedRef = useRef(true);
+  const hostSessionRef = useRef(0);
+  const refreshSeqRef = useRef(0);
+  const policyBusySessionRef = useRef<number | null>(null);
+  const actionBusySessionRef = useRef<number | null>(null);
+  const stringsRef = useRef(strings);
+  stringsRef.current = strings;
+  const tRef = useRef(t);
+  tRef.current = t;
+  const onSetAuthDevicesRef = useRef(onSetAuthDevices);
+  onSetAuthDevicesRef.current = onSetAuthDevices;
+  const onSetRequireDeviceApprovalRef = useRef(onSetRequireDeviceApproval);
+  onSetRequireDeviceApprovalRef.current = onSetRequireDeviceApproval;
+  const onSetDevicesNoticeRef = useRef(onSetDevicesNotice);
+  onSetDevicesNoticeRef.current = onSetDevicesNotice;
+  const onSetSessionAdminPinRef = useRef(onSetSessionAdminPin);
+  onSetSessionAdminPinRef.current = onSetSessionAdminPin;
+  const onUnpairRef = useRef(onUnpair);
+  onUnpairRef.current = onUnpair;
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      hostSessionRef.current += 1;
+      refreshSeqRef.current += 1;
+      policyBusySessionRef.current = null;
+      actionBusySessionRef.current = null;
+    };
+  }, []);
+
+  useLayoutEffect(() => {
+    hostSessionRef.current += 1;
+    refreshSeqRef.current += 1;
+    policyBusySessionRef.current = null;
+    actionBusySessionRef.current = null;
+    setDeviceActionId(null);
+    setPolicyBusy(false);
+    setPendingPinAction(null);
+  }, [client]);
+
   const refreshDevicesOnly = async () => {
     if (!client) return;
-    onSetDevicesNotice(null);
+    const session = hostSessionRef.current;
+    const seq = ++refreshSeqRef.current;
+    const isLatestRefresh = () =>
+      mountedRef.current && hostSessionRef.current === session && refreshSeqRef.current === seq;
+    onSetDevicesNoticeRef.current(null);
     try {
       const devData = await client.listAuthDevices();
-      onSetAuthDevices(devData.devices);
-      onSetRequireDeviceApproval(devData.requireApproval);
+      if (!isLatestRefresh()) return;
+      onSetAuthDevicesRef.current(devData.devices);
+      onSetRequireDeviceApprovalRef.current(devData.requireApproval);
     } catch (err) {
-      onSetDevicesNotice(err instanceof Error ? err.message : strings.settingsDeviceLoadFailed);
+      if (!isLatestRefresh()) return;
+      onSetDevicesNoticeRef.current(
+        err instanceof Error ? err.message : stringsRef.current.settingsDeviceLoadFailed,
+      );
     }
   };
 
   const handleToggleDeviceApprovalPolicy = async (nextVal: boolean, pinOverride?: string) => {
-    if (!client) return;
-    onSetDevicesNotice(null);
+    const session = hostSessionRef.current;
+    if (!client || policyBusySessionRef.current === session) return;
+    const isCurrentSession = () => mountedRef.current && hostSessionRef.current === session;
+    policyBusySessionRef.current = session;
+    setPolicyBusy(true);
+    onSetDevicesNoticeRef.current(null);
     const effectivePin = (pinOverride ?? sessionAdminPin).trim() || undefined;
     try {
       const res = await client.setDeviceApprovalPolicy(nextVal, effectivePin);
+      if (!isCurrentSession()) return;
       if (effectivePin) {
-        onSetSessionAdminPin(effectivePin);
+        onSetSessionAdminPinRef.current(effectivePin);
       }
-      onSetRequireDeviceApproval(res.requireApproval);
+      onSetRequireDeviceApprovalRef.current(res.requireApproval);
       setPendingPinAction(null);
-      onSetDevicesNotice(
-        res.requireApproval ? strings.settingsPolicyEnabled : strings.settingsPolicyDisabled,
+      onSetDevicesNoticeRef.current(
+        res.requireApproval
+          ? stringsRef.current.settingsPolicyEnabled
+          : stringsRef.current.settingsPolicyDisabled,
       );
       triggerHaptic("selection");
     } catch (err) {
-      const message = err instanceof Error ? err.message : strings.settingsPolicyFailed;
+      if (!isCurrentSession()) return;
+      const message = err instanceof Error ? err.message : stringsRef.current.settingsPolicyFailed;
       if (message.toLowerCase().includes("admin pin") && !message.toLowerCase().includes("not configured")) {
         setPendingPinAction({ kind: "policy", nextVal });
-        onSetDevicesNotice(strings.settingsPolicyNeedPin);
+        onSetDevicesNoticeRef.current(stringsRef.current.settingsPolicyNeedPin);
       } else {
-        onSetDevicesNotice(message);
+        onSetDevicesNoticeRef.current(message);
       }
       triggerHaptic("error");
+    } finally {
+      if (policyBusySessionRef.current === session) policyBusySessionRef.current = null;
+      if (isCurrentSession()) setPolicyBusy(false);
     }
   };
 
   const handleApproveDevice = async (deviceId: string, pinOverride?: string) => {
-    if (!client || deviceActionId) return;
+    const session = hostSessionRef.current;
+    if (!client || deviceActionId || actionBusySessionRef.current === session) return;
+    const isCurrentSession = () => mountedRef.current && hostSessionRef.current === session;
+    actionBusySessionRef.current = session;
     setDeviceActionId(deviceId);
-    onSetDevicesNotice(null);
+    onSetDevicesNoticeRef.current(null);
     const effectivePin = (pinOverride ?? sessionAdminPin).trim() || undefined;
     try {
       const updated = await client.approveAuthDevice(deviceId, effectivePin);
+      if (!isCurrentSession()) return;
       if (effectivePin) {
-        onSetSessionAdminPin(effectivePin);
+        onSetSessionAdminPinRef.current(effectivePin);
       }
       setPendingPinAction(null);
-      onSetAuthDevices((prev) => prev.map((d) => (d.id === updated.id ? updated : d)));
-      onSetDevicesNotice(t("settingsDeviceApproved", { name: updated.deviceName }));
+      onSetAuthDevicesRef.current((prev) => prev.map((d) => (d.id === updated.id ? updated : d)));
+      onSetDevicesNoticeRef.current(tRef.current("settingsDeviceApproved", { name: updated.deviceName }));
       triggerHaptic("success");
     } catch (err) {
-      const message = err instanceof Error ? err.message : strings.settingsDeviceApproveFailed;
+      if (!isCurrentSession()) return;
+      const message = err instanceof Error ? err.message : stringsRef.current.settingsDeviceApproveFailed;
       if (message.toLowerCase().includes("admin pin") && !message.toLowerCase().includes("not configured")) {
         setPendingPinAction({ kind: "approve", deviceId });
-        onSetDevicesNotice(strings.settingsDeviceNeedPin);
+        onSetDevicesNoticeRef.current(stringsRef.current.settingsDeviceNeedPin);
       } else {
-        onSetDevicesNotice(message);
+        onSetDevicesNoticeRef.current(message);
       }
       triggerHaptic("error");
     } finally {
-      setDeviceActionId(null);
+      if (actionBusySessionRef.current === session) actionBusySessionRef.current = null;
+      if (isCurrentSession()) setDeviceActionId(null);
     }
   };
 
   const handleRevokeDevice = async (device: AuthDeviceSession, pinOverride?: string) => {
-    if (!client || deviceActionId) return;
+    const session = hostSessionRef.current;
+    if (!client || deviceActionId || actionBusySessionRef.current === session) return;
+    const isCurrentSession = () => mountedRef.current && hostSessionRef.current === session;
+    actionBusySessionRef.current = session;
     setDeviceActionId(device.id);
-    onSetDevicesNotice(null);
+    onSetDevicesNoticeRef.current(null);
     try {
       if (device.current) {
-        if (await onUnpair()) router.replace("/");
+        const unpaired = await onUnpairRef.current();
+        if (unpaired && isCurrentSession()) router.replace("/");
         return;
       }
       const effectivePin = (pinOverride ?? sessionAdminPin).trim() || undefined;
       const updated = await client.revokeAuthDevice(device.id, effectivePin);
+      if (!isCurrentSession()) return;
       if (effectivePin) {
-        onSetSessionAdminPin(effectivePin);
+        onSetSessionAdminPinRef.current(effectivePin);
       }
       setPendingPinAction(null);
-      onSetAuthDevices((prev) => prev.map((d) => (d.id === updated.id ? updated : d)));
-      onSetDevicesNotice(t("settingsDeviceRevoked", { name: updated.deviceName }));
+      onSetAuthDevicesRef.current((prev) => prev.map((d) => (d.id === updated.id ? updated : d)));
+      onSetDevicesNoticeRef.current(tRef.current("settingsDeviceRevoked", { name: updated.deviceName }));
       triggerHaptic("warning");
     } catch (err) {
-      const message = err instanceof Error ? err.message : strings.settingsDeviceRevokeFailed;
+      if (!isCurrentSession()) return;
+      const message = err instanceof Error ? err.message : stringsRef.current.settingsDeviceRevokeFailed;
       if (message.toLowerCase().includes("admin pin") && !message.toLowerCase().includes("not configured")) {
         setPendingPinAction({ kind: "revoke", device });
-        onSetDevicesNotice(strings.settingsDeviceNeedPin);
+        onSetDevicesNoticeRef.current(stringsRef.current.settingsDeviceNeedPin);
       } else {
-        onSetDevicesNotice(message);
+        onSetDevicesNoticeRef.current(message);
       }
       triggerHaptic("error");
     } finally {
-      setDeviceActionId(null);
+      if (actionBusySessionRef.current === session) actionBusySessionRef.current = null;
+      if (isCurrentSession()) setDeviceActionId(null);
     }
   };
 
@@ -189,6 +263,7 @@ export function DeviceApprovalSection({
       {pendingPinAction ? (
         <MotionEntrance offsetY={6} style={styles.pinBox}>
           <BiometricRemotePinButton
+            disabled={policyBusy || Boolean(deviceActionId)}
             onUnlocked={(pin) => {
               onSetSessionAdminPin(pin);
             }}
@@ -206,9 +281,13 @@ export function DeviceApprovalSection({
           <View style={styles.pinActionRow}>
             <MotionPressable
               haptic="light"
-              disabled={!sessionAdminPin.trim()}
+              disabled={policyBusy || Boolean(deviceActionId) || !sessionAdminPin.trim()}
               onPress={handleConfirmPendingPinAction}
-              style={[styles.primaryCompactBtn, styles.flexOne, !sessionAdminPin.trim() && styles.disabled]}
+              style={[
+                styles.primaryCompactBtn,
+                styles.flexOne,
+                (policyBusy || Boolean(deviceActionId) || !sessionAdminPin.trim()) && styles.disabled,
+              ]}
             >
               <Text style={styles.primaryCompactBtnText}>
                 {pendingPinAction.kind === "policy"
