@@ -1,5 +1,5 @@
 import type { ProviderCredentialSummary, VaultItem } from "@sapbot/contracts";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import type { SapBotMobileClient } from "../../client";
 import { useI18n } from "../../i18n";
@@ -48,11 +48,47 @@ export function ProvidersVaultSection({
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
 
+  const mountedRef = useRef(true);
+  const hostSessionRef = useRef(0);
+  const loadSeqRef = useRef(0);
+  const busySessionRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      hostSessionRef.current += 1;
+      loadSeqRef.current += 1;
+    };
+  }, []);
+
+  useLayoutEffect(() => {
+    hostSessionRef.current += 1;
+    loadSeqRef.current += 1;
+    busySessionRef.current = null;
+    setCredentials([]);
+    setVaultItems([]);
+    setSelectedProvider("openai");
+    setApiKeyDraft("");
+    setVaultLabel("");
+    setVaultSecret("");
+    setConfirmDeleteVaultId(null);
+    setPinDraft("");
+    setNeedsPinPrompt(false);
+    setBusy(false);
+    setNotice(null);
+  }, [client]);
+
   const effectivePin = pinDraft.trim() || sessionAdminPin || undefined;
 
   const load = useCallback(async () => {
+    const hostSession = hostSessionRef.current;
+    const seq = ++loadSeqRef.current;
+    const isCurrent = () =>
+      mountedRef.current && hostSessionRef.current === hostSession && loadSeqRef.current === seq;
     try {
       const [creds, items] = await Promise.all([client.listProviderCredentials(), client.listVaultItems()]);
+      if (!isCurrent()) return;
       setCredentials(creds);
       setVaultItems(items);
     } catch {
@@ -65,24 +101,32 @@ export function ProvidersVaultSection({
   }, [load]);
 
   const handleSaveProviderKey = async (overridePin?: string) => {
-    if (!apiKeyDraft.trim()) return;
+    const apiKey = apiKeyDraft.trim();
+    const providerId = selectedProvider;
+    const hostSession = hostSessionRef.current;
+    if (!apiKey || busy || busySessionRef.current === hostSession) return;
+    const isCurrent = () => mountedRef.current && hostSessionRef.current === hostSession;
+    busySessionRef.current = hostSession;
     setBusy(true);
     setNotice(null);
     const pinToUse = overridePin?.trim() || effectivePin;
     try {
       await client.saveProviderCredential(
         {
-          providerId: selectedProvider,
-          apiKey: apiKeyDraft.trim(),
+          providerId,
+          apiKey,
         },
         pinToUse,
       );
+      if (!isCurrent()) return;
       if (pinToUse) onSetSessionAdminPin?.(pinToUse);
       setNeedsPinPrompt(false);
       setApiKeyDraft("");
       await load();
-      setNotice(t(`Saved API key for ${selectedProvider}.`, `Kunci API untuk ${selectedProvider} disimpan.`));
+      if (!isCurrent()) return;
+      setNotice(t(`Saved API key for ${providerId}.`, `Kunci API untuk ${providerId} disimpan.`));
     } catch (err) {
+      if (!isCurrent()) return;
       if (isAdminPinRequiredError(err)) {
         setNeedsPinPrompt(true);
       }
@@ -90,21 +134,31 @@ export function ProvidersVaultSection({
         err instanceof Error ? err.message : t("Failed to save API key.", "Gagal menyimpan kunci API."),
       );
     } finally {
-      setBusy(false);
+      if (busySessionRef.current === hostSession) {
+        busySessionRef.current = null;
+      }
+      if (isCurrent()) {
+        setBusy(false);
+      }
     }
   };
 
   const handleAddVaultSecret = async (overridePin?: string) => {
-    if (!vaultLabel.trim() || !vaultSecret.trim()) return;
+    const label = vaultLabel.trim();
+    const secret = vaultSecret.trim();
+    const hostSession = hostSessionRef.current;
+    if (!label || !secret || busy || busySessionRef.current === hostSession) return;
+    const isCurrent = () => mountedRef.current && hostSessionRef.current === hostSession;
+    busySessionRef.current = hostSession;
     setBusy(true);
     setNotice(null);
     const pinToUse = overridePin?.trim() || effectivePin;
     try {
       await client.createVaultItem(
         {
-          label: vaultLabel.trim(),
+          label,
           itemType: "api-key",
-          secret: vaultSecret.trim(),
+          secret,
           domain: "",
           username: "",
           notes: "Added via SapBot Mobile",
@@ -112,13 +166,16 @@ export function ProvidersVaultSection({
         },
         pinToUse,
       );
+      if (!isCurrent()) return;
       if (pinToUse) onSetSessionAdminPin?.(pinToUse);
       setNeedsPinPrompt(false);
       setVaultLabel("");
       setVaultSecret("");
       await load();
+      if (!isCurrent()) return;
       setNotice(t("Vault secret stored (AES-256-GCM).", "Rahasia brankas disimpan (AES-256-GCM)."));
     } catch (err) {
+      if (!isCurrent()) return;
       if (isAdminPinRequiredError(err)) {
         setNeedsPinPrompt(true);
       }
@@ -126,22 +183,34 @@ export function ProvidersVaultSection({
         err instanceof Error ? err.message : t("Failed to save vault secret.", "Gagal menyimpan brankas."),
       );
     } finally {
-      setBusy(false);
+      if (busySessionRef.current === hostSession) {
+        busySessionRef.current = null;
+      }
+      if (isCurrent()) {
+        setBusy(false);
+      }
     }
   };
 
   const handleDeleteVaultItem = async (id: string, overridePin?: string) => {
+    const hostSession = hostSessionRef.current;
+    if (busy || busySessionRef.current === hostSession) return;
+    const isCurrent = () => mountedRef.current && hostSessionRef.current === hostSession;
+    busySessionRef.current = hostSession;
     setBusy(true);
     setNotice(null);
     const pinToUse = overridePin?.trim() || effectivePin;
     try {
       await client.deleteVaultItem(id, pinToUse);
+      if (!isCurrent()) return;
       if (pinToUse) onSetSessionAdminPin?.(pinToUse);
       setNeedsPinPrompt(false);
       setConfirmDeleteVaultId(null);
       await load();
+      if (!isCurrent()) return;
       setNotice(t("Vault item deleted.", "Item brankas dihapus."));
     } catch (err) {
+      if (!isCurrent()) return;
       if (isAdminPinRequiredError(err)) {
         setNeedsPinPrompt(true);
       }
@@ -151,7 +220,12 @@ export function ProvidersVaultSection({
           : t("Failed to delete vault item.", "Gagal menghapus item brankas."),
       );
     } finally {
-      setBusy(false);
+      if (busySessionRef.current === hostSession) {
+        busySessionRef.current = null;
+      }
+      if (isCurrent()) {
+        setBusy(false);
+      }
     }
   };
 

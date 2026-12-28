@@ -1,5 +1,5 @@
 import type { AuditLogCategory, AuditLogEntry } from "@sapbot/contracts";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ActivityIndicator, Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import type { SapBotMobileClient } from "../../client";
 import { type SapBotMobileStrings, useI18n } from "../../i18n";
@@ -62,9 +62,45 @@ export function AuditLogSection({
   const [needsPinPrompt, setNeedsPinPrompt] = useState(false);
   const [pinDraft, setPinDraft] = useState("");
 
+  const mountedRef = useRef(true);
+  const hostSessionRef = useRef(0);
+  const loadSeqRef = useRef(0);
+  const clearingSessionRef = useRef<number | null>(null);
+  const stringsRef = useRef(strings);
+  stringsRef.current = strings;
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      hostSessionRef.current += 1;
+      loadSeqRef.current += 1;
+    };
+  }, []);
+
+  useLayoutEffect(() => {
+    hostSessionRef.current += 1;
+    loadSeqRef.current += 1;
+    clearingSessionRef.current = null;
+    setModalOpen(false);
+    setFilter("all");
+    setLogs([]);
+    setTotal(0);
+    setLoading(false);
+    setErrorText(null);
+    setNoticeText(null);
+    setClearing(false);
+    setNeedsPinPrompt(false);
+    setPinDraft("");
+  }, [client]);
+
   const loadLogs = useCallback(
     async (category: AuditCategoryFilter) => {
       if (!client) return;
+      const hostSession = hostSessionRef.current;
+      const seq = ++loadSeqRef.current;
+      const isCurrent = () =>
+        mountedRef.current && hostSessionRef.current === hostSession && loadSeqRef.current === seq;
       setLoading(true);
       setErrorText(null);
       try {
@@ -72,15 +108,19 @@ export function AuditLogSection({
           limit: 80,
           ...(category !== "all" ? { category } : {}),
         });
+        if (!isCurrent()) return;
         setLogs(Array.isArray(res.logs) ? res.logs : []);
         setTotal(typeof res.total === "number" ? res.total : 0);
       } catch (err) {
-        setErrorText(err instanceof Error ? err.message : strings.settingsAuditLoadFailed);
+        if (!isCurrent()) return;
+        setErrorText(err instanceof Error ? err.message : stringsRef.current.settingsAuditLoadFailed);
       } finally {
-        setLoading(false);
+        if (isCurrent()) {
+          setLoading(false);
+        }
       }
     },
-    [client, strings.settingsAuditLoadFailed],
+    [client],
   );
 
   useEffect(() => {
@@ -88,13 +128,17 @@ export function AuditLogSection({
   }, [loadLogs, filter]);
 
   const performClearLogs = async (pinOverride?: string) => {
-    if (!client || clearing) return;
+    const hostSession = hostSessionRef.current;
+    if (!client || clearing || clearingSessionRef.current === hostSession) return;
+    const isCurrent = () => mountedRef.current && hostSessionRef.current === hostSession;
     const effectivePin = (pinOverride ?? sessionAdminPin).trim();
+    clearingSessionRef.current = hostSession;
     setClearing(true);
     setErrorText(null);
     setNoticeText(null);
     try {
       const cleared = await client.clearAuditLogs(effectivePin || undefined);
+      if (!isCurrent()) return;
       if (effectivePin) {
         onSetSessionAdminPin(effectivePin);
       }
@@ -103,15 +147,21 @@ export function AuditLogSection({
       setNoticeText(t("settingsAuditClearedNotice", { count: cleared }));
       await loadLogs(filter);
     } catch (err) {
+      if (!isCurrent()) return;
       if (isAdminPinRequiredError(err)) {
         if (sessionAdminPin.trim()) {
           onSetSessionAdminPin("");
         }
         setNeedsPinPrompt(true);
       }
-      setErrorText(err instanceof Error ? err.message : strings.settingsAuditClearFailed);
+      setErrorText(err instanceof Error ? err.message : stringsRef.current.settingsAuditClearFailed);
     } finally {
-      setClearing(false);
+      if (clearingSessionRef.current === hostSession) {
+        clearingSessionRef.current = null;
+      }
+      if (isCurrent()) {
+        setClearing(false);
+      }
     }
   };
 
