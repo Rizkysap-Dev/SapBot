@@ -1,4 +1,9 @@
-import type { DailyBriefConfig, DailyBriefRecord, MessagingBridge } from "@sapbot/contracts";
+import {
+  buildTimezoneSelectOptions,
+  type DailyBriefConfig,
+  type DailyBriefRecord,
+  type MessagingBridge,
+} from "@sapbot/contracts";
 import {
   Bell,
   CheckCircle2,
@@ -12,7 +17,7 @@ import {
   Trash2,
 } from "lucide-react";
 import type React from "react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useI18n } from "../i18n";
 import { K3Checkbox } from "./K3Primitives.js";
 import { MarkdownBody } from "./MarkdownBody.js";
@@ -174,6 +179,20 @@ export function DailyBriefPanel({ onFlash }: DailyBriefPanelProps): React.JSX.El
     });
   };
 
+  const timezoneOptions = useMemo(
+    () =>
+      buildTimezoneSelectOptions({
+        currentValue: config?.timezone,
+        specialOption: {
+          value: "local",
+          label: t("Host default timezone (local)", "Zona waktu bawaan host (local)"),
+        },
+        deviceTimezoneLabel: (tz, offset) =>
+          t(`Device timezone · ${tz} (${offset})`, `Zona perangkat · ${tz} (${offset})`),
+      }),
+    [config?.timezone, t],
+  );
+
   if (loading) {
     return (
       <div className="k3-surface flex items-center justify-center gap-2 rounded-2xl p-10 text-xs text-[color:var(--k3-text-secondary)]">
@@ -312,14 +331,18 @@ export function DailyBriefPanel({ onFlash }: DailyBriefPanelProps): React.JSX.El
                 {t("Timezone & Language", "Zona Waktu & Bahasa")}
               </span>
               <div className="flex gap-2">
-                <input
-                  type="text"
+                <select
                   aria-label={t("Timezone", "Zona waktu")}
-                  value={config.timezone}
+                  value={config.timezone || "local"}
                   onChange={(e) => setConfig({ ...config, timezone: e.target.value })}
-                  placeholder="local / Asia/Jakarta"
                   className="k3-input min-w-0 flex-1 rounded-lg px-2.5 py-1.5 font-mono text-xs"
-                />
+                >
+                  {timezoneOptions.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
                 <select
                   aria-label={t("Brief language", "Bahasa ringkasan")}
                   value={config.language}

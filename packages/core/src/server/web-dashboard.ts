@@ -1346,6 +1346,67 @@ function renderApprovalsStrip() {
   }
 }
 
+function buildWebTimezoneSelect(currentValue) {
+  const FALLBACK_ZONES = [
+    "UTC", "Pacific/Honolulu", "America/Anchorage", "America/Los_Angeles", "America/Vancouver",
+    "America/Denver", "America/Chicago", "America/Mexico_City", "America/New_York", "America/Toronto",
+    "America/Bogota", "America/Sao_Paulo", "America/Argentina/Buenos_Aires", "Europe/London",
+    "Europe/Paris", "Europe/Berlin", "Europe/Amsterdam", "Europe/Madrid", "Europe/Rome",
+    "Europe/Stockholm", "Europe/Warsaw", "Europe/Athens", "Europe/Istanbul", "Africa/Lagos",
+    "Africa/Cairo", "Africa/Johannesburg", "Africa/Nairobi", "Asia/Riyadh", "Asia/Dubai",
+    "Asia/Karachi", "Asia/Kolkata", "Asia/Dhaka", "Asia/Bangkok", "Asia/Ho_Chi_Minh",
+    "Asia/Jakarta", "Asia/Singapore", "Asia/Kuala_Lumpur", "Asia/Manila", "Asia/Makassar",
+    "Asia/Hong_Kong", "Asia/Taipei", "Asia/Shanghai", "Asia/Jayapura", "Asia/Seoul",
+    "Asia/Tokyo", "Australia/Perth", "Australia/Sydney", "Pacific/Auckland",
+  ];
+  const now = new Date();
+  const formatOffset = (tz) => {
+    if (!tz || tz.toUpperCase() === "UTC") return "UTC+00:00";
+    try {
+      const parts = new Intl.DateTimeFormat("en-US", { timeZone: tz, timeZoneName: "shortOffset" }).formatToParts(now);
+      const raw = (parts.find((p) => p.type === "timeZoneName") || {}).value || "";
+      if (!raw || raw === "GMT" || raw === "UTC") return "UTC+00:00";
+      const m = /^GMT([+-])(\\d{1,2})(?::?(\\d{2}))?$/.exec(raw);
+      return m ? "UTC" + m[1] + m[2].padStart(2, "0") + ":" + (m[3] || "00").padStart(2, "0") : raw.replace(/^GMT/, "UTC");
+    } catch {
+      return "";
+    }
+  };
+  let zones = [...FALLBACK_ZONES];
+  try {
+    if (typeof Intl.supportedValuesOf === "function") {
+      const supported = Intl.supportedValuesOf("timeZone");
+      if (Array.isArray(supported) && supported.length > 0) zones = [...FALLBACK_ZONES, ...supported];
+    }
+  } catch {}
+  let deviceTz = "";
+  try {
+    deviceTz = Intl.DateTimeFormat().resolvedOptions().timeZone || "";
+  } catch {}
+  const current = String(currentValue || "local").trim() || "local";
+  const emitted = new Set();
+  const select = el("select", { className: "input", "aria-label": "IANA Timezone" });
+  const addOpt = (value, label) => {
+    if (emitted.has(value)) return;
+    emitted.add(value);
+    select.appendChild(el("option", { value, text: label }));
+  };
+  addOpt("local", "Host default timezone (local)");
+  if (deviceTz) {
+    const off = formatOffset(deviceTz);
+    addOpt(deviceTz, "Device timezone · " + deviceTz + (off ? " (" + off + ")" : ""));
+  }
+  const sorted = Array.from(new Set(["UTC", ...zones, ...(current !== "local" ? [current] : [])])).sort((a, b) =>
+    a === "UTC" ? -1 : b === "UTC" ? 1 : a.localeCompare(b),
+  );
+  for (const tz of sorted) {
+    const off = formatOffset(tz);
+    addOpt(tz, tz + (off ? " (" + off + ")" : ""));
+  }
+  select.value = current;
+  return select;
+}
+
 function buildScheduleDrawer() {
   const cfg = state.briefConfig || {
     enabled: true,
@@ -1368,7 +1429,7 @@ function buildScheduleDrawer() {
   const morningMin = el("input", { type: "number", min: 0, max: 59, className: "input", value: cfg.minute ?? 0 });
   const eveningHour = el("input", { type: "number", min: 0, max: 23, className: "input", value: cfg.eveningHour ?? 18 });
   const eveningMin = el("input", { type: "number", min: 0, max: 59, className: "input", value: cfg.eveningMinute ?? 0 });
-  const tzInput = el("input", { type: "text", className: "input", value: cfg.timezone || "local", placeholder: "Asia/Jakarta or local" });
+  const tzInput = buildWebTimezoneSelect(cfg.timezone || "local");
 
   const fullModeBtn = el("button", { type: "button", className: "tab-btn" + (selectedBriefMode === "full" ? " active" : ""), text: "Full" });
   const deltaModeBtn = el("button", { type: "button", className: "tab-btn" + (selectedBriefMode === "delta" ? " active" : ""), text: "Delta (Changes Only)" });

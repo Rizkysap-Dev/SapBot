@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { AnyProviderIdSchema } from "./providers";
+import { detectSystemTimezone } from "./timezones";
 
 function stripDefaultsToPatch<T extends z.ZodRawShape>(
   schema: z.ZodObject<T>,
@@ -2480,7 +2481,7 @@ export const ServerSettingsSchema = z.object({
   hostPersonality: z.string().max(MAX_HOST_PERSONALITY_LENGTH).default(DEFAULT_HOST_PERSONALITY),
 
   // 3. Agent Defaults
-  timezone: z.string().default("Asia/Jakarta"),
+  timezone: z.string().default(() => detectSystemTimezone()),
   maxTurnLimit: z.number().int().min(1).max(200).default(40),
   maxParallelTasks: z.number().int().min(1).max(16).default(4),
   dailyBudgetUsd: z.number().min(0).max(1_000_000).default(0),
