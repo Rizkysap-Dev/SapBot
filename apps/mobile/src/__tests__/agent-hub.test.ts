@@ -70,6 +70,14 @@ describe("Mobile agent and channel refresh", () => {
     expect(result.refreshing).toBe(false);
     expect(result.channels).toHaveLength(2);
   });
+  it("removes a deleted agent from cached channel owners and members even without channel.upserted", () => {
+    const result = run("agent-deleted-channel-sync");
+    expect(result.agents.map((row) => row.id)).toEqual(["other"]);
+    expect(result.channels).toMatchObject([
+      { id: "item", ownerAgentId: "other", memberAgentIds: ["other"] },
+      { id: "other", ownerAgentId: null, memberAgentIds: [] },
+    ]);
+  });
   it("ignores results from a previously selected host", () => {
     const result = run("switch");
     expect(result.agents[0].name).toBe("latest");
@@ -526,6 +534,13 @@ describe("Mobile Hub agent actions", () => {
     const result = run("manage-edit-flight");
     expect(result.attempts).toHaveLength(1);
     expect(result).toMatchObject({ editorVisible: true, draftName: "Later" });
+  });
+  it("prevents a duplicate agent save after locking and unlocking while the first save is in flight", () => {
+    const result = run("manage-edit-lockflight");
+    expect(result.attempts).toHaveLength(1);
+    expect(result.bodies).toEqual([{ name: "New" }]);
+    expect(result.agents[0].name).toBe("New");
+    expect(result.editorVisible).toBe(false);
   });
   it("allows another editor to save after closing a request in flight", () => {
     const result = run("manage-edit-otherflight");

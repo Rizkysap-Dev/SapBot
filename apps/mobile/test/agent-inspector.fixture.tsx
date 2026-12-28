@@ -12,12 +12,6 @@ Object.assign(globalThis, {
   IS_REACT_ACT_ENVIRONMENT: true,
 });
 
-type FakeNode = {
-  tag: string;
-  props: Record<string, unknown>;
-  children: Array<FakeNode | string>;
-};
-
 // Lightweight custom React DOM host container via standard HTML elements so we can inspect rendered tree & invoke handlers directly.
 const container = (() => {
   const makeEl = (tagName: string) => {

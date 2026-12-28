@@ -475,6 +475,12 @@ class Client extends SapBotMobileClient {
       return rows("latest");
     }
     if (this.id === "A") await pending.promise;
+    if (scenario === "agent-deleted-channel-sync") {
+      return [
+        { ...rows("old")[0], ownerAgentId: "item", memberAgentIds: ["item", "other"], routingMode: "lead" },
+        { ...rows("old")[1], ownerAgentId: "item", memberAgentIds: ["item"], routingMode: "lead" },
+      ];
+    }
     return rows(this.id === "A" ? "old" : "latest");
   };
   listRoutines = async () => (automation ? [routine, { ...routine, id: "other", name: "Archive" }] : []);
@@ -559,6 +565,15 @@ if (managing) {
       if (mode === "double") confirmImpact?.();
     });
   const visibleDuring = editorVisible;
+  if (mode === "lockflight") {
+    locked = true;
+    await redraw();
+    locked = false;
+    await redraw();
+    await act(async () => {
+      press("Save");
+    });
+  }
   if (mode === "otherflight") {
     await act(async () => press("Close"));
     await act(async () => press("Edit other"));
@@ -1023,6 +1038,9 @@ await act(async () => {
     case "delete":
       event({ type: "agent.deleted", agentId: item.id });
       event({ type: "channel.deleted", channelId: item.id });
+      break;
+    case "agent-deleted-channel-sync":
+      event({ type: "agent.deleted", agentId: item.id });
       break;
     case "unread":
       event({ type: "channel.message", message: { id: "m", channelId: item.id }, unreadCount: 7 });

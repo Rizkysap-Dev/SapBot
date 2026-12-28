@@ -643,6 +643,20 @@ function AgentsWorkspace() {
             return { ...prev, [event.channelId]: nextCh };
           });
         }
+      } else if (event.type === "agent.deleted") {
+        const deletedAgentId = event.agentId;
+        channelList.map((ch) => {
+          if (ch.ownerAgentId !== deletedAgentId && !ch.memberAgentIds.includes(deletedAgentId)) {
+            return ch;
+          }
+          const nextMembers = ch.memberAgentIds.filter((id) => id !== deletedAgentId);
+          const nextOwner = ch.ownerAgentId === deletedAgentId ? (nextMembers[0] ?? null) : ch.ownerAgentId;
+          return {
+            ...ch,
+            ownerAgentId: nextOwner,
+            memberAgentIds: nextMembers,
+          };
+        });
       } else if (event.type === "channel.upserted") {
         const nextChannel = event.channel;
         channelList.upsert(nextChannel);
