@@ -9,7 +9,7 @@ import type {
   Workflow,
   WsServerEvent,
 } from "@sapbot/contracts";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Image,
@@ -186,8 +186,70 @@ export function BridgesWebhooksSection({
   const [webhookTargetId, setWebhookTargetId] = useState("");
   const [webhookPrompt, setWebhookPrompt] = useState("Webhook payload received:\n{{payload}}");
 
+  const mountedRef = useRef(true);
+  const hostSessionRef = useRef(0);
+  const loadSeqRef = useRef(0);
+  const busySessionRef = useRef<number | null>(null);
+  const sessionAdminPinRef = useRef(sessionAdminPin);
+  sessionAdminPinRef.current = sessionAdminPin;
+  const onSetSessionAdminPinRef = useRef(onSetSessionAdminPin);
+  onSetSessionAdminPinRef.current = onSetSessionAdminPin;
+  const stringsRef = useRef(strings);
+  stringsRef.current = strings;
+  const tRef = useRef(t);
+  tRef.current = t;
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      hostSessionRef.current += 1;
+      loadSeqRef.current += 1;
+      busySessionRef.current = null;
+    };
+  }, []);
+
+  useLayoutEffect(() => {
+    hostSessionRef.current += 1;
+    loadSeqRef.current += 1;
+    busySessionRef.current = null;
+    setBridges([]);
+    setWebhooks([]);
+    setChannels([]);
+    setWorkflows([]);
+    setLoading(false);
+    setBridgesOpen(false);
+    setWebhooksOpen(false);
+    setBridgeNotice(null);
+    setBridgeError(null);
+    setWebhookNotice(null);
+    setWebhookError(null);
+    setBusyKey(null);
+    setPinDraft("");
+    setPendingPinScope(null);
+    setPendingPinTask(null);
+    setCreateBridgeOpen(false);
+    setBridgePlatform("whatsapp");
+    setBridgeName("");
+    setBridgeTargetType("agent");
+    setBridgeTargetId("");
+    setBridgeBotToken("");
+    setBridgeWebhookUrl("");
+    setBridgeAllowedChatId("");
+    setBridgeAllowedSenders("");
+    setCreateWebhookOpen(false);
+    setWebhookName("");
+    setWebhookSlug("");
+    setWebhookSecret("");
+    setWebhookTargetType("agent");
+    setWebhookTargetId("");
+    setWebhookPrompt("Webhook payload received:\n{{payload}}");
+  }, [client]);
+
   const loadAllData = useCallback(async () => {
     if (!client) return;
+    const session = hostSessionRef.current;
+    const seq = ++loadSeqRef.current;
     setLoading(true);
     try {
       const [brRes, whRes, chRes, wfRes] = await Promise.allSettled([
@@ -196,12 +258,17 @@ export function BridgesWebhooksSection({
         client.listChannels(),
         client.listWorkflows(),
       ]);
+      if (!mountedRef.current || hostSessionRef.current !== session || loadSeqRef.current !== seq) {
+        return;
+      }
       if (brRes.status === "fulfilled") setBridges(brRes.value);
       if (whRes.status === "fulfilled") setWebhooks(whRes.value);
       if (chRes.status === "fulfilled") setChannels(chRes.value);
       if (wfRes.status === "fulfilled") setWorkflows(wfRes.value);
     } finally {
-      setLoading(false);
+      if (mountedRef.current && hostSessionRef.current === session && loadSeqRef.current === seq) {
+        setLoading(false);
+      }
     }
   }, [client]);
 
@@ -210,8 +277,10 @@ export function BridgesWebhooksSection({
   }, [loadAllData]);
 
   useEffect(() => {
-    if (!subscribeEvents) return;
+    if (!client || !subscribeEvents) return;
+    const session = hostSessionRef.current;
     return subscribeEvents((event) => {
+      if (!mountedRef.current || hostSessionRef.current !== session) return;
       if (event.type !== "bridge.upserted") return;
       const updated = event.bridge;
       setBridges((prev) => {
@@ -219,7 +288,7 @@ export function BridgesWebhooksSection({
         return exists ? prev.map((b) => (b.id === updated.id ? updated : b)) : [updated, ...prev];
       });
     });
-  }, [subscribeEvents]);
+  }, [client, subscribeEvents]);
 
   const bridgeTargetOptions = useMemo(() => {
     if (bridgeTargetType === "channel") {
@@ -239,14 +308,22 @@ export function BridgesWebhooksSection({
   }, [agents, channels, workflows, webhookTargetType]);
 
   useEffect(() => {
-    if (bridgeTargetOptions.length > 0 && !bridgeTargetOptions.some((o) => o.id === bridgeTargetId)) {
+    if (bridgeTargetOptions.length === 0) {
+      if (bridgeTargetId !== "") setBridgeTargetId("");
+      return;
+    }
+    if (!bridgeTargetOptions.some((o) => o.id === bridgeTargetId)) {
       const first = bridgeTargetOptions[0];
       if (first) setBridgeTargetId(first.id);
     }
   }, [bridgeTargetOptions, bridgeTargetId]);
 
   useEffect(() => {
-    if (webhookTargetOptions.length > 0 && !webhookTargetOptions.some((o) => o.id === webhookTargetId)) {
+    if (webhookTargetOptions.length === 0) {
+      if (webhookTargetId !== "") setWebhookTargetId("");
+      return;
+    }
+    if (!webhookTargetOptions.some((o) => o.id === webhookTargetId)) {
       const first = webhookTargetOptions[0];
       if (first) setWebhookTargetId(first.id);
     }
@@ -264,10 +341,15 @@ export function BridgesWebhooksSection({
     async (
       scope: "bridges" | "webhooks",
       key: string,
-      task: (pin: string) => Promise<void>,
+      task: (pin: string, isCurrentSession: () => boolean) => Promise<void>,
       pinOverride?: string,
     ) => {
-      const effectivePin = (pinOverride ?? sessionAdminPin).trim();
+      const session = hostSessionRef.current;
+      if (busySessionRef.current === session) return;
+      const isCurrentSession = () => mountedRef.current && hostSessionRef.current === session;
+      const currentAdminPin = sessionAdminPinRef.current;
+      const effectivePin = (pinOverride ?? currentAdminPin).trim();
+      busySessionRef.current = session;
       setBusyKey(key);
       if (scope === "bridges") {
         setBridgeError(null);
@@ -275,21 +357,24 @@ export function BridgesWebhooksSection({
         setWebhookError(null);
       }
       try {
-        await task(effectivePin);
-        if (effectivePin && effectivePin !== sessionAdminPin) {
-          onSetSessionAdminPin(effectivePin);
+        await task(effectivePin, isCurrentSession);
+        if (!isCurrentSession()) return;
+        if (effectivePin && effectivePin !== sessionAdminPinRef.current) {
+          onSetSessionAdminPinRef.current(effectivePin);
         }
         setPendingPinScope(null);
         setPendingPinTask(null);
         setPinDraft("");
       } catch (err) {
+        if (!isCurrentSession()) return;
         const msg = err instanceof Error ? err.message : String(err);
         if (isAdminPinRequiredError(err)) {
-          if (sessionAdminPin.trim()) {
-            onSetSessionAdminPin("");
+          if (sessionAdminPinRef.current.trim()) {
+            onSetSessionAdminPinRef.current("");
           }
           setPendingPinScope(scope);
           setPendingPinTask(() => async (nextPin: string) => {
+            if (!mountedRef.current || hostSessionRef.current !== session) return;
             await runWithAdminPin(scope, key, task, nextPin);
           });
         }
@@ -299,14 +384,19 @@ export function BridgesWebhooksSection({
           setWebhookError(msg);
         }
       } finally {
-        setBusyKey(null);
+        if (busySessionRef.current === session) {
+          busySessionRef.current = null;
+        }
+        if (isCurrentSession()) {
+          setBusyKey(null);
+        }
       }
     },
-    [sessionAdminPin, onSetSessionAdminPin],
+    [],
   );
 
   const handleSubmitCreateBridge = () => {
-    if (!client) return;
+    if (!client || busySessionRef.current === hostSessionRef.current) return;
     const cleanName = bridgeName.trim();
     const cleanTargetId = bridgeTargetId.trim();
     if (!cleanName || !cleanTargetId) return;
@@ -335,8 +425,9 @@ export function BridgesWebhooksSection({
       enabled: true,
     };
 
-    void runWithAdminPin("bridges", "create-bridge", async (pin) => {
+    void runWithAdminPin("bridges", "create-bridge", async (pin, isCurrentSession) => {
       const created = await client.createMessagingBridge(input, pin || undefined);
+      if (!isCurrentSession()) return;
       setBridges((prev) => [created, ...prev.filter((b) => b.id !== created.id)]);
       setBridgeName("");
       setBridgeBotToken("");
@@ -344,15 +435,16 @@ export function BridgesWebhooksSection({
       setBridgeAllowedChatId("");
       setBridgeAllowedSenders("");
       setCreateBridgeOpen(false);
-      setBridgeNotice(t("settingsBridgesCreatedNotice", { name: created.name }));
+      setBridgeNotice(tRef.current("settingsBridgesCreatedNotice", { name: created.name }));
     });
   };
 
   const handleToggleBridge = (bridge: MessagingBridge, enabled: boolean) => {
-    if (!client) return;
+    if (!client || busySessionRef.current === hostSessionRef.current) return;
     setBridgeNotice(null);
-    void runWithAdminPin("bridges", `toggle-${bridge.id}`, async (pin) => {
+    void runWithAdminPin("bridges", `toggle-${bridge.id}`, async (pin, isCurrentSession) => {
       const updated = await client.toggleMessagingBridge(bridge.id, enabled, pin || undefined);
+      if (!isCurrentSession()) return;
       if (updated) {
         setBridges((prev) => prev.map((b) => (b.id === updated.id ? updated : b)));
       } else {
@@ -362,23 +454,25 @@ export function BridgesWebhooksSection({
   };
 
   const handleTestBridge = (bridge: MessagingBridge) => {
-    if (!client) return;
+    if (!client || busySessionRef.current === hostSessionRef.current) return;
     setBridgeNotice(null);
-    void runWithAdminPin("bridges", `test-${bridge.id}`, async (pin) => {
+    void runWithAdminPin("bridges", `test-${bridge.id}`, async (pin, isCurrentSession) => {
       const res = await client.testMessagingBridge(bridge.id, undefined, pin || undefined);
+      if (!isCurrentSession()) return;
       if (res.ok) {
-        setBridgeNotice(strings.settingsBridgesTestOk);
+        setBridgeNotice(stringsRef.current.settingsBridgesTestOk);
       } else {
-        setBridgeError(t("settingsBridgesTestFailed", { error: res.error ?? "Unknown error" }));
+        setBridgeError(tRef.current("settingsBridgesTestFailed", { error: res.error ?? "Unknown error" }));
       }
     });
   };
 
   const handleConnectWhatsApp = (bridge: MessagingBridge) => {
-    if (!client) return;
+    if (!client || busySessionRef.current === hostSessionRef.current) return;
     setBridgeNotice(null);
-    void runWithAdminPin("bridges", `wa-connect-${bridge.id}`, async (pin) => {
+    void runWithAdminPin("bridges", `wa-connect-${bridge.id}`, async (pin, isCurrentSession) => {
       const res = await client.connectWhatsAppBridge(bridge.id, pin || undefined);
+      if (!isCurrentSession()) return;
       setBridges((prev) =>
         prev.map((b) =>
           b.id === bridge.id
@@ -397,10 +491,11 @@ export function BridgesWebhooksSection({
   };
 
   const handleDisconnectWhatsApp = (bridge: MessagingBridge) => {
-    if (!client) return;
+    if (!client || busySessionRef.current === hostSessionRef.current) return;
     setBridgeNotice(null);
-    void runWithAdminPin("bridges", `wa-disconnect-${bridge.id}`, async (pin) => {
+    void runWithAdminPin("bridges", `wa-disconnect-${bridge.id}`, async (pin, isCurrentSession) => {
       await client.disconnectWhatsAppBridge(bridge.id, pin || undefined);
+      if (!isCurrentSession()) return;
       setBridges((prev) =>
         prev.map((b) =>
           b.id === bridge.id ? { ...b, qrDataUrl: null, connectedIdentity: null, status: "idle" } : b,
@@ -410,14 +505,17 @@ export function BridgesWebhooksSection({
   };
 
   const handleDeleteBridge = (bridge: MessagingBridge) => {
-    if (!client) return;
+    const session = hostSessionRef.current;
+    if (!client || busySessionRef.current === session) return;
     confirmDestructiveAction(
       strings.settingsBridgesDeleteConfirmTitle,
       t("settingsBridgesDeleteConfirmBody", { name: bridge.name }),
       strings,
       () => {
-        void runWithAdminPin("bridges", `delete-bridge-${bridge.id}`, async (pin) => {
+        if (!mountedRef.current || hostSessionRef.current !== session) return;
+        void runWithAdminPin("bridges", `delete-bridge-${bridge.id}`, async (pin, isCurrentSession) => {
           await client.deleteMessagingBridge(bridge.id, pin || undefined);
+          if (!isCurrentSession()) return;
           setBridges((prev) => prev.filter((b) => b.id !== bridge.id));
         });
       },
@@ -426,7 +524,7 @@ export function BridgesWebhooksSection({
   };
 
   const handleSubmitCreateWebhook = () => {
-    if (!client) return;
+    if (!client || busySessionRef.current === hostSessionRef.current) return;
     const cleanName = webhookName.trim();
     const cleanSlug = webhookSlug.trim().replace(/[^a-zA-Z0-9_-]+/g, "-");
     const cleanTargetId = webhookTargetId.trim();
@@ -442,26 +540,30 @@ export function BridgesWebhooksSection({
       enabled: true,
     };
 
-    void runWithAdminPin("webhooks", "create-webhook", async (pin) => {
+    void runWithAdminPin("webhooks", "create-webhook", async (pin, isCurrentSession) => {
       const created = await client.createWebhook(input, pin || undefined);
+      if (!isCurrentSession()) return;
       setWebhooks((prev) => [created, ...prev.filter((w) => w.id !== created.id)]);
       setWebhookName("");
       setWebhookSlug("");
       setWebhookSecret("");
       setCreateWebhookOpen(false);
-      setWebhookNotice(t("settingsWebhooksCreatedNotice", { name: created.name }));
+      setWebhookNotice(tRef.current("settingsWebhooksCreatedNotice", { name: created.name }));
     });
   };
 
   const handleDeleteWebhook = (hook: WebhookRoute) => {
-    if (!client) return;
+    const session = hostSessionRef.current;
+    if (!client || busySessionRef.current === session) return;
     confirmDestructiveAction(
       strings.settingsWebhooksDeleteConfirmTitle,
       t("settingsWebhooksDeleteConfirmBody", { name: hook.name }),
       strings,
       () => {
-        void runWithAdminPin("webhooks", `delete-webhook-${hook.id}`, async (pin) => {
+        if (!mountedRef.current || hostSessionRef.current !== session) return;
+        void runWithAdminPin("webhooks", `delete-webhook-${hook.id}`, async (pin, isCurrentSession) => {
           await client.deleteWebhook(hook.id, pin || undefined);
+          if (!isCurrentSession()) return;
           setWebhooks((prev) => prev.filter((w) => w.id !== hook.id));
         });
       },
@@ -470,6 +572,7 @@ export function BridgesWebhooksSection({
   };
 
   const handleCopyWebhookUrl = async (slug: string) => {
+    const session = hostSessionRef.current;
     const url = buildPublicWebhookUrl(hostUrl, slug);
     try {
       const nav = (
@@ -481,7 +584,8 @@ export function BridgesWebhooksSection({
         const shareFn = () => Share.share({ message: url, title: slug });
         await (pinLock ? pinLock.runWithPickerGuard(shareFn) : shareFn());
       }
-      setWebhookNotice(strings.settingsWebhooksCopiedNotice);
+      if (!mountedRef.current || hostSessionRef.current !== session) return;
+      setWebhookNotice(stringsRef.current.settingsWebhooksCopiedNotice);
     } catch {
       // Ignore cancelled share sheet
     }
@@ -586,6 +690,7 @@ export function BridgesWebhooksSection({
           if (pendingPinScope === "bridges") {
             setPendingPinScope(null);
             setPendingPinTask(null);
+            setPinDraft("");
           }
         }}
         contentContainerStyle={{ gap: 10 }}
@@ -600,6 +705,7 @@ export function BridgesWebhooksSection({
                   if (pendingPinScope === "bridges") {
                     setPendingPinScope(null);
                     setPendingPinTask(null);
+                    setPinDraft("");
                   }
                 }}
                 style={styles.pillBtn}
@@ -883,6 +989,7 @@ export function BridgesWebhooksSection({
           if (pendingPinScope === "webhooks") {
             setPendingPinScope(null);
             setPendingPinTask(null);
+            setPinDraft("");
           }
         }}
         contentContainerStyle={{ gap: 10 }}
@@ -897,6 +1004,7 @@ export function BridgesWebhooksSection({
                   if (pendingPinScope === "webhooks") {
                     setPendingPinScope(null);
                     setPendingPinTask(null);
+                    setPinDraft("");
                   }
                 }}
                 style={styles.pillBtn}
