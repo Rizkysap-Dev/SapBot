@@ -1837,7 +1837,7 @@ export const ChatWorkspaceView = memo(function ChatWorkspaceView({
                     <button
                       type="button"
                       onClick={() => void onTeachTask()}
-                      className="sapbot-solid-accent rounded-lg bg-rose-500 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-rose-400"
+                      className="sapbot-solid-accent rounded-lg bg-rose-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-rose-700"
                     >
                       {t("Stop & Save Skill", "Berhenti & Simpan Skill")}
                     </button>

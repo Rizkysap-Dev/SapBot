@@ -190,7 +190,7 @@ export function AdvancedSubPage({
                       );
                     });
                 }}
-                className="sapbot-solid-accent flex-1 rounded-xl border border-rose-500 bg-rose-600 px-3 py-2 text-xs font-semibold text-white hover:bg-rose-500"
+                className="sapbot-solid-accent flex-1 rounded-xl border border-rose-500 bg-rose-600 px-3 py-2 text-xs font-semibold text-white hover:bg-rose-700"
               >
                 {t("Confirm Delete", "Konfirmasi Hapus")}
               </button>
@@ -227,7 +227,7 @@ export function AdvancedSubPage({
                     setConfirmDeleteAgent(false);
                     void onDeleteAgent(agent.id);
                   }}
-                  className="sapbot-solid-accent flex-1 truncate rounded-xl border border-rose-500 bg-rose-600 px-3 py-2 font-semibold text-white transition hover:bg-rose-500"
+                  className="sapbot-solid-accent flex-1 truncate rounded-xl border border-rose-500 bg-rose-600 px-3 py-2 font-semibold text-white transition hover:bg-rose-700"
                 >
                   {t("Confirm Delete", "Konfirmasi Hapus")} {agent.name}
                 </button>

@@ -288,7 +288,7 @@ export function VisualDiffViewerModal({
                 onClick={() => setViewMode("split")}
                 className={`inline-flex items-center gap-1 rounded-md px-2 py-1 font-medium ${
                   viewMode === "split"
-                    ? "bg-[var(--sapbot-accent)] text-white"
+                    ? "bg-[var(--sapbot-accent)] text-[color:var(--sapbot-on-accent)]"
                     : "text-[var(--k3-text-secondary)]"
                 }`}
               >
@@ -300,7 +300,7 @@ export function VisualDiffViewerModal({
                 onClick={() => setViewMode("unified")}
                 className={`inline-flex items-center gap-1 rounded-md px-2 py-1 font-medium ${
                   viewMode === "unified"
-                    ? "bg-[var(--sapbot-accent)] text-white"
+                    ? "bg-[var(--sapbot-accent)] text-[color:var(--sapbot-on-accent)]"
                     : "text-[var(--k3-text-secondary)]"
                 }`}
               >

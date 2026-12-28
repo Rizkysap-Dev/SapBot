@@ -206,7 +206,7 @@ function SingleInteractionCard({
             type="button"
             disabled={submitting}
             onClick={() => void submitResolution({ approved: true, alwaysAllow: false })}
-            className="sapbot-solid-accent sapbot-press inline-flex items-center gap-1 rounded-full bg-[#F93498] px-4 py-1.5 font-semibold text-white transition hover:brightness-110 disabled:opacity-50"
+            className="sapbot-solid-accent sapbot-press inline-flex items-center gap-1 rounded-full bg-[#BE185D] px-4 py-1.5 font-semibold text-white transition hover:brightness-110 disabled:opacity-50"
           >
             <Check className="h-3.5 w-3.5" />
             {t("Approve", "Setujui")}

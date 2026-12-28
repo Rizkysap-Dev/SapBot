@@ -644,7 +644,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
                   );
                 });
               }}
-              className="flex-1 rounded-lg bg-rose-600 px-2 py-1 text-[11px] font-semibold text-white hover:bg-rose-500"
+              className="sapbot-solid-accent flex-1 rounded-lg bg-rose-600 px-2 py-1 text-[11px] font-semibold text-white hover:bg-rose-700"
             >
               {t("Confirm Delete", "Konfirmasi Hapus")}
             </button>
@@ -1315,7 +1315,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
                           <button
                             type="button"
                             onClick={() => void handleDeleteSection(section.id)}
-                            className="rounded bg-rose-600 px-1.5 py-0.5 text-[10px] font-semibold text-white hover:bg-rose-500"
+                            className="sapbot-solid-accent rounded bg-rose-600 px-1.5 py-0.5 text-[10px] font-semibold text-white hover:bg-rose-700"
                           >
                             {t("Confirm", "Hapus")}
                           </button>
@@ -1532,7 +1532,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
                               );
                             });
                           }}
-                          className="rounded bg-rose-600 px-1.5 py-0.5 text-[10px] font-semibold text-white hover:bg-rose-500"
+                          className="sapbot-solid-accent rounded bg-rose-600 px-1.5 py-0.5 text-[10px] font-semibold text-white hover:bg-rose-700"
                         >
                           {t("Delete", "Hapus")}
                         </button>

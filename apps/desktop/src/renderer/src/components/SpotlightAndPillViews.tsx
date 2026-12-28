@@ -780,7 +780,7 @@ export function QuickSpotlightHud() {
                 disabled={summarizingMeeting}
                 className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold transition ${
                   recordingMeeting
-                    ? "bg-rose-500 text-white hover:bg-rose-400"
+                    ? "sapbot-solid-accent bg-rose-600 text-white hover:bg-rose-700"
                     : "bg-emerald-500 text-[#05060A] hover:bg-emerald-400"
                 } disabled:opacity-50`}
               >

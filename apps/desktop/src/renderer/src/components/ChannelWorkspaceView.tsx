@@ -2840,7 +2840,7 @@ export function ChannelWorkspaceView({
               >
                 <Layers className="h-3.5 w-3.5" />
                 {canvasArtifactCount > 0 ? (
-                  <span className="absolute -right-1 -top-1 flex h-3.5 min-w-[14px] items-center justify-center rounded-full bg-[var(--sapbot-accent)] px-0.5 font-mono text-[9px] font-bold text-white">
+                  <span className="absolute -right-1 -top-1 flex h-3.5 min-w-[14px] items-center justify-center rounded-full bg-[var(--sapbot-accent)] px-0.5 font-mono text-[9px] font-bold text-[color:var(--sapbot-on-accent)]">
                     {canvasArtifactCount}
                   </span>
                 ) : null}
@@ -4809,7 +4809,7 @@ export function ChannelWorkspaceView({
                           <button
                             type="button"
                             onClick={() => void onDeleteChannel(channel.id)}
-                            className="sapbot-solid-accent flex-1 rounded-xl bg-rose-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-rose-500"
+                            className="sapbot-solid-accent flex-1 rounded-xl bg-rose-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-rose-700"
                           >
                             {t("Confirm Delete", "Konfirmasi Hapus")}
                           </button>

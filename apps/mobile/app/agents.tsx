@@ -1670,11 +1670,11 @@ function createStyles(palette: HorizonPalette) {
     },
     govApproveBtn: {
       borderRadius: 99,
-      backgroundColor: palette.emerald,
+      backgroundColor: palette.emeraldSolid,
       paddingHorizontal: 14,
       paddingVertical: 7,
     },
-    govApproveText: { color: "#062116", fontSize: 12, fontWeight: "700" },
+    govApproveText: { color: palette.onEmerald, fontSize: 12, fontWeight: "700" },
     govRejectBtn: {
       borderRadius: 99,
       borderWidth: 1,

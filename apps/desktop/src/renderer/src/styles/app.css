@@ -236,6 +236,7 @@
   --sapbot-text-muted: var(--k3-text-secondary);
   --sapbot-border: var(--k3-border-subtle);
   --sapbot-accent: var(--k3-text-primary);
+  --sapbot-on-accent: var(--k3-bg-sidebar);
   --sapbot-light-rim: transparent;
   --sapbot-dark-rim: #3a3c44;
   --sapbot-code-font: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
@@ -328,6 +329,7 @@
   --k3-status-warn: #b45309;
   --k3-status-danger: #b91c1c;
   --k3-status-accent: #4338ca;
+  --sapbot-on-accent: #ffffff;
   color-scheme: light;
   --sapbot-light-rim: #d1d5db;
   --sapbot-dark-rim: transparent;
@@ -478,6 +480,7 @@
 .sapbot-root[data-theme="light"] .bg-rose-500.text-white,
 .sapbot-root[data-theme="light"] .bg-rose-500\/25.text-white,
 .sapbot-root[data-theme="light"] .bg-rose-600.text-white,
+.sapbot-root[data-theme="light"] .bg-rose-700.text-white,
 .sapbot-root[data-theme="light"] .bg-emerald-600.text-white,
 .sapbot-root[data-theme="light"] .bg-sky-600.text-white,
 .sapbot-root[data-theme="light"] .bg-violet-500.text-white,
@@ -564,7 +567,8 @@
 .sapbot-root[data-theme="light"] .bg-rose-950\/45,
 .sapbot-root[data-theme="light"] .bg-rose-950\/50,
 .sapbot-root[data-theme="light"] .bg-rose-950\/60,
-.sapbot-root[data-theme="light"] .bg-rose-950\/70 {
+.sapbot-root[data-theme="light"] .bg-rose-950\/70,
+.sapbot-root[data-theme="light"] .bg-rose-950\/75 {
   background-color: #fff1f2;
 }
 
@@ -659,6 +663,7 @@
   color: #065f46;
 }
 
+.sapbot-root[data-theme="light"] .text-rose-50,
 .sapbot-root[data-theme="light"] .text-rose-100,
 .sapbot-root[data-theme="light"] .text-rose-200,
 .sapbot-root[data-theme="light"] .text-rose-300,

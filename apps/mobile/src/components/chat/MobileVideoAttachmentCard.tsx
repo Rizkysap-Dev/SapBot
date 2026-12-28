@@ -203,7 +203,7 @@ function createStyles(palette: HorizonPalette) {
       width: 32,
       height: 32,
       borderRadius: 9,
-      backgroundColor: palette.accentSoft,
+      backgroundColor: palette.accentSurface,
       alignItems: "center",
       justifyContent: "center",
     },

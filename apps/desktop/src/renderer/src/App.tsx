@@ -2773,7 +2773,7 @@ export function App() {
                         `${pendingInteractions.length + blockedPermissionNotices.length + unreadNotificationCount} unread notifications`,
                         `${pendingInteractions.length + blockedPermissionNotices.length + unreadNotificationCount} notifikasi belum dibaca`,
                       )}
-                      className="absolute -right-1 -top-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[#FF4D8D] px-1 font-mono text-[9.5px] font-bold text-white shadow-sm"
+                      className="sapbot-solid-accent absolute -right-1 -top-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-rose-600 px-1 font-mono text-[9.5px] font-bold text-white shadow-sm"
                     >
                       {pendingInteractions.length +
                         blockedPermissionNotices.length +

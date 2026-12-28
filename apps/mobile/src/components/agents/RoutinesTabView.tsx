@@ -184,7 +184,7 @@ export function RoutinesTabView({
                         style={[
                           styles.dayCountBadge,
                           hasFailed
-                            ? { backgroundColor: palette.danger }
+                            ? { backgroundColor: palette.dangerSolid }
                             : day.slots.length > 0
                               ? { backgroundColor: active ? palette.dockActiveBg : palette.surfaceActive }
                               : { backgroundColor: palette.surface },
@@ -194,7 +194,7 @@ export function RoutinesTabView({
                           style={[
                             styles.dayCountText,
                             hasFailed
-                              ? { color: "#FFFFFF" }
+                              ? { color: palette.onDanger }
                               : active && day.slots.length > 0
                                 ? { color: palette.dockActiveFg }
                                 : undefined,

@@ -542,7 +542,7 @@ export function AgentModal({
                   disabled={saving}
                   className={`inline-flex items-center gap-1.5 rounded-[8px] border px-3 py-2 text-xs font-medium transition disabled:opacity-50 ${
                     confirmDelete
-                      ? "sapbot-solid-accent border-[#E5484D] bg-[#E5484D] text-white hover:opacity-90"
+                      ? "sapbot-solid-accent border-rose-600 bg-rose-600 text-white hover:bg-rose-700"
                       : "k3-cta-danger"
                   }`}
                 >

@@ -23,13 +23,16 @@ export const WEB_DASHBOARD_CSS = `:root {
   --k3-safe-bg: rgba(44, 229, 139, 0.12);
   --k3-safe-border: rgba(44, 229, 139, 0.34);
   --k3-warn: #ff9829;
+  --k3-on-warn: #08090a;
   --k3-warn-bg: rgba(255, 152, 41, 0.12);
   --k3-warn-border: rgba(255, 152, 41, 0.38);
   --k3-danger: #f05252;
   --k3-danger-bg: rgba(240, 82, 82, 0.12);
   --k3-danger-border: rgba(240, 82, 82, 0.42);
   --k3-accent: #8a94e8;
+  --k3-on-accent: #08090a;
   --k3-accent-bg: rgba(138, 148, 232, 0.13);
+  --k3-accent-soft: var(--k3-accent-bg);
   --k3-accent-border: rgba(138, 148, 232, 0.34);
   --k3-dock-shadow: 0 14px 36px rgba(0, 0, 0, 0.56), inset 0 1px 0 rgba(255, 255, 255, 0.07);
   --k3-modal-shadow: 0 24px 64px rgba(0, 0, 0, 0.65), inset 0 1px 0 rgba(255, 255, 255, 0.06);
@@ -75,14 +78,17 @@ html[data-theme="light"] {
   --k3-safe: #047857;
   --k3-safe-bg: rgba(4, 120, 87, 0.1);
   --k3-safe-border: rgba(4, 120, 87, 0.28);
-  --k3-warn: #b45309;
-  --k3-warn-bg: rgba(180, 83, 9, 0.1);
-  --k3-warn-border: rgba(180, 83, 9, 0.3);
+  --k3-warn: #92400e;
+  --k3-on-warn: #ffffff;
+  --k3-warn-bg: rgba(146, 64, 14, 0.1);
+  --k3-warn-border: rgba(146, 64, 14, 0.3);
   --k3-danger: #b91c1c;
   --k3-danger-bg: rgba(185, 28, 28, 0.09);
   --k3-danger-border: rgba(185, 28, 28, 0.32);
   --k3-accent: #4f46e5;
+  --k3-on-accent: #ffffff;
   --k3-accent-bg: rgba(79, 70, 229, 0.09);
+  --k3-accent-soft: var(--k3-accent-bg);
   --k3-accent-border: rgba(79, 70, 229, 0.26);
   --k3-dock-shadow: 0 12px 30px rgba(15, 23, 42, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.95);
   --k3-modal-shadow: 0 20px 50px rgba(15, 23, 42, 0.18);
@@ -337,7 +343,7 @@ html[data-theme="light"] .role-sky { color: #0369a1; }
 @media (hover: hover) {
   .btn:hover:not(:disabled) { background: var(--k3-bg-hover); border-color: var(--k3-border-strong); }
   .btn-primary:hover:not(:disabled) { background: var(--k3-cta-bg); border-color: var(--k3-cta-bg); opacity: 0.9; }
-  .btn-danger:hover:not(:disabled) { background: rgba(240, 82, 82, 0.2); border-color: var(--k3-danger); }
+  .btn-danger:hover:not(:disabled) { background: rgba(240, 82, 82, 0.15); border-color: var(--k3-danger); }
   .input-trail-btn:hover { color: var(--k3-text-primary); background: var(--k3-bg-hover); }
 }
 
@@ -1139,7 +1145,7 @@ html[data-theme="light"] .alert-estop {
   padding: 0 4px;
   border-radius: var(--radius-pill);
   background: var(--k3-warn);
-  color: #08090a;
+  color: var(--k3-on-warn);
   font-family: var(--font-mono);
   font-size: 9.5px;
   font-weight: 700;
@@ -1984,7 +1990,7 @@ html[data-theme="light"] .alert-estop {
   padding: 0 5px;
   border-radius: 999px;
   background: var(--k3-accent);
-  color: #ffffff;
+  color: var(--k3-on-accent);
   font-size: 10px;
   font-weight: 700;
 }

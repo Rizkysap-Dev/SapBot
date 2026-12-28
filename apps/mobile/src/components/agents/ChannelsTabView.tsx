@@ -2047,7 +2047,7 @@ function createStyles(palette: HorizonPalette) {
       justifyContent: "center",
     },
     unreadPillText: {
-      color: "#FFFFFF",
+      color: palette.onAccent,
       fontSize: 10,
       fontWeight: "700",
     },
@@ -2121,11 +2121,11 @@ function createStyles(palette: HorizonPalette) {
       minHeight: 42,
       paddingHorizontal: 14,
       borderRadius: 12,
-      backgroundColor: palette.danger,
+      backgroundColor: palette.dangerSolid,
       alignItems: "center",
       justifyContent: "center",
     },
-    dangerActionText: { color: "#FFFFFF", fontSize: 13, fontWeight: "700" },
+    dangerActionText: { color: palette.onDanger, fontSize: 13, fontWeight: "700" },
     channelLoadMoreBtn: {
       alignSelf: "center",
       borderRadius: 99,

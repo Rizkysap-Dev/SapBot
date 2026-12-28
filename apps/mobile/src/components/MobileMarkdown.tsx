@@ -135,12 +135,20 @@ function MobileA2UiBlockView({
                 }}
                 style={{
                   borderRadius: 999,
-                  backgroundColor: act.variant === "danger" ? palette.danger : palette.accent,
+                  backgroundColor: act.variant === "danger" ? palette.dangerSolid : palette.accent,
                   paddingHorizontal: 12,
                   paddingVertical: 6,
                 }}
               >
-                <Text style={{ color: "#FFFFFF", fontSize: 12, fontWeight: "600" }}>{label}</Text>
+                <Text
+                  style={{
+                    color: act.variant === "danger" ? palette.onDanger : palette.onAccent,
+                    fontSize: 12,
+                    fontWeight: "600",
+                  }}
+                >
+                  {label}
+                </Text>
               </Pressable>
             );
           })}

@@ -296,7 +296,9 @@ export function ProvidersVaultSection({
               }}
               style={[localStyles.primaryBtn, { backgroundColor: palette.accent }]}
             >
-              <Text style={localStyles.primaryBtnText}>{t("Unlock", "Buka")}</Text>
+              <Text style={[localStyles.primaryBtnText, { color: palette.onAccent }]}>
+                {t("Unlock", "Buka")}
+              </Text>
             </MotionPressable>
           </View>
         </View>
@@ -324,7 +326,7 @@ export function ProvidersVaultSection({
                   alignItems: "center",
                   gap: 6,
                   borderColor: active ? palette.accent : palette.border,
-                  backgroundColor: active ? palette.accentSoft : palette.card,
+                  backgroundColor: active ? palette.accentSurface : palette.card,
                 },
               ]}
             >
@@ -355,7 +357,9 @@ export function ProvidersVaultSection({
           onPress={() => void handleSaveProviderKey()}
           style={[localStyles.primaryBtn, { backgroundColor: palette.accent }]}
         >
-          <Text style={localStyles.primaryBtnText}>{t("Save Key", "Simpan")}</Text>
+          <Text style={[localStyles.primaryBtnText, { color: palette.onAccent }]}>
+            {t("Save Key", "Simpan")}
+          </Text>
         </MotionPressable>
       </View>
 
@@ -391,9 +395,11 @@ export function ProvidersVaultSection({
             haptic="medium"
             disabled={busy || !vaultLabel.trim() || !vaultSecret.trim()}
             onPress={() => void handleAddVaultSecret()}
-            style={[localStyles.primaryBtn, { backgroundColor: palette.emerald }]}
+            style={[localStyles.primaryBtn, { backgroundColor: palette.emeraldSolid }]}
           >
-            <Text style={[localStyles.primaryBtnText, { color: "#05060A" }]}>+ {t("Vault", "Simpan")}</Text>
+            <Text style={[localStyles.primaryBtnText, { color: palette.onEmerald }]}>
+              + {t("Vault", "Simpan")}
+            </Text>
           </MotionPressable>
         </View>
       </View>
@@ -414,9 +420,11 @@ export function ProvidersVaultSection({
               haptic="warning"
               disabled={busy}
               onPress={() => void handleDeleteVaultItem(item.id)}
-              style={[localStyles.dangerBtn, { backgroundColor: palette.danger }]}
+              style={[localStyles.dangerBtn, { backgroundColor: palette.dangerSolid }]}
             >
-              <Text style={localStyles.primaryBtnText}>{t("Confirm", "Hapus")}</Text>
+              <Text style={[localStyles.primaryBtnText, { color: palette.onDanger }]}>
+                {t("Confirm", "Hapus")}
+              </Text>
             </MotionPressable>
           ) : (
             <MotionPressable
@@ -444,7 +452,7 @@ const localStyles = StyleSheet.create({
   stack: { gap: 8, marginBottom: 8 },
   input: { borderWidth: 1, borderRadius: 10, paddingHorizontal: 10, paddingVertical: 8, fontSize: 12.5 },
   primaryBtn: { borderRadius: 10, paddingHorizontal: 12, paddingVertical: 9 },
-  primaryBtnText: { color: "#FFFFFF", fontSize: 12, fontWeight: "700" },
+  primaryBtnText: { fontSize: 12, fontWeight: "700" },
   dangerBtn: { borderRadius: 8, paddingHorizontal: 9, paddingVertical: 5 },
   divider: { borderTopWidth: 1, marginVertical: 12 },
   subHeading: { fontSize: 12.5, fontWeight: "700", marginBottom: 8 },

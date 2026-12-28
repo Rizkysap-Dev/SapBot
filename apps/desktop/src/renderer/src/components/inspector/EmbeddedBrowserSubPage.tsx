@@ -575,7 +575,7 @@ export function EmbeddedBrowserSubPage({
           onClick={() => void handleToggleRecorder()}
           className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[10px] font-semibold disabled:opacity-40 ${
             activeBrowserTab?.recording
-              ? "sapbot-solid-accent bg-rose-500 text-white"
+              ? "sapbot-solid-accent bg-rose-600 text-white hover:bg-rose-700"
               : "k3-cta-secondary hover:border-rose-500/50"
           }`}
         >

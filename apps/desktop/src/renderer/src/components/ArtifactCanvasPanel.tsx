@@ -491,7 +491,7 @@ export function ArtifactCanvasPanel({
                   onClick={() => setMode(tab.id)}
                   className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 font-medium transition disabled:opacity-40 ${
                     mode === tab.id
-                      ? "bg-[var(--sapbot-accent)] text-white"
+                      ? "bg-[var(--sapbot-accent)] text-[color:var(--sapbot-on-accent)]"
                       : "text-[var(--k3-text-secondary)] hover:bg-[var(--k3-bg-elevated)] hover:text-[var(--k3-text-primary)]"
                   }`}
                 >
@@ -539,7 +539,7 @@ export function ArtifactCanvasPanel({
             <button
               type="button"
               onClick={handleStartNew}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-[var(--sapbot-accent)] px-3.5 py-2 text-xs font-semibold text-white hover:opacity-90"
+              className="inline-flex items-center gap-1.5 rounded-xl bg-[var(--sapbot-accent)] px-3.5 py-2 text-xs font-semibold text-[color:var(--sapbot-on-accent)] hover:opacity-90"
             >
               <Plus className="h-3.5 w-3.5" />
               {t("New Artifact", "Buat Artifak")}
@@ -634,7 +634,7 @@ export function ArtifactCanvasPanel({
                   type="button"
                   disabled={busy || !draftTitle.trim()}
                   onClick={() => void handleSave()}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--sapbot-accent)] px-3 py-1.5 text-xs font-semibold text-white hover:opacity-90 disabled:opacity-50"
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--sapbot-accent)] px-3 py-1.5 text-xs font-semibold text-[color:var(--sapbot-on-accent)] hover:opacity-90 disabled:opacity-50"
                 >
                   <Save className="h-3.5 w-3.5" />
                   {creatingNew
@@ -759,7 +759,7 @@ export function ArtifactCanvasPanel({
                     type="button"
                     disabled={busy || !commentBody.trim()}
                     onClick={() => void handleAddComment()}
-                    className="inline-flex items-center gap-1 rounded-lg bg-[var(--sapbot-accent)] px-2.5 py-1 text-[11px] font-semibold text-white disabled:opacity-50"
+                    className="inline-flex items-center gap-1 rounded-lg bg-[var(--sapbot-accent)] px-2.5 py-1 text-[11px] font-semibold text-[color:var(--sapbot-on-accent)] disabled:opacity-50"
                   >
                     <MessageSquarePlus className="h-3 w-3" />
                     {t("Add", "Tambah")}
