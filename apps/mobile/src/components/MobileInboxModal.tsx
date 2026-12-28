@@ -1,6 +1,6 @@
-import type { NotificationInboxSummary } from "@sapbot/contracts";
+import { buildTimezoneSelectOptions, type NotificationInboxSummary } from "@sapbot/contracts";
 import { router } from "expo-router";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { useHost } from "../context/HostContext";
 import { useI18n } from "../i18n";
@@ -45,7 +45,29 @@ function InboxContent({ visible, onClose }: MobileInboxModalProps) {
   const [startHour, setStartHour] = useState("22");
   const [endHour, setEndHour] = useState("7");
   const [dndTimezone, setDndTimezone] = useState("");
+  const [tzPickerOpen, setTzPickerOpen] = useState(false);
   const [escalateMins, setEscalateMins] = useState("5");
+
+  const timezoneOptions = useMemo(
+    () =>
+      buildTimezoneSelectOptions({
+        currentValue: dndTimezone,
+        specialOption: {
+          value: "",
+          label: t("Follow Server Timezone", "Ikuti Zona Waktu Server"),
+        },
+        deviceTimezoneLabel: (tz, offset) => t(`Device · ${tz} (${offset})`, `Perangkat · ${tz} (${offset})`),
+      }),
+    [dndTimezone, t],
+  );
+
+  const filteredTimezoneOptions = useMemo(() => {
+    const q = dndTimezone.trim().toLowerCase();
+    if (!q) return timezoneOptions.slice(0, 60);
+    return timezoneOptions
+      .filter((opt) => opt.value.toLowerCase().includes(q) || opt.label.toLowerCase().includes(q))
+      .slice(0, 60);
+  }, [dndTimezone, timezoneOptions]);
 
   const mountedRef = useRef(true);
   const sessionRef = useRef(0);
@@ -465,12 +487,33 @@ function InboxContent({ visible, onClose }: MobileInboxModalProps) {
                     style={[styles.input, { flex: 1, color: palette.text, borderColor: palette.border }]}
                   />
                   <MotionPressable
+                    haptic="selection"
+                    onPress={() => setTzPickerOpen((prev) => !prev)}
+                    style={[
+                      styles.secondaryBtn,
+                      {
+                        borderColor: tzPickerOpen ? palette.accent : palette.border,
+                        backgroundColor: tzPickerOpen ? palette.accentSurface : palette.surface,
+                      },
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.secondaryBtnText,
+                        { color: tzPickerOpen ? palette.text : palette.textMuted },
+                      ]}
+                    >
+                      {tzPickerOpen ? t("Hide", "Tutup") : t("Select", "Pilih")}
+                    </Text>
+                  </MotionPressable>
+                  <MotionPressable
                     haptic="light"
                     onPress={() => {
                       const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
                       if (tz) {
                         quietHoursDirtyRef.current = true;
                         setDndTimezone(tz);
+                        setTzPickerOpen(false);
                       }
                     }}
                     style={[
@@ -483,6 +526,51 @@ function InboxContent({ visible, onClose }: MobileInboxModalProps) {
                     </Text>
                   </MotionPressable>
                 </View>
+                {tzPickerOpen ? (
+                  <ScrollView
+                    nestedScrollEnabled
+                    keyboardShouldPersistTaps="handled"
+                    style={{
+                      maxHeight: 168,
+                      borderWidth: 1,
+                      borderColor: palette.border,
+                      borderRadius: 10,
+                      backgroundColor: palette.surface,
+                    }}
+                    contentContainerStyle={{ padding: 6, gap: 4 }}
+                  >
+                    {filteredTimezoneOptions.map((opt) => {
+                      const selected = dndTimezone.trim() === opt.value;
+                      return (
+                        <Pressable
+                          key={opt.value || "__server_default__"}
+                          onPress={() => {
+                            quietHoursDirtyRef.current = true;
+                            setDndTimezone(opt.value);
+                            setTzPickerOpen(false);
+                          }}
+                          style={{
+                            borderRadius: 8,
+                            paddingHorizontal: 10,
+                            paddingVertical: 7,
+                            backgroundColor: selected ? palette.accentSurface : "transparent",
+                          }}
+                        >
+                          <Text
+                            style={{
+                              fontSize: 12,
+                              fontWeight: selected ? "700" : "500",
+                              color: palette.text,
+                            }}
+                            numberOfLines={1}
+                          >
+                            {opt.label}
+                          </Text>
+                        </Pressable>
+                      );
+                    })}
+                  </ScrollView>
+                ) : null}
               </View>
               <MotionPressable
                 haptic="light"

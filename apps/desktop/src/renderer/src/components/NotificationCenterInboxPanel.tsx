@@ -1,6 +1,6 @@
-import type { NotificationInboxSummary } from "@sapbot/contracts";
+import { buildTimezoneSelectOptions, type NotificationInboxSummary } from "@sapbot/contracts";
 import { CheckCheck, MoonStar, SlidersHorizontal } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useI18n } from "../i18n.js";
 
 export interface NotificationCenterInboxPanelProps {
@@ -48,6 +48,20 @@ export function NotificationCenterInboxPanel({
   useEffect(() => {
     void load();
   }, [load]);
+
+  const timezoneOptions = useMemo(
+    () =>
+      buildTimezoneSelectOptions({
+        currentValue: dndTimezoneDraft,
+        specialOption: {
+          value: "",
+          label: t("Follow Server Settings timezone", "Ikuti zona waktu Setelan Server"),
+        },
+        deviceTimezoneLabel: (tz, offset) =>
+          t(`Device timezone · ${tz} (${offset})`, `Zona perangkat · ${tz} (${offset})`),
+      }),
+    [dndTimezoneDraft, t],
+  );
 
   if (!summary) {
     if (!loadError) return null;
@@ -203,16 +217,18 @@ export function NotificationCenterInboxPanel({
                 {t("Use this device's timezone", "Pakai zona perangkat ini")}
               </button>
             </div>
-            <input
-              type="text"
+            <select
+              aria-label={t("Quiet Hours Timezone (IANA)", "Zona Waktu Jam Tenang (IANA)")}
               value={dndTimezoneDraft}
               onChange={(e) => setDndTimezoneDraft(e.target.value)}
-              placeholder={t(
-                "Blank = follow Server Settings timezone (e.g. Asia/Jakarta, America/New_York)",
-                "Kosong = ikuti zona waktu Setelan Server (mis. Asia/Jakarta, America/New_York)",
-              )}
               className="k3-input w-full px-1.5 py-1 text-[11px]"
-            />
+            >
+              {timezoneOptions.map((opt) => (
+                <option key={opt.value || "__server_default__"} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
           </div>
           <div className="flex justify-end">
             <button

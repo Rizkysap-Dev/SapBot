@@ -10,6 +10,7 @@ import type {
   ServerSettings,
 } from "@sapbot/contracts";
 import {
+  buildTimezoneSelectOptions,
   DEFAULT_HOST_PERSONALITY,
   formatModelDisplayName,
   getProviderDescriptor,
@@ -17,7 +18,7 @@ import {
 } from "@sapbot/contracts";
 import { Copy, Database, Pencil, RefreshCw, Search, ShieldCheck, Trash2 } from "lucide-react";
 import type React from "react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import type { AppInfo } from "../../../../../shared/desktop-api.js";
 import { useI18n } from "../../../i18n";
 import { ExpandablePromptEditor } from "../../ExpandablePromptEditor.js";
@@ -226,6 +227,16 @@ export function HostAgentDefaultsSection({
     setBudgetWarnPctDraft(String(serverSettings.budgetWarnPercent ?? 80));
   }, [serverSettings.budgetWarnPercent]);
 
+  const timezoneOptions = useMemo(
+    () =>
+      buildTimezoneSelectOptions({
+        currentValue: serverSettings.timezone,
+        deviceTimezoneLabel: (tz, offset) =>
+          t(`Device timezone · ${tz} (${offset})`, `Zona perangkat · ${tz} (${offset})`),
+      }),
+    [serverSettings.timezone, t],
+  );
+
   return (
     <div className="space-y-6">
       <SettingsCardGroup
@@ -385,17 +396,11 @@ export function HostAgentDefaultsSection({
         <SettingsSelectRow
           title={t("Host timezone", "Zona waktu host")}
           description={t(
-            "Timezone used for cron routines and timestamps.",
-            "Zona waktu yang digunakan untuk rutinitas cron dan stempel waktu.",
+            "IANA timezone used for cron routines, daily briefs, and timestamps.",
+            "Zona waktu IANA untuk rutinitas cron, brief harian, dan stempel waktu.",
           )}
           value={serverSettings.timezone}
-          options={[
-            { value: "Asia/Jakarta", label: "Asia/Jakarta (WIB · UTC+7)" },
-            { value: "Asia/Makassar", label: "Asia/Makassar (WITA · UTC+8)" },
-            { value: "Asia/Singapore", label: "Asia/Singapore (UTC+8)" },
-            { value: "UTC", label: "UTC" },
-            { value: "America/Los_Angeles", label: "America/Los_Angeles (PT)" },
-          ]}
+          options={timezoneOptions}
           onChange={(val) => void onUpdateServer({ timezone: val })}
         />
         <SettingsSelectRow
