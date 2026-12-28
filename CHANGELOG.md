@@ -4,6 +4,38 @@ All notable changes to **SapBot** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.11.0] - 2026-12-28
+
+### Added & Improved
+- **Tiered Admin PIN Security, Biometrics & Passkeys (`#217`, `#218`, `#219`, `#220`, `v45`)**:
+  - Added configurable Admin PIN security comfort levels (`strict`, `balanced`, `convenient`) with timed host unlock sessions, explicit critical-action separation, and Windows ASAR resource inventory fixes.
+  - Added unified Mobile **Face ID / Touch ID** global unlock modal (`GlobalAdminUnlockModal`) with automatic iOS/Android Keychain enrollment and security comfort controls.
+  - Wired macOS Desktop **Touch ID** timed admin unlock sessions and security comfort controls.
+  - Added Hosted Web Console **WebAuthn Passkeys** (Face ID / Touch ID / hardware keys), timed admin unlock, and auto-retry unlock modal backed by SQLite schema migration **`v45`**.
+- **Global DND Timezones, Google Workspace OAuth Scope Presets & Cross-Agent Privacy (`#221`, `#222`)**:
+  - Upgraded DND quiet hours to global multi-user IANA timezones across Desktop and Mobile, persisted `reasoningEffort` on `createAgent`, normalized `~/` and rejected relative `workspacePath` values in `WorkspaceManager`, copied full local skill bundles on `install_local_skill`, and surfaced skipped-format warnings in Office RAG indexing.
+  - Added Google Workspace OAuth scope presets with expandable full scope inspection (`include_granted_scopes=false` when narrowing), aligned truthful Mode Turbo confirmation copy, and added `crossAgentActivityAccess` (`full` | `progress-only` | `off`) privacy modes on `read_agent_recent_activity`.
+
+### Fixed & Hardened
+- **Data Integrity, Restore Drills, Memory Corrections & Daily Briefs (`#223`, `#258`)**:
+  - Verified staged vault key decryption in `RestoreDrillService` so mismatched `.vault-key` files from unrelated backups are rejected instead of reported valid.
+  - Isolated Hosted Web Console memory correction drafts and previews across agent/session switches, aligned `global-preference` previews with applied scopes, required SHA-256 preview `revision` verification on apply, and preserved explicit readers on private memory replacements.
+  - Separated partial-update schemas from initialization defaults so updating a single DND, Knowledge Sync, or Daily Brief setting never overwrites unrelated fields.
+  - Fixed Delta Daily Brief issue snapshots beyond 200 items, distinguished deleted/unavailable issues from completions, deduplicated same-name messaging bridges by permanent ID, eliminated duplicate LLM synthesis on scheduled briefs, rebuilt stale pending retries when content filters change, and isolated morning and evening schedule slots so morning delivery failures cannot block evening briefs.
+  - Broadcast `channel.upserted` and `agent.upserted` alongside `agent.deleted` from `SapBotOrchestrator.deleteAgent()` so connected clients keep channel ownership, memberships, and re-parented subordinates synchronized.
+- **Mobile Multi-Host Isolation, Confirmation Guards & Unified Global Unlock (`#225`–`#257`, `#259`)**:
+  - Synced system theme appearance (`expo-system-ui`) and isolated Mobile settings, push notification routing, offline outbox queues, chat and channel attachment drafts, voice dictation/TTS, Voice HUD (including iOS modal layering and pausing mic/wake-word capture during PIN prompts), Remote Desktop sessions, Agent Inspector, Workspace Hub, ESTOP, Providers Vault, Audit Log, Bridges/Webhooks, MCP/OAuth/Connectors, Admin PIN/Keychain/Global Turbo toggles, device approvals, interaction cards, shell/inbox modals, and routine/workflow editors across host switches, app lock cycles, and rapid double taps.
+  - Replaced all secondary local PIN modals with labeled, cancellable FIFO global Admin PIN/Face ID prompts across Mobile chat approvals/checkpoints, Hub approvals/governance (sending governance PINs strictly via header on retry), automations (requiring verified impact preview before enabling routines), channel actions/settings, agent/channel creation, Hub agent actions (including cross-lock in-flight guards), and 1:1 chat quick-edit & model/permission/Computer Use controls (`useChatAgentEditor`).
+  - Added defensive Mobile channel cache cleanup on `agent.deleted` for compatibility with older hosts, and cleared the remaining unused lint warning (`FakeNode`) for zero-warning lint across the repository.
+- **Dependencies & Zero-Advisory Posture (`#224`)**:
+  - Aligned Desktop and Mobile dependencies with compatible patched versions (`0` vulnerabilities across workspace `bun audit` and staged server `npm audit`).
+
+### Upgrade
+- Back up all data (`./apps/server/scripts/backup-pull.sh`, `--export-backup`, or **Test Live Snapshot**) before upgrading SQLite schema from **`v44` → `v45`** (forward-only migration adding WebAuthn Passkeys storage).
+- Upgrade the host (VPS/Mac) **before** clients so revised clients receive Memory Correction `revision` checks and live `deleteAgent` channel/subordinate updates.
+- Mobile requires a native iOS/Android rebuild (`bun install --frozen-lockfile` + `pod install` / native build) due to the new `expo-system-ui` native module.
+- Mode Turbo (`permissionMode === "turbo"` / `globalTurboModeEnabled`) and Hosted Web Console strict CSP remain intact.
+
 ## [0.10.0] - 2026-12-27
 
 ### Added & Improved

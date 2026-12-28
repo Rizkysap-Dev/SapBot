@@ -211,7 +211,7 @@ class TestClient extends SapBotMobileClient {
     name: this.id,
     mode: "local" as const,
     platform: "darwin",
-    version: "0.10.0",
+    version: "0.11.0",
     environmentId: `env-${this.id.toLowerCase()}`,
     messageOperationReceipts: true,
   });
