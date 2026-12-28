@@ -1,10 +1,17 @@
 import { statSync } from "node:fs";
 import { basename } from "node:path";
-import { isAutonomousPermissionMode, type PermissionMode } from "@sapbot/contracts";
+import {
+  type Agent,
+  isAutonomousPermissionMode,
+  type PermissionMode,
+  type RoutineItem,
+  type RuntimeActionCategory,
+  type ToolRiskTier,
+} from "@sapbot/contracts";
 import { invokeExternalByoaAgent } from "../services/byoa-agui-adapter.js";
 import { ensureMemoryEmbedding } from "../services/hybrid-memory-service.js";
 import { searchKnowledgeBaseWithDiagnostics } from "../services/knowledge-rag-service.js";
-import type { BuiltinTool, BuiltinToolDeps } from "./builtin-types";
+import type { BuiltinTool, BuiltinToolDeps, ToolExecutionContext } from "./builtin-types";
 import { screenUntrustedExternalContent } from "./external-content-guard.js";
 import { recordAndEmitPermissionBlocked } from "./permission-blocked.js";
 import { resolveAuthorizedPath } from "./tool-security";
@@ -979,13 +986,19 @@ export function createCollabTools(deps: BuiltinToolDeps): BuiltinTool[] {
     },
     {
       name: "update_profile",
-      description: "Update this agent's own name, role, systemPrompt, or chatColor.",
+      description:
+        "Update this agent's own name, role, description (up to 500 chars), systemPrompt, or chatColor. Description and identity/prompt changes enforce Owner-lock and trigger guardrails.",
       risk: "write",
       parameters: {
         type: "object",
         properties: {
           name: { type: "string" },
           role: { type: "string" },
+          description: {
+            type: "string",
+            description:
+              "Optional short summary/description of this agent (max 500 chars; injected into static prompt prefix and protected by Owner-lock guardrails).",
+          },
           systemPrompt: { type: "string" },
           chatColor: { type: "string" },
         },
@@ -1012,11 +1025,18 @@ export function createCollabTools(deps: BuiltinToolDeps): BuiltinTool[] {
         }
 
         const currentAgent = deps.db.getAgent(ctx.agent.id) ?? ctx.agent;
+        const trimmedDescription =
+          args.description !== undefined ? String(args.description).trim() : undefined;
+        if (trimmedDescription !== undefined && trimmedDescription.length > 500) {
+          throw new Error("description must be 500 characters or fewer.");
+        }
         const changesSystemPrompt =
           args.systemPrompt !== undefined && String(args.systemPrompt) !== currentAgent.systemPrompt;
         const changesIdentity =
           (args.name !== undefined && String(args.name) !== currentAgent.name) ||
           (args.role !== undefined && String(args.role) !== currentAgent.role);
+        const changesDescription =
+          trimmedDescription !== undefined && trimmedDescription !== (currentAgent.description ?? "").trim();
 
         if (changesSystemPrompt && !isAutonomousPermissionMode(currentAgent.permissionMode)) {
           throw new Error(
@@ -1028,8 +1048,16 @@ export function createCollabTools(deps: BuiltinToolDeps): BuiltinTool[] {
             "Security guardrail: external or non-owner triggers cannot modify an agent's systemPrompt.",
           );
         }
+        if (changesDescription && ctx.triggerOrigin && ctx.triggerOrigin !== "owner") {
+          throw new Error(
+            "Security guardrail: external or non-owner triggers cannot modify an agent's description.",
+          );
+        }
 
-        if (currentAgent.systemPromptLocked && (changesSystemPrompt || changesIdentity)) {
+        if (
+          currentAgent.systemPromptLocked &&
+          (changesSystemPrompt || changesIdentity || changesDescription)
+        ) {
           if (ctx.nonInteractive || (ctx.triggerOrigin && ctx.triggerOrigin !== "owner")) {
             recordAndEmitPermissionBlocked({
               deps,
@@ -1054,6 +1082,7 @@ export function createCollabTools(deps: BuiltinToolDeps): BuiltinTool[] {
               {
                 name: args.name,
                 role: args.role,
+                description: trimmedDescription,
                 systemPrompt: args.systemPrompt,
               },
               null,
@@ -1071,6 +1100,7 @@ export function createCollabTools(deps: BuiltinToolDeps): BuiltinTool[] {
           id: currentAgent.id,
           name: args.name ? String(args.name) : undefined,
           role: args.role ? String(args.role) : undefined,
+          description: trimmedDescription,
           systemPrompt: args.systemPrompt !== undefined ? String(args.systemPrompt) : undefined,
           chatColor: args.chatColor !== undefined ? String(args.chatColor) : undefined,
         });
@@ -1350,6 +1380,193 @@ export function createCollabTools(deps: BuiltinToolDeps): BuiltinTool[] {
               : `Created routine "${routine.name}" (${routine.cronExpression || `${routine.intervalMinutes}m`}) on agent "${target.name}"`,
         });
         return JSON.stringify(routine, null, 2);
+      },
+    },
+    {
+      name: "update_routine",
+      description:
+        "Update an existing scheduled routine (name, prompt, intervalMinutes, cronExpression, enabled, catchUpMissed). Always requires interactive Owner approval and cannot run from background/external triggers.",
+      risk: "exec",
+      parameters: {
+        type: "object",
+        properties: {
+          routineId: { type: "string", description: "ID of the routine to update" },
+          name: { type: "string" },
+          prompt: { type: "string" },
+          intervalMinutes: { type: "number" },
+          cronExpression: { type: "string", description: "Cron expression (or empty string to clear)" },
+          enabled: { type: "boolean" },
+          catchUpMissed: { type: "boolean" },
+        },
+        required: ["routineId"],
+      },
+      execute: async (args, ctx) => {
+        const routineId = String(args.routineId ?? "").trim();
+        if (!routineId) throw new Error("routineId is required.");
+        const patch: {
+          id: string;
+          name?: string;
+          prompt?: string;
+          intervalMinutes?: number;
+          cronExpression?: string | null;
+          enabled?: boolean;
+          catchUpMissed?: boolean;
+        } = { id: routineId };
+        if (args.name !== undefined) {
+          const cleanName = String(args.name).trim();
+          if (!cleanName) throw new Error("Routine name cannot be empty.");
+          patch.name = cleanName;
+        }
+        if (args.prompt !== undefined) {
+          const cleanPrompt = String(args.prompt).trim();
+          if (!cleanPrompt) throw new Error("Routine prompt cannot be empty.");
+          patch.prompt = cleanPrompt;
+        }
+        if (args.intervalMinutes !== undefined) {
+          const n = Number(args.intervalMinutes);
+          if (!Number.isFinite(n) || n < 1) throw new Error("intervalMinutes must be >= 1.");
+          patch.intervalMinutes = Math.floor(n);
+        }
+        if (args.cronExpression !== undefined) {
+          const cron = String(args.cronExpression).trim();
+          patch.cronExpression = cron || null;
+        }
+        if (args.enabled !== undefined) {
+          patch.enabled = Boolean(args.enabled);
+        }
+        if (args.catchUpMissed !== undefined) {
+          patch.catchUpMissed = Boolean(args.catchUpMissed);
+        }
+        if (Object.keys(patch).length <= 1) {
+          throw new Error("Provide at least one field to update on the routine.");
+        }
+
+        const { routine, target } = await authorizeOwnerRoutineMutation(
+          deps,
+          ctx,
+          "update_routine",
+          routineId,
+          (r, ag) => `Update routine "${r.name}" on "${ag.name}"`,
+          JSON.stringify(patch, null, 2).slice(0, 600),
+          "write",
+          ["automation", "authority"],
+        );
+        const updated = deps.updateRoutine ? deps.updateRoutine(patch) : deps.db.updateRoutine(patch);
+        if (!deps.updateRoutine) {
+          deps.emitEvent?.({
+            type: "routine.updated",
+            agentId: target.id,
+            routine: updated,
+          });
+        }
+        deps.db.appendAuditLog({
+          actor: `Agent:${ctx.agent.name}`,
+          category: "permission",
+          action: "Update Routine",
+          detail: `Updated routine "${routine.name}" (${routine.id}) on "${target.name}" with Owner approval`,
+        });
+        return JSON.stringify(updated, null, 2);
+      },
+    },
+    {
+      name: "pause_routine",
+      description:
+        "Pause (or resume with paused=false) an existing scheduled routine. Always requires interactive Owner approval and cannot run from background/external triggers.",
+      risk: "exec",
+      parameters: {
+        type: "object",
+        properties: {
+          routineId: { type: "string", description: "ID of the routine to pause or resume" },
+          paused: {
+            type: "boolean",
+            description: "Set true to pause (default), or false to resume the routine",
+          },
+        },
+        required: ["routineId"],
+      },
+      execute: async (args, ctx) => {
+        const routineId = String(args.routineId ?? "").trim();
+        if (!routineId) throw new Error("routineId is required.");
+        const paused = args.paused !== false;
+        const verb = paused ? "Pause" : "Resume";
+        const { routine, target } = await authorizeOwnerRoutineMutation(
+          deps,
+          ctx,
+          "pause_routine",
+          routineId,
+          (r, ag) => `${verb} routine "${r.name}" on "${ag.name}"`,
+          JSON.stringify({ routineId, paused, enabled: !paused }, null, 2),
+          "write",
+          ["automation", "authority"],
+        );
+        const updated = deps.toggleRoutine
+          ? deps.toggleRoutine(routine.id, !paused)
+          : deps.db.toggleRoutine(routine.id, !paused);
+        if (!updated) throw new Error(`Routine "${routineId}" not found.`);
+        if (!deps.toggleRoutine) {
+          deps.emitEvent?.({
+            type: "routine.updated",
+            agentId: target.id,
+            routine: updated,
+          });
+        }
+        deps.db.appendAuditLog({
+          actor: `Agent:${ctx.agent.name}`,
+          category: "permission",
+          action: `${verb} Routine`,
+          detail: `${verb}d routine "${routine.name}" (${routine.id}) on "${target.name}" with Owner approval`,
+        });
+        return JSON.stringify(updated, null, 2);
+      },
+    },
+    {
+      name: "delete_routine",
+      description:
+        "Permanently delete a scheduled routine. Always requires interactive Owner approval and cannot run from background/external triggers.",
+      risk: "exec",
+      parameters: {
+        type: "object",
+        properties: {
+          routineId: { type: "string", description: "ID of the routine to delete" },
+        },
+        required: ["routineId"],
+      },
+      execute: async (args, ctx) => {
+        const routineId = String(args.routineId ?? "").trim();
+        if (!routineId) throw new Error("routineId is required.");
+        const { routine, target } = await authorizeOwnerRoutineMutation(
+          deps,
+          ctx,
+          "delete_routine",
+          routineId,
+          (r, ag) => `Delete routine "${r.name}" on "${ag.name}"`,
+          JSON.stringify(
+            {
+              routineId: routineId,
+            },
+            null,
+            2,
+          ),
+          "destructive",
+          ["automation", "authority", "destructive"],
+        );
+        const deleted = deps.deleteRoutine
+          ? deps.deleteRoutine(routine.id)
+          : deps.db.deleteRoutine(routine.id);
+        if (!deleted) throw new Error(`Routine "${routineId}" not found.`);
+        if (!deps.deleteRoutine) {
+          deps.emitEvent?.({
+            type: "routine.updated",
+            agentId: target.id,
+          });
+        }
+        deps.db.appendAuditLog({
+          actor: `Agent:${ctx.agent.name}`,
+          category: "permission",
+          action: "Delete Routine",
+          detail: `Deleted routine "${routine.name}" (${routine.id}) on "${target.name}" with Owner approval`,
+        });
+        return JSON.stringify({ deleted: true, routineId: routine.id, name: routine.name }, null, 2);
       },
     },
     {
@@ -2114,6 +2331,85 @@ export function createCollabTools(deps: BuiltinToolDeps): BuiltinTool[] {
       },
     },
   ];
+}
+
+async function authorizeOwnerRoutineMutation(
+  deps: BuiltinToolDeps,
+  ctx: ToolExecutionContext,
+  toolName: "update_routine" | "pause_routine" | "delete_routine",
+  routineId: string,
+  buildSummary: (routine: RoutineItem, target: Agent) => string,
+  details: string,
+  riskTier: ToolRiskTier,
+  actionCategories: RuntimeActionCategory[],
+): Promise<{ routine: RoutineItem; target: Agent }> {
+  const routine = deps.db.getRoutine(routineId);
+  if (!routine) {
+    throw new Error(`Routine "${routineId}" not found.`);
+  }
+  const target = deps.db.getAgent(routine.agentId);
+  if (!target) {
+    throw new Error(`Target agent for routine "${routineId}" not found.`);
+  }
+  if (!target.allowAutomation) {
+    throw new Error(`Automation is disabled on target agent "${target.name}".`);
+  }
+
+  if (target.id !== ctx.agent.id) {
+    const callerAutonomous = isAutonomousPermissionMode(ctx.agent.permissionMode);
+    const targetAutonomous = isAutonomousPermissionMode(target.permissionMode);
+    if (!callerAutonomous && targetAutonomous) {
+      throw new Error(
+        `Security guardrail: "${ctx.agent.name}" (${ctx.agent.permissionMode}) cannot modify routines on autonomous agent "${target.name}".`,
+      );
+    }
+    if (target.parentAgentId !== ctx.agent.id && !callerAutonomous) {
+      throw new Error(
+        `Hierarchy guardrail: "${ctx.agent.name}" can only manage routines for itself or agents reporting to it (parentAgentId).`,
+      );
+    }
+  }
+
+  const actionSummary = buildSummary(routine, target);
+  if (ctx.nonInteractive || (ctx.triggerOrigin && ctx.triggerOrigin !== "owner")) {
+    recordAndEmitPermissionBlocked({
+      deps,
+      ctx,
+      toolName,
+      summary: actionSummary,
+      reason:
+        "Routine mutations require interactive Owner approval and cannot run from background or external triggers",
+      allowAlways: false,
+      auditCategory: "security",
+    });
+    throw new Error(
+      `Security guardrail: "${toolName}" requires interactive Owner approval and cannot run from non-interactive or external triggers.`,
+    );
+  }
+
+  const decision = await deps.interactions.requestPermission({
+    agentId: ctx.agent.id,
+    threadId: ctx.threadId,
+    ...(ctx.channelId ? { channelId: ctx.channelId } : {}),
+    messageId: ctx.messageId,
+    toolName,
+    actionSummary,
+    details,
+    allowAlways: false,
+    riskTier,
+    actionCategories,
+    signal: ctx.signal,
+  });
+  if (!decision.approved) {
+    deps.db.appendAuditLog({
+      actor: "Owner",
+      category: "permission",
+      action: "Routine Mutation Denied",
+      detail: `Denied ${toolName} on routine "${routine.name}" (${routine.id}) requested by "${ctx.agent.name}"`,
+    });
+    throw new Error(`Permission denied by Owner for ${toolName} on routine "${routine.name}".`);
+  }
+  return { routine, target };
 }
 
 export function resolveAgentByIdOrName(deps: Pick<BuiltinToolDeps, "db">, query: string) {
