@@ -1013,11 +1013,16 @@ export class SapBotMobileClient {
     return res.channel;
   }
 
-  async updateChannel(input: UpdateChannelInput, adminPin?: string | null): Promise<Channel> {
+  async updateChannel(
+    input: UpdateChannelInput,
+    adminPin?: string | null,
+    adminPrompt?: AdminPinPrompt,
+  ): Promise<Channel> {
     const { id, ...rest } = input;
     const res = await this.request<{ channel: Channel }>(`/api/channels/${encodeURIComponent(id)}`, {
       method: "PATCH",
       headers: this.adminHeaders(adminPin),
+      adminPrompt,
       body: JSON.stringify(rest),
     });
     return res.channel;
@@ -1031,23 +1036,33 @@ export class SapBotMobileClient {
     return res.deleted;
   }
 
-  async clearChannelHistory(channelId: string, adminPin?: string | null): Promise<boolean> {
+  async clearChannelHistory(
+    channelId: string,
+    adminPin?: string | null,
+    adminPrompt?: AdminPinPrompt,
+  ): Promise<boolean> {
     const res = await this.request<{ cleared: boolean }>(
       `/api/channels/${encodeURIComponent(channelId)}/clear`,
       {
         method: "POST",
         headers: this.adminHeaders(adminPin),
+        adminPrompt,
       },
     );
     return res.cleared;
   }
 
-  async compactChannel(channelId: string, adminPin?: string | null): Promise<Channel> {
+  async compactChannel(
+    channelId: string,
+    adminPin?: string | null,
+    adminPrompt?: AdminPinPrompt,
+  ): Promise<Channel> {
     const res = await this.request<{ channel: Channel }>(
       `/api/channels/${encodeURIComponent(channelId)}/compact`,
       {
         method: "POST",
         headers: this.adminHeaders(adminPin),
+        adminPrompt,
       },
     );
     return res.channel;
@@ -1057,12 +1072,14 @@ export class SapBotMobileClient {
     channelId: string,
     processId?: string,
     adminPin?: string | null,
+    adminPrompt?: AdminPinPrompt,
   ): Promise<number> {
     const res = await this.request<{ stopped: number }>(
       `/api/channels/${encodeURIComponent(channelId)}/stop`,
       {
         method: "POST",
         headers: this.adminHeaders(adminPin),
+        adminPrompt,
         body: JSON.stringify(processId ? { processId } : {}),
       },
     );

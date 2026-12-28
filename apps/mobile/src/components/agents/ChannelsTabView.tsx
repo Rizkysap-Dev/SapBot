@@ -12,7 +12,6 @@ import { connectChannelHistory, reconcileChannelPin } from "@sapbot/contracts";
 import { type ComponentRef, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
-  Alert,
   FlatList,
   KeyboardAvoidingView,
   Modal,
@@ -30,6 +29,7 @@ import {
 } from "react-native";
 import type { SapBotMobileClient } from "../../client";
 import { useHost } from "../../context/HostContext";
+import { useChannelActions } from "../../hooks/useChannelActions";
 import { useChannelFilePreview } from "../../hooks/useChannelFilePreview";
 import { useChatVoice } from "../../hooks/useChatVoice";
 import { useI18n } from "../../i18n";
@@ -174,17 +174,7 @@ export function ChannelsTabView({
 
   const [channelAdminPinDraft, setChannelAdminPinDraft] = useState("");
   const [channelNeedsPin, setChannelNeedsPin] = useState(false);
-  const [channelActionBusyId, setChannelActionBusyId] = useState<string | null>(null);
   const [channelActionNotice, setChannelActionNotice] = useState<string | null>(null);
-  const [pendingPinAction, setPendingPinAction] = useState<
-    | { kind: "compact"; channelId: string }
-    | { kind: "clear"; channelId: string }
-    | { kind: "invite"; channelId: string; agentId: string }
-    | null
-  >(null);
-  const [actionPinInput, setActionPinInput] = useState("");
-  const [actionPinError, setActionPinError] = useState<string | null>(null);
-
   const [lightboxUri, setLightboxUri] = useState<string | null>(null);
   const [cursorByChannelId, setCursorByChannelId] = useState<Record<string, number>>({});
   // Full-screen room drawers & inline message actions
@@ -228,6 +218,22 @@ export function ChannelsTabView({
     () => (expandedChannelId ? (channels.find((c) => c.id === expandedChannelId) ?? null) : null),
     [channels, expandedChannelId],
   );
+  const liveStatuses = activeChannel
+    ? Object.values(channelAgentStatusesByChannel[activeChannel.id] ?? {})
+    : [];
+  const activeRunning = liveStatuses.filter(
+    (st) => st.stage === "queued" || st.stage === "thinking" || st.stage === "tool",
+  );
+  const actions = useChannelActions({
+    client,
+    adminPin,
+    channel: activeChannel,
+    agents,
+    running: activeRunning,
+    locked: Boolean(pinLock?.locked),
+    onRefresh,
+    setNotice: setChannelActionNotice,
+  });
   const canSendExpanded =
     expandedComposerChannel &&
     activeChannel?.id === expandedComposerChannel.id &&
@@ -359,8 +365,7 @@ export function ChannelsTabView({
     setChannelNeedsPin(false);
   };
 
-  const resolveChannelPin = (override?: string) =>
-    override?.trim() || channelAdminPinDraft.trim() || adminPin?.trim() || undefined;
+  const resolveChannelPin = () => channelAdminPinDraft.trim() || adminPin?.trim() || undefined;
   const isPinErr = (err: unknown) =>
     /admin pin|403|pin required|wajib pin/i.test(err instanceof Error ? err.message : String(err ?? ""));
 
@@ -440,125 +445,6 @@ export function ChannelsTabView({
     }
   };
 
-  const handleStopChannelDispatch = async (channelId: string) => {
-    if (!client || channelActionBusyId) return;
-    setChannelActionBusyId(`stop:${channelId}`);
-    setChannelActionNotice(null);
-    try {
-      await client.stopChannelDispatch(channelId, undefined, resolveChannelPin());
-      setChannelActionNotice(language === "id" ? "Eksekusi kanal dihentikan." : "Channel dispatch stopped.");
-    } catch (err) {
-      setChannelActionNotice(err instanceof Error ? err.message : "Failed to stop channel.");
-    } finally {
-      setChannelActionBusyId(null);
-    }
-  };
-
-  const handleCompactChannel = async (channelId: string, pinOverride?: string) => {
-    if (!client || channelActionBusyId) return;
-    setChannelActionBusyId(`compact:${channelId}`);
-    setChannelActionNotice(null);
-    try {
-      await client.compactChannel(channelId, resolveChannelPin(pinOverride));
-      setPendingPinAction(null);
-      setActionPinError(null);
-      setChannelActionNotice(language === "id" ? "Riwayat kanal diringkas." : "Channel compacted.");
-      onRefresh();
-    } catch (err) {
-      if (isPinErr(err)) {
-        setPendingPinAction({ kind: "compact", channelId });
-        setActionPinError(err instanceof Error ? err.message : "Admin PIN required.");
-      } else {
-        setChannelActionNotice(err instanceof Error ? err.message : "Failed to compact channel.");
-      }
-    } finally {
-      setChannelActionBusyId(null);
-    }
-  };
-
-  const runClearChannelHistory = async (channelId: string, pinOverride?: string) => {
-    if (!client || channelActionBusyId) return;
-    setChannelActionBusyId(`clear:${channelId}`);
-    setChannelActionNotice(null);
-    try {
-      await client.clearChannelHistory(channelId, resolveChannelPin(pinOverride));
-      setPendingPinAction(null);
-      setActionPinError(null);
-      setChannelActionNotice(language === "id" ? "Riwayat kanal dibersihkan." : "Channel history cleared.");
-      onRefresh();
-    } catch (err) {
-      if (isPinErr(err)) {
-        setPendingPinAction({ kind: "clear", channelId });
-        setActionPinError(err instanceof Error ? err.message : "Admin PIN required.");
-      } else {
-        setChannelActionNotice(err instanceof Error ? err.message : "Failed to clear history.");
-      }
-    } finally {
-      setChannelActionBusyId(null);
-    }
-  };
-
-  const handleClearChannelHistory = (channelId: string) => {
-    if (!client || channelActionBusyId) return;
-    if (Platform.OS === "web") {
-      void runClearChannelHistory(channelId);
-      return;
-    }
-    Alert.alert(
-      language === "id" ? "Bersihkan Riwayat Kanal?" : "Clear Channel History?",
-      language === "id"
-        ? "Semua pesan di kanal ini akan dihapus permanen."
-        : "All messages in this channel will be permanently removed.",
-      [
-        { text: strings.cancel, style: "cancel" },
-        {
-          text: language === "id" ? "Bersihkan" : "Clear",
-          style: "destructive",
-          onPress: () => void runClearChannelHistory(channelId),
-        },
-      ],
-    );
-  };
-
-  const handleInviteGuestMember = async (channel: Channel, agentId: string, pinOverride?: string) => {
-    if (!client) return;
-    if (channel.memberAgentIds.includes(agentId) || channel.ownerAgentId === agentId) return;
-    try {
-      await client.updateChannel(
-        { id: channel.id, memberAgentIds: [...channel.memberAgentIds, agentId] },
-        resolveChannelPin(pinOverride),
-      );
-      setPendingPinAction(null);
-      setActionPinError(null);
-      setChannelActionNotice(language === "id" ? "Agen ditambahkan ke kanal." : "Agent added to channel.");
-      onRefresh();
-    } catch (err) {
-      if (isPinErr(err)) {
-        setPendingPinAction({ kind: "invite", channelId: channel.id, agentId });
-        setActionPinError(err instanceof Error ? err.message : "Admin PIN required.");
-      } else {
-        setChannelActionNotice(err instanceof Error ? err.message : "Failed to add member.");
-      }
-    }
-  };
-
-  const submitPendingPinAction = async (overridePin?: string) => {
-    const pin = (overridePin ?? actionPinInput).trim();
-    if (!pendingPinAction || !pin) return;
-    setSessionAdminPin(pin);
-    setChannelAdminPinDraft(pin);
-    if (pendingPinAction.kind === "compact") {
-      await handleCompactChannel(pendingPinAction.channelId, pin);
-    } else if (pendingPinAction.kind === "clear") {
-      await runClearChannelHistory(pendingPinAction.channelId, pin);
-    } else if (pendingPinAction.kind === "invite") {
-      const targetCh = channels.find((c) => c.id === pendingPinAction.channelId);
-      if (targetCh) {
-        await handleInviteGuestMember(targetCh, pendingPinAction.agentId, pin);
-      }
-    }
-  };
-
   const handleExportChannelNotes = async (channel: Channel) => {
     if (!client) return;
     try {
@@ -631,10 +517,6 @@ export function ChannelsTabView({
     const memberSet = new Set([...(item.ownerAgentId ? [item.ownerAgentId] : []), ...item.memberAgentIds]);
     const memberAgents = agents.filter((a) => memberSet.has(a.id));
     const memberColors = memberAgents.map((a) => a.chatColor || MOBILE_ACCENT_HEX[a.accent] || "#3B9EFF");
-    const liveStatuses = Object.values(channelAgentStatusesByChannel[item.id] ?? {});
-    const activeRunning = liveStatuses.filter(
-      (st) => st.stage === "queued" || st.stage === "thinking" || st.stage === "tool",
-    );
     const failedStatuses = liveStatuses.filter((st) => st.stage === "failed");
     const channelPending = pendingInteractions.filter(
       (req) => req.status === "pending" && req.channelId === item.id,
@@ -748,8 +630,8 @@ export function ChannelsTabView({
             {activeRunning.length > 0 ? (
               <MotionPressable
                 haptic="warning"
-                disabled={channelActionBusyId !== null}
-                onPress={() => void handleStopChannelDispatch(item.id)}
+                disabled={actions.busy}
+                onPress={() => void actions.perform({ kind: "stop" })}
                 style={[styles.previewBtn, { borderColor: palette.danger }]}
               >
                 <Text style={[styles.previewBtnText, { color: palette.danger }]}>
@@ -759,16 +641,16 @@ export function ChannelsTabView({
             ) : null}
             <MotionPressable
               haptic="light"
-              disabled={channelActionBusyId !== null}
-              onPress={() => void handleCompactChannel(item.id)}
+              disabled={actions.busy}
+              onPress={() => void actions.perform({ kind: "compact" })}
               style={styles.previewBtn}
             >
               <Text style={styles.previewBtnText}>{language === "id" ? "Ringkas" : "Compact"}</Text>
             </MotionPressable>
             <MotionPressable
               haptic="light"
-              disabled={channelActionBusyId !== null}
-              onPress={() => handleClearChannelHistory(item.id)}
+              disabled={actions.busy}
+              onPress={() => void actions.perform({ kind: "clear" })}
               style={styles.previewBtn}
             >
               <Text style={styles.previewBtnText}>{language === "id" ? "Bersihkan" : "Clear"}</Text>
@@ -951,7 +833,8 @@ export function ChannelsTabView({
               const isUser = msg.senderType === "user";
               const isAgent = msg.senderType === "agent";
               const isLead = Boolean(isAgent && item.ownerAgentId && msg.senderId === item.ownerAgentId);
-              const isGuest = Boolean(isAgent && !memberSet.has(msg.senderId));
+              const isGuest = isAgent && !memberSet.has(msg.senderId);
+              const guest = isGuest ? agents.find((a) => a.id === msg.senderId) : undefined;
               const quotedParent = msg.replyToId ? msgsById.get(msg.replyToId) : undefined;
               const activeReactions = Object.entries(msg.reactions ?? {}).filter(
                 ([, users]) => Array.isArray(users) && users.length > 0,
@@ -995,7 +878,8 @@ export function ChannelsTabView({
                           <Text style={styles.guestBadge}>{language === "id" ? "Tamu" : "Guest"}</Text>
                           <Pressable
                             hitSlop={6}
-                            onPress={() => void handleInviteGuestMember(item, msg.senderId)}
+                            disabled={actions.busy || !guest}
+                            onPress={() => guest && void actions.perform({ kind: "invite", agent: guest })}
                             style={styles.previewBtn}
                           >
                             <Text style={styles.previewBtnText}>
@@ -1615,60 +1499,6 @@ export function ChannelsTabView({
           }}
         />
       )}
-
-      {/* Admin PIN / Biometric Modal for Compact, Clear, Invite */}
-      <KeyboardSheetModal
-        visible={Boolean(pendingPinAction)}
-        onClose={() => {
-          setPendingPinAction(null);
-          setActionPinError(null);
-        }}
-        contentContainerStyle={{ gap: 10, paddingBottom: 16 }}
-        header={
-          <View style={styles.previewHeader}>
-            <Text style={styles.previewTitle}>
-              {language === "id" ? "Admin PIN Diperlukan" : "Admin PIN Required"}
-            </Text>
-            <Pressable
-              hitSlop={8}
-              onPress={() => {
-                setPendingPinAction(null);
-                setActionPinError(null);
-              }}
-              style={styles.previewBtn}
-            >
-              <Text style={styles.previewBtnText}>{strings.close}</Text>
-            </Pressable>
-          </View>
-        }
-      >
-        {actionPinError ? <Text style={styles.previewError}>{actionPinError}</Text> : null}
-        <BiometricRemotePinButton
-          disabled={channelActionBusyId !== null}
-          onUnlocked={(unlockedPin) => {
-            setActionPinInput(unlockedPin);
-            void submitPendingPinAction(unlockedPin);
-          }}
-        />
-        <TextInput
-          value={actionPinInput}
-          onChangeText={setActionPinInput}
-          secureTextEntry
-          autoCapitalize="none"
-          autoCorrect={false}
-          placeholder="Admin PIN"
-          placeholderTextColor={palette.textSubtle}
-          style={shared.inlineInput}
-        />
-        <MotionPressable
-          haptic="light"
-          disabled={!actionPinInput.trim() || channelActionBusyId !== null}
-          onPress={() => void submitPendingPinAction()}
-          style={[styles.primaryActionBtn, !actionPinInput.trim() && { opacity: 0.45 }]}
-        >
-          <Text style={styles.primaryActionText}>{language === "id" ? "Lanjutkan" : "Continue"}</Text>
-        </MotionPressable>
-      </KeyboardSheetModal>
 
       <Modal
         visible={Boolean(lightboxUri)}

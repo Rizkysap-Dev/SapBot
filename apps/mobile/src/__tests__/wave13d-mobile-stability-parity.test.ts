@@ -192,7 +192,7 @@ describe("Wave 13D — Mobile Stability, Android Sharing & Feature Parity", () =
     expect(agentsSrc).toContain("channel.agent.delta");
     expect(agentsSrc).toContain("activeAgentId");
 
-    const channelsSrc = readMobileFile("src/components/agents/ChannelsTabView.tsx");
+    const channelsSrc = readMobileFile("src/hooks/useChannelActions.ts");
     expect(channelsSrc).toContain("stopChannelDispatch");
     expect(channelsSrc).toContain("clearChannelHistory");
     expect(channelsSrc).toContain("compactChannel");
