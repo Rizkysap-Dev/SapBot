@@ -16,6 +16,7 @@ import {
 import { nowIso } from "./row-mappers.js";
 
 const DAILY_BRIEF_CONFIG_SETTING_KEY = "daily_brief_config_json";
+const DAILY_BRIEF_FINGERPRINTS_SETTING_KEY = "daily_brief_content_fingerprints_json";
 const MAX_DAILY_BRIEFS = 120;
 
 interface DailyBriefRow {
@@ -185,15 +186,86 @@ export class DailyBriefStore {
       .all(MAX_DAILY_BRIEFS) as Array<{ id: string }>;
     if (overflow.length > 0) {
       const del = this.#db.prepare("DELETE FROM daily_briefs WHERE id = ?");
+      const removedIds: string[] = [];
       for (const extra of overflow) {
         del.run(extra.id);
+        removedIds.push(extra.id);
       }
+      this.#deleteBriefContentFingerprints(removedIds);
     }
 
     const row = this.#db
       .prepare("SELECT * FROM daily_briefs WHERE id = ?")
       .get(id) as unknown as DailyBriefRow;
     return mapDailyBriefRow(row);
+  }
+
+  updateBriefContent(
+    id: string,
+    content: Pick<CreateDailyBriefInput, "title" | "summary" | "markdown" | "sections" | "stats">,
+  ): DailyBriefRecord | null {
+    this.#db
+      .prepare(
+        `UPDATE daily_briefs
+            SET title = ?, summary = ?, markdown = ?, sections_json = ?, stats_json = ?
+          WHERE id = ?`,
+      )
+      .run(
+        content.title.slice(0, 240),
+        content.summary.slice(0, 800),
+        content.markdown.slice(0, 60_000),
+        JSON.stringify(content.sections),
+        JSON.stringify(content.stats),
+        id,
+      );
+    return this.getBrief(id);
+  }
+
+  #readContentFingerprints(): Record<string, string> {
+    const raw = this.#getSetting(DAILY_BRIEF_FINGERPRINTS_SETTING_KEY);
+    if (!raw) return {};
+    try {
+      const parsed = JSON.parse(raw);
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+      const out: Record<string, string> = {};
+      for (const [k, v] of Object.entries(parsed)) {
+        if (typeof v === "string") out[k] = v;
+      }
+      return out;
+    } catch {
+      return {};
+    }
+  }
+
+  #writeContentFingerprints(map: Record<string, string>): void {
+    const entries = Object.entries(map);
+    const bounded =
+      entries.length > MAX_DAILY_BRIEFS ? Object.fromEntries(entries.slice(-MAX_DAILY_BRIEFS)) : map;
+    this.#setSetting(DAILY_BRIEF_FINGERPRINTS_SETTING_KEY, JSON.stringify(bounded));
+  }
+
+  #deleteBriefContentFingerprints(ids: string[]): void {
+    if (ids.length === 0) return;
+    const map = this.#readContentFingerprints();
+    let changed = false;
+    for (const id of ids) {
+      if (id in map) {
+        delete map[id];
+        changed = true;
+      }
+    }
+    if (changed) this.#writeContentFingerprints(map);
+  }
+
+  getBriefContentFingerprint(briefId: string): string | null {
+    const map = this.#readContentFingerprints();
+    return map[briefId] ?? null;
+  }
+
+  setBriefContentFingerprint(briefId: string, fingerprint: string): void {
+    const map = this.#readContentFingerprints();
+    map[briefId] = fingerprint;
+    this.#writeContentFingerprints(map);
   }
 
   updateDelivery(id: string, deliveredInbox: boolean, deliveredBridges: string[]): DailyBriefRecord | null {
@@ -215,6 +287,17 @@ export class DailyBriefStore {
     return rows.map(mapDailyBriefRow);
   }
 
+  findPreviousBrief(excludeId?: string): DailyBriefRecord | null {
+    const row = (excludeId
+      ? this.#db
+          .prepare("SELECT * FROM daily_briefs WHERE id <> ? ORDER BY created_at DESC, rowid DESC LIMIT 1")
+          .get(excludeId)
+      : this.#db
+          .prepare("SELECT * FROM daily_briefs ORDER BY created_at DESC, rowid DESC LIMIT 1")
+          .get()) as unknown as DailyBriefRow | undefined;
+    return row ? mapDailyBriefRow(row) : null;
+  }
+
   getBrief(id: string): DailyBriefRecord | null {
     const row = this.#db.prepare("SELECT * FROM daily_briefs WHERE id = ?").get(id) as unknown as
       | DailyBriefRow
@@ -231,6 +314,10 @@ export class DailyBriefStore {
 
   deleteBrief(id: string): boolean {
     const res = this.#db.prepare("DELETE FROM daily_briefs WHERE id = ?").run(id);
-    return Number(res.changes ?? 0) > 0;
+    if (Number(res.changes ?? 0) > 0) {
+      this.#deleteBriefContentFingerprints([id]);
+      return true;
+    }
+    return false;
   }
 }
