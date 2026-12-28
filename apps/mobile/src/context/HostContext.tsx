@@ -119,7 +119,7 @@ interface HostContextValue {
   estopStatus: EstopStatus | null;
   pendingInteractions: InteractionRequest[];
   blockedPermissionNotices: BlockedPermissionNotice[];
-  dismissBlockedPermissionNotice: (agentId: string, toolName: string) => void;
+  dismissBlockedPermissionNotice: (notice: BlockedPermissionNotice) => void;
   clearBlockedPermissionNotices: () => void;
   governanceDrafts: AgentGovernanceDraft[];
   refreshGovernanceDrafts: () => Promise<void>;
@@ -566,10 +566,9 @@ export function HostProvider({ children }: PropsWithChildren) {
     [agentList, client, draftList, isCurrentHost],
   );
 
-  const dismissBlockedPermissionNotice = useCallback((agentId: string, toolName: string) => {
-    setBlockedPermissionNotices((prev) =>
-      prev.filter((item) => !(item.agentId === agentId && item.toolName === toolName)),
-    );
+  const dismissBlockedPermissionNotice = useCallback((notice: BlockedPermissionNotice) => {
+    // An older grant can finish after the same tool has been blocked again.
+    setBlockedPermissionNotices((prev) => prev.filter((item) => item !== notice));
   }, []);
 
   const clearBlockedPermissionNotices = useCallback(() => {
@@ -801,6 +800,7 @@ export function HostProvider({ children }: PropsWithChildren) {
             agentList.upsert(event.agent);
           } else if (event.type === "agent.deleted") {
             agentList.remove(event.agentId);
+            setBlockedPermissionNotices((prev) => prev.filter((item) => item.agentId !== event.agentId));
           } else if (event.type === "interaction.requested") {
             interactionList.insert(event.interaction);
           } else if (event.type === "interaction.resolved") {

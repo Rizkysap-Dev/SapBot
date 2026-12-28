@@ -337,3 +337,102 @@ describe("Mobile Hub automation confirmations", () => {
     });
   });
 });
+
+describe("Hub channel and tool confirmations", () => {
+  const message = { content: "Update", attachmentPaths: ["/shared/notes.txt"], replyToId: "quote" };
+  it("requires separate confirmations for concurrent grants", () => {
+    expect(run("grant-queue")).toMatchObject({
+      labels: ["Always allow “write” for Planner", "Always allow “read” for Planner"],
+      counts: [1, 2],
+      remaining: [],
+    });
+  });
+  it("submits one grant for competing taps", () => {
+    expect(run("grant-double").attempts).toEqual(["write", "write"]);
+  });
+  it("keeps an ungranted tool visible", () => {
+    expect(run("grant-false").remaining).toEqual(["first"]);
+  });
+  it("does not dismiss a newer notice when an earlier grant finishes", () => {
+    expect(run("grant-flight")).toMatchObject({ attempts: ["write"], remaining: ["second"] });
+  });
+  for (const reason of ["dismiss", "replace", "deleted", "tab", "lock", "host"]) {
+    it(`invalidates the tool confirmation on ${reason}`, () => {
+      expect(run(`grant-${reason}`)).toMatchObject({ attempts: ["write"], retries: [], pinVisible: false });
+    });
+  }
+  for (const kind of ["grant", "post"]) {
+    it(`keeps cancellation final for ${kind}`, () => {
+      expect(run(`${kind}-cancel`)).toMatchObject({ pinVisible: false, retries: [] });
+    });
+    it(`shows policy errors without a PIN fallback for ${kind}`, () => {
+      expect(run(`${kind}-denied`)).toMatchObject({ denied: true, pinVisible: false, retries: [] });
+    });
+    it(`reads the current PIN from an older ${kind} button`, () => {
+      const result = run(`${kind}-cached`);
+      expect(result.attempts).toHaveLength(1);
+      expect(result.retries).toHaveLength(1);
+    });
+  }
+  it("posts normally without requiring a PIN", () => {
+    expect(run("post-plain")).toMatchObject({
+      bodies: [message],
+      messages: ["sent"],
+      draft: "",
+      reply: null,
+      files: [],
+    });
+  });
+  it("preserves the quote and attachment on a single PIN retry", () => {
+    expect(run("post-double")).toMatchObject({
+      firstLabel: "Send message to “old”",
+      bodies: [message, message],
+      messages: ["sent"],
+      busy: null,
+    });
+  });
+  for (const reason of [
+    "switch",
+    "deleted",
+    "lock",
+    "tab",
+    "late",
+    "host",
+    "route",
+    "quote",
+    "edited",
+    "attachment",
+  ]) {
+    it(`withdraws a pending send on ${reason}`, () => {
+      expect(run(`post-${reason}`)).toMatchObject({
+        bodies: [message],
+        pinVisible: false,
+        retries: [],
+      });
+    });
+  }
+  it("allows unread counts to change while the prompt is open", () => {
+    expect(run("post-unread").messages).toEqual(["other", "sent"]);
+  });
+  it("keeps a reattached file with the same path after a late acknowledgement", () => {
+    expect(run("post-refile-flight")).toMatchObject({ messages: ["sent"], files: ["file-2"] });
+  });
+  it("keeps newer text and a newer quote when delivery finishes", () => {
+    expect(run("post-flight")).toMatchObject({
+      bodies: [message],
+      draft: "New draft",
+      reply: "new",
+      messages: ["sent"],
+    });
+  });
+  for (const reason of ["cancel", "failure", "denied"]) {
+    it(`retains the complete draft on ${reason}`, () => {
+      expect(run(`post-${reason}`)).toMatchObject({
+        draft: "  Update  ",
+        reply: "quote",
+        files: ["file-1"],
+        messages: [],
+      });
+    });
+  }
+});
