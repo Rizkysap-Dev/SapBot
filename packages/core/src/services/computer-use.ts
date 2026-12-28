@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import type { ComputerUseActionInput, ComputerUseResult } from "@sapbot/contracts";
+import { terminateChildProcess } from "../runtime/resource-guards.js";
 import { resolveChromiumSandboxArgs } from "../tools/network-security.js";
 
 const execFileAsync = promisify(execFile);
@@ -28,7 +29,7 @@ function defaultExecRunner(
   options?: { timeout?: number; stdin?: string; env?: NodeJS.ProcessEnv },
 ): Promise<{ stdout: string; stderr: string }> {
   const timeout = options?.timeout ?? 15_000;
-  const execOpts = options?.env ? { timeout, env: options.env } : { timeout };
+  const execOpts = { timeout, env: options?.env, killSignal: "SIGKILL" as const };
   if (options?.stdin !== undefined) {
     return new Promise<{ stdout: string; stderr: string }>((resolve, reject) => {
       const proc = execFile(file, [...args], execOpts, (err, stdout, stderr) => {
@@ -112,7 +113,7 @@ export class LinuxXdotoolPipeWorker {
       ((env) =>
         spawn("xdotool", ["-"], {
           env,
-          stdio: ["pipe", "pipe", "pipe"],
+          stdio: ["pipe", "pipe", "ignore"],
         }) as unknown as XdotoolPipeProcess);
   }
 
@@ -215,9 +216,10 @@ export class LinuxXdotoolPipeWorker {
     if (child && !child.killed) {
       try {
         child.stdin?.end();
-        child.kill("SIGTERM");
       } catch {
         // Ignore teardown race
+      } finally {
+        terminateChildProcess(child);
       }
     }
   }
@@ -308,7 +310,7 @@ export class MacOsJxaInputWorker {
       spawnPipe ??
       (() =>
         spawn("/usr/bin/osascript", ["-l", "JavaScript", "-e", MACOS_JXA_PERSISTENT_WORKER_SCRIPT], {
-          stdio: ["pipe", "pipe", "pipe"],
+          stdio: ["pipe", "pipe", "ignore"],
         }) as unknown as XdotoolPipeProcess);
   }
 
@@ -418,9 +420,10 @@ export class MacOsJxaInputWorker {
       try {
         child.stdin?.write("QUIT\n");
         child.stdin?.end();
-        child.kill("SIGTERM");
       } catch {
         // Ignore teardown race
+      } finally {
+        terminateChildProcess(child);
       }
     }
   }

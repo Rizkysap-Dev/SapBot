@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import type { AccountUsageLimits, UsageLimitWindow, UsageLimitWindowKind } from "@sapbot/contracts";
+import { TaskPool, terminateChildProcess } from "../runtime/resource-guards.js";
 import { stripInternalProcessEnv } from "../tools/tool-security.js";
 import { buildAugmentedEnv, resolveExecutable } from "./cli-discovery.js";
 import { fetchProviderEndpoint } from "./provider-http.js";
@@ -602,7 +603,6 @@ async function queryCodexAppServerRateLimits(
     let settled = false;
     let buffer = "";
     let child: ReturnType<typeof spawn> | null = null;
-    let killTimer: ReturnType<typeof setTimeout> | null = null;
     const finish = (res: {
       ok: boolean;
       windows: UsageLimitWindow[];
@@ -612,28 +612,7 @@ async function queryCodexAppServerRateLimits(
       if (settled) return;
       settled = true;
       clearTimeout(timer);
-      if (killTimer) {
-        clearTimeout(killTimer);
-        killTimer = null;
-      }
-      try {
-        if (child && child.exitCode === null) {
-          child.kill("SIGTERM");
-          const target = child;
-          killTimer = setTimeout(() => {
-            if (target.exitCode === null) {
-              try {
-                target.kill("SIGKILL");
-              } catch {
-                // ignore
-              }
-            }
-          }, 1500);
-          killTimer.unref?.();
-        }
-      } catch {
-        // ignore
-      }
+      if (child) terminateChildProcess(child);
       resolve(res);
     };
 
@@ -656,6 +635,7 @@ async function queryCodexAppServerRateLimits(
           env: buildAugmentedEnv(env),
           stdio: ["pipe", "pipe", "pipe"],
         });
+        child.stderr?.resume();
       } catch (err) {
         finish({
           ok: false,
@@ -875,6 +855,7 @@ async function readClaudeOAuthAccessToken(profileDir?: string | null): Promise<s
     for (const svc of serviceNames) {
       try {
         const { stdout } = await execFileAsync("security", ["find-generic-password", "-s", svc, "-w"], {
+          killSignal: "SIGKILL",
           timeout: 2500,
         });
         const parsed = JSON.parse(stdout.trim()) as Record<string, unknown>;
@@ -1207,6 +1188,8 @@ export async function probeAccountUsageLimits(params: {
   }
 }
 
+const usagePool = new TaskPool(3);
+
 export async function refreshAccountsUsageLimits(
   accounts: Array<{ providerId: string; profileDir?: string | null; authType?: string | null }>,
   options?: { force?: boolean },
@@ -1220,12 +1203,14 @@ export async function refreshAccountsUsageLimits(
   });
   await Promise.allSettled(
     unique.map((acc) =>
-      probeAccountUsageLimits({
-        providerId: acc.providerId,
-        profileDir: acc.profileDir,
-        authType: acc.authType,
-        force: options?.force ?? false,
-      }),
+      usagePool.run(() =>
+        probeAccountUsageLimits({
+          providerId: acc.providerId,
+          profileDir: acc.profileDir,
+          authType: acc.authType,
+          force: options?.force ?? false,
+        }),
+      ),
     ),
   );
 }

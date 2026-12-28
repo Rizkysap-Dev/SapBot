@@ -65,7 +65,13 @@ export interface PlaywrightBrowserManagerOptions {
   onStateChange?: (state: BrowserControlState) => void;
 }
 
+export const MAX_OPEN_TABS = 8;
+export const MAX_BROWSER_CONTEXTS = 2;
+const TAB_IDLE_MS = 15 * 60_000;
+const CONTEXT_IDLE_MS = 30 * 60_000;
+
 interface ManagedTab {
+  lastUsed: number;
   id: string;
   profileId: string;
   page: Page;
@@ -209,6 +215,64 @@ export class PlaywrightBrowserManager {
   readonly #wiredPages = new WeakSet<Page>();
   #activeTabId: string | null = null;
   #tabSeq = 0;
+  #idleTimer: ReturnType<typeof setInterval> | null = null;
+  readonly #contextActivity = new Map<string, number>();
+  #capacity = Promise.resolve();
+
+  // Serialize allocation and eviction across profiles, without serializing navigation.
+  private withCapacity<T>(task: () => Promise<T>): Promise<T> {
+    const result = this.#capacity.then(task);
+    this.#capacity = result.then(
+      () => {},
+      () => {},
+    );
+    return result;
+  }
+
+  private touch(tab: ManagedTab): ManagedTab {
+    tab.lastUsed = Date.now();
+    this.#contextActivity.set(tab.profileId, tab.lastUsed);
+    return tab;
+  }
+
+  private canRelease(tab: ManagedTab): boolean {
+    return !tab.takeoverActive && !tab.recording && !tab.loading;
+  }
+
+  private releaseTab(tab: ManagedTab): Promise<void> {
+    this.#tabs.delete(tab.id);
+    browserSensitiveValueScrubber.clearTab(`playwright:${tab.id}`);
+    if (this.#activeTabId === tab.id) this.#activeTabId = this.#tabs.keys().next().value ?? null;
+    return tab.page.close();
+  }
+
+  private canReleaseContext(id: string): boolean {
+    return (
+      !this.#profileActionLocks.has(id) &&
+      !Array.from(this.#tabs.values()).some((t) => t.profileId === id && !this.canRelease(t))
+    );
+  }
+
+  async reapIdleSessions(now = Date.now()): Promise<void> {
+    await this.withCapacity(async () => {
+      let changed = false;
+      for (const tab of this.#tabs.values()) {
+        if (
+          now - tab.lastUsed > TAB_IDLE_MS &&
+          this.canRelease(tab) &&
+          !this.#profileActionLocks.has(tab.profileId)
+        ) {
+          await this.releaseTab(tab);
+          changed = true;
+        }
+      }
+      for (const [id, last] of this.#contextActivity) {
+        if (now - last > CONTEXT_IDLE_MS && this.canReleaseContext(id)) await this.closeProfileSessions(id);
+      }
+      if (changed) await this.emitState();
+    });
+  }
+
   #pruneTimer: ReturnType<typeof setInterval> | null = null;
   #closed = false;
 
@@ -323,11 +387,12 @@ export class PlaywrightBrowserManager {
   }
 
   private evictContext(cleanId: string, targetContext: BrowserContext): void {
-    if (this.#contexts.get(cleanId) === targetContext) {
-      this.#contexts.delete(cleanId);
-    }
+    if (this.#contexts.get(cleanId) !== targetContext) return;
+    this.#contexts.delete(cleanId);
+    this.#contextActivity.delete(cleanId);
     for (const [tabId, tab] of this.#tabs.entries()) {
       if (tab.profileId === cleanId) {
+        browserSensitiveValueScrubber.clearTab(`playwright:${tabId}`);
         this.#tabs.delete(tabId);
         if (this.#activeTabId === tabId) {
           this.#activeTabId = null;
@@ -343,11 +408,40 @@ export class PlaywrightBrowserManager {
   async warmUp(profileId = "default"): Promise<boolean> {
     if (this.#closed) return false;
     try {
-      await this.getOrCreateContext(profileId);
+      await this.withCapacity(() => this.getOrCreateContext(profileId));
       return true;
     } catch {
       return false;
     }
+  }
+
+  private async registerContext(id: string, context: BrowserContext): Promise<BrowserContext> {
+    try {
+      await this.attachRequestGuard(context);
+      if (this.#closed) throw new Error("Playwright browser manager closed during context launch.");
+    } catch (err) {
+      await context.close().catch(() => {});
+      throw err;
+    }
+    this.#contexts.set(id, context);
+    this.#contextActivity.set(id, Date.now());
+    context.on?.("close", () => this.evictContext(id, context));
+    // Popups and restored pages also consume Chromium resources. Recheck after any
+    // current allocation has claimed its page, without evicting a managed tab.
+    const checkPages = () => {
+      void this.withCapacity(() => this.trimUnmanagedPages(MAX_OPEN_TABS)).catch(() => {});
+    };
+    context.on?.("page", checkPages);
+    checkPages();
+    return context;
+  }
+
+  private async trimUnmanagedPages(limit: number): Promise<void> {
+    const managed = new Set([...this.#tabs.values()].map((tab) => tab.page));
+    const extra = [...this.#contexts.values()]
+      .flatMap((context) => context.pages())
+      .filter((page) => !page.isClosed() && !managed.has(page));
+    for (const page of extra.slice(Math.max(0, limit - managed.size))) await page.close();
   }
 
   private async getOrCreateContext(profileId: string): Promise<BrowserContext> {
@@ -358,6 +452,7 @@ export class PlaywrightBrowserManager {
     const existing = this.#contexts.get(cleanId);
     if (existing) {
       if (existing.browser?.()?.isConnected?.() !== false) {
+        this.#contextActivity.set(cleanId, Date.now());
         return existing;
       }
       this.evictContext(cleanId, existing);
@@ -368,19 +463,19 @@ export class PlaywrightBrowserManager {
       return inflight;
     }
 
+    if (this.#contexts.size >= MAX_BROWSER_CONTEXTS) {
+      const candidate = [...this.#contextActivity]
+        .filter(([id]) => this.canReleaseContext(id))
+        .sort((a, b) => a[1] - b[1])[0];
+      if (!candidate) throw new Error("Browser context limit reached. All profiles are in use.");
+      await this.closeProfileSessions(candidate[0]);
+    }
     const launchPromise = (async () => {
       const { userAgent, proxy } = await this.resolveProfileSettings(cleanId);
 
       if (this.#options.contextFactory) {
         const customCtx = await this.#options.contextFactory(cleanId);
-        if (this.#closed) {
-          await customCtx.close().catch(() => {});
-          throw new Error("Playwright browser manager closed during context launch.");
-        }
-        await this.attachRequestGuard(customCtx);
-        customCtx.on?.("close", () => this.evictContext(cleanId, customCtx));
-        this.#contexts.set(cleanId, customCtx);
-        return customCtx;
+        return this.registerContext(cleanId, customCtx);
       }
 
       const profileDir = path.join(this.#options.dataDir, "browser-profiles", cleanId);
@@ -402,15 +497,7 @@ export class PlaywrightBrowserManager {
         }),
       );
 
-      if (this.#closed) {
-        await context.close().catch(() => {});
-        throw new Error("Playwright browser manager closed during persistent context launch.");
-      }
-
-      await this.attachRequestGuard(context);
-      context.on?.("close", () => this.evictContext(cleanId, context));
-      this.#contexts.set(cleanId, context);
-      return context;
+      return this.registerContext(cleanId, context);
     })();
 
     this.#contextLocks.set(cleanId, launchPromise);
@@ -470,7 +557,7 @@ export class PlaywrightBrowserManager {
             `Access denied: browser tab "${tabId}" belongs to profile "${found.profileId}", not "${cleanRequired}".`,
           );
         }
-        return found;
+        return this.touch(found);
       }
       if (found) {
         this.#tabs.delete(tabId);
@@ -484,7 +571,7 @@ export class PlaywrightBrowserManager {
       const active = this.#tabs.get(this.#activeTabId);
       if (active && !active.page.isClosed()) {
         if (!cleanRequired || active.profileId === cleanRequired) {
-          return active;
+          return this.touch(active);
         }
       } else {
         this.#tabs.delete(this.#activeTabId);
@@ -497,7 +584,7 @@ export class PlaywrightBrowserManager {
           continue;
         }
         this.#activeTabId = id;
-        return tab;
+        return this.touch(tab);
       }
       this.#tabs.delete(id);
     }
@@ -601,6 +688,15 @@ export class PlaywrightBrowserManager {
     createNew = false,
     requiredProfileId?: string,
   ): Promise<ManagedTab> {
+    return this.withCapacity(() => this.allocateTab(tabId, profileId, createNew, requiredProfileId));
+  }
+
+  private async allocateTab(
+    tabId?: string,
+    profileId?: string,
+    createNew = false,
+    requiredProfileId?: string,
+  ): Promise<ManagedTab> {
     const cleanProf = cleanProfileId(requiredProfileId ?? profileId);
     const cleanRequired = requiredProfileId ? cleanProfileId(requiredProfileId) : undefined;
     if (tabId && this.#tabs.has(tabId)) {
@@ -613,7 +709,7 @@ export class PlaywrightBrowserManager {
         }
         if (!createNew) {
           this.#activeTabId = found.id;
-          return found;
+          return this.touch(found);
         }
       } else {
         this.#tabs.delete(tabId);
@@ -627,7 +723,7 @@ export class PlaywrightBrowserManager {
         !active.page.isClosed() &&
         (!profileId && !cleanRequired ? true : active.profileId === cleanProf)
       ) {
-        return active;
+        return this.touch(active);
       }
     }
 
@@ -637,20 +733,35 @@ export class PlaywrightBrowserManager {
       );
       if (profileTab) {
         this.#activeTabId = profileTab.id;
-        return profileTab;
+        return this.touch(profileTab);
       }
     }
 
     const context = await this.getOrCreateContext(cleanProf);
+    if (this.#tabs.size >= MAX_OPEN_TABS) {
+      const oldest = [...this.#tabs.values()]
+        .filter(
+          (tab) =>
+            this.canRelease(tab) &&
+            (tab.profileId === cleanProf || !this.#profileActionLocks.has(tab.profileId)),
+        )
+        .sort((a, b) => a.lastUsed - b.lastUsed)[0];
+      if (!oldest) throw new Error("Browser tab limit reached. All tabs are in use.");
+      await this.releaseTab(oldest);
+    }
     const existingPages = context.pages().filter((p) => !p.isClosed());
     const trackedPages = new Set(Array.from(this.#tabs.values()).map((t) => t.page));
-    const reusedPage = !createNew ? (existingPages.find((p) => !trackedPages.has(p)) ?? null) : null;
+    const reusedPage = existingPages.find(
+      (p) => !trackedPages.has(p) && (!createNew || p.url() === "about:blank"),
+    );
+    if (!reusedPage) await this.trimUnmanagedPages(MAX_OPEN_TABS - 1);
     const page = reusedPage ?? (await context.newPage());
-    this.#tabSeq += 1;
-    const id = tabId?.trim() || `vps-tab-${this.#tabSeq}`;
+    let id = tabId?.trim();
+    while (!id || this.#tabs.has(id)) id = `vps-tab-${++this.#tabSeq}`;
     const initialUrl = page.url();
     const tab: ManagedTab = {
       id,
+      lastUsed: Date.now(),
       profileId: cleanProf,
       page,
       loading: false,
@@ -665,7 +776,7 @@ export class PlaywrightBrowserManager {
     this.wireTabPageEvents(tab);
     this.#tabs.set(id, tab);
     this.#activeTabId = id;
-    return tab;
+    return this.touch(tab);
   }
 
   private async buildStateSnapshot(
@@ -968,6 +1079,7 @@ export class PlaywrightBrowserManager {
     const ctx = this.#contexts.get(cleanProf);
     if (ctx) {
       this.#contexts.delete(cleanProf);
+      this.#contextActivity.delete(cleanProf);
       await ctx.close().catch(() => {});
     }
     if (!this.#activeTabId) {
@@ -1093,7 +1205,7 @@ export class PlaywrightBrowserManager {
             error: `Browser tab "${input.tabId}" is closed.`,
           };
         }
-        this.#activeTabId = tab.id;
+        this.#activeTabId = this.touch(tab).id;
         await tab.page.bringToFront().catch(() => {});
         const state = await this.emitState(tab);
         return {
@@ -1775,6 +1887,8 @@ export class PlaywrightBrowserManager {
   startMaintenance(intervalMs = 6 * 3_600_000): void {
     void this.pruneProfiles().catch(() => {});
     if (this.#pruneTimer || intervalMs <= 0) return;
+    this.#idleTimer = setInterval(() => void this.reapIdleSessions().catch(() => {}), 60_000);
+    this.#idleTimer.unref?.();
     this.#pruneTimer = setInterval(() => {
       void this.pruneProfiles().catch(() => {});
     }, intervalMs);
@@ -1802,6 +1916,7 @@ export class PlaywrightBrowserManager {
 
     const contexts = [...this.#contexts.values()];
     this.#contexts.clear();
+    this.#contextActivity.clear();
     for (const ctx of contexts) {
       await ctx.close().catch(() => {});
     }
@@ -1812,6 +1927,8 @@ export class PlaywrightBrowserManager {
 
   async close(): Promise<void> {
     this.#closed = true;
+    if (this.#idleTimer) clearInterval(this.#idleTimer);
+    await this.#capacity;
     if (this.#pruneTimer) {
       clearInterval(this.#pruneTimer);
       this.#pruneTimer = null;

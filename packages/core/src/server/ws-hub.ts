@@ -308,7 +308,9 @@ export class BridgeWsHub {
     });
 
     rdWss.on("connection", (ws: WebSocket, req: IncomingMessage, authMeta?: WsAuthMeta) => {
-      this.handleRemoteDesktopConnection(ws, req, authMeta);
+      void this.handleRemoteDesktopConnection(ws, req, authMeta).catch(() =>
+        ws.close(1011, "Authentication failed"),
+      );
     });
 
     voiceWss.on("connection", (ws: WebSocket, _req: IncomingMessage, authMeta?: WsAuthMeta) => {
@@ -770,7 +772,11 @@ export class BridgeWsHub {
     });
   }
 
-  private handleRemoteDesktopConnection(ws: WebSocket, req: IncomingMessage, authMeta?: WsAuthMeta): void {
+  private async handleRemoteDesktopConnection(
+    ws: WebSocket,
+    req: IncomingMessage,
+    authMeta?: WsAuthMeta,
+  ): Promise<void> {
     let reqUrl: URL;
     try {
       reqUrl = new URL(req.url ?? "/", "http://localhost");
@@ -788,7 +794,18 @@ export class BridgeWsHub {
       typeof req.headers["x-sapbot-admin-pin"] === "string" ? req.headers["x-sapbot-admin-pin"].trim() : "";
     if (preAuth && (headerPin || this.auth.hasActiveAdminUnlockSession(req, preAuth))) {
       if (headerPin) {
-        const pinCheck = this.auth.verifyAdminPinValue(req, headerPin, "Remote Desktop WebSocket stream");
+        // Keep early frames in the transport until the header PIN has been verified.
+        ws.pause();
+        const pinCheck = await this.auth.verifyAdminPinValue(
+          req,
+          headerPin,
+          "Remote Desktop WebSocket stream",
+        );
+        ws.resume();
+        if (ws.readyState !== WebSocket.OPEN || this.isPaused()) {
+          ws.close(4003, "Stream unavailable");
+          return;
+        }
         if (!pinCheck.ok) {
           if (ws.readyState === WebSocket.OPEN) {
             ws.send(JSON.stringify({ type: "error", error: pinCheck.error }));
@@ -812,8 +829,9 @@ export class BridgeWsHub {
     }, WS_AUTH_TIMEOUT_MS);
     authTimer.unref();
 
-    const onAuthMessage = (raw: WebSocket.RawData) => {
+    const onAuthMessage = async (raw: WebSocket.RawData) => {
       if (attached) return;
+      ws.removeListener("message", onAuthMessage);
       if (rawDataByteLength(raw) > MAX_PREAUTH_WS_FRAME_BYTES) {
         this.auth.recordBearerAuthResult(req, false);
         clearTimeout(authTimer);
@@ -845,11 +863,15 @@ export class BridgeWsHub {
             const suppliedPin = typeof parsed.adminPin === "string" ? parsed.adminPin.trim() : headerPin;
             const sessionAuthorized = !suppliedPin && this.auth.hasActiveAdminUnlockSession(req, authCtx);
             if (!sessionAuthorized) {
-              const pinCheck = this.auth.verifyAdminPinValue(
+              const pinCheck = await this.auth.verifyAdminPinValue(
                 req,
                 suppliedPin,
                 "Remote Desktop WebSocket stream",
               );
+              if (ws.readyState !== WebSocket.OPEN || this.isPaused()) {
+                ws.close(4003, "Stream unavailable");
+                return;
+              }
               if (!pinCheck.ok) {
                 clearTimeout(authTimer);
                 ws.removeListener("message", onAuthMessage);

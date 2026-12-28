@@ -266,11 +266,14 @@ describe("Live Model Sync & Antigravity Provider Catalog", () => {
     assert.ok(second.models.includes("gpt-5.4-rev-1"));
 
     // forceRefresh bypasses cache
-    const third = await syncProviderModels(openaiDesc, {
-      allowInTest: true,
-      credential: cred,
-      forceRefresh: true,
-    });
+    const refresh = () =>
+      syncProviderModels(openaiDesc, {
+        allowInTest: true,
+        credential: cred,
+        forceRefresh: true,
+      });
+    await Promise.all(Array.from({ length: 16 }, refresh));
+    const third = await refresh();
     assert.equal(requestCount, 2);
     assert.ok(third.models.includes("gpt-5.4-rev-2"));
 

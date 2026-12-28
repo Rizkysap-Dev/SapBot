@@ -5,6 +5,8 @@ import { defineConfig, externalizeDepsPlugin } from "electron-vite";
 
 export default defineConfig({
   main: {
+    // Only unzipSync is used. Avoid fflate's Node worker shim redeclaring Electron's ESM require.
+    resolve: { alias: [{ find: /^fflate$/, replacement: "fflate/browser" }] },
     plugins: [
       externalizeDepsPlugin({
         exclude: ["@sapbot/core", "@sapbot/contracts"],
@@ -14,6 +16,10 @@ export default defineConfig({
       license: { fileName: "third-party-licenses.json" },
       outDir: "out/main",
       rollupOptions: {
+        input: {
+          index: path.resolve(__dirname, "src/main/index.ts"),
+          "transfer-worker": path.resolve(__dirname, "../../packages/core/src/services/transfer-worker.ts"),
+        },
         external: ["node:sqlite", "electron"],
       },
     },

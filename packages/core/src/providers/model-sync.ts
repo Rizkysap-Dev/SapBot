@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import type { ProviderDescriptor } from "@sapbot/contracts";
+import { terminateChildProcess } from "../runtime/resource-guards.js";
 import { assertSafeProviderEndpointUrlSync } from "../tools/network-security.js";
 import { buildProviderRuntimeConfig } from "./account-discovery.js";
 import {
@@ -72,6 +73,7 @@ export interface SyncProviderModelsOptions {
 }
 
 interface CacheEntry {
+  refreshedAt: number;
   expiresAt: number;
   result: SyncedProviderModelsResult;
 }
@@ -483,6 +485,7 @@ async function defaultExecCliModels(
     providerId === "antigravity" || providerId === "opencode" || providerId === "grok" ? ["models"] : [];
   if (args.length === 0) return "";
   const { stdout, stderr } = await execFileAsync(binaryPath, args, {
+    killSignal: "SIGKILL",
     timeout: CLI_PROBE_TIMEOUT_MS,
     env: buildAugmentedEnv(extraEnv),
     maxBuffer: 512 * 1024,
@@ -497,7 +500,7 @@ export async function probeCodexAppServerModels(
   return new Promise((resolve) => {
     const child = spawn(binaryPath, ["app-server"], {
       env: buildAugmentedEnv(extraEnv),
-      stdio: ["pipe", "pipe", "pipe"],
+      stdio: ["pipe", "pipe", "ignore"],
     });
     let stdoutBuffer = "";
     let settled = false;
@@ -505,13 +508,7 @@ export async function probeCodexAppServerModels(
       if (settled) return;
       settled = true;
       clearTimeout(timer);
-      if (child.exitCode === null && !child.killed) {
-        try {
-          child.kill("SIGTERM");
-        } catch {
-          // Ignore kill errors
-        }
-      }
+      terminateChildProcess(child);
       resolve(result);
     };
 
@@ -651,7 +648,7 @@ export async function probeAcpSessionModels(
     const child = spawn(binaryPath, acpArgs, {
       cwd: os.tmpdir(),
       env: buildAugmentedEnv(extraEnv),
-      stdio: ["pipe", "pipe", "pipe"],
+      stdio: ["pipe", "pipe", "ignore"],
     });
     let stdoutBuffer = "";
     let settled = false;
@@ -659,13 +656,7 @@ export async function probeAcpSessionModels(
       if (settled) return;
       settled = true;
       clearTimeout(timer);
-      if (child.exitCode === null && !child.killed) {
-        try {
-          child.kill("SIGTERM");
-        } catch {
-          // Ignore kill errors
-        }
-      }
+      terminateChildProcess(child);
       resolve(result);
     };
 
@@ -1005,9 +996,13 @@ export async function syncProviderModels(
     !options?.execAcpProbe;
   const cacheKey = buildCacheKey(descriptor, options);
 
-  if (canUseCache && !options?.forceRefresh) {
+  if (canUseCache) {
     const cached = syncCache.get(cacheKey);
-    if (cached && Date.now() < cached.expiresAt) {
+    if (
+      cached &&
+      Date.now() < cached.expiresAt &&
+      (!options?.forceRefresh || Date.now() - cached.refreshedAt < 4000)
+    ) {
       return cached.result;
     }
     const pending = inFlightSyncs.get(cacheKey);
@@ -1021,6 +1016,7 @@ export async function syncProviderModels(
       const ttl =
         descriptor.id === "ollama" || descriptor.id === "lmstudio" ? LOCAL_SERVER_TTL_MS : REMOTE_SYNC_TTL_MS;
       syncCache.set(cacheKey, {
+        refreshedAt: options?.forceRefresh ? Date.now() : 0,
         expiresAt: Date.now() + ttl,
         result,
       });
@@ -1033,7 +1029,7 @@ export async function syncProviderModels(
     try {
       return await run;
     } finally {
-      inFlightSyncs.delete(cacheKey);
+      if (inFlightSyncs.get(cacheKey) === run) inFlightSyncs.delete(cacheKey);
     }
   }
   return run;

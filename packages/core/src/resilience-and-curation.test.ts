@@ -120,7 +120,7 @@ describe("Resilient Cron, Git Worktrees, execute_code Sandbox, Skill Curator & T
     db.close();
   });
 
-  it("isolates subagents in temporary git worktrees, pruning clean runs and keeping dirty/committed worktrees", () => {
+  it("isolates subagents in temporary git worktrees, pruning clean runs and keeping dirty/committed worktrees", async () => {
     const repoDir = makeTempDir("sapbot-wt-repo-");
     execFileSync("git", ["init", "-q"], { cwd: repoDir });
     execFileSync("git", ["config", "user.email", "test@sapbot.local"], { cwd: repoDir });
@@ -131,26 +131,26 @@ describe("Resilient Cron, Git Worktrees, execute_code Sandbox, Skill Curator & T
 
     // Non-git temp dir returns null safely
     const nonGit = makeTempDir("sapbot-nongit-");
-    assert.equal(prepareSubagentWorktree(nonGit, "noop"), null);
+    assert.equal(await prepareSubagentWorktree(nonGit, "noop"), null);
 
     // 1. Clean no-op worktree gets auto-cleaned on finalize
-    const cleanWt = prepareSubagentWorktree(repoDir, "clean-worker");
+    const cleanWt = await prepareSubagentWorktree(repoDir, "clean-worker");
     assert.ok(cleanWt);
     assert.ok(existsSync(cleanWt.worktreePath));
     assert.ok(cleanWt.branchName.startsWith("sapbot/subagent-"));
 
-    const cleanResult = finalizeSubagentWorktree(cleanWt);
+    const cleanResult = await finalizeSubagentWorktree(cleanWt);
     assert.equal(cleanResult.kept, false);
     assert.equal(cleanResult.hasUncommittedChanges, false);
     assert.equal(cleanResult.commitCount, 0);
     assert.equal(existsSync(cleanWt.worktreePath), false);
 
     // 2. Dirty worktree with file changes is preserved so caller/user can review & merge
-    const dirtyWt = prepareSubagentWorktree(repoDir, "dirty-worker");
+    const dirtyWt = await prepareSubagentWorktree(repoDir, "dirty-worker");
     assert.ok(dirtyWt);
     writeFileSync(path.join(dirtyWt.worktreePath, "feature.txt"), "subagent change\n", "utf8");
 
-    const dirtyResult = finalizeSubagentWorktree(dirtyWt);
+    const dirtyResult = await finalizeSubagentWorktree(dirtyWt);
     assert.equal(dirtyResult.kept, true);
     assert.equal(dirtyResult.hasUncommittedChanges, true);
     assert.equal(dirtyResult.worktreePath, dirtyWt.worktreePath);

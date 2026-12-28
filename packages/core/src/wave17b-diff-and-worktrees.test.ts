@@ -114,41 +114,41 @@ describe("Wave 17B — Visual Diff Viewer APIs (Checkpoints & Subagent Git Workt
     }
   });
 
-  it("lists, diffs, merges, and discards isolated subagent git worktrees while rejecting non-subagent branches", () => {
+  it("lists, diffs, merges, and discards isolated subagent git worktrees while rejecting non-subagent branches", async () => {
     const repoDir = makeTempDir("sapbot-wave17b-wt-");
     initTempGitRepo(repoDir);
 
-    const wtMerge = prepareSubagentWorktree(repoDir, "feature-a");
-    const wtDiscard = prepareSubagentWorktree(repoDir, "discard-me");
+    const wtMerge = await prepareSubagentWorktree(repoDir, "feature-a");
+    const wtDiscard = await prepareSubagentWorktree(repoDir, "discard-me");
     assert.ok(wtMerge && wtDiscard);
 
     writeFileSync(path.join(wtMerge.worktreePath, "app.ts"), "export const version = 2;\n", "utf8");
     writeFileSync(path.join(wtMerge.worktreePath, "helper.ts"), "export const ok = true;\n", "utf8");
     writeFileSync(path.join(wtDiscard.worktreePath, "scratch.txt"), "temp\n", "utf8");
 
-    const listed = listSubagentWorktrees(repoDir);
+    const listed = await listSubagentWorktrees(repoDir);
     assert.equal(listed.length, 2);
     assert.ok(listed.every((w) => w.branchName.startsWith("sapbot/subagent-")));
 
-    const diffRes = getSubagentWorktreeDiff(repoDir, wtMerge.branchName);
+    const diffRes = await getSubagentWorktreeDiff(repoDir, wtMerge.branchName);
     assert.ok(diffRes.diff.includes("-export const version = 1;"));
     assert.ok(diffRes.diff.includes("+export const version = 2;"));
     assert.ok(diffRes.diff.includes("+export const ok = true;"));
 
     // Security check: non-subagent branch names must always be rejected
-    assert.throws(() => getSubagentWorktreeDiff(repoDir, "main"), /Invalid subagent worktree branch/);
-    assert.throws(() => discardSubagentWorktree(repoDir, "main"), /Invalid subagent worktree branch/);
+    await assert.rejects(() => getSubagentWorktreeDiff(repoDir, "main"), /Invalid subagent worktree branch/);
+    await assert.rejects(() => discardSubagentWorktree(repoDir, "main"), /Invalid subagent worktree branch/);
 
     // 1-click merge brings changes into main and cleans up worktree
-    const merged = mergeSubagentWorktree(repoDir, wtMerge.branchName);
+    const merged = await mergeSubagentWorktree(repoDir, wtMerge.branchName);
     assert.equal(merged.merged, true);
     assert.equal(readFileSync(path.join(repoDir, "app.ts"), "utf8"), "export const version = 2;\n");
     assert.equal(readFileSync(path.join(repoDir, "helper.ts"), "utf8"), "export const ok = true;\n");
 
     // 1-click discard removes remaining worktree
-    const discarded = discardSubagentWorktree(repoDir, wtDiscard.branchName);
+    const discarded = await discardSubagentWorktree(repoDir, wtDiscard.branchName);
     assert.equal(discarded, true);
-    assert.equal(listSubagentWorktrees(repoDir).length, 0);
+    assert.equal((await listSubagentWorktrees(repoDir)).length, 0);
   });
 
   it("serves /api/checkpoints/:id/diff and /api/agents/:id/worktrees* with Admin PIN enforcement on mutations", async () => {
@@ -176,7 +176,7 @@ describe("Wave 17B — Visual Diff Viewer APIs (Checkpoints & Subagent Git Workt
         permissionMode: "turbo",
       });
 
-      const wt = prepareSubagentWorktree(repoDir, "http-test");
+      const wt = await prepareSubagentWorktree(repoDir, "http-test");
       assert.ok(wt);
       writeFileSync(path.join(wt.worktreePath, "app.ts"), "export const version = 9;\n", "utf8");
 

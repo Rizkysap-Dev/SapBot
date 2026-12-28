@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import type { ProviderDescriptor } from "@sapbot/contracts";
+import { terminateChildProcess } from "../runtime/resource-guards.js";
 import { buildProviderRuntimeConfig, defaultCliProfileDir } from "./account-discovery.js";
 import { buildAugmentedEnv } from "./cli-discovery.js";
 import { safeJsonParse } from "./driver.js";
@@ -99,6 +100,7 @@ async function probeClaudeCliAuth(
 
   try {
     const { stdout, stderr } = await execFileAsync(executablePath, ["auth", "status", "--json"], {
+      killSignal: "SIGKILL",
       timeout: timeoutMs,
       env: buildAugmentedEnv(extraEnv),
       maxBuffer: 256 * 1024,
@@ -143,7 +145,7 @@ async function probeCodexAppServerAuth(
   return new Promise((resolve) => {
     const child = spawn(executablePath, ["app-server", "-c", "thread_unload_delay_secs=0"], {
       env: buildAugmentedEnv({ ...extraEnv, CODEX_INTERNAL_ORIGINATOR_OVERRIDE: "SapBot" }),
-      stdio: ["pipe", "pipe", "pipe"],
+      stdio: ["pipe", "pipe", "ignore"],
     });
 
     let settled = false;
@@ -152,11 +154,7 @@ async function probeCodexAppServerAuth(
       if (settled) return;
       settled = true;
       clearTimeout(timer);
-      try {
-        if (child.exitCode === null && !child.killed) child.kill("SIGTERM");
-      } catch {
-        // Ignore cleanup failure
-      }
+      terminateChildProcess(child);
       resolve(res);
     };
 
@@ -253,6 +251,7 @@ async function probeGrokCliAuth(
 ): Promise<LiveProviderAuthProbeResult> {
   const attempt = async () => {
     const { stdout, stderr } = await execFileAsync(executablePath, ["--no-auto-update", "models"], {
+      killSignal: "SIGKILL",
       timeout: timeoutMs,
       env: buildAugmentedEnv(extraEnv),
       maxBuffer: 256 * 1024,
@@ -307,7 +306,7 @@ async function probePiRpcAuth(
   return new Promise((resolve) => {
     const child = spawn(executablePath, ["--mode", "rpc", "--no-session", "--no-tools", "--offline"], {
       env: buildAugmentedEnv(extraEnv),
-      stdio: ["pipe", "pipe", "pipe"],
+      stdio: ["pipe", "pipe", "ignore"],
     });
 
     let settled = false;
@@ -316,11 +315,7 @@ async function probePiRpcAuth(
       if (settled) return;
       settled = true;
       clearTimeout(timer);
-      try {
-        if (child.exitCode === null && !child.killed) child.kill("SIGTERM");
-      } catch {
-        // Ignore kill error
-      }
+      terminateChildProcess(child);
       resolve(res);
     };
 
@@ -395,11 +390,7 @@ async function probeAcpSessionAuth(
       if (settled) return;
       settled = true;
       clearTimeout(timer);
-      try {
-        if (child.exitCode === null && !child.killed) child.kill("SIGTERM");
-      } catch {
-        // Ignore kill error
-      }
+      terminateChildProcess(child);
       try {
         rmSync(scratchCwd, { recursive: true, force: true });
       } catch {
@@ -636,11 +627,7 @@ export async function invokeAcpLogout(
       if (settled) return;
       settled = true;
       clearTimeout(timer);
-      try {
-        if (child.exitCode === null && !child.killed) child.kill("SIGTERM");
-      } catch {
-        // Ignore cleanup error
-      }
+      terminateChildProcess(child);
       resolve({ ok, message });
     };
 

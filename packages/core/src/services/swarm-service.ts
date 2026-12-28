@@ -150,7 +150,7 @@ export class SwarmService {
       if (worker.workspaceMode === "worktree") {
         try {
           if (agent.workspacePath)
-            worktreeHandle = prepareSubagentWorktree(agent.workspacePath, `swarm-${worker.name}`);
+            worktreeHandle = await prepareSubagentWorktree(agent.workspacePath, `swarm-${worker.name}`);
         } catch {
           // Setup can fail on a missing commit, permissions or an unavailable Git binary.
         }
@@ -221,7 +221,7 @@ export class SwarmService {
         this.#deps.db.swarms.postBoardMessage(detail.id, worker.name, `${status.toUpperCase()}: ${msg}`);
       } finally {
         if (worktreeHandle) {
-          const finalized = finalizeSubagentWorktree(worktreeHandle);
+          const finalized = await finalizeSubagentWorktree(worktreeHandle);
           if (!finalized.kept) {
             this.#deps.db.swarms.updateSwarmWorker(worker.id, {
               worktreeBranch: null,

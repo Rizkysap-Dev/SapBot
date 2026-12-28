@@ -151,6 +151,7 @@ import {
   searchMemoriesHybrid as runHybridMemorySearch,
   type StoredMemoryEmbedding,
 } from "../services/hybrid-memory-service.js";
+import { runTransfer } from "../services/transfer-client.js";
 import type { WorkspaceManager } from "../workspace/workspace-manager.js";
 import { A2ATaskStore } from "./a2a-task-store.js";
 import { AccountPoolStore } from "./account-pool-store.js";
@@ -3736,6 +3737,15 @@ export class SapBotDatabase {
   }
 
   // ---- Vault, Proxies, Connectors & Portable Backup (VaultStore) ----
+
+  async drillLiveSnapshot(workspaceRoot: string) {
+    return runTransfer({
+      type: "live",
+      dbPath: this.path,
+      workspaceRoot,
+      credentials: this.#vaultStore.snapshotCredentials(),
+    });
+  }
 
   exportPortableBackup(
     destDbPath: string,

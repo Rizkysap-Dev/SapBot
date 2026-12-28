@@ -158,7 +158,7 @@ describe("Fail-Closed Agent Governance Proposal Drafts", () => {
       assert.equal(listed.drafts[0]?.id, parsedCreate.governanceDraft.id);
 
       // 4. Resolution fails closed when Admin PIN is not configured yet
-      assert.throws(
+      await assert.rejects(
         () =>
           orchestrator.resolveGovernanceDraft({
             draftId: parsedCreate.governanceDraft.id,
@@ -213,7 +213,7 @@ describe("Fail-Closed Agent Governance Proposal Drafts", () => {
       });
       assert.equal(wrongOriginRes.status, 403);
 
-      assert.throws(
+      await assert.rejects(
         () =>
           orchestrator.resolveGovernanceDraft({
             draftId: parsedCreate.governanceDraft.id,
@@ -335,7 +335,7 @@ describe("Fail-Closed Agent Governance Proposal Drafts", () => {
       };
       assert.equal(rejectDraft.governanceDraft.status, "pending");
 
-      const rejected = orchestrator.resolveGovernanceDraft({
+      const rejected = await orchestrator.resolveGovernanceDraft({
         draftId: rejectDraft.governanceDraft.id,
         decision: "reject",
         adminPin: "9988",
@@ -376,7 +376,7 @@ describe("Fail-Closed Agent Governance Proposal Drafts", () => {
       const invalidatedEntry = afterEditList.find((d) => d.id === staleCandidate.id);
       assert.equal(invalidatedEntry?.status, "invalidated");
 
-      assert.throws(
+      await assert.rejects(
         () =>
           orchestrator.resolveGovernanceDraft({
             draftId: staleCandidate.id,

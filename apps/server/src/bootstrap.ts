@@ -762,8 +762,7 @@ export async function startSapBotServer(
   browserManager.startMaintenance();
 
   const prewarmEnv = parseOptionalBoolFlag(process.env.SAPBOT_BROWSER_PREWARM);
-  const shouldPrewarmBrowser =
-    prewarmEnv === true || (prewarmEnv !== false && config.port !== 0 && process.env.NODE_ENV !== "test");
+  const shouldPrewarmBrowser = prewarmEnv === true;
   let prewarmTimer: ReturnType<typeof setTimeout> | null = null;
   if (shouldPrewarmBrowser) {
     prewarmTimer = setTimeout(() => {

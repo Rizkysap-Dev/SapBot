@@ -18,7 +18,9 @@ export async function handleDailyBriefRoutes(ctx: RouteContext): Promise<boolean
       return true;
     }
     if (method === "PUT" || method === "PATCH") {
-      if (!auth.requireAdminPinHttp(req, res, "Update Daily Brief configuration", { tier: "daily" })) {
+      if (
+        !(await auth.requireAdminPinHttp(req, res, "Update Daily Brief configuration", { tier: "daily" }))
+      ) {
         return true;
       }
       const parsed = UpdateDailyBriefConfigInputSchema.parse(await readJsonBody(req));
@@ -71,7 +73,7 @@ export async function handleDailyBriefRoutes(ctx: RouteContext): Promise<boolean
       return true;
     }
     if (method === "DELETE") {
-      if (!auth.requireAdminPinHttp(req, res, `Delete Daily Brief "${briefId}"`, { tier: "daily" })) {
+      if (!(await auth.requireAdminPinHttp(req, res, `Delete Daily Brief "${briefId}"`, { tier: "daily" }))) {
         return true;
       }
       const deleted = orchestrator.deleteDailyBrief(briefId);

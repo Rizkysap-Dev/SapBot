@@ -3135,7 +3135,7 @@ export class TurnRunner {
     let worktreeHandle: SubagentWorktreeHandle | null = null;
     let worktreeOutcome: SubagentWorktreeFinalizeResult | null = null;
     if (input.worktreeIsolation) {
-      worktreeHandle = prepareSubagentWorktree(target.workspacePath, target.name);
+      worktreeHandle = await prepareSubagentWorktree(target.workspacePath, target.name);
     }
 
     const syncCheckpointRunKey = `delegate-${randomUUID()}`;
@@ -3159,7 +3159,7 @@ export class TurnRunner {
         },
       });
       if (worktreeHandle) {
-        worktreeOutcome = finalizeSubagentWorktree(worktreeHandle);
+        worktreeOutcome = await finalizeSubagentWorktree(worktreeHandle);
       }
       const assistantMsg = this.deps.db.createMessage({
         threadId: targetThread.id,
@@ -3208,7 +3208,7 @@ export class TurnRunner {
     } catch (err) {
       this.deps.checkpoints?.discardPendingSnapshot(syncCheckpointRunKey);
       if (worktreeHandle && !worktreeOutcome) {
-        worktreeOutcome = finalizeSubagentWorktree(worktreeHandle);
+        worktreeOutcome = await finalizeSubagentWorktree(worktreeHandle);
       }
       const errorMsg = err instanceof Error ? err.message : String(err);
       const failedMsg = this.deps.db.createMessage({

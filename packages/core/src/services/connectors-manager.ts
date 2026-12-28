@@ -21,7 +21,8 @@ import type {
   UnlockBitwardenInput,
   VaultItemType,
 } from "@sapbot/contracts";
-import { buildAugmentedEnv } from "../providers/cli-discovery.js";
+import { buildAugmentedEnv, readCommandVersion, resolveExecutable } from "../providers/cli-discovery.js";
+import { ProbeCache, terminateChildProcess } from "../runtime/resource-guards.js";
 import type { SapBotDatabase } from "../storage/database.js";
 import { registerRuntimeSecretValues } from "../tools/secret-redaction.js";
 import { ExternalOAuthConnectorManager } from "./external-oauth-connector.js";
@@ -56,7 +57,14 @@ async function runCliCommand(
   timeoutMs = 6_000,
 ): Promise<{ ok: boolean; stdout: string; stderr: string }> {
   try {
-    const { stdout, stderr } = await execFileAsync(cmd, args, {
+    const binary = await resolveExecutable(cmd);
+    if (!binary) return { ok: false, stdout: "", stderr: `${cmd} is not installed.` };
+    if (args.length === 1 && args[0] === "--version") {
+      const version = await readCommandVersion(binary);
+      return { ok: Boolean(version), stdout: version ?? "", stderr: "" };
+    }
+    const { stdout, stderr } = await execFileAsync(binary, args, {
+      killSignal: "SIGKILL",
       timeout: timeoutMs,
       env: buildAugmentedEnv(extraEnv),
       maxBuffer: 4 * 1024 * 1024,
@@ -123,6 +131,19 @@ export function buildBitwardenCliArgs(params: {
  * and never cross IPC boundaries when listing items.
  */
 export class ConnectorsManager {
+  private readonly gitHubProbe = new ProbeCache<GitHubConnectorStatus>(45_000);
+  private readonly onePasswordProbe = new ProbeCache<OnePasswordConnectorStatus>(45_000);
+  private readonly bitwardenProbe = new ProbeCache<BitwardenConnectorStatus>(45_000);
+  private readonly protonPassProbe = new ProbeCache<ProtonPassConnectorStatus>(45_000);
+  private readonly externalLogins = new ProbeCache<ConnectorVaultEntry[]>(45_000);
+
+  invalidateProbes(): void {
+    this.gitHubProbe.clear();
+    this.onePasswordProbe.clear();
+    this.bitwardenProbe.clear();
+    this.protonPassProbe.clear();
+    this.externalLogins.clear();
+  }
   private readonly githubDeviceFlows = new Map<string, ActiveGitHubDeviceFlow>();
   private readonly githubOAuthClientId?: string;
   readonly externalOAuth: ExternalOAuthConnectorManager;
@@ -143,6 +164,10 @@ export class ConnectorsManager {
   // ---- GitHub Connector ----
 
   async getGitHubStatus(): Promise<GitHubConnectorStatus> {
+    return this.gitHubProbe.get("status", () => this.probeGitHub());
+  }
+
+  private async probeGitHub(): Promise<GitHubConnectorStatus> {
     const ver = await runCliCommand("gh", ["--version"]);
     const cliAvailable = ver.ok;
     const cliVersion = cliAvailable ? (ver.stdout.split("\n")[0]?.trim() ?? null) : null;
@@ -252,11 +277,13 @@ export class ConnectorsManager {
       login: user.login ?? "",
       name: user.name ?? "",
     });
+    this.invalidateProbes();
     return this.getGitHubStatus();
   }
 
   async disconnectGitHub(): Promise<GitHubConnectorStatus> {
     this.db.deleteConnectorConfig("github");
+    this.invalidateProbes();
     return this.getGitHubStatus();
   }
 
@@ -285,6 +312,8 @@ export class ConnectorsManager {
         entry.state.status === "cancelled";
       if (expiresAtMs + 60_000 < now || (isTerminal && this.githubDeviceFlows.size > 20)) {
         if (entry.timer) clearTimeout(entry.timer);
+        entry.cancelled = true;
+        if (entry.child) terminateChildProcess(entry.child);
         this.githubDeviceFlows.delete(id);
       }
     }
@@ -303,13 +332,7 @@ export class ConnectorsManager {
       clearTimeout(entry.timer);
       entry.timer = undefined;
     }
-    if (entry.child && entry.child.exitCode === null) {
-      try {
-        entry.child.kill("SIGTERM");
-      } catch {
-        // Ignore already exited child process
-      }
-    }
+    if (entry.child) terminateChildProcess(entry.child);
     if (entry.state.status === "pending") {
       entry.state = {
         ...entry.state,
@@ -485,19 +508,25 @@ export class ConnectorsManager {
       };
       this.githubDeviceFlows.set(flowId, flowEntry);
 
+      flowEntry.timer = setTimeout(() => {
+        flowEntry.cancelled = true;
+        flowEntry.state = { ...flowEntry.state, status: "failed", error: "GitHub device code expired." };
+        terminateChildProcess(child);
+      }, 600_000);
+      flowEntry.timer.unref?.();
       const timeout = setTimeout(() => {
         if (!settled) {
           settled = true;
           reject(new Error("Timed out waiting for GitHub CLI one-time device code."));
         }
         if (child.exitCode === null) {
-          child.kill("SIGTERM");
+          terminateChildProcess(child);
         }
       }, 15_000);
       timeout.unref?.();
 
       const processChunk = (chunk: Buffer) => {
-        output += chunk.toString("utf8");
+        output = (output + chunk.toString("utf8")).slice(-16384);
         const codeMatch =
           output.match(/one-time code:\s*([A-Z0-9]{4}-[A-Z0-9]{4})/i) ??
           output.match(/\b([A-Z0-9]{4}-[A-Z0-9]{4})\b/);
@@ -550,6 +579,7 @@ export class ConnectorsManager {
       });
 
       child.on("close", (code) => {
+        clearTimeout(flowEntry.timer);
         if (flowEntry.cancelled) return;
         if (!settled) {
           settled = true;
@@ -1280,6 +1310,10 @@ export class ConnectorsManager {
   // ---- 1Password Connector ----
 
   async getOnePasswordStatus(): Promise<OnePasswordConnectorStatus> {
+    return this.onePasswordProbe.get("status", () => this.probeOnePassword());
+  }
+
+  private async probeOnePassword(): Promise<OnePasswordConnectorStatus> {
     const ver = await runCliCommand("op", ["--version"]);
     const cliAvailable = ver.ok;
     const cliVersion = cliAvailable ? ver.stdout.split("\n")[0]?.trim() || null : null;
@@ -1367,11 +1401,13 @@ export class ConnectorsManager {
       throw new Error(check.stderr || "1Password rejected the service account token.");
     }
     this.db.saveConnectorConfig("1password", { serviceAccountToken: clean });
+    this.invalidateProbes();
     return this.getOnePasswordStatus();
   }
 
   async disconnectOnePassword(): Promise<OnePasswordConnectorStatus> {
     this.db.deleteConnectorConfig("1password");
+    this.invalidateProbes();
     return this.getOnePasswordStatus();
   }
 
@@ -1435,6 +1471,10 @@ export class ConnectorsManager {
   // ---- Bitwarden Connector ----
 
   async getBitwardenStatus(): Promise<BitwardenConnectorStatus> {
+    return this.bitwardenProbe.get("status", () => this.probeBitwarden());
+  }
+
+  private async probeBitwarden(): Promise<BitwardenConnectorStatus> {
     const ver = await runCliCommand("bw", ["--version"]);
     const cliAvailable = ver.ok;
     const cliVersion = cliAvailable ? ver.stdout.split("\n")[0]?.trim() || null : null;
@@ -1531,6 +1571,7 @@ export class ConnectorsManager {
       email: input.email?.trim() || "",
       sessionKey,
     });
+    this.invalidateProbes();
     return this.getBitwardenStatus();
   }
 
@@ -1609,6 +1650,7 @@ export class ConnectorsManager {
 
   async disconnectBitwarden(): Promise<BitwardenConnectorStatus> {
     this.db.deleteConnectorConfig("bitwarden");
+    this.invalidateProbes();
     return this.getBitwardenStatus();
   }
 
@@ -1681,12 +1723,16 @@ export class ConnectorsManager {
           hasSecret: v.hasSecret,
         }),
       );
-    const [opItems, bwItems, ppItems] = await Promise.all([
-      this.listOnePasswordLogins().catch(() => []),
-      this.listBitwardenLogins().catch(() => []),
-      this.listProtonPassLogins().catch(() => []),
-    ]);
-    return [...local, ...opItems, ...bwItems, ...ppItems];
+    // Re-evaluate local vault permissions on every call, including cache hits.
+    const external = await this.externalLogins.get("external", async () => {
+      const [opItems, bwItems, ppItems] = await Promise.all([
+        this.listOnePasswordLogins().catch(() => []),
+        this.listBitwardenLogins().catch(() => []),
+        this.listProtonPassLogins().catch(() => []),
+      ]);
+      return [...opItems, ...bwItems, ...ppItems];
+    });
+    return [...local, ...external];
   }
 
   async resolveAnyVaultCredentialWithMeta(
@@ -1739,6 +1785,10 @@ export class ConnectorsManager {
   // ---- Proton Pass (`pass-cli`) ----
 
   async getProtonPassStatus(): Promise<ProtonPassConnectorStatus> {
+    return this.protonPassProbe.get("status", () => this.probeProtonPass());
+  }
+
+  private async probeProtonPass(): Promise<ProtonPassConnectorStatus> {
     const ver = await runCliCommand("pass-cli", ["--version"]);
     if (!ver.ok) {
       return {

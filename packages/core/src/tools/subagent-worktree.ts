@@ -1,12 +1,14 @@
-import { execFileSync } from "node:child_process";
+import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync } from "node:fs";
+import { access, mkdir } from "node:fs/promises";
 import path from "node:path";
+import { promisify } from "node:util";
 import type {
   SubagentWorktreeDiffResult,
   SubagentWorktreeMergeResult,
   SubagentWorktreeSummary,
 } from "@sapbot/contracts";
+import { KeyedQueue } from "../runtime/resource-guards.js";
 
 const SUBAGENT_BRANCH_PREFIX = "sapbot/subagent-";
 const MAX_WORKTREE_DIFF_CHARS = 250_000;
@@ -36,23 +38,27 @@ function buildNonInteractiveGitEnv(): NodeJS.ProcessEnv {
   };
 }
 
-function runGit(cwd: string, args: string[], timeoutMs = 15_000): string {
-  return execFileSync("git", args, {
+const worktreeMutations = new KeyedQueue();
+const execFileAsync = promisify(execFile);
+async function runGit(cwd: string, args: string[], timeoutMs = 15_000): Promise<string> {
+  const { stdout } = await execFileAsync("git", args, {
     cwd,
     env: buildNonInteractiveGitEnv(),
     encoding: "utf8",
     timeout: timeoutMs,
-    stdio: ["ignore", "pipe", "pipe"],
-  }).trim();
+    maxBuffer: 8 * 1024 * 1024,
+    killSignal: "SIGKILL",
+  });
+  return stdout.trim();
 }
 
 /**
  * Resolves the git top-level repository containing `workspacePath` (returns `null` when not a git repo).
  */
-export function resolveGitRepoRoot(workspacePath: string): string | null {
-  if (!workspacePath || !existsSync(workspacePath)) return null;
+export async function resolveGitRepoRoot(workspacePath: string): Promise<string | null> {
+  if (!workspacePath) return null;
   try {
-    const top = runGit(workspacePath, ["rev-parse", "--show-toplevel"]);
+    const top = await runGit(workspacePath, ["rev-parse", "--show-toplevel"]);
     return top || null;
   } catch {
     return null;
@@ -63,16 +69,16 @@ export function resolveGitRepoRoot(workspacePath: string): string | null {
  * Creates an isolated temporary git worktree + branch for parallel coding subagents so
  * concurrent delegations do not clobber each other's uncommitted changes.
  */
-export function prepareSubagentWorktree(
+export async function prepareSubagentWorktree(
   baseWorkspacePath: string,
   labelSlug = "task",
-): SubagentWorktreeHandle | null {
-  const repoRoot = resolveGitRepoRoot(baseWorkspacePath);
+): Promise<SubagentWorktreeHandle | null> {
+  const repoRoot = await resolveGitRepoRoot(baseWorkspacePath);
   if (!repoRoot) return null;
 
   let baseCommit: string;
   try {
-    baseCommit = runGit(repoRoot, ["rev-parse", "HEAD"]);
+    baseCommit = await runGit(repoRoot, ["rev-parse", "HEAD"]);
   } catch {
     return null;
   }
@@ -85,12 +91,12 @@ export function prepareSubagentWorktree(
       .slice(0, 24) || "task";
   const shortId = randomUUID().slice(0, 8);
   const worktreesBase = path.join(repoRoot, ".sapbot-worktrees");
-  mkdirSync(worktreesBase, { recursive: true });
+  await mkdir(worktreesBase, { recursive: true });
 
   const worktreePath = path.join(worktreesBase, `${safeSlug}-${shortId}`);
   const branchName = `sapbot/subagent-${safeSlug}-${shortId}`;
 
-  runGit(repoRoot, ["worktree", "add", "-b", branchName, worktreePath, baseCommit], 30_000);
+  await runGit(repoRoot, ["worktree", "add", "-b", branchName, worktreePath, baseCommit], 30_000);
   return {
     repoRoot,
     worktreePath,
@@ -103,14 +109,16 @@ export function prepareSubagentWorktree(
  * Cleans up clean no-op subagent worktrees automatically, while retaining dirty or
  * committed worktrees & branches so edits are never silently discarded.
  */
-export function finalizeSubagentWorktree(handle: SubagentWorktreeHandle): SubagentWorktreeFinalizeResult {
+export async function finalizeSubagentWorktree(
+  handle: SubagentWorktreeHandle,
+): Promise<SubagentWorktreeFinalizeResult> {
   let hasUncommittedChanges = false;
   let commitCount = 0;
 
   try {
-    const statusOut = runGit(handle.worktreePath, ["status", "--porcelain"]);
+    const statusOut = await runGit(handle.worktreePath, ["status", "--porcelain"]);
     hasUncommittedChanges = statusOut.length > 0;
-    const revOut = runGit(handle.worktreePath, ["rev-list", "--count", `${handle.baseCommit}..HEAD`]);
+    const revOut = await runGit(handle.worktreePath, ["rev-list", "--count", `${handle.baseCommit}..HEAD`]);
     commitCount = Number.parseInt(revOut, 10) || 0;
   } catch {
     // Preserve worktree on inspection error rather than deleting potential edits
@@ -126,7 +134,7 @@ export function finalizeSubagentWorktree(handle: SubagentWorktreeHandle): Subage
 
   if (!hasUncommittedChanges && commitCount === 0) {
     try {
-      runGit(handle.repoRoot, ["worktree", "remove", "--force", handle.worktreePath], 20_000);
+      await runGit(handle.repoRoot, ["worktree", "remove", "--force", handle.worktreePath], 20_000);
     } catch {
       return {
         worktreePath: handle.worktreePath,
@@ -137,7 +145,7 @@ export function finalizeSubagentWorktree(handle: SubagentWorktreeHandle): Subage
       };
     }
     try {
-      runGit(handle.repoRoot, ["branch", "-D", handle.branchName]);
+      await runGit(handle.repoRoot, ["branch", "-D", handle.branchName]);
     } catch {
       // Ignore branch cleanup failure once worktree is removed
     }
@@ -171,13 +179,13 @@ function assertSubagentBranchName(branchName: string): string {
  * Lists all retained SapBot subagent git worktrees (`sapbot/subagent-*`) for the git repo
  * containing `workspacePath`.
  */
-export function listSubagentWorktrees(workspacePath: string): SubagentWorktreeSummary[] {
-  const repoRoot = resolveGitRepoRoot(workspacePath);
+export async function listSubagentWorktrees(workspacePath: string): Promise<SubagentWorktreeSummary[]> {
+  const repoRoot = await resolveGitRepoRoot(workspacePath);
   if (!repoRoot) return [];
 
   let porcelain = "";
   try {
-    porcelain = runGit(repoRoot, ["worktree", "list", "--porcelain"]);
+    porcelain = await runGit(repoRoot, ["worktree", "list", "--porcelain"]);
   } catch {
     return [];
   }
@@ -214,13 +222,19 @@ export function listSubagentWorktrees(workspacePath: string): SubagentWorktreeSu
 
   const summaries: SubagentWorktreeSummary[] = [];
   for (const entry of entries) {
-    if (!existsSync(entry.worktreePath)) continue;
+    if (
+      !(await access(entry.worktreePath).then(
+        () => true,
+        () => false,
+      ))
+    )
+      continue;
     let hasUncommittedChanges = false;
     let commitCount = 0;
     const changedSet = new Set<string>();
 
     try {
-      const statusOut = runGit(entry.worktreePath, ["status", "--porcelain"]);
+      const statusOut = await runGit(entry.worktreePath, ["status", "--porcelain"]);
       hasUncommittedChanges = statusOut.length > 0;
       for (const sLine of statusOut.split(/\r?\n/)) {
         const file = sLine.slice(3).trim();
@@ -230,13 +244,13 @@ export function listSubagentWorktrees(workspacePath: string): SubagentWorktreeSu
       // ignore status error
     }
     try {
-      const revOut = runGit(repoRoot, ["rev-list", "--count", `HEAD..${entry.branchName}`]);
+      const revOut = await runGit(repoRoot, ["rev-list", "--count", `HEAD..${entry.branchName}`]);
       commitCount = Number.parseInt(revOut, 10) || 0;
     } catch {
       commitCount = 0;
     }
     try {
-      const diffNames = runGit(repoRoot, ["diff", "--name-only", `HEAD...${entry.branchName}`]);
+      const diffNames = await runGit(repoRoot, ["diff", "--name-only", `HEAD...${entry.branchName}`]);
       for (const f of diffNames.split(/\r?\n/)) {
         if (f.trim()) changedSet.add(f.trim());
       }
@@ -261,12 +275,12 @@ export function listSubagentWorktrees(workspacePath: string): SubagentWorktreeSu
 /**
  * Returns the full unified diff (committed + uncommitted changes) for a retained subagent worktree.
  */
-export function getSubagentWorktreeDiff(
+export async function getSubagentWorktreeDiff(
   workspacePath: string,
   branchName: string,
-): SubagentWorktreeDiffResult {
+): Promise<SubagentWorktreeDiffResult> {
   const safeBranch = assertSubagentBranchName(branchName);
-  const worktrees = listSubagentWorktrees(workspacePath);
+  const worktrees = await listSubagentWorktrees(workspacePath);
   const target = worktrees.find((w) => w.branchName === safeBranch);
   if (!target) {
     throw new Error(`Subagent worktree "${safeBranch}" not found.`);
@@ -274,7 +288,7 @@ export function getSubagentWorktreeDiff(
 
   const sections: string[] = [];
   try {
-    const committedDiff = runGit(target.repoRoot, ["diff", "-U3", `HEAD...${safeBranch}`]);
+    const committedDiff = await runGit(target.repoRoot, ["diff", "-U3", `HEAD...${safeBranch}`]);
     if (committedDiff) sections.push(committedDiff);
   } catch {
     // ignore if no committed diff
@@ -282,17 +296,12 @@ export function getSubagentWorktreeDiff(
 
   if (target.hasUncommittedChanges) {
     try {
-      const trackedDirty = runGit(target.worktreePath, ["diff", "-U3", "HEAD"]);
+      const trackedDirty = await runGit(target.worktreePath, ["diff", "-U3", "HEAD"]);
       if (trackedDirty) sections.push(trackedDirty);
-      const untrackedRaw = runGit(target.worktreePath, ["ls-files", "--others", "--exclude-standard"]);
+      const untrackedRaw = await runGit(target.worktreePath, ["ls-files", "--others", "--exclude-standard"]);
       for (const rel of untrackedRaw.split(/\r?\n/).filter(Boolean).slice(0, 30)) {
         try {
-          execFileSync("git", ["diff", "--no-index", "-U3", "/dev/null", rel], {
-            cwd: target.worktreePath,
-            env: buildNonInteractiveGitEnv(),
-            encoding: "utf8",
-            timeout: 10_000,
-          });
+          await runGit(target.worktreePath, ["diff", "--no-index", "-U3", "/dev/null", rel], 10_000);
         } catch (err: unknown) {
           const out =
             err && typeof err === "object" && "stdout" in err && typeof err.stdout === "string"
@@ -324,105 +333,111 @@ export function getSubagentWorktreeDiff(
  * any uncommitted worktree edits onto the subagent branch first. Automatically aborts cleanly
  * if merge conflicts occur, and cleans up the worktree & branch after a clean merge.
  */
-export function mergeSubagentWorktree(
+export async function mergeSubagentWorktree(
   workspacePath: string,
   branchName: string,
-): SubagentWorktreeMergeResult {
-  const safeBranch = assertSubagentBranchName(branchName);
-  const worktrees = listSubagentWorktrees(workspacePath);
-  const target = worktrees.find((w) => w.branchName === safeBranch);
-  if (!target) {
-    throw new Error(`Subagent worktree "${safeBranch}" not found.`);
-  }
+): Promise<SubagentWorktreeMergeResult> {
+  const root = await resolveGitRepoRoot(workspacePath);
+  return worktreeMutations.run(root ?? workspacePath, async () => {
+    const safeBranch = assertSubagentBranchName(branchName);
+    const worktrees = await listSubagentWorktrees(workspacePath);
+    const target = worktrees.find((w) => w.branchName === safeBranch);
+    if (!target) {
+      throw new Error(`Subagent worktree "${safeBranch}" not found.`);
+    }
 
-  if (target.hasUncommittedChanges) {
-    runGit(target.worktreePath, ["add", "-A"]);
-    runGit(target.worktreePath, [
-      "-c",
-      "user.name=SapBot Subagent",
-      "-c",
-      "user.email=365882615+sapbot-ai@users.noreply.github.com",
-      "commit",
-      "-m",
-      `chore(subagent): snapshot worktree changes on ${safeBranch}`,
-    ]);
-  }
-
-  try {
-    runGit(
-      target.repoRoot,
-      [
+    if (target.hasUncommittedChanges) {
+      await runGit(target.worktreePath, ["add", "-A"]);
+      await runGit(target.worktreePath, [
         "-c",
-        "user.name=SapBot Owner",
+        "user.name=SapBot Subagent",
         "-c",
         "user.email=365882615+sapbot-ai@users.noreply.github.com",
-        "merge",
-        "--no-ff",
+        "commit",
         "-m",
-        `Merge subagent branch ${safeBranch}`,
-        safeBranch,
-      ],
-      30_000,
-    );
-  } catch (err) {
-    let conflictedFiles: string[] = [];
+        `chore(subagent): snapshot worktree changes on ${safeBranch}`,
+      ]);
+    }
+
     try {
-      const unmerged = runGit(target.repoRoot, ["diff", "--name-only", "--diff-filter=U"]);
-      conflictedFiles = unmerged.split(/\r?\n/).filter(Boolean);
+      await runGit(
+        target.repoRoot,
+        [
+          "-c",
+          "user.name=SapBot Owner",
+          "-c",
+          "user.email=365882615+sapbot-ai@users.noreply.github.com",
+          "merge",
+          "--no-ff",
+          "-m",
+          `Merge subagent branch ${safeBranch}`,
+          safeBranch,
+        ],
+        30_000,
+      );
+    } catch (err) {
+      let conflictedFiles: string[] = [];
+      try {
+        const unmerged = await runGit(target.repoRoot, ["diff", "--name-only", "--diff-filter=U"]);
+        conflictedFiles = unmerged.split(/\r?\n/).filter(Boolean);
+      } catch {
+        // ignore
+      }
+      try {
+        await runGit(target.repoRoot, ["merge", "--abort"]);
+      } catch {
+        // ignore
+      }
+      return {
+        merged: false,
+        branchName: safeBranch,
+        message:
+          conflictedFiles.length > 0
+            ? `Merge aborted due to conflicts in: ${conflictedFiles.join(", ")}`
+            : err instanceof Error
+              ? err.message
+              : "Merge failed",
+        conflictedFiles,
+      };
+    }
+
+    try {
+      await runGit(target.repoRoot, ["worktree", "remove", "--force", target.worktreePath], 20_000);
     } catch {
-      // ignore
+      // non-fatal cleanup warning
     }
     try {
-      runGit(target.repoRoot, ["merge", "--abort"]);
+      await runGit(target.repoRoot, ["branch", "-D", safeBranch]);
     } catch {
-      // ignore
+      // non-fatal cleanup warning
     }
+
     return {
-      merged: false,
+      merged: true,
       branchName: safeBranch,
-      message:
-        conflictedFiles.length > 0
-          ? `Merge aborted due to conflicts in: ${conflictedFiles.join(", ")}`
-          : err instanceof Error
-            ? err.message
-            : "Merge failed",
-      conflictedFiles,
+      message: `Merged "${safeBranch}" into workspace and cleaned up worktree.`,
+      conflictedFiles: [],
     };
-  }
-
-  try {
-    runGit(target.repoRoot, ["worktree", "remove", "--force", target.worktreePath], 20_000);
-  } catch {
-    // non-fatal cleanup warning
-  }
-  try {
-    runGit(target.repoRoot, ["branch", "-D", safeBranch]);
-  } catch {
-    // non-fatal cleanup warning
-  }
-
-  return {
-    merged: true,
-    branchName: safeBranch,
-    message: `Merged "${safeBranch}" into workspace and cleaned up worktree.`,
-    conflictedFiles: [],
-  };
+  });
 }
 
 /**
  * Discards a retained subagent worktree and deletes its temporary `sapbot/subagent-*` branch.
  */
-export function discardSubagentWorktree(workspacePath: string, branchName: string): boolean {
-  const safeBranch = assertSubagentBranchName(branchName);
-  const worktrees = listSubagentWorktrees(workspacePath);
-  const target = worktrees.find((w) => w.branchName === safeBranch);
-  if (!target) return false;
+export async function discardSubagentWorktree(workspacePath: string, branchName: string): Promise<boolean> {
+  const root = await resolveGitRepoRoot(workspacePath);
+  return worktreeMutations.run(root ?? workspacePath, async () => {
+    const safeBranch = assertSubagentBranchName(branchName);
+    const worktrees = await listSubagentWorktrees(workspacePath);
+    const target = worktrees.find((w) => w.branchName === safeBranch);
+    if (!target) return false;
 
-  runGit(target.repoRoot, ["worktree", "remove", "--force", target.worktreePath], 20_000);
-  try {
-    runGit(target.repoRoot, ["branch", "-D", safeBranch]);
-  } catch {
-    // ignore if branch already deleted
-  }
-  return true;
+    await runGit(target.repoRoot, ["worktree", "remove", "--force", target.worktreePath], 20_000);
+    try {
+      await runGit(target.repoRoot, ["branch", "-D", safeBranch]);
+    } catch {
+      // ignore if branch already deleted
+    }
+    return true;
+  });
 }

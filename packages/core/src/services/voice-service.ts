@@ -14,6 +14,7 @@ import type {
   VoiceTranscribeResult,
 } from "@sapbot/contracts";
 import { validateHttpMcpUrl } from "../mcp/mcp-manager.js";
+import { ProbeCache, TaskPool } from "../runtime/resource-guards.js";
 import type { SapBotDatabase } from "../storage/database.js";
 import { assertSafePublicUrl } from "../tools/network-security.js";
 
@@ -615,6 +616,8 @@ export function matchWakeWordCommand(
 }
 
 export class VoiceService {
+  private readonly audioPool = new TaskPool(2);
+  private readonly whisperDownloads = new ProbeCache<string | null>(0);
   readonly #db: SapBotDatabase;
   readonly #workspaceRoot: string;
   private activeSpeechPid: number | null = null;
@@ -1333,29 +1336,32 @@ export class VoiceService {
       const tmpDir = await mkdtemp(path.join(os.tmpdir(), "sapbot-piper-"));
       const outWav = path.join(tmpDir, "speech.wav");
       try {
-        const ok = await new Promise<boolean>((resolve) => {
-          const child = spawn(piperBin, ["--model", piperModelPath, "--output_file", outWav], {
-            stdio: ["pipe", "ignore", "ignore"],
-          });
-          const timeout = setTimeout(() => {
-            try {
-              child.kill("SIGKILL");
-            } catch {
-              // ignore
-            }
-            resolve(false);
-          }, 45_000);
-          child.on("error", () => {
-            clearTimeout(timeout);
-            resolve(false);
-          });
-          child.on("close", (code) => {
-            clearTimeout(timeout);
-            resolve(code === 0);
-          });
-          child.stdin.write(clean.slice(0, 4000));
-          child.stdin.end();
-        });
+        const ok = await this.audioPool.run(
+          () =>
+            new Promise<boolean>((resolve) => {
+              const child = spawn(piperBin, ["--model", piperModelPath, "--output_file", outWav], {
+                stdio: ["pipe", "ignore", "ignore"],
+              });
+              const timeout = setTimeout(() => {
+                try {
+                  child.kill("SIGKILL");
+                } catch {
+                  // ignore
+                }
+                resolve(false);
+              }, 45_000);
+              child.on("error", () => {
+                clearTimeout(timeout);
+                resolve(false);
+              });
+              child.on("close", (code) => {
+                clearTimeout(timeout);
+                resolve(code === 0);
+              });
+              child.stdin.on("error", () => {});
+              child.stdin.end(clean.slice(0, 4000));
+            }),
+        );
         if (ok && existsSync(outWav)) {
           const buf = await readFile(outWav);
           if (buf.byteLength > 0) {
@@ -1846,7 +1852,10 @@ export class VoiceService {
     };
   }
 
-  async #autoBootstrapWhisperModel(tier: "small" | "base" = "small"): Promise<string | null> {
+  #autoBootstrapWhisperModel(tier: "small" | "base" = "small"): Promise<string | null> {
+    return this.whisperDownloads.get(tier, () => this.#downloadWhisperModel(tier));
+  }
+  async #downloadWhisperModel(tier: "small" | "base"): Promise<string | null> {
     try {
       const persistentBase =
         process.env.SAPBOT_DATA_DIR?.trim() ||
@@ -2339,23 +2348,25 @@ export class VoiceService {
         wavBytes = audioBuffer;
       } else {
         await writeFile(rawFile, audioBuffer);
-        await execFileAsync(
-          ffmpegBin as string,
-          [
-            "-y",
-            "-i",
-            rawFile,
-            "-af",
-            "highpass=f=85",
-            "-ar",
-            "16000",
-            "-ac",
-            "1",
-            "-c:a",
-            "pcm_s16le",
-            wavFile,
-          ],
-          { timeout: 30_000 },
+        await this.audioPool.run(() =>
+          execFileAsync(
+            ffmpegBin as string,
+            [
+              "-y",
+              "-i",
+              rawFile,
+              "-af",
+              "highpass=f=85",
+              "-ar",
+              "16000",
+              "-ac",
+              "1",
+              "-c:a",
+              "pcm_s16le",
+              wavFile,
+            ],
+            { timeout: 30_000, killSignal: "SIGKILL" },
+          ),
         );
         wavBytes = await readFile(wavFile).catch(() => Buffer.alloc(0));
         if (wavBytes.byteLength > 44 && !hasModulatedSpeechEnergy(wavBytes, 44)) {
@@ -2413,7 +2424,9 @@ export class VoiceService {
         outPrefix,
         "-np",
       ];
-      await execFileAsync(whisperCliBin, whisperArgs, { timeout: 60_000 });
+      await this.audioPool.run(() =>
+        execFileAsync(whisperCliBin, whisperArgs, { timeout: 60_000, killSignal: "SIGKILL" }),
+      );
       let rawText = "";
       const jsonRaw = await readFile(`${outPrefix}.json`, "utf8").catch(() => "");
       if (jsonRaw) {

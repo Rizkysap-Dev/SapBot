@@ -121,6 +121,24 @@ describe("Wave 21B — VPS Fresh-Start Toolkit, Slim Docker + Terminal QR Pairin
     assert.ok(report.checks.some((c) => c.id === "env.bind_mismatch" && c.status === "warn"));
     assert.ok(report.checks.some((c) => c.id === "env.domain_mismatch" && c.status === "warn"));
     assert.ok(report.checks.some((c) => c.id === "env.trust_proxy" && c.status === "warn"));
+    for (const domain of ["bot.example.com", ":80"]) {
+      writeFileSync(
+        envPath,
+        `SAPBOT_CLOUDFLARED=1\nSAPBOT_PUBLIC_URL=https://bot.example.com\nSAPBOT_DOMAIN=${domain}\n`,
+      );
+      const checks = JSON.parse(
+        spawnSync(
+          "bash",
+          [path.join(SCRIPTS_DIR, "vps-doctor.sh"), "--env-file", envPath, "--data-dir", tmpDir, "--json"],
+          { encoding: "utf8" },
+        ).stdout,
+      ).checks as typeof report.checks;
+      assert.equal(
+        checks.find((c) => c.id === "env.cloudflared_tls")?.status,
+        domain === ":80" ? "pass" : "warn",
+      );
+      assert.ok(!checks.some((c) => c.id === "env.bind_mismatch" || c.id === "env.domain_mismatch"));
+    }
   });
 
   it("21B-4: supports profiles, login, doctor, --version, --format, stdin piping, and v0.8 commands in sapbot-cli.mjs", async () => {

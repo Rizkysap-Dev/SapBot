@@ -291,7 +291,7 @@ export function createDocumentAndGitTools(deps: BuiltinToolDeps): BuiltinTool[] 
 
         if (ext === ".pdf") {
           const buf = readFileSync(resolved);
-          extracted = extractTextFromPdfFile(resolved, buf);
+          extracted = await extractTextFromPdfFile(resolved, buf);
           format = "pdf";
         } else if (ext === ".docx") {
           extracted = extractTextFromDocxBuffer(readFileSync(resolved));

@@ -1,8 +1,9 @@
-import { createHash, randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
+import { createHash, randomBytes, scrypt, scryptSync, timingSafeEqual } from "node:crypto";
 import { existsSync, realpathSync, statSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import os from "node:os";
 import path from "node:path";
+import { promisify } from "node:util";
 import { buildPairingUrl } from "@sapbot/contracts";
 import { z } from "zod";
 import type { SapBotOrchestrator } from "../runtime/orchestrator.js";
@@ -49,14 +50,16 @@ export function hashAdminPin(pin: string): string {
   return `scrypt$${salt}$${derived}`;
 }
 
+const deriveAdminPin = promisify(scrypt);
+
 /** Verify a candidate Remote Admin PIN against a stored scrypt hash. */
-export function verifyStoredAdminPin(pin: string, storedHash: string): boolean {
+export async function verifyStoredAdminPin(pin: string, storedHash: string): Promise<boolean> {
   const parts = storedHash.split("$");
   if (parts.length !== 3 || parts[0] !== "scrypt") return false;
   const [, salt, expectedHex] = parts;
   if (!salt || !expectedHex) return false;
   try {
-    const derived = scryptSync(pin, salt, 32);
+    const derived = (await deriveAdminPin(pin, salt, 32)) as Buffer;
     const expected = Buffer.from(expectedHex, "hex");
     if (derived.length !== expected.length) return false;
     return timingSafeEqual(derived, expected);

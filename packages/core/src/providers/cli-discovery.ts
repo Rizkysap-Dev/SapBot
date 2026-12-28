@@ -224,6 +224,7 @@ export async function readCommandVersion(
   const probe = (async (): Promise<string | null> => {
     try {
       const { stdout, stderr } = await execFileAsync(executablePath, args, {
+        killSignal: "SIGKILL",
         timeout: timeoutMs,
         env: buildAugmentedEnv(),
         maxBuffer: 64 * 1024,
@@ -655,6 +656,7 @@ export async function signOutProviderCli(
   const args = descriptor.logoutCommand.split(/\s+/).slice(1);
   try {
     const { stdout, stderr } = await execFileAsync(resolved, args, {
+      killSignal: "SIGKILL",
       timeout: 15_000,
       env: buildAugmentedEnv(procCfg.extraEnv),
     });
