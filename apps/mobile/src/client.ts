@@ -634,9 +634,10 @@ export class SapBotMobileClient {
     return res.agent;
   }
 
-  async deleteAgent(agentId: string, adminPin?: string): Promise<boolean> {
+  async deleteAgent(agentId: string, adminPin?: string, adminPrompt?: AdminPinPrompt): Promise<boolean> {
     const res = await this.request<{ deleted: boolean }>(`/api/agents/${encodeURIComponent(agentId)}`, {
       method: "DELETE",
+      adminPrompt,
       headers: this.adminHeaders(adminPin),
     });
     return res.deleted;
@@ -646,9 +647,11 @@ export class SapBotMobileClient {
     agentId: string,
     patch: Omit<UpdateAgentInput, "id">,
     adminPin?: string | null,
+    adminPrompt?: AdminPinPrompt,
   ): Promise<Agent> {
     const res = await this.request<{ agent: Agent }>(`/api/agents/${encodeURIComponent(agentId)}`, {
       method: "PATCH",
+      adminPrompt,
       headers: this.adminHeaders(adminPin),
       body: JSON.stringify(patch),
     });

@@ -436,3 +436,135 @@ describe("Hub channel and tool confirmations", () => {
     });
   }
 });
+
+describe("Mobile Hub agent actions", () => {
+  for (const [action, label] of [
+    ["edit", "Edit"],
+    ["pin", "Pin"],
+    ["unpin", "Unpin"],
+    ["delete", "Delete"],
+  ]) {
+    it(`scopes one ${action} confirmation to the agent even on repeated taps`, () => {
+      const result = run(`manage-${action}-double`);
+      const method = action === "delete" ? "DELETE" : "PATCH";
+      expect(result.attempts).toEqual(Array(2).fill(`${method} /api/agents/item`));
+      expect(result.labels).toEqual([`${label} agent “old”`]);
+      expect(result.alerts).toBe(action === "delete" ? 1 : 0);
+      expect(result.visibleDuring).toBe(false);
+      expect(result.editorVisible).toBe(false);
+      expect(result.retries).toEqual(["/api/agents/item"]);
+      if (action === "edit") expect(result.bodies).toEqual([{ name: "New" }, { name: "New" }]);
+      if (action === "pin" || action === "unpin") expect(result.agents[0].pinned).toBe(action === "pin");
+      if (action === "delete") expect(result.agents.map((row) => row.id)).toEqual(["other"]);
+    });
+    it(`keeps a confirmed ${action} even if reloading is unavailable`, () => {
+      const result = run(`manage-${action}-plain`);
+      expect(result.labels).toEqual([]);
+      if (action !== "delete") expect(result.agentReads).toBe(1);
+      else expect(result.agents.map((row) => row.id)).toEqual(["other"]);
+      expect(result.notices).not.toContain("Agent reload failed");
+      if (action === "edit") {
+        expect(result.agents[0].name).toBe("New");
+        expect(result.notices).toContain("Agent updated.");
+      }
+    });
+    it(`keeps a cancelled ${action} quiet`, () => {
+      const result = run(`manage-${action}-cancel`);
+      expect(result.retries).toEqual([]);
+      expect(result.notices).not.toContain("Invalid Admin PIN.");
+      if (action === "edit") expect(result).toMatchObject({ editorVisible: true, draftName: "  New  " });
+    });
+    for (const mode of ["lock", "tab", "host", "removed", "renamed", "late"]) {
+      it(`withdraws a stale ${action} prompt after ${mode}`, () => {
+        const result = run(`manage-${action}-${mode}`);
+        expect(result.attempts).toHaveLength(1);
+        expect(result.labels).toEqual([]);
+        expect(result.retries).toEqual([]);
+      });
+    }
+  }
+  for (const mode of ["cancel", "lock", "tab", "host", "removed", "renamed"]) {
+    it(`ignores the native delete callback after ${mode}`, () => {
+      expect(run(`manage-delete-alert${mode}`).attempts).toEqual([]);
+    });
+  }
+  it("uses the current session PIN when the native confirmation returns", () => {
+    expect(run("manage-delete-clear").labels).toEqual(["Delete agent “old”"]);
+    expect(run("manage-delete-fresh").attempts).toHaveLength(1);
+  });
+  it("reserves the row while a destructive alert is open", () => {
+    expect(run("manage-delete-compete").labels).toEqual(["Delete agent “old”"]);
+  });
+  it("requires separate decisions for two agents", () => {
+    const result = run("manage-pin-queue");
+    expect(result.labels).toEqual(["Pin agent “old”", "Pin agent “other”"]);
+    expect(result.retries).toEqual(["/api/agents/item", "/api/agents/other"]);
+  });
+  it("preserves instruction whitespace while trimming the name and role", () => {
+    expect(run("manage-edit-fields").bodies).toEqual(
+      Array(2).fill({ name: "New", role: "Lead", systemPrompt: "  Keep spaces  " }),
+    );
+  });
+  for (const mode of ["noop", "empty"]) {
+    it(`skips submission for draft state ${mode}`, () => {
+      expect(run(`manage-edit-${mode}`).attempts).toEqual([]);
+    });
+  }
+  for (const mode of ["close", "reopen", "edited", "role", "policy", "echo"]) {
+    it(`withdraws the previous edit after ${mode}`, () => {
+      const result = run(`manage-edit-${mode}`);
+      expect(result.labels).toEqual([]);
+      expect(result.retries).toEqual([]);
+      if (mode === "edited") expect(result.draftName).toBe("Later");
+      if (mode === "reopen") expect(result.draftName).toBe("old");
+      if (mode === "close" || mode === "echo") expect(result.editorVisible).toBe(false);
+      if (mode === "role" || mode === "policy")
+        expect(result.notices.join(" ")).toContain("changed on the host");
+    });
+  }
+  it("keeps a newer draft and prevents another submit during a save", () => {
+    const result = run("manage-edit-flight");
+    expect(result.attempts).toHaveLength(1);
+    expect(result).toMatchObject({ editorVisible: true, draftName: "Later" });
+  });
+  it("allows another editor to save after closing a request in flight", () => {
+    const result = run("manage-edit-otherflight");
+    expect(result.retries).toEqual(["/api/agents/item", "/api/agents/other"]);
+    expect(result.agents.map((row) => row.name)).toEqual(["New", "Second"]);
+  });
+  it("keeps the latest socket update when an older HTTP response follows the echo", () => {
+    const result = run("manage-edit-echoflight");
+    expect(result.agents[0].name).toBe("Remote");
+    expect(result.editorVisible).toBe(false);
+  });
+  it("preserves a newer draft when the socket echoes an earlier edit", () => {
+    expect(run("manage-edit-draftflight")).toMatchObject({
+      editorVisible: true,
+      draftName: "Later",
+      agents: [{ name: "New" }, { name: "other" }],
+    });
+  });
+  it("refreshes direct reports even when the socket confirms deletion first", () => {
+    const result = run("manage-delete-parentflight");
+    expect(result.agents).toMatchObject([{ id: "other", parentAgentId: null }]);
+  });
+  it("keeps unrelated live status changes across a save", () => {
+    expect(run("manage-edit-status").agents[0]).toMatchObject({ name: "New", status: "running" });
+  });
+  it("withdraws a pin request when another device pins the agent", () => {
+    expect(run("manage-pin-pinned").labels).toEqual([]);
+  });
+  it("reports an ordinary host rejection without a PIN retry", () => {
+    const result = run("manage-edit-denied");
+    expect(result.labels).toEqual([]);
+    expect(result.notices).toContain("Host policy denied");
+    expect(result.editorVisible).toBe(true);
+  });
+  for (const mode of ["edit-wrong", "pin-false", "delete-false"]) {
+    it(`rejects an unconfirmed result for ${mode}`, () => {
+      const result = run(`manage-${mode}`);
+      expect(result.agents[0].name).toBe("old");
+      expect(result.notices.join(" ")).toContain("did not confirm");
+    });
+  }
+});
