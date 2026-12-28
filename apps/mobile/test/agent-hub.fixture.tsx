@@ -14,6 +14,30 @@ let resolveCard: (input: { interactionId: string }) => Promise<void>;
 const draftScreen = scenario?.startsWith("approval-draft-");
 const agentScreen = draftScreen || scenario === "approval-agent";
 
+const automation = scenario?.startsWith("automation-");
+let tab = automation ? (scenario.includes("workflow") ? "workflows" : "routines") : undefined;
+let locked = false;
+let automationView: {
+  onRunRoutine: (id: string) => void;
+  onToggleRoutine: (row: typeof routine, enabled: boolean) => void;
+  onDeleteRoutine: (row: typeof routine) => void;
+  onRunWorkflow: (id: string) => void;
+  onResumeWorkflowRun: (run: typeof interrupted, confirm: boolean) => void;
+  onDeleteWorkflow: (row: typeof workflow) => void;
+  onChangeWorkflowInput: (id: string, text: string) => void;
+  runningRoutineId: string | null;
+  routines: (typeof routine)[];
+  workflowRuns: (typeof interrupted)[];
+};
+let cancelImpact: (() => void) | undefined;
+let confirmImpact: (() => void) | undefined;
+let previews = 0;
+const routine = { id: "job", name: "Cleanup", agentId: "item", enabled: scenario?.endsWith("pause") };
+let workflow = { id: "flow", name: "Publish", graphRevision: 1 };
+let interrupted = { id: "run", workflowId: workflow.id, status: "interrupted", stepResults: [] };
+const bodies: unknown[] = [];
+const notices: string[] = [];
+
 const noop = () => {};
 const empty = () => null;
 const children = (props) => props.children;
@@ -29,6 +53,7 @@ mock.module("react-native", () => ({
   View: children,
   Alert: {},
   Text: ({ children }) => {
+    if (automation && typeof children === "string") notices.push(children);
     if (children === "Agent reload failed" || children === "Draft reload failed") sawError = true;
     return null;
   },
@@ -53,7 +78,7 @@ mock.module("expo-linking", () => ({
 mock.module("expo-router", () => ({
   router: {},
   Redirect: empty,
-  useLocalSearchParams: () => ({ tab: agentScreen ? "agents" : "channels" }),
+  useLocalSearchParams: () => ({ tab: tab ?? (agentScreen ? "agents" : "channels") }),
 }));
 mock.module("react-native-reanimated", () => ({
   default: { View: empty },
@@ -65,7 +90,7 @@ mock.module("react-native-reanimated", () => ({
 }));
 local("theme.ts", { useHorizonPalette: () => ({}), MOBILE_ACCENT_HEX: {}, setMobileThemePreference: noop });
 local("i18n.ts", { useI18n: () => ({ language: "en", strings: {}, t: noop }) });
-local("components/AppPinLockGate.tsx", { useOptionalAppPinLock: noop });
+local("components/AppPinLockGate.tsx", { useOptionalAppPinLock: () => ({ locked }) });
 local("components/MobileShell.tsx", { HorizonShell: children });
 local("components/MobileMotion.tsx", {
   MotionPressable: ({ children, onPress }) => {
@@ -73,7 +98,7 @@ local("components/MobileMotion.tsx", {
     if (children?.props?.children === "Reject") rejectDraft = onPress;
     return null;
   },
-  MotionEntrance: empty,
+  MotionEntrance: automation ? children : empty,
 });
 local("components/MobileBotAvatar.tsx", { MobileBotAvatar: empty, MobileChannelCluster: empty });
 local("components/MobileIcons.tsx", { MobileIcon: empty });
@@ -86,14 +111,16 @@ local("components/MobileInteractionCard.tsx", {
 for (const name of ["BiometricRemotePinButton", "ExpandableTextArea"]) {
   local(`components/${name}.tsx`, { [name]: empty });
 }
-for (const name of [
-  "RoutineEditorModal",
-  "RoutinesTabView",
-  "WorkflowEditorModal",
-  "WorkflowsTabView",
-  "WorkspaceHubTabView",
-]) {
+for (const name of ["RoutineEditorModal", "WorkflowEditorModal", "WorkspaceHubTabView"]) {
   local(`components/agents/${name}.tsx`, { [name]: empty });
+}
+for (const name of ["RoutinesTabView", "WorkflowsTabView"]) {
+  local(`components/agents/${name}.tsx`, {
+    [name]: (props) => {
+      automationView = props;
+      return null;
+    },
+  });
 }
 local("components/KeyboardSheetModal.tsx", {
   KeyboardSheetModal: ({ visible, contentContainerStyle }) => {
@@ -103,7 +130,10 @@ local("components/KeyboardSheetModal.tsx", {
 });
 local("components/agents/shared.ts", {
   createAgentsSharedStyles: () => ({}),
-  confirmDestructiveAction: noop,
+  confirmDestructiveAction: ({ onConfirm, onCancel }) => {
+    cancelImpact = onCancel;
+    confirmImpact = onConfirm;
+  },
   isAdminPinRequiredError: (error) => error.status === 403,
 });
 local("hooks/useChannelAttachments.ts", { useChannelAttachments: () => ({ resetChannelAttachments: noop }) });
@@ -215,6 +245,39 @@ const attempts: string[] = [];
 const retries: string[] = [];
 let pinInBody = false;
 globalThis.fetch = async (url, init) => {
+  if (automation) {
+    const path = new URL(url).pathname;
+    if (path.endsWith("/impact")) {
+      previews++;
+      if (scenario.endsWith("late-preview")) await latest.promise;
+      if (scenario.endsWith("error")) return Response.json({ error: "Preview offline" }, { status: 503 });
+      const preview = scenario.endsWith("missing")
+        ? null
+        : {
+            routineId: scenario.endsWith("mismatch") ? "other" : "job",
+            routineName: "Cleanup",
+            agentId: "item",
+            currentlyEnabled: false,
+            impactLevel: "high",
+            downstreamHandoffs: [],
+            nonInteractiveWarnings: [],
+          };
+      return Response.json({ preview });
+    }
+    attempts.push(path);
+    bodies.push(JSON.parse(init.body ?? "{}"));
+    if (scenario.endsWith("late-pin")) await latest.promise;
+    if (scenario.endsWith("denied")) return Response.json({ error: "Host only" }, { status: 403 });
+    if (init.headers["X-SapBot-Admin-Pin"] !== "valid")
+      return Response.json({ error: "Invalid Admin PIN." }, { status: 403 });
+    retries.push(path);
+    if (scenario.endsWith("inflight")) await latest.promise;
+    return Response.json({
+      routine: { ...routine, enabled: !scenario.endsWith("pause") },
+      run: { ...interrupted, id: "started" },
+      deleted: true,
+    });
+  }
   const body = JSON.parse(init.body);
   const id = body.interactionId ?? body.decision;
   attempts.push(id);
@@ -282,9 +345,10 @@ class Client extends SapBotMobileClient {
     if (this.id === "A") await pending.promise;
     return rows(this.id === "A" ? "old" : "latest");
   };
-  listRoutines = async () => [];
+  listRoutines = async () => (automation ? [routine, { ...routine, id: "other", name: "Archive" }] : []);
   listRoutineFlowLinks = async () => [];
   listWorkflowsWithRuns = async () => {
+    if (automation) return { workflows: [workflow], runs: [interrupted] };
     if (scenario === "workflow-error") throw new Error("Workflow service offline");
     return { workflows: [], runs: [] };
   };
@@ -313,6 +377,98 @@ await act(async () =>
     </HostProvider>,
   ),
 );
+if (automation) {
+  await act(async () => pending.resolve());
+  const redraw = () =>
+    act(async () =>
+      root.render(
+        <HostProvider>
+          <Capture />
+        </HostProvider>,
+      ),
+    );
+  if (scenario.includes("workflow-run"))
+    await act(async () => automationView.onChangeWorkflowInput("flow", "  release  "));
+  if (scenario.endsWith("cached") || scenario.endsWith("expire") || scenario.endsWith("inflight"))
+    await act(async () => current.setSessionAdminPin("valid"));
+  const initial = automationView;
+  const execute = () => {
+    if (scenario.includes("workflow-run")) initial.onRunWorkflow("flow");
+    else if (scenario.includes("workflow-delete")) initial.onDeleteWorkflow(workflow);
+    else if (scenario.includes("workflow-resume"))
+      initial.onResumeWorkflowRun(interrupted, !scenario.endsWith("safe"));
+    else if (scenario.includes("activate")) initial.onToggleRoutine(routine, true);
+    else if (scenario.endsWith("pause")) initial.onToggleRoutine(routine, false);
+    else initial.onRunRoutine("job");
+  };
+  await act(async () => {
+    execute();
+    if (scenario.endsWith("double")) execute();
+    if (scenario.endsWith("queue")) initial.onDeleteRoutine(initial.routines[1]);
+  });
+  if (scenario.endsWith("expire")) await act(async () => current.clearSessionAdminPins());
+  if (scenario.endsWith("changed"))
+    await act(async () => event({ type: "routine.updated", routine: { ...routine, prompt: "New task" } }));
+  if (scenario.endsWith("revised") || scenario.endsWith("refresh"))
+    await act(async () => {
+      workflow = { ...workflow, graphRevision: scenario.endsWith("revised") ? 2 : 1 };
+      event({ type: "workflow.run.updated", run: { ...interrupted } });
+    });
+  if (scenario.endsWith("completed"))
+    await act(async () => {
+      interrupted = { ...interrupted, status: "completed" };
+      event({ type: "workflow.run.updated", run: interrupted });
+    });
+  if (scenario.endsWith("lock") || scenario.endsWith("late-pin")) {
+    locked = true;
+    await redraw();
+    locked = false;
+    await redraw();
+  }
+  if (scenario.endsWith("tab")) {
+    tab = "channels";
+    await redraw();
+  }
+  if (scenario.endsWith("host") || scenario.endsWith("late-preview") || scenario.endsWith("inflight")) {
+    await act(async () => current.switchHost("B"));
+    await act(async () => current.switchHost("A"));
+    if (scenario.endsWith("host")) await act(async () => execute());
+  }
+  await act(async () => latest.resolve());
+  await act(async () => {
+    if (scenario.endsWith("decline")) cancelImpact?.();
+    confirmImpact?.();
+    if (scenario.endsWith("double")) confirmImpact?.();
+  });
+  const labels = [];
+  const counts = [];
+  for (let i = 0; i < 2; i++) {
+    labels.push(current.pendingAdminPinChallenge?.prompt?.label ?? null);
+    if (current.pendingAdminPinChallenge)
+      await act(async () =>
+        current.resolveAdminPinChallenge(scenario.endsWith("cancel") ? null : { pin: "valid" }),
+      );
+    counts.push(retries.length);
+  }
+  console.log(
+    JSON.stringify({
+      attempts,
+      retries,
+      labels,
+      counts,
+      bodies,
+      pinVisible,
+      previews,
+      confirmation: Boolean(confirmImpact),
+      denied: notices.includes("Host only"),
+      runs: automationView.workflowRuns?.map((r) => r.id),
+      busy: automationView.runningRoutineId,
+      routines: automationView.routines?.map((r) => r.id),
+    }),
+  );
+  await act(async () => root.unmount());
+  process.exit(0);
+}
 if (approvals) {
   const input = { interactionId: request.id, approved: true };
   const decision = { draftId: draft.id, decision: "approve" } as const;

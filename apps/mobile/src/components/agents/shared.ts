@@ -20,18 +20,21 @@ export function confirmDestructiveAction(params: {
   cancelLabel: string;
   confirmLabel: string;
   onConfirm: () => void;
+  onCancel?: () => void;
 }): void {
   if (Platform.OS === "web") {
     const g = globalThis as { confirm?: (msg: string) => boolean };
     if (typeof g.confirm === "function") {
       if (g.confirm(`${params.title}\n\n${params.message}`)) {
         params.onConfirm();
+      } else {
+        params.onCancel?.();
       }
       return;
     }
   }
   Alert.alert(params.title, params.message, [
-    { text: params.cancelLabel, style: "cancel" },
+    { text: params.cancelLabel, style: "cancel", onPress: params.onCancel },
     { text: params.confirmLabel, style: "destructive", onPress: params.onConfirm },
   ]);
 }

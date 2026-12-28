@@ -265,6 +265,7 @@ export class BridgeHttpError extends Error {
 // Only the prompt and its retry are cancellable. An already submitted decision
 // may still complete on the host.
 export interface AdminPinPrompt {
+  onCancel?: () => void;
   signal: AbortSignal;
   label: string;
 }
@@ -482,6 +483,7 @@ export class SapBotMobileClient {
         if (resolution?.pin && !adminPrompt?.signal.aborted) {
           return await executeOnce(resolution.pin);
         }
+        if (!resolution) adminPrompt?.onCancel?.();
       }
       throw err;
     }
@@ -1222,12 +1224,18 @@ export class SapBotMobileClient {
     };
   }
 
-  async runWorkflow(workflowId: string, input: string, adminPin?: string | null): Promise<WorkflowRun> {
+  async runWorkflow(
+    workflowId: string,
+    input: string,
+    adminPin?: string | null,
+    adminPrompt?: AdminPinPrompt,
+  ): Promise<WorkflowRun> {
     const res = await this.request<{ run: WorkflowRun }>(
       `/api/workflows/${encodeURIComponent(workflowId)}/run`,
       {
         method: "POST",
         headers: this.adminHeaders(adminPin),
+        adminPrompt,
         body: JSON.stringify({ input }),
       },
     );
@@ -1238,12 +1246,14 @@ export class SapBotMobileClient {
     runId: string,
     options?: Partial<ResumeWorkflowRunInput>,
     adminPin?: string | null,
+    adminPrompt?: AdminPinPrompt,
   ): Promise<WorkflowRun> {
     const res = await this.request<{ run: WorkflowRun }>(
       `/api/workflow-runs/${encodeURIComponent(runId)}/resume`,
       {
         method: "POST",
         headers: this.adminHeaders(adminPin),
+        adminPrompt,
         body: JSON.stringify(options ?? {}),
       },
     );
@@ -1363,10 +1373,11 @@ export class SapBotMobileClient {
     return res.workflow;
   }
 
-  async deleteWorkflow(id: string, adminPin?: string | null): Promise<boolean> {
+  async deleteWorkflow(id: string, adminPin?: string | null, adminPrompt?: AdminPinPrompt): Promise<boolean> {
     const res = await this.request<{ deleted: boolean }>(`/api/workflows/${encodeURIComponent(id)}`, {
       method: "DELETE",
       headers: this.adminHeaders(adminPin),
+      adminPrompt,
     });
     return Boolean(res.deleted);
   }
@@ -1732,12 +1743,18 @@ export class SapBotMobileClient {
     return data.routine;
   }
 
-  async toggleRoutine(id: string, enabled: boolean, adminPin?: string | null): Promise<RoutineItem | null> {
+  async toggleRoutine(
+    id: string,
+    enabled: boolean,
+    adminPin?: string | null,
+    adminPrompt?: AdminPinPrompt,
+  ): Promise<RoutineItem | null> {
     const data = await this.request<{ routine: RoutineItem | null }>(
       `/api/routines/${encodeURIComponent(id)}`,
       {
         method: "PATCH",
         headers: this.adminHeaders(adminPin),
+        adminPrompt,
         body: JSON.stringify({ enabled }),
       },
     );
@@ -1760,10 +1777,11 @@ export class SapBotMobileClient {
     return data.routine;
   }
 
-  async deleteRoutine(id: string, adminPin?: string | null): Promise<boolean> {
+  async deleteRoutine(id: string, adminPin?: string | null, adminPrompt?: AdminPinPrompt): Promise<boolean> {
     const data = await this.request<{ deleted: boolean }>(`/api/routines/${encodeURIComponent(id)}`, {
       method: "DELETE",
       headers: this.adminHeaders(adminPin),
+      adminPrompt,
     });
     return Boolean(data.deleted);
   }
@@ -1794,20 +1812,29 @@ export class SapBotMobileClient {
     return Boolean(data.deleted);
   }
 
-  async runRoutineNow(routineId: string, adminPin?: string | null): Promise<RoutineItem | null> {
+  async runRoutineNow(
+    routineId: string,
+    adminPin?: string | null,
+    adminPrompt?: AdminPinPrompt,
+  ): Promise<RoutineItem | null> {
     const data = await this.request<{ routine: RoutineItem | null }>(
       `/api/routines/${encodeURIComponent(routineId)}/run`,
       {
         method: "POST",
         headers: this.adminHeaders(adminPin),
+        adminPrompt,
       },
     );
     return data.routine;
   }
 
-  async previewRoutineImpact(routineId: string): Promise<RoutineImpactPreview | null> {
+  async previewRoutineImpact(
+    routineId: string,
+    adminPrompt?: AdminPinPrompt,
+  ): Promise<RoutineImpactPreview | null> {
     const data = await this.request<{ preview: RoutineImpactPreview | null }>(
       `/api/routines/${encodeURIComponent(routineId)}/impact`,
+      { adminPrompt },
     );
     return data.preview ?? null;
   }

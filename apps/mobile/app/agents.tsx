@@ -57,6 +57,7 @@ import { MobileInteractionCard } from "../src/components/MobileInteractionCard";
 import { MotionEntrance, MotionPressable } from "../src/components/MobileMotion";
 import { HorizonShell, type MobileDockTab } from "../src/components/MobileShell";
 import { useHost } from "../src/context/HostContext";
+import { useAutomationActions } from "../src/hooks/useAutomationActions";
 import { useChannelAttachments } from "../src/hooks/useChannelAttachments";
 import { useLiveList } from "../src/hooks/useLiveList";
 import { useInteractionApprovals, usePendingDecision } from "../src/hooks/usePendingDecision";
@@ -69,12 +70,6 @@ type MobileTab = "agents" | "channels" | "workspace" | "routines" | "workflows";
 const TAB_ORDER: MobileTab[] = ["agents", "channels", "workspace", "routines", "workflows"];
 
 type PendingAutomationAction =
-  | { kind: "run-routine"; id: string; label: string }
-  | { kind: "toggle-routine"; id: string; enabled: boolean; label: string; impactConfirmed?: boolean }
-  | { kind: "delete-routine"; id: string; label: string }
-  | { kind: "run-workflow"; id: string; input: string; label: string }
-  | { kind: "resume-workflow"; id: string; confirmUncertain: boolean; label: string }
-  | { kind: "delete-workflow"; id: string; label: string }
   | {
       kind: "send-channel-post";
       channelId: string;
@@ -192,13 +187,6 @@ function AgentsWorkspace() {
   }, []);
   const pinLock = useOptionalAppPinLock();
 
-  const [runningRoutineId, setRunningRoutineId] = useState<string | null>(null);
-  const [togglingRoutineId, setTogglingRoutineId] = useState<string | null>(null);
-  const [deletingRoutineId, setDeletingRoutineId] = useState<string | null>(null);
-
-  const [runningWorkflowId, setRunningWorkflowId] = useState<string | null>(null);
-  const [resumingRunId, setResumingRunId] = useState<string | null>(null);
-  const [deletingWorkflowId, setDeletingWorkflowId] = useState<string | null>(null);
   const [workflowInputs, setWorkflowInputs] = useState<Record<string, string>>({});
 
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
@@ -429,6 +417,7 @@ function AgentsWorkspace() {
     setRoutines([]);
     setRoutineFlowLinks([]);
     setWorkflows([]);
+    setWorkflowInputs({});
     setWorkflowRuns([]);
     setProviders([]);
     setChannelDrafts({});
@@ -593,6 +582,22 @@ function AgentsWorkspace() {
     });
   }, [subscribeEvents, client, channelList, fetchChannelMessages]);
 
+  const automation = useAutomationActions({
+    tab: pinLock?.locked ? null : activeTab,
+    routines,
+    routineFlowLinks,
+    workflows,
+    workflowRuns,
+    workflowInputs,
+    setRoutines,
+    setRoutineFlowLinks,
+    setWorkflows,
+    setWorkflowRuns,
+    setStatusMessage,
+    hostShortLabel,
+    loadExtras,
+  });
+
   if (booting) {
     return (
       <HorizonShell activeDock="hub" hideDock hostPillLabel={strings.loading} hostPillTone="connecting">
@@ -650,126 +655,6 @@ function AgentsWorkspace() {
       return;
     }
     setStatusMessage(msg);
-  };
-
-  const handleRunRoutine = async (routineId: string, pinOverride?: string): Promise<boolean> => {
-    if (!client || runningRoutineId) return false;
-    const effectivePin = (pinOverride ?? sessionAdminPin).trim() || undefined;
-    const routineName = routines.find((r) => r.id === routineId)?.name ?? routineId;
-    setRunningRoutineId(routineId);
-    try {
-      await client.runRoutineNow(routineId, effectivePin);
-      if (pinOverride?.trim()) {
-        setSessionAdminPin(pinOverride.trim());
-      }
-      setStatusMessage(t("hubRoutineStartedNotice", { host: hostShortLabel }));
-      await loadExtras();
-      return true;
-    } catch (err) {
-      handleAutomationError(
-        err,
-        strings.hubRoutineRunFailed,
-        { kind: "run-routine", id: routineId, label: routineName },
-        Boolean(pinOverride?.trim()),
-      );
-      return false;
-    } finally {
-      setRunningRoutineId((curr) => (curr === routineId ? null : curr));
-    }
-  };
-
-  const handleToggleRoutine = async (
-    routine: RoutineItem,
-    enabled: boolean,
-    pinOverride?: string,
-    impactConfirmed = false,
-  ): Promise<boolean> => {
-    if (!client || togglingRoutineId) return false;
-    if (enabled && !impactConfirmed) {
-      const preview = await client.previewRoutineImpact(routine.id).catch(() => null);
-      if (preview) {
-        const lines = [
-          `${preview.agentName} (${preview.agentPermissionMode}) · ${preview.scheduleSummary}`,
-          `Impact: ${preview.impactLevel.toUpperCase()} · Host: ${preview.requiredHost}`,
-          ...(preview.downstreamHandoffs.length > 0
-            ? [`Handoffs: ${preview.downstreamHandoffs.map((h) => h.toAgentName).join(", ")}`]
-            : []),
-          ...(preview.nonInteractiveWarnings.length > 0
-            ? [`Warnings: ${preview.nonInteractiveWarnings.join("; ")}`]
-            : []),
-        ];
-        confirmDestructiveAction({
-          title: `Activate "${preview.routineName}"?`,
-          message: lines.join("\n"),
-          cancelLabel: strings.cancel,
-          confirmLabel: strings.hubRoutineEnabledLabel,
-          onConfirm: () => void handleToggleRoutine(routine, true, pinOverride, true),
-        });
-        return false;
-      }
-    }
-    const effectivePin = (pinOverride ?? sessionAdminPin).trim() || undefined;
-    setTogglingRoutineId(routine.id);
-    try {
-      const updated = await client.toggleRoutine(routine.id, enabled, effectivePin);
-      if (pinOverride?.trim()) {
-        setSessionAdminPin(pinOverride.trim());
-      }
-      if (updated) {
-        setRoutines((prev) => prev.map((r) => (r.id === updated.id ? updated : r)));
-      }
-      setStatusMessage(
-        t("hubRoutineToggledNotice", {
-          name: routine.name,
-          state: enabled ? strings.hubRoutineEnabledLabel : strings.hubRoutinePausedLabel,
-        }),
-      );
-      return true;
-    } catch (err) {
-      handleAutomationError(
-        err,
-        strings.hubRoutineToggleFailed,
-        {
-          kind: "toggle-routine",
-          id: routine.id,
-          enabled,
-          label: routine.name,
-          impactConfirmed,
-        },
-        Boolean(pinOverride?.trim()),
-      );
-      return false;
-    } finally {
-      setTogglingRoutineId((curr) => (curr === routine.id ? null : curr));
-    }
-  };
-
-  const handleDeleteRoutine = async (routine: RoutineItem, pinOverride?: string): Promise<boolean> => {
-    if (!client || deletingRoutineId) return false;
-    const effectivePin = (pinOverride ?? sessionAdminPin).trim() || undefined;
-    setDeletingRoutineId(routine.id);
-    try {
-      const deleted = await client.deleteRoutine(routine.id, effectivePin);
-      if (pinOverride?.trim()) {
-        setSessionAdminPin(pinOverride.trim());
-      }
-      if (deleted) {
-        setRoutines((prev) => prev.filter((r) => r.id !== routine.id));
-        setRoutineFlowLinks((prev) => prev.filter((l) => l.routineId !== routine.id));
-        setStatusMessage(t("hubRoutineDeletedNotice", { name: routine.name }));
-      }
-      return true;
-    } catch (err) {
-      handleAutomationError(
-        err,
-        strings.hubRoutineDeleteFailed,
-        { kind: "delete-routine", id: routine.id, label: routine.name },
-        Boolean(pinOverride?.trim()),
-      );
-      return false;
-    } finally {
-      setDeletingRoutineId((curr) => (curr === routine.id ? null : curr));
-    }
   };
 
   const handleSendChannelPost = async (
@@ -871,104 +756,6 @@ function AgentsWorkspace() {
     }
   };
 
-  const handleRunWorkflow = async (
-    workflowId: string,
-    pinOverride?: string,
-    inputOverride?: string,
-  ): Promise<boolean> => {
-    if (!client || runningWorkflowId) return false;
-    const input = (inputOverride ?? workflowInputs[workflowId])?.trim() || "Triggered from SapBot Mobile";
-    const effectivePin = (pinOverride ?? sessionAdminPin).trim() || undefined;
-    const workflowName = workflows.find((w) => w.id === workflowId)?.name ?? workflowId;
-    setRunningWorkflowId(workflowId);
-    try {
-      const run = await client.runWorkflow(workflowId, input, effectivePin);
-      setWorkflowRuns((prev) => [run, ...prev.filter((r) => r.id !== run.id)]);
-      if (pinOverride?.trim()) {
-        setSessionAdminPin(pinOverride.trim());
-      }
-      setStatusMessage(t("hubWorkflowStartedNotice", { host: hostShortLabel }));
-      return true;
-    } catch (err) {
-      handleAutomationError(
-        err,
-        strings.hubWorkflowRunFailed,
-        { kind: "run-workflow", id: workflowId, input, label: workflowName },
-        Boolean(pinOverride?.trim()),
-      );
-      return false;
-    } finally {
-      setRunningWorkflowId((curr) => (curr === workflowId ? null : curr));
-    }
-  };
-
-  const handleResumeWorkflowRun = async (
-    runId: string,
-    confirmUncertain = false,
-    pinOverride?: string,
-  ): Promise<boolean> => {
-    if (!client || resumingRunId) return false;
-    const effectivePin = (pinOverride ?? sessionAdminPin).trim() || undefined;
-    const targetRun = workflowRuns.find((r) => r.id === runId);
-    const workflowName = workflows.find((w) => w.id === targetRun?.workflowId)?.name ?? runId;
-    setResumingRunId(runId);
-    try {
-      const updatedRun = await client.resumeWorkflowRun(
-        runId,
-        { confirmUncertainSideEffects: confirmUncertain },
-        effectivePin,
-      );
-      setWorkflowRuns((prev) => [updatedRun, ...prev.filter((r) => r.id !== updatedRun.id)]);
-      if (pinOverride?.trim()) {
-        setSessionAdminPin(pinOverride.trim());
-      }
-      setStatusMessage(
-        language === "id"
-          ? `Workflow "${workflowName}" dilanjutkan dari titik aman.`
-          : `Workflow "${workflowName}" resumed from safe point.`,
-      );
-      return true;
-    } catch (err) {
-      handleAutomationError(
-        err,
-        language === "id" ? "Gagal melanjutkan workflow" : "Failed to resume workflow run",
-        { kind: "resume-workflow", id: runId, confirmUncertain, label: workflowName },
-        Boolean(pinOverride?.trim()),
-      );
-      return false;
-    } finally {
-      setResumingRunId((curr) => (curr === runId ? null : curr));
-    }
-  };
-
-  const handleDeleteWorkflow = async (workflow: Workflow, pinOverride?: string): Promise<boolean> => {
-    if (!client || deletingWorkflowId) return false;
-    const effectivePin = (pinOverride ?? sessionAdminPin).trim() || undefined;
-    setDeletingWorkflowId(workflow.id);
-    try {
-      const deleted = await client.deleteWorkflow(workflow.id, effectivePin);
-      if (pinOverride?.trim()) {
-        setSessionAdminPin(pinOverride.trim());
-      }
-      if (deleted) {
-        setWorkflows((prev) => prev.filter((w) => w.id !== workflow.id));
-        setWorkflowRuns((prev) => prev.filter((r) => r.workflowId !== workflow.id));
-        setStatusMessage(t("hubWorkflowDeletedNotice", { name: workflow.name }));
-      }
-      return true;
-    } catch (err) {
-      handleAutomationError(
-        err,
-        strings.hubWorkflowDeleteFailed,
-        { kind: "delete-workflow", id: workflow.id, label: workflow.name },
-        Boolean(pinOverride?.trim()),
-      );
-      return false;
-    } finally {
-      setDeletingWorkflowId((curr) => (curr === workflow.id ? null : curr));
-    }
-  };
-
   const handleSubmitAutomationPin = async (overridePin?: string) => {
     if (!pendingAutomationPinAction || automationPinBusy) return;
     const trimmedPin = (overridePin ?? automationAdminPin).trim();
@@ -981,24 +768,7 @@ function AgentsWorkspace() {
     try {
       const action = pendingAutomationPinAction;
       let ok = false;
-      if (action.kind === "run-routine") {
-        ok = await handleRunRoutine(action.id, trimmedPin);
-      } else if (action.kind === "toggle-routine") {
-        const target = routines.find((r) => r.id === action.id);
-        if (target) {
-          ok = await handleToggleRoutine(target, action.enabled, trimmedPin, Boolean(action.impactConfirmed));
-        }
-      } else if (action.kind === "delete-routine") {
-        const target = routines.find((r) => r.id === action.id);
-        if (target) ok = await handleDeleteRoutine(target, trimmedPin);
-      } else if (action.kind === "run-workflow") {
-        ok = await handleRunWorkflow(action.id, trimmedPin, action.input);
-      } else if (action.kind === "resume-workflow") {
-        ok = await handleResumeWorkflowRun(action.id, action.confirmUncertain, trimmedPin);
-      } else if (action.kind === "delete-workflow") {
-        const target = workflows.find((w) => w.id === action.id);
-        if (target) ok = await handleDeleteWorkflow(target, trimmedPin);
-      } else if (action.kind === "send-channel-post") {
+      if (action.kind === "send-channel-post") {
         ok = await handleSendChannelPost(
           action.channelId,
           trimmedPin,
@@ -1062,15 +832,11 @@ function AgentsWorkspace() {
   const quotaBarPercent = quotaLeftPercent ?? 0;
   const warnBadgeTextColor = palette.mode === "light" ? "#92400E" : "#FBBF24";
   const pendingKindLabel =
-    pendingAutomationPinAction?.kind === "run-workflow" ||
-    pendingAutomationPinAction?.kind === "resume-workflow" ||
-    pendingAutomationPinAction?.kind === "delete-workflow"
-      ? strings.hubAutomationKindWorkflow
-      : pendingAutomationPinAction?.kind === "send-channel-post"
-        ? language === "id"
-          ? "kanal grup"
-          : "group channel"
-        : strings.hubAutomationKindRoutine;
+    pendingAutomationPinAction?.kind === "send-channel-post"
+      ? language === "id"
+        ? "kanal grup"
+        : "group channel"
+      : strings.hubAutomationKindRoutine;
 
   return (
     <HorizonShell activeDock={activeTab === "channels" ? "channels" : "hub"} onSelectDock={handleDockSelect}>
@@ -1590,9 +1356,9 @@ function AgentsWorkspace() {
           agents={agents}
           hostShortLabel={hostShortLabel}
           refreshing={refreshing}
-          runningRoutineId={runningRoutineId}
-          togglingRoutineId={togglingRoutineId}
-          deletingRoutineId={deletingRoutineId}
+          runningRoutineId={automation.busy.runRoutine ?? null}
+          togglingRoutineId={automation.busy.toggleRoutine ?? null}
+          deletingRoutineId={automation.busy.deleteRoutine ?? null}
           onRefresh={() => void handleRefresh()}
           onCreateRoutine={() => {
             setEditingRoutine(null);
@@ -1602,9 +1368,9 @@ function AgentsWorkspace() {
             setEditingRoutine(routine);
             setRoutineEditorOpen(true);
           }}
-          onToggleRoutine={(routine, enabled) => void handleToggleRoutine(routine, enabled)}
-          onRunRoutine={(routineId) => void handleRunRoutine(routineId)}
-          onDeleteRoutine={(routine) => void handleDeleteRoutine(routine)}
+          onToggleRoutine={automation.toggleRoutine}
+          onRunRoutine={automation.runRoutine}
+          onDeleteRoutine={automation.deleteRoutine}
         />
       )}
 
@@ -1623,9 +1389,9 @@ function AgentsWorkspace() {
           workflowRuns={workflowRuns}
           workflowInputs={workflowInputs}
           refreshing={refreshing}
-          runningWorkflowId={runningWorkflowId}
-          resumingRunId={resumingRunId}
-          deletingWorkflowId={deletingWorkflowId}
+          runningWorkflowId={automation.busy.runWorkflow ?? null}
+          resumingRunId={automation.busy.resumeWorkflow ?? null}
+          deletingWorkflowId={automation.busy.deleteWorkflow ?? null}
           onRefresh={() => void handleRefresh()}
           onCreateWorkflow={() => {
             setEditingWorkflow(null);
@@ -1635,14 +1401,12 @@ function AgentsWorkspace() {
             setEditingWorkflow(workflow);
             setWorkflowEditorOpen(true);
           }}
-          onDeleteWorkflow={(workflow) => void handleDeleteWorkflow(workflow)}
+          onDeleteWorkflow={automation.deleteWorkflow}
           onChangeWorkflowInput={(workflowId, text) =>
             setWorkflowInputs((prev) => ({ ...prev, [workflowId]: text }))
           }
-          onRunWorkflow={(workflowId) => void handleRunWorkflow(workflowId)}
-          onResumeWorkflowRun={(run, confirmUncertain) =>
-            void handleResumeWorkflowRun(run.id, Boolean(confirmUncertain))
-          }
+          onRunWorkflow={automation.runWorkflow}
+          onResumeWorkflowRun={automation.resumeWorkflow}
         />
       )}
 
