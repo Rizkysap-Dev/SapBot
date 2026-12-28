@@ -1,5 +1,5 @@
 import type { InteractionRequest, ResolveInteractionInput } from "@sapbot/contracts";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Platform, StyleSheet, Switch, Text, TextInput, View } from "react-native";
 import { useI18n } from "../i18n";
 import { type HorizonPalette, useHorizonPalette } from "../theme";
@@ -22,14 +22,37 @@ export function MobileInteractionCard({ request, onResolve }: MobileInteractionC
   const [askUserCustom, setAskUserCustom] = useState<Record<string, string>>({});
   const [askUiValues, setAskUiValues] = useState<Record<string, unknown>>({});
 
+  const mountedRef = useRef(true);
+  const sessionRef = useRef(0);
+  const submitBusySessionRef = useRef<number | null>(null);
+  const stringsRef = useRef(strings);
+  stringsRef.current = strings;
+  const onResolveRef = useRef(onResolve);
+  onResolveRef.current = onResolve;
+  const latestRequestRef = useRef(request);
+  latestRequestRef.current = request;
+
   useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      sessionRef.current += 1;
+      submitBusySessionRef.current = null;
+    };
+  }, []);
+
+  useLayoutEffect(() => {
+    sessionRef.current += 1;
+    submitBusySessionRef.current = null;
+    setSubmitting(false);
     setError(null);
     setSecretValue("");
     setAskUserSelected({});
     setAskUserCustom({});
-    if (request.kind === "ask_ui") {
+    const currentRequest = latestRequestRef.current;
+    if (currentRequest.kind === "ask_ui") {
       const defaults: Record<string, unknown> = {};
-      for (const field of request.fields) {
+      for (const field of currentRequest.fields) {
         if (field.defaultValue !== undefined) {
           defaults[field.id] = field.defaultValue;
         } else if (field.type === "boolean") {
@@ -44,21 +67,25 @@ export function MobileInteractionCard({ request, onResolve }: MobileInteractionC
     } else {
       setAskUiValues({});
     }
-    // Reset form state only when the interaction ID changes
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [request.id]);
 
   const submit = async (patch: Omit<ResolveInteractionInput, "interactionId">) => {
-    if (submitting) return;
+    const session = sessionRef.current;
+    const reqId = request.id;
+    if (submitting || submitBusySessionRef.current === session) return;
+    const isCurrentSession = () => mountedRef.current && sessionRef.current === session;
+    submitBusySessionRef.current = session;
     setSubmitting(true);
     setError(null);
     try {
-      await onResolve({ interactionId: request.id, ...patch });
+      await onResolveRef.current({ interactionId: reqId, ...patch });
     } catch (err) {
+      if (!isCurrentSession()) return;
       triggerHaptic("error");
-      setError(err instanceof Error ? err.message : strings.failedSubmitResponse);
+      setError(err instanceof Error ? err.message : stringsRef.current.failedSubmitResponse);
     } finally {
-      setSubmitting(false);
+      if (submitBusySessionRef.current === session) submitBusySessionRef.current = null;
+      if (isCurrentSession()) setSubmitting(false);
     }
   };
 
