@@ -4,6 +4,7 @@ import type {
   MediaVoiceProvider,
   ServerSettings,
   VaultItem,
+  WebSearchFallbackPolicy,
   WebSearchProvider,
 } from "@sapbot/contracts";
 import { Trash2 } from "lucide-react";
@@ -41,6 +42,23 @@ const WEB_SEARCH_PROVIDER_OPTIONS: Array<{ value: WebSearchProvider; labelEn: st
     value: "duckduckgo",
     labelEn: "DuckDuckGo HTML (No API key)",
     labelId: "DuckDuckGo HTML (Tanpa kunci API)",
+  },
+];
+
+const WEB_SEARCH_FALLBACK_POLICY_OPTIONS: Array<{
+  value: WebSearchFallbackPolicy;
+  labelEn: string;
+  labelId: string;
+}> = [
+  {
+    value: "strict",
+    labelEn: "Strict — Keep explicit-provider queries on selected host only (Recommended)",
+    labelId: "Ketat — Hanya kirim kueri penyedia eksplisit ke host terpilih (Disarankan)",
+  },
+  {
+    value: "allow_fallback",
+    labelEn: "Allow fallback to DuckDuckGo on explicit-provider failure",
+    labelId: "Izinkan beralih ke DuckDuckGo jika penyedia eksplisit gagal",
   },
 ];
 
@@ -233,8 +251,8 @@ export function BrowserProfilesSection({
         <div className="space-y-3 p-4">
           <p className="text-xs text-[var(--k3-text-secondary)]">
             {t(
-              "Powers both web_search and parallel deep_research tools. API keys are stored encrypted inside the AES-256-GCM Vault (or read from TAVILY_API_KEY, BRAVE_SEARCH_API_KEY / BRAVE_API_KEY, EXA_API_KEY, PERPLEXITY_API_KEY, Perplexity LLM credentials, or SEARXNG_BASE_URL). In Auto mode, queries try configured providers in priority order and fall back on transient errors; choosing a specific provider may still fall back to DuckDuckGo unless strict fallback is enforced.",
-              "Digunakan oleh tool web_search dan deep_research paralel. Kunci API disimpan terenkripsi di Vault AES-256-GCM (atau dibaca dari TAVILY_API_KEY, BRAVE_SEARCH_API_KEY / BRAVE_API_KEY, EXA_API_KEY, PERPLEXITY_API_KEY, kredensial LLM Perplexity, atau SEARXNG_BASE_URL). Pada mode Otomatis, kueri mencoba penyedia terkonfigurasi sesuai prioritas dan beralih saat terjadi gangguan sementara; memilih penyedia tertentu tetap dapat beralih ke DuckDuckGo kecuali kebijakan fallback ketat diaktifkan.",
+              "Powers both web_search and parallel deep_research tools. API keys are stored encrypted inside the AES-256-GCM Vault (or read from TAVILY_API_KEY, BRAVE_SEARCH_API_KEY / BRAVE_API_KEY, EXA_API_KEY, PERPLEXITY_API_KEY, Perplexity LLM credentials, or SEARXNG_BASE_URL). In Auto mode, queries try configured providers in priority order on transient errors and stop on HTTP 200 empty results. Explicit providers default to Strict mode (never forwarding queries to DuckDuckGo or another host) unless you enable fallback below.",
+              "Digunakan oleh tool web_search dan deep_research paralel. Kunci API disimpan terenkripsi di Vault AES-256-GCM (atau dibaca dari TAVILY_API_KEY, BRAVE_SEARCH_API_KEY / BRAVE_API_KEY, EXA_API_KEY, PERPLEXITY_API_KEY, kredensial LLM Perplexity, atau SEARXNG_BASE_URL). Pada mode Otomatis, kueri mencoba penyedia terkonfigurasi sesuai prioritas saat gangguan sementara dan berhenti pada hasil kosong HTTP 200. Penyedia eksplisit memakai mode Ketat secara bawaan (tidak pernah mengirim kueri ke DuckDuckGo atau host lain) kecuali Anda mengaktifkan fallback di bawah.",
             )}
           </p>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -266,6 +284,38 @@ export function BrowserProfilesSection({
             </label>
 
             <label className="block space-y-1">
+              <span className="text-[11px] font-medium text-[var(--k3-text-secondary)]">
+                {t("Explicit Provider Fallback Policy", "Kebijakan Fallback Penyedia Eksplisit")}
+              </span>
+              <select
+                aria-label={t("Explicit Provider Fallback Policy", "Kebijakan Fallback Penyedia Eksplisit")}
+                value={serverSettings.webSearchFallbackPolicy ?? "strict"}
+                disabled={isSaving("webSearchFallbackPolicy")}
+                onChange={(e) => {
+                  const nextPolicy = e.target.value as WebSearchFallbackPolicy;
+                  void runServerPatch(
+                    "webSearchFallbackPolicy",
+                    { webSearchFallbackPolicy: nextPolicy },
+                    t("Search fallback policy updated.", "Kebijakan fallback pencarian diperbarui."),
+                    t(
+                      "Failed to update search fallback policy.",
+                      "Gagal memperbarui kebijakan fallback pencarian.",
+                    ),
+                  );
+                }}
+                className="k3-input w-full px-3 py-1.5 text-xs disabled:opacity-50"
+              >
+                {WEB_SEARCH_FALLBACK_POLICY_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {t(opt.labelEn, opt.labelId)}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <label className="block space-y-1 sm:col-span-2">
               <span className="text-[11px] font-medium text-[var(--k3-text-secondary)]">
                 {t("Linked Vault API Key (Encrypted)", "Kunci API Vault Terkait (Terenkripsi)")}
               </span>

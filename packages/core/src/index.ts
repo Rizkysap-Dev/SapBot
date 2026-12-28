@@ -436,6 +436,7 @@ export {
   parseDuckDuckGoHtmlResults,
   readCappedResponseBytes,
   readCappedResponseText,
+  resolveEffectiveWebSearchFallbackPolicy,
   runDeepResearch,
   type WebSearchAttemptRecord,
   WebSearchError,

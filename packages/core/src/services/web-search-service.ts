@@ -980,10 +980,21 @@ function toWebSearchResponse(
   };
 }
 
+export function resolveEffectiveWebSearchFallbackPolicy(
+  selectedProvider: WebSearchProvider,
+  explicitOverride?: WebSearchFallbackPolicy,
+  settingsPolicy?: WebSearchFallbackPolicy,
+): WebSearchFallbackPolicy {
+  if (selectedProvider === "auto") {
+    return explicitOverride ?? "allow_fallback";
+  }
+  return explicitOverride ?? settingsPolicy ?? "strict";
+}
+
 /**
  * Executes a web search across configured multi-provider APIs (Tavily, Brave, Exa,
  * Perplexity, SearXNG) with explicit cross-provider fallback policy control (`strict`
- * vs `allow_fallback`) and structured attempt/failure telemetry.
+ * by default for explicit providers, priority fallback for `auto`).
  */
 export async function executeWebSearch(
   params: {
@@ -1004,8 +1015,11 @@ export async function executeWebSearch(
   const maxResults = Math.min(10, Math.max(1, Number.isFinite(rawMax) ? Math.floor(rawMax) : 6));
   const selectedProvider: WebSearchProvider =
     params.providerOverride ?? deps.serverSettings?.webSearchProvider ?? "auto";
-  const fallbackPolicy: WebSearchFallbackPolicy =
-    params.fallbackPolicy ?? deps.serverSettings?.webSearchFallbackPolicy ?? "allow_fallback";
+  const fallbackPolicy = resolveEffectiveWebSearchFallbackPolicy(
+    selectedProvider,
+    params.fallbackPolicy,
+    deps.serverSettings?.webSearchFallbackPolicy,
+  );
   const depth = params.searchDepth ?? "basic";
   const attempts: WebSearchAttemptRecord[] = [];
 
@@ -1302,8 +1316,13 @@ export async function runDeepResearch(
   const queriesRun = buildDeepResearchQueries(topic, params.queries);
   const maxSources = Math.min(8, Math.max(1, Math.floor(params.maxSources ?? 5)));
   const maxCharsPerSource = Math.min(8_000, Math.max(800, Math.floor(params.maxCharsPerSource ?? 4_000)));
-  const fallbackPolicy: WebSearchFallbackPolicy =
-    params.fallbackPolicy ?? deps.serverSettings?.webSearchFallbackPolicy ?? "allow_fallback";
+  const selectedProvider: WebSearchProvider =
+    params.providerOverride ?? deps.serverSettings?.webSearchProvider ?? "auto";
+  const fallbackPolicy = resolveEffectiveWebSearchFallbackPolicy(
+    selectedProvider,
+    params.fallbackPolicy,
+    deps.serverSettings?.webSearchFallbackPolicy,
+  );
   const fetchFn = deps.fetchFn ?? safePublicFetch;
 
   // 1. Run all search sub-queries in parallel
@@ -1315,7 +1334,7 @@ export async function runDeepResearch(
           query: q,
           maxResults: 6,
           providerOverride: params.providerOverride,
-          fallbackPolicy,
+          fallbackPolicy: params.fallbackPolicy,
           searchDepth: "advanced",
           signal: qSignal,
         },

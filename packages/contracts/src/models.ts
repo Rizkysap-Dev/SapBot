@@ -2535,7 +2535,7 @@ export const ServerSettingsSchema = z.object({
 
   // 7. Browser Profiles, Web Search, Native Media Generation, Sites & Audit
   webSearchProvider: WebSearchProviderSchema.default("auto"),
-  webSearchFallbackPolicy: WebSearchFallbackPolicySchema.default("allow_fallback"),
+  webSearchFallbackPolicy: WebSearchFallbackPolicySchema.default("strict"),
   webSearchSearxngUrl: z.string().default(""),
   webSearchVaultItemId: z.string().default(""),
   mediaImageProvider: MediaImageProviderSchema.default("auto"),
