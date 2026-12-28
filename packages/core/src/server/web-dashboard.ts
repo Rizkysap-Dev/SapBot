@@ -69,6 +69,8 @@ const state = {
   estopEngaged: false,
   estopBusy: false,
   overview: null,
+  readiness: null,
+  readinessLoading: false,
   briefs: [],
   briefConfig: null,
   selectedBriefId: null,
@@ -1900,6 +1902,65 @@ function renderOverview() {
         el("span", { className: "tiny mono muted", text: runningCount + " / " + ovAgents.length + " running" }),
       ]),
       fleetList,
+    ]),
+  );
+
+  // Compact Capability Readiness Card (read-only cached diagnostics from /api/readiness)
+  const rd = state.readiness;
+  const rdHostCaps = Array.isArray(rd?.hostCapabilities) ? rd.hostCapabilities : [];
+  const rdSummaryText = rd
+    ? "Ready: " +
+      (rd.counts?.ready ?? 0) +
+      " · Setup: " +
+      (rd.counts?.needsConfig ?? 0) +
+      " · Unverified: " +
+      (rd.counts?.unverified ?? 0)
+    : state.readinessLoading
+      ? "Checking readiness..."
+      : "Not checked yet";
+  const rdCapsWrap = el("div", { className: "row-gap flex-wrap" });
+  for (const cap of rdHostCaps.slice(0, 6)) {
+    const capTone =
+      cap.status === "ready" ? "role-emerald" : cap.status === "needs_config" ? "prio-urgent" : "prio-high";
+    const capState =
+      cap.status === "ready" ? "OK" : cap.status === "needs_config" ? cap.reason || "Setup" : "Check";
+    rdCapsWrap.appendChild(
+      el("span", {
+        className: "tiny mono badge " + capTone,
+        title: cap.checkedAt ? cap.detail + " (" + cap.checkedAt + ")" : cap.detail,
+        text: cap.label + ": " + capState,
+      }),
+    );
+  }
+  rail.appendChild(
+    el("div", { className: "stack-sm", id: "overview-readiness-card" }, [
+      el("div", { className: "row-between" }, [
+        el("strong", { text: "Capability Readiness" }),
+        el(
+          "button",
+          {
+            type: "button",
+            className: "btn btn-secondary btn-xs",
+            disabled: state.readinessLoading,
+            onClick: async () => {
+              state.readinessLoading = true;
+              renderOverview();
+              try {
+                const res = await api("GET", "/api/readiness?refresh=1");
+                state.readiness = res && res.readiness ? res.readiness : res;
+              } catch (err) {
+                showToast(err.message);
+              } finally {
+                state.readinessLoading = false;
+                renderOverview();
+              }
+            },
+          },
+          [el("span", { text: state.readinessLoading ? "Checking..." : "Re-check" })],
+        ),
+      ]),
+      el("div", { className: "tiny mono muted", text: rdSummaryText }),
+      rdHostCaps.length > 0 ? rdCapsWrap : null,
     ]),
   );
 
@@ -4013,13 +4074,15 @@ async function loadChannelMessages(channelId, incremental = false) {
 }
 
 async function loadOverviewAndBriefs() {
-  const [ovRes, briefRes, estopRes] = await Promise.all([
+  const [ovRes, briefRes, estopRes, rdRes] = await Promise.all([
     api("GET", "/api/command-center/overview").catch(() => null),
     api("GET", "/api/briefs?limit=20").catch(() => ({ briefs: [], config: null })),
     api("GET", "/api/estop").catch(() => ({ engaged: false })),
+    api("GET", "/api/readiness").catch(() => null),
   ]);
   const overview = ovRes && ovRes.overview ? ovRes.overview : ovRes;
   state.overview = overview;
+  state.readiness = rdRes && rdRes.readiness ? rdRes.readiness : rdRes;
   state.briefs = briefRes.briefs || [];
   if (briefRes.config) state.briefConfig = briefRes.config;
   state.estopEngaged = Boolean(estopRes.engaged ?? overview?.estop?.engaged);

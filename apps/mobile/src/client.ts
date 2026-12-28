@@ -103,6 +103,7 @@ import {
   type ProviderCredentialSummary,
   type PushDeviceToken,
   type QueueItem,
+  type ReadinessDiagnosticsSummary,
   type ReasoningEffort,
   type RegisterPushTokenInput,
   type RemoteDesktopFrame,
@@ -3492,6 +3493,12 @@ export class SapBotMobileClient {
       "/api/providers/credentials",
     );
     return res.credentials ?? [];
+  }
+
+  async getReadinessDiagnostics(forceRefresh = false): Promise<ReadinessDiagnosticsSummary> {
+    const query = forceRefresh ? "/api/readiness?refresh=1" : "/api/readiness";
+    const res = await this.request<{ readiness: ReadinessDiagnosticsSummary }>(query);
+    return res.readiness;
   }
 
   async saveProviderCredential(

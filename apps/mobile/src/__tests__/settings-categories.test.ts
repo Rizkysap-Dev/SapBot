@@ -269,6 +269,7 @@ describe("Mobile Settings Category Menu — navigation, search & isolation", () 
       sections: [
         { name: "EstopAndMeetingsSection", sectionMode: "meetings" },
         { name: "AuditLogSection" },
+        { name: "ReadinessDiagnosticsCard" },
         { name: "HostTelemetryPolicySection", sectionMode: "diagnostics", openPinEditorSignal: 0 },
       ],
     });

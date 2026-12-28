@@ -1480,12 +1480,24 @@ export const AgentReadinessStatusSchema = z.enum(["ready", "needs_config", "unve
 export type AgentReadinessStatus = z.infer<typeof AgentReadinessStatusSchema>;
 
 export const AgentReadinessCheckSchema = z.object({
-  area: z.enum(["provider", "account_quota", "host", "mcp", "skills"]),
+  area: z.enum(["provider", "account_quota", "host", "mcp", "skills", "computer_use"]),
   label: z.string(),
   status: AgentReadinessStatusSchema,
   detail: z.string(),
 });
 export type AgentReadinessCheck = z.infer<typeof AgentReadinessCheckSchema>;
+
+export const HostCapabilityReadinessItemSchema = z.object({
+  id: z.string(),
+  label: z.string(),
+  category: z.enum(["computer_use", "web_search", "connector"]),
+  status: AgentReadinessStatusSchema,
+  configured: z.boolean(),
+  checkedAt: z.string().nullable(),
+  reason: z.string().optional(),
+  detail: z.string(),
+});
+export type HostCapabilityReadinessItem = z.infer<typeof HostCapabilityReadinessItemSchema>;
 
 export const AgentReadinessReportSchema = z.object({
   agentId: z.string(),
@@ -1522,6 +1534,7 @@ export const ReadinessDiagnosticsSummarySchema = z.object({
     unverified: z.number().int().nonnegative(),
     total: z.number().int().nonnegative(),
   }),
+  hostCapabilities: z.array(HostCapabilityReadinessItemSchema).optional(),
   agents: z.array(AgentReadinessReportSchema),
 });
 export type ReadinessDiagnosticsSummary = z.infer<typeof ReadinessDiagnosticsSummarySchema>;

@@ -26,6 +26,7 @@ import {
   HostTelemetryPolicySection,
 } from "../src/components/settings/PinSecuritySection";
 import { ProvidersVaultSection } from "../src/components/settings/ProvidersVaultSection";
+import { ReadinessDiagnosticsCard } from "../src/components/settings/ReadinessDiagnosticsCard";
 import {
   buildCategoryLiveSummary,
   filterSettingsCategories,
@@ -535,6 +536,7 @@ function HostSettings() {
               styles={styles}
               onSetSessionAdminPin={setSessionAdminPin}
             />
+            <ReadinessDiagnosticsCard client={client} palette={palette} cardStyle={styles.card} />
             <HostTelemetryPolicySection
               sectionMode="diagnostics"
               client={client}
