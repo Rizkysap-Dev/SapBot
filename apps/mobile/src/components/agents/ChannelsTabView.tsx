@@ -4,7 +4,6 @@ import type {
   Channel,
   ChannelMessage,
   ChannelMessageSearchHit,
-  ChannelRoutingMode,
   InteractionRequest,
   ResolveInteractionInput,
 } from "@sapbot/contracts";
@@ -30,6 +29,7 @@ import {
 import type { SapBotMobileClient } from "../../client";
 import { useHost } from "../../context/HostContext";
 import { useChannelActions } from "../../hooks/useChannelActions";
+import { useChannelEditor } from "../../hooks/useChannelEditor";
 import { useChannelFilePreview } from "../../hooks/useChannelFilePreview";
 import { useChatVoice } from "../../hooks/useChatVoice";
 import { useI18n } from "../../i18n";
@@ -42,7 +42,6 @@ import {
   insertAtMentionText,
 } from "../../utils/mentionHelpers";
 import { useOptionalAppPinLock } from "../AppPinLockGate";
-import { BiometricRemotePinButton } from "../BiometricRemotePinButton";
 import { AuthenticatedImage } from "../chat/AuthenticatedImage";
 import { MobilePdfAttachmentCard } from "../chat/MobilePdfAttachmentCard";
 import { MobileVideoAttachmentCard } from "../chat/MobileVideoAttachmentCard";
@@ -160,7 +159,7 @@ export function ChannelsTabView({
 }: ChannelsTabViewProps) {
   const palette = useHorizonPalette();
   const { language, strings, t } = useI18n();
-  const { setSessionAdminPin, setChatVoiceActive, subscribeEvents, wsConnectedEpoch } = useHost();
+  const { pendingAdminPinChallenge, setChatVoiceActive, subscribeEvents, wsConnectedEpoch } = useHost();
   const pinLock = useOptionalAppPinLock();
   const shared = useMemo(() => createAgentsSharedStyles(palette), [palette]);
   const styles = useMemo(() => createStyles(palette), [palette]);
@@ -172,8 +171,6 @@ export function ChannelsTabView({
     };
   }, []);
 
-  const [channelAdminPinDraft, setChannelAdminPinDraft] = useState("");
-  const [channelNeedsPin, setChannelNeedsPin] = useState(false);
   const [channelActionNotice, setChannelActionNotice] = useState<string | null>(null);
   const [lightboxUri, setLightboxUri] = useState<string | null>(null);
   const [cursorByChannelId, setCursorByChannelId] = useState<Record<string, number>>({});
@@ -193,24 +190,21 @@ export function ChannelsTabView({
   const [editingMsgDraft, setEditingMsgDraft] = useState("");
   const [confirmDeleteMsgId, setConfirmDeleteMsgId] = useState<string | null>(null);
 
-  // Channel settings modal state
-  const [editingChannel, setEditingChannel] = useState<Channel | null>(null);
-  const [editChannelName, setEditChannelName] = useState("");
-  const [editChannelTopic, setEditChannelTopic] = useState("");
-  const [editMemberIds, setEditMemberIds] = useState<string[]>([]);
   const { height: windowHeight } = useWindowDimensions();
-  const [editLeadAgentId, setEditLeadAgentId] = useState<string | null>(null);
-  const [editChannelInstructions, setEditChannelInstructions] = useState("");
-  const [editRoutingMode, setEditRoutingMode] = useState<ChannelRoutingMode>("lead");
-  const [editChannelStatus, setEditChannelStatus] = useState<Channel["status"]>("active");
-  const [editBrowserPolicy, setEditBrowserPolicy] = useState<"shared" | "unrestricted" | "restricted">(
-    "shared",
+  const { editor, openChannelEditor, close, change, toggleMember, submit, cancelDeletion } = useChannelEditor(
+    {
+      client,
+      adminPin,
+      channels,
+      agents,
+      expandedChannelId,
+      locked: Boolean(pinLock?.locked),
+      onSelectChannel,
+      onRefresh,
+    },
   );
-  const [editKeepMemories, setEditKeepMemories] = useState(true);
-  const [editMirrorToBridge, setEditMirrorToBridge] = useState(false);
-  const [savingChannelEdit, setSavingChannelEdit] = useState(false);
-  const [confirmDeleteChannel, setConfirmDeleteChannel] = useState(false);
-  const [editChannelError, setEditChannelError] = useState<string | null>(null);
+  const draft = editor?.draft;
+  const editorDisabled = Boolean(editor?.pending || editor?.conflict);
   const [expandedComposerChannel, setExpandedComposerChannel] = useState<Channel | null>(null);
   const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
 
@@ -347,103 +341,6 @@ export function ChannelsTabView({
       unsubscribe();
     };
   }, [client, channelId, subscribeEvents, wsConnectedEpoch, language]);
-
-  const openChannelEditor = (ch: Channel) => {
-    setEditingChannel(ch);
-    setEditChannelName(ch.name);
-    setEditChannelTopic(ch.topic ?? "");
-    setEditChannelInstructions(ch.instructions ?? "");
-    setEditMemberIds([...ch.memberAgentIds]);
-    setEditLeadAgentId(ch.ownerAgentId ?? ch.memberAgentIds[0] ?? null);
-    setEditRoutingMode(ch.routingMode ?? "lead");
-    setEditChannelStatus(ch.status);
-    setEditBrowserPolicy(ch.browserPolicy ?? "shared");
-    setEditKeepMemories(ch.keepMemoriesInChannel !== false);
-    setEditMirrorToBridge(Boolean(ch.mirrorToBridge));
-    setConfirmDeleteChannel(false);
-    setEditChannelError(null);
-    setChannelNeedsPin(false);
-  };
-
-  const resolveChannelPin = () => channelAdminPinDraft.trim() || adminPin?.trim() || undefined;
-  const isPinErr = (err: unknown) =>
-    /admin pin|403|pin required|wajib pin/i.test(err instanceof Error ? err.message : String(err ?? ""));
-
-  const handleSaveChannelEdit = async () => {
-    if (!client || !editingChannel || savingChannelEdit) return;
-    const trimmedName = editChannelName.trim();
-    if (!trimmedName || editMemberIds.length === 0) {
-      setEditChannelError(
-        language === "id"
-          ? "Nama kanal dan minimal satu anggota wajib dipilih."
-          : "Channel name and at least one member are required.",
-      );
-      return;
-    }
-    setSavingChannelEdit(true);
-    setEditChannelError(null);
-    try {
-      await client.updateChannel(
-        {
-          id: editingChannel.id,
-          name: trimmedName,
-          topic: editChannelTopic.trim(),
-          instructions: editChannelInstructions,
-          memberAgentIds: editMemberIds,
-          ownerAgentId:
-            editLeadAgentId && editMemberIds.includes(editLeadAgentId)
-              ? editLeadAgentId
-              : (editMemberIds[0] ?? null),
-          routingMode: editRoutingMode,
-          status: editChannelStatus,
-          browserPolicy: editBrowserPolicy,
-          keepMemoriesInChannel: editKeepMemories,
-          mirrorToBridge: editMirrorToBridge,
-        },
-        resolveChannelPin(),
-      );
-      setEditingChannel(null);
-      setChannelNeedsPin(false);
-      onRefresh();
-    } catch (err) {
-      if (isPinErr(err)) setChannelNeedsPin(true);
-      setEditChannelError(
-        err instanceof Error
-          ? err.message
-          : language === "id"
-            ? "Gagal memperbarui atau menghapus kanal."
-            : "Failed to update or delete channel.",
-      );
-    } finally {
-      setSavingChannelEdit(false);
-    }
-  };
-
-  const handleDeleteChannel = async () => {
-    if (!client || !editingChannel || savingChannelEdit) return;
-    setSavingChannelEdit(true);
-    setEditChannelError(null);
-    try {
-      await client.deleteChannel(editingChannel.id, resolveChannelPin());
-      if (expandedChannelId === editingChannel.id) {
-        onSelectChannel(null);
-      }
-      setEditingChannel(null);
-      setChannelNeedsPin(false);
-      onRefresh();
-    } catch (err) {
-      if (isPinErr(err)) setChannelNeedsPin(true);
-      setEditChannelError(
-        err instanceof Error
-          ? err.message
-          : language === "id"
-            ? "Gagal memperbarui atau menghapus kanal."
-            : "Failed to update or delete channel.",
-      );
-    } finally {
-      setSavingChannelEdit(false);
-    }
-  };
 
   const handleExportChannelNotes = async (channel: Channel) => {
     if (!client) return;
@@ -1697,36 +1594,34 @@ export function ChannelsTabView({
       </KeyboardSheetModal>
 
       <KeyboardSheetModal
-        visible={Boolean(editingChannel)}
-        onClose={() => {
-          if (!savingChannelEdit) setEditingChannel(null);
-        }}
+        visible={Boolean(editor) && !pendingAdminPinChallenge && !pinLock?.locked}
+        onClose={close}
+        animationType="none"
         contentContainerStyle={{ gap: 12, paddingBottom: 16 }}
         header={
-          <View style={styles.previewHeader}>
-            <Text style={styles.previewTitle} numberOfLines={1}>
-              {language === "id" ? "Pengaturan Kanal" : "Channel Settings"}
-            </Text>
-            <Pressable
-              hitSlop={10}
-              onPress={() => {
-                if (!savingChannelEdit) setEditingChannel(null);
-              }}
-              style={styles.previewBtn}
-            >
-              <Text style={styles.previewBtnText}>{strings.close}</Text>
-            </Pressable>
+          <View style={{ gap: 8 }}>
+            <View style={styles.previewHeader}>
+              <Text style={styles.previewTitle} numberOfLines={1}>
+                {language === "id" ? "Pengaturan Kanal" : "Channel Settings"}
+              </Text>
+              <Pressable hitSlop={10} onPress={close} style={styles.previewBtn}>
+                <Text style={styles.previewBtnText}>{strings.close}</Text>
+              </Pressable>
+            </View>
+            {editor?.error ? (
+              <Text accessibilityRole="alert" style={{ color: palette.danger, fontSize: 12 }}>
+                {editor.error}
+              </Text>
+            ) : null}
           </View>
         }
       >
-        {editChannelError ? (
-          <Text style={{ color: palette.danger, fontSize: 12 }}>{editChannelError}</Text>
-        ) : null}
         <View style={{ gap: 6 }}>
           <Text style={shared.sectionHeader}>{strings.hubChannelNameLabel}</Text>
           <TextInput
-            value={editChannelName}
-            onChangeText={setEditChannelName}
+            editable={!editor?.conflict}
+            value={draft?.name ?? ""}
+            onChangeText={(name) => change({ name })}
             placeholder={strings.hubChannelNameLabel}
             placeholderTextColor={palette.textSubtle}
             style={shared.inlineInput}
@@ -1736,16 +1631,18 @@ export function ChannelsTabView({
           label={strings.hubChannelTopicLabel}
           modalTitle={strings.hubChannelTopicLabel}
           minHeight={68}
-          value={editChannelTopic}
-          onChangeText={setEditChannelTopic}
+          editable={!editor?.conflict}
+          value={draft?.topic ?? ""}
+          onChangeText={(topic) => change({ topic })}
           placeholder={strings.hubChannelTopicLabel}
         />
         <ExpandableTextArea
           label={language === "id" ? "Instruksi Kanal" : "Channel Instructions"}
           modalTitle={language === "id" ? "Instruksi Kanal" : "Channel Instructions"}
           minHeight={96}
-          value={editChannelInstructions}
-          onChangeText={setEditChannelInstructions}
+          editable={!editor?.conflict}
+          value={draft?.instructions ?? ""}
+          onChangeText={(instructions) => change({ instructions })}
           placeholder={
             language === "id"
               ? "Aturan bersama yang diikuti semua agen di kanal ini..."
@@ -1768,10 +1665,10 @@ export function ChannelsTabView({
               <MotionPressable
                 key={opt.id}
                 haptic="selection"
-                onPress={() => setEditRoutingMode(opt.id)}
+                onPress={() => change({ routingMode: opt.id })}
                 style={[
                   styles.memberChip,
-                  editRoutingMode === opt.id && {
+                  draft?.routingMode === opt.id && {
                     borderColor: palette.accent,
                     backgroundColor: palette.surfaceActive,
                   },
@@ -1781,7 +1678,7 @@ export function ChannelsTabView({
                   style={{
                     color: palette.text,
                     fontSize: 12,
-                    fontWeight: editRoutingMode === opt.id ? "700" : "500",
+                    fontWeight: draft?.routingMode === opt.id ? "700" : "500",
                   }}
                 >
                   {opt.label}
@@ -1798,10 +1695,10 @@ export function ChannelsTabView({
               <MotionPressable
                 key={st}
                 haptic="selection"
-                onPress={() => setEditChannelStatus(st)}
+                onPress={() => change({ status: st })}
                 style={[
                   styles.memberChip,
-                  editChannelStatus === st && {
+                  draft?.status === st && {
                     borderColor: palette.accent,
                     backgroundColor: palette.surfaceActive,
                   },
@@ -1811,7 +1708,7 @@ export function ChannelsTabView({
                   style={{
                     color: palette.text,
                     fontSize: 12,
-                    fontWeight: editChannelStatus === st ? "700" : "500",
+                    fontWeight: draft?.status === st ? "700" : "500",
                   }}
                 >
                   {st === "active"
@@ -1840,10 +1737,10 @@ export function ChannelsTabView({
               <MotionPressable
                 key={pol}
                 haptic="selection"
-                onPress={() => setEditBrowserPolicy(pol)}
+                onPress={() => change({ browserPolicy: pol })}
                 style={[
                   styles.memberChip,
-                  editBrowserPolicy === pol && {
+                  draft?.browserPolicy === pol && {
                     borderColor: palette.accent,
                     backgroundColor: palette.surfaceActive,
                   },
@@ -1853,7 +1750,7 @@ export function ChannelsTabView({
                   style={{
                     color: palette.text,
                     fontSize: 12,
-                    fontWeight: editBrowserPolicy === pol ? "700" : "500",
+                    fontWeight: draft?.browserPolicy === pol ? "700" : "500",
                   }}
                 >
                   {pol === "shared"
@@ -1879,7 +1776,10 @@ export function ChannelsTabView({
           <Text style={[shared.cardSub, { flex: 1, color: palette.text }]}>
             {language === "id" ? "Simpan memori khusus di kanal ini" : "Keep memories isolated in channel"}
           </Text>
-          <Switch value={editKeepMemories} onValueChange={setEditKeepMemories} />
+          <Switch
+            value={draft?.keepMemoriesInChannel}
+            onValueChange={(keepMemoriesInChannel) => change({ keepMemoriesInChannel })}
+          />
         </View>
 
         <View
@@ -1888,7 +1788,10 @@ export function ChannelsTabView({
           <Text style={[shared.cardSub, { flex: 1, color: palette.text }]}>
             {language === "id" ? "Mirror pesan ke Bridge eksternal" : "Mirror messages to external bridges"}
           </Text>
-          <Switch value={editMirrorToBridge} onValueChange={setEditMirrorToBridge} />
+          <Switch
+            value={draft?.mirrorToBridge}
+            onValueChange={(mirrorToBridge) => change({ mirrorToBridge })}
+          />
         </View>
 
         <View style={{ gap: 6 }}>
@@ -1898,25 +1801,32 @@ export function ChannelsTabView({
               : "Members & Lead (Long-press for Lead)"}
           </Text>
           <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+            {draft?.memberAgentIds
+              .filter((key) => !agents.some((agent) => agent.id === key))
+              .map((key) => (
+                <MotionPressable
+                  key={key}
+                  haptic="selection"
+                  onPress={() => toggleMember(key)}
+                  style={styles.memberChip}
+                >
+                  <Text style={{ color: palette.danger, fontSize: 12 }}>
+                    {language === "id"
+                      ? `Keluarkan agen yang tidak tersedia (${key})`
+                      : `Remove unavailable agent (${key})`}
+                  </Text>
+                </MotionPressable>
+              ))}
             {agents.map((ag) => {
-              const selected = editMemberIds.includes(ag.id);
-              const isLead = editLeadAgentId === ag.id;
+              const selected = draft?.memberAgentIds.includes(ag.id);
+              const isLead = draft?.ownerAgentId === ag.id;
               return (
                 <MotionPressable
                   key={ag.id}
                   haptic="selection"
                   hitSlop={4}
-                  onPress={() => {
-                    setEditMemberIds((prev) =>
-                      prev.includes(ag.id) ? prev.filter((id) => id !== ag.id) : [...prev, ag.id],
-                    );
-                  }}
-                  onLongPress={() => {
-                    if (!editMemberIds.includes(ag.id)) {
-                      setEditMemberIds((prev) => [...prev, ag.id]);
-                    }
-                    setEditLeadAgentId(ag.id);
-                  }}
+                  onPress={() => toggleMember(ag.id)}
+                  onLongPress={() => toggleMember(ag.id, true)}
                   style={[
                     styles.memberChip,
                     selected && { borderColor: palette.accent, backgroundColor: palette.surfaceActive },
@@ -1932,51 +1842,34 @@ export function ChannelsTabView({
           </View>
         </View>
 
-        {channelNeedsPin ? (
-          <View style={{ gap: 8 }}>
-            <Text style={shared.sectionHeader}>
-              {language === "id" ? "Admin PIN diperlukan" : "Admin PIN required"}
-            </Text>
-            <TextInput
-              value={channelAdminPinDraft}
-              onChangeText={(val) => {
-                setChannelAdminPinDraft(val);
-                if (val.trim()) setSessionAdminPin(val.trim());
-              }}
-              secureTextEntry
-              autoCapitalize="none"
-              autoCorrect={false}
-              placeholder="Admin PIN"
-              placeholderTextColor={palette.textSubtle}
-              style={shared.inlineInput}
-            />
-            <BiometricRemotePinButton
-              disabled={savingChannelEdit}
-              onUnlocked={(unlockedPin) => {
-                setSessionAdminPin(unlockedPin);
-                setChannelAdminPinDraft(unlockedPin);
-                setChannelNeedsPin(false);
-                setEditChannelError(null);
-              }}
-            />
-          </View>
+        {editor?.confirming ? (
+          <Text style={{ color: palette.danger, fontSize: 12 }}>
+            {language === "id"
+              ? `Hapus kanal “${editor.source.name}” beserta riwayatnya? Bridge dan webhook terkait akan dihapus. Rutinitas yang menargetkan kanal ini akan dinonaktifkan. Tindakan ini tidak dapat dibatalkan.`
+              : `Delete channel “${editor.source.name}” and its history? Linked bridges and webhooks will be removed. The host will disable routines targeting this channel. This cannot be undone.`}
+          </Text>
         ) : null}
-
         <View style={{ flexDirection: "row", gap: 8, marginTop: 4 }}>
-          <MotionPressable
-            disabled={savingChannelEdit}
-            haptic="light"
-            onPress={() => void handleSaveChannelEdit()}
-            style={[styles.primaryActionBtn, savingChannelEdit && { opacity: 0.5 }]}
-          >
-            <Text style={styles.primaryActionText}>{strings.save}</Text>
-          </MotionPressable>
-          {confirmDeleteChannel ? (
+          {editor?.confirming ? (
+            <MotionPressable haptic="light" onPress={cancelDeletion} style={styles.previewBtn}>
+              <Text style={styles.previewBtnText}>{strings.cancel}</Text>
+            </MotionPressable>
+          ) : (
             <MotionPressable
-              disabled={savingChannelEdit}
+              disabled={editorDisabled}
+              haptic="light"
+              onPress={() => void submit("save")}
+              style={[styles.primaryActionBtn, editorDisabled && { opacity: 0.5 }]}
+            >
+              <Text style={styles.primaryActionText}>{strings.save}</Text>
+            </MotionPressable>
+          )}
+          {editor?.confirming ? (
+            <MotionPressable
+              disabled={editorDisabled}
               haptic="warning"
-              onPress={() => void handleDeleteChannel()}
-              style={[styles.dangerActionBtn, savingChannelEdit && { opacity: 0.5 }]}
+              onPress={() => void submit("delete")}
+              style={[styles.dangerActionBtn, editorDisabled && { opacity: 0.5 }]}
             >
               <Text style={styles.dangerActionText}>
                 {language === "id" ? "Konfirmasi Hapus" : "Confirm Delete"}
@@ -1984,9 +1877,9 @@ export function ChannelsTabView({
             </MotionPressable>
           ) : (
             <MotionPressable
-              disabled={savingChannelEdit}
+              disabled={editorDisabled}
               haptic="warning"
-              onPress={() => setConfirmDeleteChannel(true)}
+              onPress={() => void submit("delete")}
               style={styles.secondaryActionBtn}
             >
               <Text style={styles.secondaryActionText}>

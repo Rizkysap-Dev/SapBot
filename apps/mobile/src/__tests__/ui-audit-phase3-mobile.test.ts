@@ -42,8 +42,10 @@ describe("UI Audit Phase 3 — Mobile Ergonomics, Icons & Channel Management", (
     const channelsTab = readMobileFile("src/components/agents/ChannelsTabView.tsx");
     expect(channelsTab).not.toContain("maxHeight: 260");
     expect(channelsTab).toContain("openChannelEditor");
-    expect(channelsTab).toContain("client.updateChannel");
-    expect(channelsTab).toContain("client.deleteChannel");
+    expect(channelsTab).toContain("useChannelEditor");
+    const editor = readMobileFile("src/hooks/useChannelEditor.ts");
+    expect(editor).toContain("client.updateChannel");
+    expect(editor).toContain("client.deleteChannel");
 
     const agentsScreen = readMobileFile("app/agents.tsx");
     expect(agentsScreen).not.toContain("slice(0, 8)");
