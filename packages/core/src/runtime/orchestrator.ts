@@ -376,6 +376,7 @@ import {
   mergeSubagentWorktree,
 } from "../tools/subagent-worktree.js";
 import {
+  expandHome,
   isProtectedInternalPath,
   isProtectedSapBotSystemFile,
   isWithinDir,
@@ -2595,11 +2596,28 @@ export class SapBotOrchestrator {
     return this.workspaceManager.listFiles(agent.workspacePath, subPath);
   }
 
+  private getConfiguredKnowledgeVaultRoot(): string | null {
+    const raw = this.db.getKnowledgeSyncConfig().obsidianVaultPath?.trim();
+    if (!raw) return null;
+    const expanded = path.resolve(expandHome(raw));
+    if (!existsSync(expanded)) return null;
+    const resolved = realOrResolved(expanded);
+    if (
+      isProtectedSapBotSystemFile(resolved, this.workspaceManager.sharedRoot) ||
+      isProtectedInternalPath(resolved, this.workspaceManager.sharedRoot) ||
+      isWithinDir(resolved, path.join(this.workspaceManager.sharedRoot, "Data"))
+    ) {
+      return null;
+    }
+    return resolved;
+  }
+
   readFilePreview(agentId: string, relativePath: string): WorkspaceFilePreview {
     const agent = this.db.getAgent(agentId);
     if (!agent) {
       throw new Error(`Agent "${agentId}" not found`);
     }
+    const knowledgeVaultRoot = this.getConfiguredKnowledgeVaultRoot();
     const candidates = buildPreviewPathCandidates(relativePath);
     for (const candidate of candidates) {
       const normalized = candidate.replace(/^workspace:/i, "").trim();
@@ -2617,10 +2635,15 @@ export class SapBotOrchestrator {
         ) {
           throw new Error(`Path "${relativePath}" is protected and cannot be previewed.`);
         }
-        const rootsToCheck: Array<{ root: string; skipInternalDataCheck?: boolean }> = [
+        const rootsToCheck: Array<{
+          root: string;
+          skipInternalDataCheck?: boolean;
+          isVault?: boolean;
+        }> = [
           { root: agent.workspacePath },
           { root: this.workspaceManager.sharedRoot, skipInternalDataCheck: true },
           ...agent.allowedFolders.map((folder) => ({ root: folder })),
+          ...(knowledgeVaultRoot ? [{ root: knowledgeVaultRoot, isVault: true }] : []),
         ];
         for (const entry of rootsToCheck) {
           if (!entry.root || !existsSync(entry.root)) continue;
@@ -2634,7 +2657,21 @@ export class SapBotOrchestrator {
           }
           const rel = path.relative(rootReal, resolvedAbs);
           if (rel && !rel.startsWith("..") && !path.isAbsolute(rel)) {
-            return this.workspaceManager.readFilePreview(rootReal, rel);
+            if (entry.isVault && isProtectedVaultRelativePath(rel)) {
+              throw new Error(`Path "${relativePath}" is protected and cannot be previewed.`);
+            }
+            try {
+              return this.workspaceManager.readFilePreview(rootReal, rel);
+            } catch (absErr) {
+              if (entry.isVault && isNotFoundFsError(absErr) && !path.extname(rel)) {
+                const mdRel = `${rel}.md`;
+                const mdAbs = realOrResolved(path.join(rootReal, mdRel));
+                if (isWithinDir(mdAbs, rootReal) && existsSync(mdAbs)) {
+                  return this.workspaceManager.readFilePreview(rootReal, mdRel);
+                }
+              }
+              throw absErr;
+            }
           }
         }
         const agentBase = path.basename(agent.workspacePath);
@@ -2720,10 +2757,37 @@ export class SapBotOrchestrator {
             }
           }
         }
-        // Smart fallback 3: bounded recursive search in agent workspace and Shared/ for bare filenames or partial subpaths
-        const searchedRoots: Array<{ root: string; isShared: boolean }> = [
+        // Smart fallback 2b: direct check inside configured Obsidian/SapBrain knowledge vault
+        if (knowledgeVaultRoot) {
+          for (const vaultRel of buildVaultRelativeCandidates(trimmedRel, knowledgeVaultRoot)) {
+            if (isProtectedVaultRelativePath(vaultRel) || isSensitiveEnvBasename(vaultRel)) {
+              throw new Error(`Path "${relativePath}" is protected and cannot be previewed.`);
+            }
+            const candidateAbs = realOrResolved(path.join(knowledgeVaultRoot, vaultRel));
+            const canonicalVaultRel = path.relative(knowledgeVaultRoot, candidateAbs);
+            if (
+              isSensitiveEnvBasename(candidateAbs) ||
+              isProtectedSapBotSystemFile(candidateAbs, this.workspaceManager.sharedRoot) ||
+              (isWithinDir(candidateAbs, knowledgeVaultRoot) &&
+                isProtectedVaultRelativePath(canonicalVaultRel))
+            ) {
+              throw new Error(`Path "${relativePath}" is protected and cannot be previewed.`);
+            }
+            try {
+              return this.workspaceManager.readFilePreview(knowledgeVaultRoot, vaultRel);
+            } catch (vaultErr) {
+              if (!isNotFoundFsError(vaultErr)) {
+                throw vaultErr;
+              }
+            }
+          }
+        }
+        // Smart fallback 3: bounded recursive search across agent workspace, Shared/, allowedFolders, and knowledge vault
+        const searchedRoots: Array<{ root: string; isShared: boolean; isVault?: boolean }> = [
           { root: agent.workspacePath, isShared: false },
           { root: this.workspaceManager.sharedRoot, isShared: true },
+          ...agent.allowedFolders.map((folder) => ({ root: folder, isShared: false })),
+          ...(knowledgeVaultRoot ? [{ root: knowledgeVaultRoot, isShared: false, isVault: true }] : []),
         ];
         const bestMatch = findBestWorkspacePreviewMatch(
           searchedRoots,
@@ -5270,9 +5334,41 @@ function isNotFoundFsError(err: unknown): boolean {
   return msg.includes("ENOENT");
 }
 
+function isProtectedVaultRelativePath(relPath: string): boolean {
+  const segments = relPath.replaceAll("\\", "/").split("/").filter(Boolean);
+  return segments.some((segment) => segment === ".git" || segment === ".trash");
+}
+
+function buildVaultRelativeCandidates(trimmedRel: string, vaultRoot: string): string[] {
+  const normalized = trimmedRel.replaceAll("\\", "/").replace(/^\/+/, "");
+  if (!normalized) return [];
+  const vaultBase = path.basename(vaultRoot);
+  const baseCandidates: string[] = [normalized];
+  if (vaultBase && normalized.startsWith(`${vaultBase}/`)) {
+    const stripped = normalized.slice(vaultBase.length + 1);
+    if (stripped) baseCandidates.push(stripped);
+  }
+  const out: string[] = [];
+  const seen = new Set<string>();
+  const add = (value: string) => {
+    if (!value || seen.has(value)) return;
+    seen.add(value);
+    out.push(value);
+  };
+  for (const item of baseCandidates) {
+    add(item);
+    if (!path.extname(item)) {
+      add(`${item}.md`);
+    }
+  }
+  return out;
+}
+
 const PREVIEW_SEARCH_SKIP_DIRS = new Set([
   ".git",
   ".svn",
+  ".obsidian",
+  ".trash",
   "node_modules",
   ".next",
   "dist",
@@ -5286,7 +5382,7 @@ const PREVIEW_SEARCH_SKIP_DIRS = new Set([
 ]);
 
 function findBestWorkspacePreviewMatch(
-  roots: Array<{ root: string; isShared: boolean }>,
+  roots: Array<{ root: string; isShared: boolean; isVault?: boolean }>,
   queryPath: string,
   sharedRoot: string,
 ): { root: string; relPath: string; isShared: boolean; mtimeMs: number } | null {
@@ -5294,9 +5390,17 @@ function findBestWorkspacePreviewMatch(
   if (!cleanQuery || cleanQuery.includes("..")) return null;
   const lowerQuery = cleanQuery.toLowerCase();
   const isBareName = !lowerQuery.includes("/");
+  const allowMdExtensionMatch = !path.extname(lowerQuery);
+  const lowerMdQuery = allowMdExtensionMatch ? `${lowerQuery}.md` : null;
   const maxDepth = 4;
   const maxVisited = 600;
-  let best: { root: string; relPath: string; isShared: boolean; mtimeMs: number } | null = null;
+  let best: {
+    root: string;
+    relPath: string;
+    isShared: boolean;
+    mtimeMs: number;
+    exact: boolean;
+  } | null = null;
 
   for (const entry of roots) {
     if (!entry.root || !existsSync(entry.root)) continue;
@@ -5335,27 +5439,39 @@ function findBestWorkspacePreviewMatch(
 
         const lowerRel = relPosix.toLowerCase();
         const lowerName = name.toLowerCase();
-        const matched = isBareName
+        const exactMatch = isBareName
           ? lowerName === lowerQuery
           : lowerRel === lowerQuery || lowerRel.endsWith(`/${lowerQuery}`);
-        if (!matched) continue;
+        const mdMatch =
+          !exactMatch &&
+          Boolean(lowerMdQuery) &&
+          (isBareName
+            ? lowerName === lowerMdQuery
+            : lowerRel === lowerMdQuery || lowerRel.endsWith(`/${lowerMdQuery}`));
+        if (!exactMatch && !mdMatch) continue;
 
         if (
           isSensitiveEnvBasename(fullPath) ||
           isProtectedSapBotSystemFile(fullPath, sharedRoot) ||
-          (entry.isShared && isProtectedInternalPath(fullPath, sharedRoot))
+          (entry.isShared && isProtectedInternalPath(fullPath, sharedRoot)) ||
+          (entry.isVault && isProtectedVaultRelativePath(relPosix))
         ) {
           continue;
         }
 
         try {
           const stats = statSync(fullPath);
-          if (!best || stats.mtimeMs > best.mtimeMs) {
+          const isBetter =
+            !best ||
+            (exactMatch && !best.exact) ||
+            (exactMatch === best.exact && stats.mtimeMs > best.mtimeMs);
+          if (isBetter) {
             best = {
               root: rootReal,
               relPath: relPosix,
               isShared: entry.isShared,
               mtimeMs: stats.mtimeMs,
+              exact: exactMatch,
             };
           }
         } catch {
@@ -5365,7 +5481,14 @@ function findBestWorkspacePreviewMatch(
     }
   }
 
-  return best;
+  return best
+    ? {
+        root: best.root,
+        relPath: best.relPath,
+        isShared: best.isShared,
+        mtimeMs: best.mtimeMs,
+      }
+    : null;
 }
 
 function readSafeSharedPreview(
