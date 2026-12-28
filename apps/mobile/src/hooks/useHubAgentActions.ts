@@ -17,6 +17,7 @@ interface Action {
   controller: AbortController;
   patch: Patch | null;
   edit?: Editor;
+  superseded?: boolean;
 }
 
 function profile(agent: Agent): Draft {
@@ -55,6 +56,12 @@ export function useHubAgentActions(active: boolean, locked: boolean, report: (me
   const current = useRef<Editor | null>(null);
   const [savingSource, setSavingSource] = useState<Agent | null>(null);
   const saving = savingSource === editor?.source;
+  const activeClientRef = useRef(client);
+  const inflightRef = useRef<Map<string, Action>>(new Map());
+  if (activeClientRef.current !== client) {
+    activeClientRef.current = client;
+    inflightRef.current = new Map();
+  }
   const scope = active && !locked ? client : null;
   const screen = useMemo(
     () => ({
@@ -72,20 +79,24 @@ export function useHubAgentActions(active: boolean, locked: boolean, report: (me
   }
 
   useLayoutEffect(() => {
-    setSavingSource(null);
+    const open = current.current;
+    const inflightForOpen = open ? inflightRef.current.get(open.source.id) : undefined;
+    setSavingSource(
+      scope && inflightForOpen?.edit && inflightForOpen.source === open?.source ? open.source : null,
+    );
     return () => {
       screen.rows = [];
       screen.pin = "";
       for (const action of screen.pending.values()) action.controller.abort();
       screen.pending.clear();
     };
-  }, [screen]);
+  }, [screen, scope]);
 
   useLayoutEffect(() => {
     screen.pin = sessionAdminPin.trim();
     screen.rows = screen.client ? agents : [];
     const open = current.current;
-    const pending = open && screen.pending.get(open.source.id);
+    const pending = open && (screen.pending.get(open.source.id) ?? inflightRef.current.get(open.source.id));
     for (const [key, action] of screen.pending) {
       const row = agents.find((item) => item.id === key);
       if (
@@ -94,8 +105,21 @@ export function useHubAgentActions(active: boolean, locked: boolean, report: (me
         (action.patch?.pinned === undefined || row.pinned === action.source.pinned)
       )
         continue;
+      action.superseded = true;
       action.controller.abort();
       screen.pending.delete(key);
+      if (action.edit) setSavingSource((previous) => (previous === action.source ? null : previous));
+    }
+    for (const [key, action] of inflightRef.current) {
+      const row = agents.find((item) => item.id === key);
+      if (
+        row &&
+        matches(action.source, row) &&
+        (action.patch?.pinned === undefined || row.pinned === action.source.pinned)
+      )
+        continue;
+      action.superseded = true;
+      action.controller.abort();
       if (action.edit) setSavingSource((previous) => (previous === action.source ? null : previous));
     }
     if (!open) return;
@@ -140,13 +164,15 @@ export function useHubAgentActions(active: boolean, locked: boolean, report: (me
     const key = source.id;
     const client = screen.client;
     const row = screen.rows.find((item) => item.id === key);
-    if (!client || !row || !matches(source, row) || screen.pending.has(key)) return;
+    if (!client || !row || !matches(source, row) || screen.pending.has(key) || inflightRef.current.has(key))
+      return;
     if (edit ? current.current !== edit : current.current || row !== source) return;
 
     // Reserve the row synchronously, including time spent in a native alert.
     const controller = new AbortController();
-    const action = { source, patch, controller, edit };
+    const action: Action = { source, patch, controller, edit, superseded: false };
     screen.pending.set(key, action);
+    inflightRef.current.set(key, action);
     if (edit) setSavingSource(source);
     const verbs = isIndonesian
       ? { edit: "Edit agen", pin: "Sematkan agen", unpin: "Lepas sematan agen", remove: "Hapus agen" }
@@ -187,7 +213,9 @@ export function useHubAgentActions(active: boolean, locked: boolean, report: (me
       if (!patch && agents.some((agent) => agent.parentAgentId === key)) {
         void refreshAgents().catch(() => {});
       }
-      if (screen.pending.get(key) !== action) return;
+      const stillCurrent =
+        activeClientRef.current === client && inflightRef.current.get(key) === action && !action.superseded;
+      if (!stillCurrent) return;
       applyAgentChange(key, patch);
       if (edit && current.current === edit) {
         replace(null);
@@ -203,8 +231,11 @@ export function useHubAgentActions(active: boolean, locked: boolean, report: (me
     } finally {
       if (screen.pending.get(key) === action) {
         screen.pending.delete(key);
-        if (edit) setSavingSource((previous) => (previous === source ? null : previous));
       }
+      if (inflightRef.current.get(key) === action) {
+        inflightRef.current.delete(key);
+      }
+      if (edit) setSavingSource((previous) => (previous === source ? null : previous));
     }
   }
 

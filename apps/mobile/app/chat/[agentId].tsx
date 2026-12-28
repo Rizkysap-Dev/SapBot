@@ -1,24 +1,17 @@
 import type {
-  Agent,
   Message,
   MessageBlock,
   MessageSearchHit,
-  PermissionMode,
   PromptTemplate,
   ProviderAccount,
   ProviderAvailability,
   QueueItem,
-  ReasoningEffort,
   Thread,
   ToolCallRecord,
   TurnCheckpoint,
   WorkspaceFileEntry,
 } from "@sapbot/contracts";
-import {
-  formatModelDisplayName,
-  isAutonomousPermissionMode,
-  selectDisplayCheckpointByMessage,
-} from "@sapbot/contracts";
+import { formatModelDisplayName, selectDisplayCheckpointByMessage } from "@sapbot/contracts";
 import { randomUUID } from "expo-crypto";
 import { Redirect, Stack, useLocalSearchParams, useRouter } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -36,7 +29,6 @@ import {
 } from "react-native";
 import { BridgeHttpError } from "../../src/client";
 import { useAppPinLock } from "../../src/components/AppPinLockGate";
-import { isAdminPinRequiredError, isAdminPinUnconfiguredError } from "../../src/components/agents/shared";
 import { WorkspaceHubTabView } from "../../src/components/agents/WorkspaceHubTabView";
 import { AgentInspectorModal } from "../../src/components/chat/AgentInspectorModal";
 import { ChatComposer } from "../../src/components/chat/ChatComposer";
@@ -59,8 +51,8 @@ import { MobileIcon } from "../../src/components/MobileIcons";
 import { MobileInteractionCard } from "../../src/components/MobileInteractionCard";
 import { MotionEntrance, MotionPressable } from "../../src/components/MobileMotion";
 import { HorizonShell } from "../../src/components/MobileShell";
-import { confirmTurboModeEnable } from "../../src/components/turboWarning";
 import { useHost } from "../../src/context/HostContext";
+import { useChatAgentEditor } from "../../src/hooks/useChatAgentEditor";
 import { useChatApprovals } from "../../src/hooks/useChatApprovals";
 import { useChatAttachments } from "../../src/hooks/useChatAttachments";
 import { useChatVoice } from "../../src/hooks/useChatVoice";
@@ -114,9 +106,8 @@ function AgentChatWorkspace({ requestedThread }: { requestedThread: string | nul
     wsConnectedEpoch,
     agents,
     sessionAdminPin,
-    setSessionAdminPin,
+    pendingAdminPinChallenge,
     setActiveAgentId,
-    refreshAgents,
     subscribeEvents,
     setChatVoiceActive,
     enqueueOfflineMessage,
@@ -149,7 +140,7 @@ function AgentChatWorkspace({ requestedThread }: { requestedThread: string | nul
   }, [client, wsConnectedEpoch, subscribeEvents]);
   const isVpsHost = host?.mode === "vps" || hostPlatform === "linux";
   const hostBadgeName = isVpsHost ? "VPS" : hostPlatform === "win32" ? "Windows" : "Mac";
-  const { runWithPickerGuard } = useAppPinLock();
+  const { runWithPickerGuard, locked } = useAppPinLock();
 
   const agent = useMemo(() => agents.find((a) => a.id === agentId) ?? null, [agents, agentId]);
   const [threads, setThreads] = useState<Thread[]>([]);
@@ -178,20 +169,6 @@ function AgentChatWorkspace({ requestedThread }: { requestedThread: string | nul
   const [modelQuery, setModelQuery] = useState("");
   const [customModelDraft, setCustomModelDraft] = useState("");
   const [refreshingProviders, setRefreshingProviders] = useState(false);
-  const [modelError, setModelError] = useState<string | null>(null);
-  const [pendingPrivilegedPatch, setPendingPrivilegedPatch] = useState<{
-    patch: {
-      permissionMode?: PermissionMode;
-      computerUse?: boolean;
-      providerId?: Agent["providerId"];
-      model?: string;
-      preferredAccountId?: string | null;
-      reasoningEffort?: ReasoningEffort;
-    };
-    label: string;
-  } | null>(null);
-  const [adminPinConfigured, setAdminPinConfigured] = useState<boolean | null>(null);
-  const [savingPrivilege, setSavingPrivilege] = useState(false);
   const [replyTarget, setReplyTarget] = useThreadDraft<ReplyQuoteTarget | null>(threadId, null);
   const [threadCheckpoints, setThreadCheckpoints] = useState<TurnCheckpoint[]>([]);
   const [checkpointsModalOpen, setCheckpointsModalOpen] = useState(false);
@@ -215,12 +192,6 @@ function AgentChatWorkspace({ requestedThread }: { requestedThread: string | nul
   const [showJumpToBottom, setShowJumpToBottom] = useState(false);
   const [highlightedMessageId, setHighlightedMessageId] = useState<string | null>(null);
   const [agentQuickSheetOpen, setAgentQuickSheetOpen] = useState(false);
-  const [editAgentSheetOpen, setEditAgentSheetOpen] = useState(false);
-  const [editAgentNameDraft, setEditAgentNameDraft] = useState("");
-  const [editAgentRoleDraft, setEditAgentRoleDraft] = useState("");
-  const [editAgentPromptDraft, setEditAgentPromptDraft] = useState("");
-  const [savingAgentEdit, setSavingAgentEdit] = useState(false);
-  const [editAgentError, setEditAgentError] = useState<string | null>(null);
 
   const listRef = useRef<FlatList<Message> | null>(null);
   const isNearBottomRef = useRef(true);
@@ -264,6 +235,10 @@ function AgentChatWorkspace({ requestedThread }: { requestedThread: string | nul
       if (mountedRef.current) setActionNotice(null);
     }, 2600);
   }, []);
+
+  const chatAgentEditor = useChatAgentEditor(agent, locked, showActionNotice);
+  const { modelError, setModelError } = chatAgentEditor;
+  const editAgentSheetOpen = chatAgentEditor.editVisible;
 
   const {
     attachments,
@@ -1136,141 +1111,6 @@ function AgentChatWorkspace({ requestedThread }: { requestedThread: string | nul
     }
   };
 
-  const handleUpdateAgentModel = async (patch: {
-    providerId?: Agent["providerId"];
-    model?: string;
-    preferredAccountId?: string | null;
-    reasoningEffort?: ReasoningEffort;
-  }) => {
-    if (!agentId) return;
-    setModelError(null);
-    const cachedPin = sessionAdminPin.trim() || undefined;
-    try {
-      await client.updateAgent(agentId, patch, cachedPin);
-      setPendingPrivilegedPatch(null);
-      await refreshAgents();
-    } catch (err) {
-      if (isAdminPinUnconfiguredError(err)) {
-        setAdminPinConfigured(false);
-        setPendingPrivilegedPatch(null);
-        setModelError(err instanceof Error ? err.message : strings.chatUpdateAgentFailed);
-        return;
-      }
-      if (isAdminPinRequiredError(err)) {
-        if (cachedPin) {
-          setSessionAdminPin("");
-        }
-        const status = await client.getAdminPinStatus().catch(() => null);
-        setAdminPinConfigured(status ? status.configured : null);
-        setPendingPrivilegedPatch({
-          patch,
-          label: strings.chatAdminPinRequiredTitle,
-        });
-        setModelError(err instanceof Error ? err.message : strings.chatAdminPinRejected);
-        return;
-      }
-      setModelError(err instanceof Error ? err.message : strings.chatUpdateAgentFailed);
-    }
-  };
-
-  const handleSelectPermissionMode = async (mode: PermissionMode) => {
-    if (!agentId || !agent || agent.permissionMode === mode) return;
-    setModelError(null);
-    if (mode === "turbo") {
-      const ok = await confirmTurboModeEnable({
-        language,
-        scope: "agent",
-        targetName: agent.name,
-      });
-      if (!ok) return;
-    }
-    const needsElevationPin =
-      mode !== agent.permissionMode &&
-      (mode === "turbo" ||
-        (isAutonomousPermissionMode(mode) && !isAutonomousPermissionMode(agent.permissionMode)));
-    if (needsElevationPin) {
-      const cachedPin = sessionAdminPin.trim();
-      if (cachedPin) {
-        try {
-          await client.updateAgent(agentId, { permissionMode: mode }, cachedPin);
-          setPendingPrivilegedPatch(null);
-          await refreshAgents();
-          return;
-        } catch (err) {
-          const msg = err instanceof Error ? err.message : strings.chatAdminPinRejected;
-          setSessionAdminPin("");
-          setModelError(msg);
-        }
-      }
-      const status = await client.getAdminPinStatus().catch(() => null);
-      setAdminPinConfigured(status ? status.configured : null);
-      setPendingPrivilegedPatch({
-        patch: { permissionMode: mode },
-        label: mode === "turbo" ? strings.chatPermTurbo : strings.chatElevateFullAccessLabel,
-      });
-      return;
-    }
-    try {
-      await client.updateAgent(agentId, { permissionMode: mode });
-      setPendingPrivilegedPatch(null);
-      await refreshAgents();
-    } catch (err) {
-      setModelError(err instanceof Error ? err.message : strings.chatUpdatePermModeFailed);
-    }
-  };
-
-  const handleToggleComputerUse = async () => {
-    if (!agentId || !agent) return;
-    setModelError(null);
-    const nextValue = !agent.computerUse;
-    if (nextValue) {
-      const cachedPin = sessionAdminPin.trim();
-      if (cachedPin) {
-        try {
-          await client.updateAgent(agentId, { computerUse: true }, cachedPin);
-          setPendingPrivilegedPatch(null);
-          await refreshAgents();
-          return;
-        } catch (err) {
-          const msg = err instanceof Error ? err.message : strings.chatAdminPinRejected;
-          setSessionAdminPin("");
-          setModelError(msg);
-        }
-      }
-      const status = await client.getAdminPinStatus().catch(() => null);
-      setAdminPinConfigured(status ? status.configured : null);
-      setPendingPrivilegedPatch({
-        patch: { computerUse: true },
-        label: strings.chatEnableComputerUseLabel,
-      });
-      return;
-    }
-    try {
-      await client.updateAgent(agentId, { computerUse: false });
-      setPendingPrivilegedPatch(null);
-      await refreshAgents();
-    } catch (err) {
-      setModelError(err instanceof Error ? err.message : strings.chatDisableComputerUseFailed);
-    }
-  };
-
-  const handleConfirmPrivilegedPatch = async () => {
-    if (!agentId || !pendingPrivilegedPatch) return;
-    const pin = sessionAdminPin.trim();
-    setSavingPrivilege(true);
-    setModelError(null);
-    try {
-      await client.updateAgent(agentId, pendingPrivilegedPatch.patch, pin);
-      setSessionAdminPin(pin);
-      setPendingPrivilegedPatch(null);
-      await refreshAgents();
-    } catch (err) {
-      setModelError(err instanceof Error ? err.message : strings.chatAdminPinRejected);
-    } finally {
-      setSavingPrivilege(false);
-    }
-  };
-
   const providerAccounts = accounts.filter((acc) => acc.providerId === agent?.providerId);
   const agentColor = agent?.chatColor || MOBILE_ACCENT_HEX[agent?.accent ?? "sky"] || palette.sky;
   const modelShort = agent?.model
@@ -1293,42 +1133,11 @@ function AgentChatWorkspace({ requestedThread }: { requestedThread: string | nul
 
   const openEditAgentInstructions = () => {
     if (!agent) return;
-    setEditAgentNameDraft(agent.name);
-    setEditAgentRoleDraft(agent.role ?? "");
-    setEditAgentPromptDraft(agent.systemPrompt ?? "");
-    setEditAgentError(null);
     setAgentQuickSheetOpen(false);
-    setEditAgentSheetOpen(true);
+    chatAgentEditor.openEdit();
   };
 
-  const handleSaveAgentQuickEdit = async () => {
-    if (!client || !agent || savingAgentEdit) return;
-    const trimmedName = editAgentNameDraft.trim();
-    if (!trimmedName) {
-      setEditAgentError(strings.hubBotNameRequired);
-      return;
-    }
-    setSavingAgentEdit(true);
-    setEditAgentError(null);
-    try {
-      await client.updateAgent(
-        agent.id,
-        {
-          name: trimmedName,
-          role: editAgentRoleDraft.trim(),
-          systemPrompt: editAgentPromptDraft,
-        },
-        sessionAdminPin.trim() || undefined,
-      );
-      await refreshAgents();
-      setEditAgentSheetOpen(false);
-      showActionNotice(language === "id" ? "Instruksi agen diperbarui." : "Agent instructions updated.");
-    } catch (err) {
-      setEditAgentError(err instanceof Error ? err.message : strings.chatUpdateAgentFailed);
-    } finally {
-      setSavingAgentEdit(false);
-    }
-  };
+  const handleSaveAgentQuickEdit = () => chatAgentEditor.saveEdit();
 
   const handleQuickCopyLatest = () => {
     const latest = [...messages].reverse().find((m) => m.content.trim().length > 0);
@@ -1452,7 +1261,6 @@ function AgentChatWorkspace({ requestedThread }: { requestedThread: string | nul
                 hitSlop={6}
                 onPress={() => {
                   setModelError(null);
-                  setPendingPrivilegedPatch(null);
                   setModelQuery("");
                   setCustomModelDraft(agent?.model ?? "");
                   setModelPickerOpen(true);
@@ -1724,7 +1532,7 @@ function AgentChatWorkspace({ requestedThread }: { requestedThread: string | nul
 
       <ModelPickerSheet
         globalTurbo={globalTurbo}
-        visible={modelPickerOpen}
+        visible={modelPickerOpen && !pendingAdminPinChallenge && !locked}
         agent={agent}
         agentColor={agentColor}
         providers={providers}
@@ -1735,11 +1543,7 @@ function AgentChatWorkspace({ requestedThread }: { requestedThread: string | nul
         customModelDraft={customModelDraft}
         refreshingProviders={refreshingProviders}
         modelError={modelError}
-        pendingPrivilegedPatch={pendingPrivilegedPatch}
-        adminPinConfigured={adminPinConfigured}
-        sessionAdminPin={sessionAdminPin}
-        savingPrivilege={savingPrivilege}
-        isVpsHost={isVpsHost}
+        savingModel={chatAgentEditor.savingModel}
         hostBadgeName={hostBadgeName}
         palette={palette}
         strings={strings}
@@ -1749,15 +1553,9 @@ function AgentChatWorkspace({ requestedThread }: { requestedThread: string | nul
         onRefreshProviders={() => void handleRefreshProviders(false)}
         onChangeModelQuery={setModelQuery}
         onChangeCustomModelDraft={setCustomModelDraft}
-        onUpdateAgentModel={(patch) => void handleUpdateAgentModel(patch)}
-        onSelectPermissionMode={(mode) => void handleSelectPermissionMode(mode)}
-        onToggleComputerUse={() => void handleToggleComputerUse()}
-        onChangeSessionAdminPin={setSessionAdminPin}
-        onCancelPrivilegedPatch={() => {
-          setPendingPrivilegedPatch(null);
-          setModelError(null);
-        }}
-        onConfirmPrivilegedPatch={() => void handleConfirmPrivilegedPatch()}
+        onUpdateAgentModel={(patch) => void chatAgentEditor.updateModel(patch)}
+        onSelectPermissionMode={(mode) => void chatAgentEditor.selectPermissionMode(mode)}
+        onToggleComputerUse={() => void chatAgentEditor.toggleComputerUse()}
         onQuickAttach={() => {
           setModelPickerOpen(false);
           setAttachModalOpen(true);
@@ -2102,7 +1900,7 @@ function AgentChatWorkspace({ requestedThread }: { requestedThread: string | nul
       <KeyboardSheetModal
         visible={editAgentSheetOpen}
         onClose={() => {
-          if (!savingAgentEdit) setEditAgentSheetOpen(false);
+          chatAgentEditor.closeEdit();
         }}
         contentContainerStyle={{ gap: 12, paddingBottom: 14 }}
         header={
@@ -2113,7 +1911,7 @@ function AgentChatWorkspace({ requestedThread }: { requestedThread: string | nul
             <Pressable
               hitSlop={8}
               onPress={() => {
-                if (!savingAgentEdit) setEditAgentSheetOpen(false);
+                chatAgentEditor.closeEdit();
               }}
               style={styles.mchPill}
             >
@@ -2122,12 +1920,15 @@ function AgentChatWorkspace({ requestedThread }: { requestedThread: string | nul
           </View>
         }
       >
-        {editAgentError ? <Text style={styles.errorLine}>{editAgentError}</Text> : null}
+        {chatAgentEditor.editor?.error ? (
+          <Text style={styles.errorLine}>{chatAgentEditor.editor.error}</Text>
+        ) : null}
         <View style={{ gap: 6 }}>
           <Text style={styles.sectionLabel}>{strings.hubBotNameLabel}</Text>
           <TextInput
-            value={editAgentNameDraft}
-            onChangeText={setEditAgentNameDraft}
+            value={chatAgentEditor.editor?.draft.name ?? ""}
+            onChangeText={(value) => chatAgentEditor.changeDraft({ name: value })}
+            editable={!chatAgentEditor.editor?.conflict}
             placeholder={strings.hubBotNamePlaceholder}
             placeholderTextColor={palette.textSubtle}
             style={styles.modalInput}
@@ -2136,8 +1937,9 @@ function AgentChatWorkspace({ requestedThread }: { requestedThread: string | nul
         <View style={{ gap: 6 }}>
           <Text style={styles.sectionLabel}>{strings.hubBotRoleLabel}</Text>
           <TextInput
-            value={editAgentRoleDraft}
-            onChangeText={setEditAgentRoleDraft}
+            value={chatAgentEditor.editor?.draft.role ?? ""}
+            onChangeText={(value) => chatAgentEditor.changeDraft({ role: value })}
+            editable={!chatAgentEditor.editor?.conflict}
             placeholder={strings.hubBotRolePlaceholder}
             placeholderTextColor={palette.textSubtle}
             style={styles.modalInput}
@@ -2148,16 +1950,16 @@ function AgentChatWorkspace({ requestedThread }: { requestedThread: string | nul
           modalTitle={agent ? `${agent.name} · Instructions` : "Agent Instructions"}
           minHeight={110}
           maxLength={16_000}
-          value={editAgentPromptDraft}
-          onChangeText={setEditAgentPromptDraft}
+          value={chatAgentEditor.editor?.draft.systemPrompt ?? ""}
+          onChangeText={(value) => chatAgentEditor.changeDraft({ systemPrompt: value })}
           placeholder={strings.settingsSystemPromptPlaceholder}
         />
         <Pressable
-          disabled={savingAgentEdit || !editAgentNameDraft.trim()}
+          disabled={!chatAgentEditor.canSaveEdit}
           onPress={() => void handleSaveAgentQuickEdit()}
-          style={[styles.modalPrimaryBtn, (savingAgentEdit || !editAgentNameDraft.trim()) && styles.disabled]}
+          style={[styles.modalPrimaryBtn, !chatAgentEditor.canSaveEdit && styles.disabled]}
         >
-          <Text style={styles.sendBtnText}>{savingAgentEdit ? "..." : strings.save}</Text>
+          <Text style={styles.sendBtnText}>{chatAgentEditor.savingEdit ? "..." : strings.save}</Text>
         </Pressable>
       </KeyboardSheetModal>
       <KeyboardSheetModal

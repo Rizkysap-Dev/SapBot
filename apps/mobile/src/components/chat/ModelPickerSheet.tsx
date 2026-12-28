@@ -10,7 +10,6 @@ import { Platform, Pressable, ScrollView, Text, TextInput, View } from "react-na
 import type { SapBotMobileStrings } from "../../i18n";
 import type { ChatStyles } from "../../styles/chatStyles";
 import type { HorizonPalette } from "../../theme";
-import { BiometricRemotePinButton } from "../BiometricRemotePinButton";
 import { KeyboardSheetModal } from "../KeyboardSheetModal";
 import { MobileBrandIcon } from "../MobileBrandIcon";
 import { MobileIcon } from "../MobileIcons";
@@ -28,11 +27,7 @@ export function ModelPickerSheet({
   customModelDraft,
   refreshingProviders,
   modelError,
-  pendingPrivilegedPatch,
-  adminPinConfigured,
-  sessionAdminPin,
-  savingPrivilege,
-  isVpsHost,
+  savingModel = false,
   hostBadgeName,
   palette,
   strings,
@@ -45,9 +40,6 @@ export function ModelPickerSheet({
   onUpdateAgentModel,
   onSelectPermissionMode,
   onToggleComputerUse,
-  onChangeSessionAdminPin,
-  onCancelPrivilegedPatch,
-  onConfirmPrivilegedPatch,
   onQuickAttach,
   onQuickCopyLatest,
   onQuickBranchLatest,
@@ -64,21 +56,7 @@ export function ModelPickerSheet({
   customModelDraft: string;
   refreshingProviders: boolean;
   modelError: string | null;
-  pendingPrivilegedPatch: {
-    patch: {
-      permissionMode?: PermissionMode;
-      computerUse?: boolean;
-      providerId?: Agent["providerId"];
-      model?: string;
-      preferredAccountId?: string | null;
-      reasoningEffort?: ReasoningEffort;
-    };
-    label: string;
-  } | null;
-  adminPinConfigured: boolean | null;
-  sessionAdminPin: string;
-  savingPrivilege: boolean;
-  isVpsHost: boolean;
+  savingModel?: boolean;
   hostBadgeName: string;
   palette: HorizonPalette;
   strings: SapBotMobileStrings;
@@ -89,8 +67,7 @@ export function ModelPickerSheet({
       | "settingsSearchModelPlaceholder"
       | "settingsNoModelMatch"
       | "chatProviderAccountsSection"
-      | "chatComputerUseSection"
-      | "chatAdminPinPlaceholder",
+      | "chatComputerUseSection",
     params: Record<string, string | number>,
   ) => string;
   onClose: () => void;
@@ -105,9 +82,6 @@ export function ModelPickerSheet({
   }) => void;
   onSelectPermissionMode: (mode: PermissionMode) => void;
   onToggleComputerUse: () => void;
-  onChangeSessionAdminPin: (pin: string) => void;
-  onCancelPrivilegedPatch: () => void;
-  onConfirmPrivilegedPatch: () => void;
   onQuickAttach: () => void;
   onQuickCopyLatest: () => void;
   onQuickBranchLatest: () => void;
@@ -358,69 +332,19 @@ export function ModelPickerSheet({
       <Text style={styles.sectionLabel}>{t("chatComputerUseSection", { host: hostBadgeName })}</Text>
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
         <Pressable
+          disabled={savingModel}
           onPress={onToggleComputerUse}
-          style={[styles.threadChip, agent?.computerUse && styles.threadChipActive]}
+          style={[
+            styles.threadChip,
+            agent?.computerUse && styles.threadChipActive,
+            savingModel && styles.disabled,
+          ]}
         >
           <Text style={[styles.threadChipText, agent?.computerUse && styles.threadChipTextActive]}>
             {agent?.computerUse ? strings.chatComputerUseActive : strings.chatComputerUseInactive}
           </Text>
         </Pressable>
       </View>
-
-      {pendingPrivilegedPatch ? (
-        <View style={styles.pinGateCard}>
-          <Text style={styles.pinGateTitle}>{strings.chatAdminPinRequiredTitle}</Text>
-          <Text style={styles.pinGateSub}>{pendingPrivilegedPatch.label}</Text>
-          {adminPinConfigured === false ? (
-            <Text style={styles.pinGateWarn}>
-              {isVpsHost ? strings.chatAdminPinUnsetVps : strings.chatAdminPinUnsetMac}
-            </Text>
-          ) : null}
-          {adminPinConfigured !== false ? (
-            <View style={{ gap: 8 }}>
-              <BiometricRemotePinButton
-                onUnlocked={(pin) => {
-                  onChangeSessionAdminPin(pin);
-                }}
-              />
-              <TextInput
-                value={sessionAdminPin}
-                onChangeText={onChangeSessionAdminPin}
-                secureTextEntry
-                keyboardType="default"
-                autoCapitalize="none"
-                autoCorrect={false}
-                maxLength={32}
-                placeholder={t("chatAdminPinPlaceholder", { host: hostBadgeName })}
-                placeholderTextColor={palette.textSubtle}
-                style={styles.modalInput}
-              />
-            </View>
-          ) : null}
-          <View style={{ flexDirection: "row", gap: 8 }}>
-            <Pressable
-              onPress={onCancelPrivilegedPatch}
-              style={[styles.inlineDenyBtn, { flex: 1, alignItems: "center", paddingVertical: 10 }]}
-            >
-              <Text style={styles.inlineDenyText}>{strings.cancel}</Text>
-            </Pressable>
-            <Pressable
-              disabled={savingPrivilege || adminPinConfigured === false || !sessionAdminPin.trim()}
-              onPress={onConfirmPrivilegedPatch}
-              style={[
-                styles.modalPrimaryBtn,
-                { flex: 1, marginTop: 0 },
-                (savingPrivilege || adminPinConfigured === false || !sessionAdminPin.trim()) &&
-                  styles.disabled,
-              ]}
-            >
-              <Text style={styles.sendBtnText}>
-                {savingPrivilege ? strings.chatVerifying : strings.chatAuthorize}
-              </Text>
-            </Pressable>
-          </View>
-        </View>
-      ) : null}
 
       <Text style={styles.sectionLabel}>{strings.chatQuickActionsSection}</Text>
       <View style={styles.quickActionGrid}>

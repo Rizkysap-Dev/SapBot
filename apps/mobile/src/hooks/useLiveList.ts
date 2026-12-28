@@ -50,6 +50,9 @@ export function useLiveList<T extends { id: string }>() {
       update(id: string, patch: Partial<T>) {
         apply((rows) => rows.map((row) => (row.id === id ? { ...row, ...patch } : row)));
       },
+      map(transform: (item: T) => T) {
+        apply((rows) => rows.map(transform));
+      },
       remove(id: string) {
         apply((rows) => rows.filter((row) => row.id !== id));
       },
