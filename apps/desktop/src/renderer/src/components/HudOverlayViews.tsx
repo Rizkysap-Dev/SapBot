@@ -366,6 +366,7 @@ function VoiceSpotlightHud() {
 
   const refreshInFlightRef = useRef<Promise<void> | null>(null);
   const lastRefreshAtRef = useRef<number>(0);
+  const agentChanges = useRef(new Map<string, Agent | null>());
   const lastRemoteConnKeyRef = useRef<string | null>(null);
 
   const refreshState = useCallback(async (options?: { force?: boolean }) => {
@@ -384,16 +385,23 @@ function VoiceSpotlightHud() {
           window.sapbot.listProviders(),
           window.sapbot.listInteractions().catch(() => [] as InteractionRequest[]),
         ]);
+        // Preserve events received while the initial snapshot was in flight.
+        const snapshot = new Map(agentList.map((agent) => [agent.id, agent]));
+        for (const [id, agent] of agentChanges.current) {
+          if (agent) snapshot.set(id, agent);
+          else snapshot.delete(id);
+        }
         settingsRef.current = personal;
-        agentsRef.current = agentList;
+        agentsRef.current = [...snapshot.values()];
         setSettings(personal);
-        setAgents(agentList);
+        setAgents(agentsRef.current);
         setProviders(providerList);
         setPendingInteractions(interactions.filter((item) => item.status === "pending"));
         lastRefreshAtRef.current = Date.now();
       } catch {
         // Ignore transient load error
       } finally {
+        agentChanges.current.clear();
         refreshInFlightRef.current = null;
       }
     })();
@@ -1300,13 +1308,14 @@ function VoiceSpotlightHud() {
         return;
       }
       if (event.type === "agent.upserted" || event.type === "agent.deleted") {
-        void window.sapbot
-          .listAgents()
-          .then((list) => {
-            agentsRef.current = list;
-            setAgents(list);
-          })
-          .catch(() => {});
+        const id = event.type === "agent.deleted" ? event.agentId : event.agent.id;
+        const agent = event.type === "agent.deleted" ? null : event.agent;
+        if (refreshInFlightRef.current) agentChanges.current.set(id, agent);
+        const list = new Map(agentsRef.current.map((current) => [current.id, current]));
+        if (agent) list.set(id, agent);
+        else list.delete(id);
+        agentsRef.current = [...list.values()];
+        setAgents(agentsRef.current);
         return;
       }
       if (event.type === "message.created") {

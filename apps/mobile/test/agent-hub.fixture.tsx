@@ -487,6 +487,7 @@ class Client extends SapBotMobileClient {
   listRoutineFlowLinks = async () => [];
   listWorkflowsWithRuns = async () => {
     if (automation) return { workflows: [workflow], runs: [interrupted] };
+    if (scenario === "offline-handshake" && channelReads === 1) throw new Error("Offline");
     if (scenario === "workflow-error") throw new Error("Workflow service offline");
     return { workflows: [], runs: [] };
   };
@@ -523,6 +524,27 @@ const redraw = () =>
       </HostProvider>,
     ),
   );
+if (scenario === "offline-handshake") {
+  await act(async () => pending.resolve());
+  await act(async () => changeConnection("connected"));
+  console.log(JSON.stringify(channelReads));
+  process.exit(0);
+}
+if (scenario === "initial-handshake") {
+  const counts = [channelReads];
+  await act(async () => changeConnection("connected"));
+  counts.push(channelReads);
+  await act(async () => pending.resolve());
+  await act(async () => changeConnection("disconnected"));
+  await act(async () => changeConnection("connected"));
+  counts.push(channelReads);
+  await act(async () => current.switchHost("B"));
+  counts.push(channelReads);
+  await act(async () => changeConnection("connected"));
+  counts.push(channelReads);
+  console.log(JSON.stringify(counts));
+  process.exit(0);
+}
 if (managing) {
   await act(async () => pending.resolve());
   const [, action, mode] = scenario.split("-");

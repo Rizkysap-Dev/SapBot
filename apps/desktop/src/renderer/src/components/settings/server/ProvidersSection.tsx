@@ -14,7 +14,7 @@ import {
 } from "@sapbot/contracts";
 import { Plus, RefreshCw, Search, Server, SlidersHorizontal, Trash2, Wrench } from "lucide-react";
 import type React from "react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useI18n } from "../../../i18n";
 import { BrandIcon } from "../../BrandIcon.js";
 import { K3SegmentControl, K3StatusDot } from "../../ui/HorizonPrimitives.js";
@@ -101,42 +101,46 @@ export function ProvidersSection({
     }
   }, [providers, editingProviderId]);
 
-  useEffect(() => {
-    return () => {
-      if (accountPollTimerRef.current !== null) {
-        window.clearInterval(accountPollTimerRef.current);
-        accountPollTimerRef.current = null;
-      }
-    };
-  }, []);
-
-  const stopAccountPoll = () => {
+  const stopAccountPoll = useCallback(() => {
     if (accountPollTimerRef.current !== null) {
-      window.clearInterval(accountPollTimerRef.current);
+      window.clearTimeout(accountPollTimerRef.current);
       accountPollTimerRef.current = null;
     }
-  };
+  }, []);
+
+  useEffect(() => stopAccountPoll, [editingProviderId, stopAccountPoll]);
 
   const startAccountPoll = (providerId: string, baselineCount: number) => {
     stopAccountPoll();
     let ticks = 0;
-    accountPollTimerRef.current = window.setInterval(() => {
-      ticks += 1;
-      void window.sapbot
-        .syncProviderAccounts()
-        .then(async () => {
+    const schedule = () => {
+      const timer = window.setTimeout(async () => {
+        const current = () =>
+          accountPollTimerRef.current === timer && editingProviderIdRef.current === providerId;
+        if (!current()) return;
+        ticks += 1;
+        try {
+          // The host syncs discovered accounts when the sign-in flow completes.
           const nextAccounts = await window.sapbot.listProviderAccounts(providerId);
+          if (!current()) return;
           setProviderAccounts(nextAccounts);
-          setProviderUsageSummary(await window.sapbot.getUsageSummary(30));
-          await onRefreshAutomationData();
-          if (nextAccounts.length > baselineCount || ticks >= 15) {
+          if (nextAccounts.length > baselineCount) {
             stopAccountPoll();
+            await onRefreshProviders?.();
+            const usage = await window.sapbot.getUsageSummary(30);
+            if (editingProviderIdRef.current === providerId) setProviderUsageSummary(usage);
+            return;
           }
-        })
-        .catch(() => {
-          if (ticks >= 15) stopAccountPoll();
-        });
-    }, 2000);
+        } catch {
+          // Retry transient account discovery failures within the tick budget.
+        }
+        if (!current()) return;
+        if (ticks >= 15) stopAccountPoll();
+        else schedule();
+      }, 2000);
+      accountPollTimerRef.current = timer;
+    };
+    schedule();
   };
 
   useEffect(() => {
@@ -160,6 +164,7 @@ export function ProvidersSection({
           [event.flow.providerId]: event.flow,
         }));
         if (event.flow.phase === "succeeded") {
+          if (event.flow.providerId === editingProviderIdRef.current) stopAccountPoll();
           void window.sapbot
             .listProviderAccounts(editingProviderIdRef.current)
             .then(setProviderAccounts)
@@ -168,12 +173,12 @@ export function ProvidersSection({
             .getUsageSummary(30)
             .then(setProviderUsageSummary)
             .catch(() => {});
-          void onRefreshAutomationData();
+          void Promise.resolve(onRefreshProviders?.()).catch(() => {});
         }
       }
     });
     return unsub;
-  }, [onRefreshAutomationData]);
+  }, [onRefreshProviders, stopAccountPoll]);
 
   useEffect(() => {
     void Promise.all([

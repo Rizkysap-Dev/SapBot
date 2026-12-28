@@ -74,7 +74,7 @@ export function RemoteBrowserViewport({
   const interactiveEnabled = takeoverActive || recording || manualInteractive;
 
   const fetchFrame = useCallback(async () => {
-    if (!browserActive || !window.sapbot.browserGetFrame || inFlightRef.current) return;
+    if (document.hidden || !browserActive || !window.sapbot.browserGetFrame || inFlightRef.current) return;
     inFlightRef.current = true;
     setFetching(true);
     try {
@@ -105,15 +105,21 @@ export function RemoteBrowserViewport({
       setFrame(null);
       return;
     }
-    void fetchFrame();
     const intervalMs = takeoverActive ? 220 : interactiveEnabled ? 360 : 750;
-    const timer = window.setInterval(() => {
+    let timer: number | undefined;
+    const updateVisibility = () => {
+      window.clearInterval(timer);
+      if (document.hidden) return;
       void fetchFrame();
-    }, intervalMs);
+      timer = window.setInterval(() => void fetchFrame(), intervalMs);
+    };
+    updateVisibility();
+    document.addEventListener("visibilitychange", updateVisibility);
     return () => {
+      document.removeEventListener("visibilitychange", updateVisibility);
       window.clearInterval(timer);
     };
-  }, [browserActive, activeTabId, interactiveEnabled, fetchFrame]);
+  }, [browserActive, activeTabId, interactiveEnabled, takeoverActive, fetchFrame]);
 
   const sendInput = useCallback(
     async (input: BrowserViewerInput) => {

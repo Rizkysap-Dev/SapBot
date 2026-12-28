@@ -6,6 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { getProviderDescriptor, type ProviderId, supportsCliSignOut } from "@sapbot/contracts";
+import { pruneBoundedMap } from "../runtime/resource-guards.js";
 import { assertSafeProviderEndpointUrlSync } from "../tools/network-security.js";
 import { stripHostSecretEnv, stripInternalProcessEnv } from "../tools/tool-security.js";
 import {
@@ -221,6 +222,17 @@ export async function readCommandVersion(
     return existing;
   }
 
+  const remember = (value: string | null) => {
+    const now = Date.now();
+    commandVersionCache.delete(cacheKey);
+    pruneBoundedMap(commandVersionCache, 256, (entry) => entry.expiresAt <= now);
+    commandVersionCache.set(cacheKey, {
+      value,
+      expiresAt: now + (value ? COMMAND_VERSION_TTL_MS : COMMAND_VERSION_NEGATIVE_TTL_MS),
+    });
+    return value;
+  };
+
   const probe = (async (): Promise<string | null> => {
     try {
       const { stdout, stderr } = await execFileAsync(executablePath, args, {
@@ -230,29 +242,13 @@ export async function readCommandVersion(
         maxBuffer: 64 * 1024,
       });
       const combined = `${stdout}\n${stderr}`.trim();
-      if (!combined) {
-        commandVersionCache.set(cacheKey, {
-          value: null,
-          expiresAt: Date.now() + COMMAND_VERSION_NEGATIVE_TTL_MS,
-        });
-        return null;
-      }
       const firstLine = combined
         .split(/\r?\n/)
         .map((line) => line.trim())
         .find((line) => line.length > 0);
-      const value = firstLine ? firstLine.slice(0, 80) : null;
-      commandVersionCache.set(cacheKey, {
-        value,
-        expiresAt: Date.now() + (value ? COMMAND_VERSION_TTL_MS : COMMAND_VERSION_NEGATIVE_TTL_MS),
-      });
-      return value;
+      return remember(firstLine ? firstLine.slice(0, 80) : null);
     } catch {
-      commandVersionCache.set(cacheKey, {
-        value: null,
-        expiresAt: Date.now() + COMMAND_VERSION_NEGATIVE_TTL_MS,
-      });
-      return null;
+      return remember(null);
     } finally {
       commandVersionInFlight.delete(cacheKey);
     }

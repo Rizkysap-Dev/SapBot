@@ -20,6 +20,7 @@ const MAX_PREAUTH_WS_CLIENTS = 12;
 const MAX_PREAUTH_WS_CLIENTS_PER_IP = 4;
 const MAX_PREAUTH_WS_FRAME_BYTES = 64 * 1024;
 const MAX_RD_WS_CLIENTS = 4;
+const MAX_VOICE_WS_CLIENTS = 4;
 export const MAX_RD_SESSIONS = 4;
 const RD_DISCONNECT_GRACE_MS = 60_000;
 
@@ -250,6 +251,11 @@ export class BridgeWsHub {
           socket.destroy();
           return;
         }
+        if (voiceWss.clients.size >= MAX_VOICE_WS_CLIENTS) {
+          socket.write("HTTP/1.1 429 Too Many Requests\r\nConnection: close\r\n\r\n");
+          socket.destroy();
+          return;
+        }
         const authMeta: WsAuthMeta = {
           authContext: preAuthContext,
           viaTicket,
@@ -341,38 +347,56 @@ export class BridgeWsHub {
       this.wsDeviceIds.set(ws, authMeta.authContext.deviceId);
     }
     let activeSessionId: string | null = null;
+    let turnController: AbortController | null = null;
+    let speechGeneration = 0;
     const sendJson = (payload: Record<string, unknown>) => {
-      if (ws.readyState === WebSocket.OPEN) {
-        ws.send(JSON.stringify(payload));
+      if (ws.readyState !== WebSocket.OPEN) return;
+      if (ws.bufferedAmount > 1_048_576) {
+        turnController?.abort("backpressure");
+        ws.close(1013, "Voice client is too slow");
+        return;
       }
+      ws.send(JSON.stringify(payload));
     };
 
-    let speechGeneration = 0;
-    const runVoiceTurn = async (sessionId: string, directText?: string) => {
+    const runVoiceTurn = async (
+      sessionId: string,
+      directText: string,
+      audio: string | undefined,
+      abortCtrl: AbortController,
+      turnSpeechGen: number,
+    ) => {
+      const stale = () =>
+        abortCtrl.signal.aborted ||
+        activeSessionId !== sessionId ||
+        ws.readyState !== WebSocket.OPEN ||
+        speechGeneration !== turnSpeechGen;
+      if (stale()) return;
       const session = this.orchestrator.realtimeVoice.getSession(sessionId);
       if (!session || session.state === "closed") return;
       const startedAt = Date.now();
-      const turnSpeechGen = ++speechGeneration;
 
       const thinkingSession = this.orchestrator.realtimeVoice.setState(sessionId, "thinking");
       sendJson({ type: "session.state", session: thinkingSession });
 
-      let transcript = (directText ?? "").trim();
+      if (stale()) return;
+      let transcript = directText;
       if (!transcript) {
-        const drained = this.orchestrator.realtimeVoice.drainWavBase64(sessionId);
-        if (!drained) {
+        if (!audio) {
           this.orchestrator.realtimeVoice.setState(sessionId, "listening");
           sendJson({ type: "turn.error", sessionId, error: "No audio buffered for transcription." });
           return;
         }
         try {
           const stt = await this.orchestrator.transcribeAudio({
-            audioBase64: drained.wavBase64,
+            audioBase64: audio,
             mimeType: "audio/wav",
             language: "auto",
           });
+          if (stale()) return;
           transcript = stt.transcript.trim();
         } catch (err) {
+          if (stale()) return;
           this.orchestrator.realtimeVoice.setState(sessionId, "listening");
           sendJson({
             type: "turn.error",
@@ -381,8 +405,6 @@ export class BridgeWsHub {
           });
           return;
         }
-      } else {
-        this.orchestrator.realtimeVoice.clearAudioBuffer(sessionId);
       }
 
       if (!transcript) {
@@ -394,8 +416,7 @@ export class BridgeWsHub {
 
       sendJson({ type: "transcript.final", sessionId, text: transcript });
 
-      const abortCtrl = new AbortController();
-      this.orchestrator.realtimeVoice.registerTurnAbortController(sessionId, abortCtrl);
+      if (stale()) return;
 
       let reply = "";
       try {
@@ -404,7 +425,7 @@ export class BridgeWsHub {
           signal: abortCtrl.signal,
         });
       } catch (err) {
-        if (abortCtrl.signal.aborted) return;
+        if (stale()) return;
         this.orchestrator.realtimeVoice.setState(sessionId, "listening");
         sendJson({
           type: "turn.error",
@@ -414,7 +435,7 @@ export class BridgeWsHub {
         return;
       }
 
-      if (abortCtrl.signal.aborted || activeSessionId !== sessionId || speechGeneration !== turnSpeechGen) {
+      if (stale()) {
         return;
       }
 
@@ -425,7 +446,7 @@ export class BridgeWsHub {
       const { readySentences, remainder } = splitIncrementalSpeechSentences(reply);
       const chunks = [...readySentences, ...(remainder.trim() ? [remainder.trim()] : [])];
       for (let i = 0; i < chunks.length; i += 1) {
-        if (abortCtrl.signal.aborted || activeSessionId !== sessionId || speechGeneration !== turnSpeechGen) {
+        if (stale()) {
           return;
         }
         const sentence = chunks[i] ?? "";
@@ -441,7 +462,7 @@ export class BridgeWsHub {
         } catch {
           // Graceful text-only fallback when TTS provider is not configured
         }
-        if (abortCtrl.signal.aborted || activeSessionId !== sessionId || speechGeneration !== turnSpeechGen) {
+        if (stale()) {
           return;
         }
         sendJson({
@@ -453,11 +474,28 @@ export class BridgeWsHub {
         });
       }
 
-      if (abortCtrl.signal.aborted || activeSessionId !== sessionId || speechGeneration !== turnSpeechGen) {
+      if (stale()) {
         return;
       }
       const doneSession = this.orchestrator.realtimeVoice.setState(sessionId, "listening");
       sendJson({ type: "turn.completed", sessionId, transcript, reply, session: doneSession });
+    };
+
+    // Keep at most one replacement while a cancelled transcription, prompt or synthesis settles.
+    let running = false;
+    let pending: (() => Promise<void>) | null = null;
+    const drainTurns = async () => {
+      if (running) return;
+      running = true;
+      try {
+        while (pending) {
+          const run = pending;
+          pending = null;
+          await run();
+        }
+      } finally {
+        running = false;
+      }
     };
 
     ws.on("message", (rawData) => {
@@ -558,8 +596,33 @@ export class BridgeWsHub {
       }
 
       if (kind === "audio.commit" || kind === "turn.commit") {
-        const directText = typeof msg.text === "string" ? msg.text : undefined;
-        void runVoiceTurn(targetSessionId, directText);
+        if (ws.readyState !== WebSocket.OPEN) return;
+        const text = typeof msg.text === "string" ? msg.text.trim() : "";
+        const voice = this.orchestrator.realtimeVoice;
+        const audio = text ? undefined : voice.drainWavBase64(targetSessionId)?.wavBase64;
+        if (text) voice.clearAudioBuffer(targetSessionId);
+        turnController?.abort("superseded");
+        const controller = new AbortController();
+        turnController = controller;
+        voice.registerTurnAbortController(targetSessionId, controller);
+        const generation = ++speechGeneration;
+        pending = async () => {
+          try {
+            await runVoiceTurn(targetSessionId, text, audio, controller, generation);
+          } catch {
+            if (
+              !controller.signal.aborted &&
+              generation === speechGeneration &&
+              activeSessionId === targetSessionId
+            ) {
+              voice.setState(targetSessionId, "listening");
+              sendJson({ type: "turn.error", sessionId: targetSessionId, error: "Voice turn failed." });
+            }
+          } finally {
+            if (turnController === controller) turnController = null;
+          }
+        };
+        void drainTurns();
         return;
       }
 

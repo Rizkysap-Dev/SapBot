@@ -392,7 +392,7 @@ import {
   selectLightweightUtilityModel,
 } from "./compaction-and-review.js";
 import { EstopManager } from "./estop.js";
-import { KeyedQueue, ProbeCache } from "./resource-guards.js";
+import { KeyedQueue, ProbeCache, pruneBoundedMap } from "./resource-guards.js";
 import { RoutineWorkflowService } from "./routine-workflow-service.js";
 import { ThreadApplicationService } from "./thread-service.js";
 import { type SendMessageResult, TurnRunner } from "./turn-runner.js";
@@ -979,7 +979,7 @@ export class SapBotOrchestrator {
       this.routineTimer = setInterval(() => {
         void this.routineWorkflows.tickRoutines();
         void this.heartbeats.runWatchdogSweep();
-        void this.notificationService.checkPendingApprovalEscalations().catch(() => {});
+        void this.checkApprovalEscalations().catch(() => {});
         void this.dailyBriefService.checkScheduledBrief().catch(() => {});
         this.#runPeriodicMaintenance();
       }, pollMs);
@@ -1409,16 +1409,21 @@ export class SapBotOrchestrator {
     );
   }
 
+  private workspaceUsage: { bytes: number; expiresAt: number } | null = null;
+
   getSystemMetrics(): SystemMetrics {
     const cpus = os.cpus();
     const totalMem = os.totalmem();
     const freeMem = os.freemem();
     const usedMem = totalMem - freeMem;
-    let workspaceBytes = 0;
-    for (const agent of this.db.listAgents()) {
-      for (const entry of this.workspaceManager.listFiles(agent.workspacePath)) {
-        workspaceBytes += entry.sizeBytes;
+    if (!this.workspaceUsage || this.workspaceUsage.expiresAt <= Date.now()) {
+      let bytes = 0;
+      for (const agent of this.db.listAgents()) {
+        for (const entry of this.workspaceManager.listFiles(agent.workspacePath)) {
+          bytes += entry.sizeBytes;
+        }
       }
+      this.workspaceUsage = { bytes, expiresAt: Date.now() + 45_000 };
     }
     return {
       cpuModel: cpus[0]?.model ?? "Apple Silicon",
@@ -1430,7 +1435,7 @@ export class SapBotOrchestrator {
       uptimeHours: Math.round((os.uptime() / 3600) * 10) / 10,
       platform: `${os.platform()} ${os.release()}`,
       arch: os.arch(),
-      workspaceDiskBytes: workspaceBytes,
+      workspaceDiskBytes: this.workspaceUsage.bytes,
     };
   }
 
@@ -1789,6 +1794,7 @@ export class SapBotOrchestrator {
         ensureCodexAuthOverlay(profileDir);
       }
       if (opts.label?.trim()) {
+        pruneBoundedMap(this.pendingProfileLabels, 128);
         this.pendingProfileLabels.set(path.resolve(profileDir), opts.label.trim());
       }
     }
@@ -3454,8 +3460,16 @@ export class SapBotOrchestrator {
     return this.db.notifications.unregisterPushToken(expoPushToken);
   }
 
-  checkApprovalEscalations(now?: Date): Promise<{ escalatedCount: number }> {
-    return this.notificationService.checkPendingApprovalEscalations(now);
+  private approvalCheckInFlight = false;
+
+  async checkApprovalEscalations(now?: Date): Promise<{ escalatedCount: number }> {
+    if (this.approvalCheckInFlight) return { escalatedCount: 0 };
+    this.approvalCheckInFlight = true;
+    try {
+      return await this.notificationService.checkPendingApprovalEscalations(now);
+    } finally {
+      this.approvalCheckInFlight = false;
+    }
   }
 
   // ---- Proactive Daily Brief / Chief-of-Staff (Wave 23A) ----

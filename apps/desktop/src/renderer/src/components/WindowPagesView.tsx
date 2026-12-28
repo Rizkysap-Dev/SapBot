@@ -213,8 +213,6 @@ export function WindowPagesView({
               ? prev.map((w) => (w.id === event.wait.id ? event.wait : w))
               : [event.wait, ...prev];
           });
-        } else if (event.type === "routine.updated") {
-          void onRefreshData();
         }
       });
       return () => {

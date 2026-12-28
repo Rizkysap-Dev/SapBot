@@ -832,16 +832,26 @@ const DOCKER_HOST_ONLY_ENV_KEYS = new Set([
   "DOCKER_HOST",
 ]);
 
+let missingDocker: { path: string | undefined; expiresAt: number } | null = null;
 let cachedDockerProbe: { bin: string; ok: boolean; checkedAt: number } | null = null;
 
 /**
  * Resolves the Docker CLI binary path if present on the host (respecting `SAPBOT_DOCKER_BIN`).
  */
-export function resolveDockerBinary(): string | null {
+export function resolveDockerBinary(options?: { bypassCache?: boolean }): string | null {
   const override = process.env.SAPBOT_DOCKER_BIN?.trim();
   if (override) {
     return existsSync(override) ? override : null;
   }
+  if (
+    !options?.bypassCache &&
+    missingDocker &&
+    missingDocker.path === process.env.PATH &&
+    missingDocker.expiresAt > Date.now()
+  ) {
+    return null;
+  }
+  missingDocker = null;
   const candidates = ["/usr/local/bin/docker", "/opt/homebrew/bin/docker", "/usr/bin/docker"];
   for (const candidate of candidates) {
     if (existsSync(candidate)) {
@@ -856,17 +866,19 @@ export function resolveDockerBinary(): string | null {
     })
       .split(/\r?\n/)[0]
       ?.trim();
-    return resolved && existsSync(resolved) ? resolved : null;
+    if (resolved && existsSync(resolved)) return resolved;
   } catch {
-    return null;
+    // A missing CLI and a failed lookup share the same short negative cache.
   }
+  missingDocker = { path: process.env.PATH, expiresAt: Date.now() + 60_000 };
+  return null;
 }
 
 /**
  * Checks whether the Docker daemon is reachable for running isolated agent containers.
  */
 export function isDockerSandboxAvailable(options?: { bypassCache?: boolean }): boolean {
-  const bin = resolveDockerBinary();
+  const bin = resolveDockerBinary(options);
   if (!bin) return false;
   const now = Date.now();
   if (

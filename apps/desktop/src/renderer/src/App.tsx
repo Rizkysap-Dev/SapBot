@@ -563,8 +563,12 @@ export function App() {
   }, []);
 
   const automationRefreshSeqRef = useRef(0);
-  const refreshAutomationData = useCallback(async () => {
-    const seq = ++automationRefreshSeqRef.current;
+  const automationRefreshRef = useRef<{
+    serverId: string;
+    pending?: Promise<void>;
+    refreshedAt?: number;
+  } | null>(null);
+  const loadAutomationData = useCallback(async (seq: number) => {
     const currentAgents = await window.sapbot.listAgents();
     if (seq !== automationRefreshSeqRef.current) return;
     setAgents(currentAgents);
@@ -615,6 +619,36 @@ export function App() {
     setGovernanceDrafts(draftList);
     setPendingInteractions(interactionList.filter((item) => item.status === "pending"));
   }, []);
+
+  const refreshAutomationData = useCallback(
+    (afterMutation = false) => {
+      const serverId = prevServerIdRef.current ?? "local";
+      const last = automationRefreshRef.current;
+      if (!afterMutation && last?.serverId === serverId) {
+        if (last.pending) return last.pending;
+        if (last.refreshedAt !== undefined && Date.now() - last.refreshedAt < 15_000) {
+          return Promise.resolve();
+        }
+      }
+      const seq = ++automationRefreshSeqRef.current;
+      const pending = loadAutomationData(seq).then(
+        () => {
+          if (seq === automationRefreshSeqRef.current) {
+            automationRefreshRef.current = { serverId, refreshedAt: Date.now() };
+          }
+        },
+        (error) => {
+          if (seq === automationRefreshSeqRef.current) automationRefreshRef.current = null;
+          throw error;
+        },
+      );
+      automationRefreshRef.current = { serverId, pending };
+      return pending;
+    },
+    [loadAutomationData, prevServerIdRef],
+  );
+
+  const refreshAfterMutation = useCallback(() => refreshAutomationData(true), [refreshAutomationData]);
 
   const loadMetadata = useCallback(async () => {
     const [info, bridge, chList, themeList, currThemeId, personal, server] = await Promise.all([
@@ -814,7 +848,10 @@ export function App() {
     void refreshAutomationData().catch(() => {});
     return () => {
       live = false;
-      automationRefreshSeqRef.current += 1;
+      if (automationRefreshRef.current?.pending) {
+        automationRefreshSeqRef.current += 1;
+        automationRefreshRef.current = null;
+      }
     };
   }, [remoteState?.status, refreshAutomationData, activeServerId]);
 
@@ -3107,7 +3144,7 @@ export function App() {
                 onOpenServerSwitcher={() => setServerSwitcherOpen(true)}
                 onOpenRemoteDesktop={() => setActivePage("remote-desktop")}
                 onOpenAutomationHub={() => setHubModalOpen(true)}
-                onRefreshAutomationData={refreshAutomationData}
+                onRefreshAutomationData={refreshAfterMutation}
                 onRefreshProviders={refreshProviders}
                 onBackToWorkspace={() => setActivePage("agents")}
               />
@@ -3164,7 +3201,7 @@ export function App() {
                       mcpServers={mcpServers}
                       sharedKv={sharedKv}
                       remoteState={remoteState}
-                      onRefreshData={refreshAutomationData}
+                      onRefreshData={refreshAfterMutation}
                       onCreateAgent={async (input) => {
                         const created = await window.sapbot.createAgent(input);
                         setAgents((prev) => [...prev, created]);
@@ -3946,10 +3983,9 @@ export function App() {
           onRefreshAgents={async () => {
             setAgents(await window.sapbot.listAgents());
           }}
-          onRefreshAutomationData={refreshAutomationData}
+          onRefreshAutomationData={refreshAfterMutation}
           onClose={() => {
             setHubModalOpen(false);
-            void refreshAutomationData();
           }}
         />
 

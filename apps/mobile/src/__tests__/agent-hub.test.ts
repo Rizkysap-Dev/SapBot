@@ -9,6 +9,12 @@ function run(name: string) {
 }
 
 describe("Mobile agent and channel refresh", () => {
+  it("shares the initial load with each host handshake and refreshes on reconnect", () => {
+    expect(run("initial-handshake")).toEqual([1, 1, 2, 3, 3]);
+  });
+  it("retries failed initial data on the first successful connection", () => {
+    expect(run("offline-handshake")).toBe(2);
+  });
   it("keeps a confirmed agent when another list request would fail", () => {
     const result = run("created-offline");
     expect(result.failed).toBe(false);
