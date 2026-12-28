@@ -1,11 +1,58 @@
-import type { ServerSettings, WebSearchProvider } from "@sapbot/contracts";
+import type { ServerSettings, WebSearchFallbackPolicy, WebSearchProvider } from "@sapbot/contracts";
 import type { SapBotDatabase } from "../storage/database.js";
 import { stripUnsafeInvisibleUnicode } from "../tools/external-content-guard.js";
 import { safePublicFetch } from "../tools/network-security.js";
-import { registerRuntimeSecretValues } from "../tools/secret-redaction.js";
+import { redactSecretsFromText, registerRuntimeSecretValues } from "../tools/secret-redaction.js";
 import { isVaultItemAllowedForAgent } from "../tools/tool-security.js";
+import { extractTextFromPdfBuffer } from "./pdf-text-extractor.js";
 
 export type ConcreteWebSearchProvider = Exclude<WebSearchProvider, "auto">;
+
+export const MAX_DEEP_RESEARCH_QUERIES = 5;
+
+export type WebSearchFailureKind =
+  | "misconfigured"
+  | "auth_error"
+  | "rate_limited"
+  | "challenge"
+  | "markup_changed"
+  | "timeout"
+  | "aborted"
+  | "http_error"
+  | "network_error";
+
+export interface WebSearchAttemptRecord {
+  provider: ConcreteWebSearchProvider;
+  outcome: "ok" | "empty" | "failed";
+  httpStatus?: number;
+  failureKind?: WebSearchFailureKind;
+  reason?: string;
+}
+
+export class WebSearchError extends Error {
+  readonly kind: WebSearchFailureKind;
+  readonly provider: ConcreteWebSearchProvider;
+  readonly httpStatus?: number;
+  readonly attempts: WebSearchAttemptRecord[];
+  readonly fallbackBlocked: boolean;
+
+  constructor(options: {
+    message: string;
+    kind: WebSearchFailureKind;
+    provider: ConcreteWebSearchProvider;
+    httpStatus?: number;
+    attempts?: WebSearchAttemptRecord[];
+    fallbackBlocked?: boolean;
+  }) {
+    super(options.message);
+    this.name = "WebSearchError";
+    this.kind = options.kind;
+    this.provider = options.provider;
+    this.httpStatus = options.httpStatus;
+    this.attempts = options.attempts ?? [];
+    this.fallbackBlocked = Boolean(options.fallbackBlocked);
+  }
+}
 
 export interface WebSearchResultItem {
   title: string;
@@ -18,6 +65,9 @@ export interface WebSearchResultItem {
 export interface WebSearchResponse {
   query: string;
   providerUsed: ConcreteWebSearchProvider;
+  status: "ok" | "empty";
+  fallbackPolicy: WebSearchFallbackPolicy;
+  attempts: WebSearchAttemptRecord[];
   fallbackFrom?: string;
   answer?: string;
   results: WebSearchResultItem[];
@@ -44,7 +94,10 @@ export type PublicFetchFn = (
 export interface WebSearchRuntimeDeps {
   db?: Pick<SapBotDatabase, "listVaultItems" | "getVaultSecret" | "getProviderCredential">;
   serverSettings?: Partial<
-    Pick<ServerSettings, "webSearchProvider" | "webSearchSearxngUrl" | "webSearchVaultItemId">
+    Pick<
+      ServerSettings,
+      "webSearchProvider" | "webSearchFallbackPolicy" | "webSearchSearxngUrl" | "webSearchVaultItemId"
+    >
   >;
   agentId?: string;
   env?: Record<string, string | undefined>;
@@ -52,24 +105,60 @@ export interface WebSearchRuntimeDeps {
   localFetchFn?: typeof fetch;
 }
 
+export type DeepResearchFetchStatus = "ok" | "skipped" | "failed" | "empty" | "unsupported";
+export type DeepResearchExtractionStatus = "extracted" | "empty" | "unsupported" | "failed";
+export type DeepResearchExcerptSource = "page" | "pdf" | "snippet" | "none";
+
 export interface DeepResearchSource {
   index: number;
   title: string;
   url: string;
   snippet: string;
   excerpt: string;
-  fetchStatus: "ok" | "skipped" | "failed";
+  fetchStatus: DeepResearchFetchStatus;
+  httpStatus?: number;
+  contentType?: string;
+  extractionStatus: DeepResearchExtractionStatus;
+  excerptSource: DeepResearchExcerptSource;
   fetchError?: string;
   matchedQueries: string[];
 }
 
+export interface DeepResearchFailedQuery {
+  query: string;
+  error: string;
+  kind?: WebSearchFailureKind;
+  provider?: ConcreteWebSearchProvider;
+  httpStatus?: number;
+}
+
+export interface DeepResearchQueryAttemptSummary {
+  query: string;
+  status: "ok" | "empty" | "failed";
+  providerUsed?: ConcreteWebSearchProvider;
+  fallbackFrom?: string;
+  attempts: WebSearchAttemptRecord[];
+}
+
 export interface DeepResearchResponse {
   topic: string;
+  status: "complete" | "partial" | "empty" | "failed";
+  fallbackPolicy: WebSearchFallbackPolicy;
   queriesRun: string[];
+  droppedQueries?: string[];
   providersUsed: string[];
   synthesizedAnswers: Array<{ query: string; provider: string; answer: string }>;
   sources: DeepResearchSource[];
-  failedQueries: Array<{ query: string; error: string }>;
+  sourceSummary: {
+    total: number;
+    extracted: number;
+    empty: number;
+    unsupported: number;
+    failed: number;
+    snippetFallback: number;
+  };
+  failedQueries: DeepResearchFailedQuery[];
+  queryAttempts: DeepResearchQueryAttemptSummary[];
 }
 
 const AUTO_PROVIDER_PRIORITY: readonly ConcreteWebSearchProvider[] = [
@@ -88,6 +177,28 @@ const PROVIDER_ENV_KEYS: Record<Exclude<ConcreteWebSearchProvider, "searxng" | "
   perplexity: ["PERPLEXITY_API_KEY"],
 };
 
+const KNOWN_TRACKING_QUERY_PARAMS = new Set([
+  "fbclid",
+  "gclid",
+  "gbraid",
+  "wbraid",
+  "dclid",
+  "msclkid",
+  "mc_cid",
+  "mc_eid",
+  "ref",
+  "ref_src",
+  "ref_url",
+  "igshid",
+  "twclid",
+]);
+
+const DDG_CHALLENGE_PATTERNS =
+  /anomaly-modal|bots\s+use\s+duckduckgo|challenge-form|please\s+complete\s+the\s+following\s+challenge|verify\s+you\s+are\s+human|g-recaptcha|h-captcha|cf-turnstile/i;
+
+const DDG_EMPTY_RESULT_PATTERNS =
+  /\bno\s+(?:more\s+)?results\b|result--no-result|class\s*=\s*["'][^"']*\bno-results\b/i;
+
 export function stripHtmlToCleanText(html: string): string {
   const cleaned = html
     .replace(/<script[\s\S]*?<\/script>/gi, " ")
@@ -105,33 +216,190 @@ export function stripHtmlToCleanText(html: string): string {
   return stripUnsafeInvisibleUnicode(cleaned).sanitized;
 }
 
-export async function readCappedResponseText(res: Response, maxBytes: number): Promise<string> {
+function decodeBasicHtmlEntities(value: string): string {
+  return value
+    .replace(/&amp;/gi, "&")
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;|&#x27;/gi, "'")
+    .replace(/&lt;/gi, "<")
+    .replace(/&gt;/gi, ">");
+}
+
+function extractHtmlAttr(attrs: string, attrName: string): string | null {
+  const pattern = new RegExp(`(?:^|\\s)${attrName}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s"'=<>\`]+))`, "i");
+  const match = attrs.match(pattern);
+  if (!match) return null;
+  return decodeBasicHtmlEntities(match[1] ?? match[2] ?? match[3] ?? "");
+}
+
+function hasHtmlClass(classAttr: string | null, expectedClass: string): boolean {
+  if (!classAttr) return false;
+  const target = expectedClass.toLowerCase();
+  return classAttr
+    .trim()
+    .split(/\s+/)
+    .some((token) => token.toLowerCase() === target);
+}
+
+function sanitizeTelemetryReason(raw: string, query?: string): string {
+  let cleaned = redactSecretsFromText(raw);
+  // Never leak query strings or credentials embedded in URLs inside error telemetry
+  cleaned = cleaned.replace(/(https?:\/\/[^\s?#]+)\?[^\s)"']*/gi, "$1?[redacted]");
+  const trimmedQuery = query?.trim();
+  if (trimmedQuery && trimmedQuery.length >= 3) {
+    cleaned = cleaned.split(trimmedQuery).join("[redacted-query]");
+    const encodedQuery = encodeURIComponent(trimmedQuery);
+    if (encodedQuery !== trimmedQuery) {
+      cleaned = cleaned.split(encodedQuery).join("[redacted-query]");
+    }
+  }
+  return cleaned.replace(/\s+/g, " ").trim().slice(0, 260);
+}
+
+function classifyHttpStatusFailure(
+  provider: ConcreteWebSearchProvider,
+  status: number,
+  label: string,
+): WebSearchError {
+  if (status === 401 || status === 403) {
+    return new WebSearchError({
+      kind: provider === "duckduckgo" ? "http_error" : "auth_error",
+      provider,
+      httpStatus: status,
+      message: `${label} HTTP ${status}${provider === "duckduckgo" ? "" : " (authentication/authorization failed)"}`,
+    });
+  }
+  if (status === 429) {
+    return new WebSearchError({
+      kind: "rate_limited",
+      provider,
+      httpStatus: status,
+      message: `${label} HTTP 429 (rate limited)`,
+    });
+  }
+  return new WebSearchError({
+    kind: "http_error",
+    provider,
+    httpStatus: status,
+    message: `${label} HTTP ${status}`,
+  });
+}
+
+function normalizeProviderError(
+  err: unknown,
+  provider: ConcreteWebSearchProvider,
+  callerSignal: AbortSignal,
+  query?: string,
+): WebSearchError {
+  if (err instanceof WebSearchError) {
+    const safeMessage = sanitizeTelemetryReason(err.message, query);
+    if (safeMessage === err.message) return err;
+    return new WebSearchError({
+      message: safeMessage,
+      kind: err.kind,
+      provider: err.provider,
+      httpStatus: err.httpStatus,
+      attempts: err.attempts,
+      fallbackBlocked: err.fallbackBlocked,
+    });
+  }
+
+  const rawMsg = err instanceof Error ? err.message : String(err);
+  const safeMsg = sanitizeTelemetryReason(rawMsg, query);
+  const errName = err instanceof Error ? err.name : "";
+
+  if (callerSignal.aborted) {
+    return new WebSearchError({
+      kind: "aborted",
+      provider,
+      message: `${provider} search aborted by caller`,
+    });
+  }
+
+  if (
+    errName === "TimeoutError" ||
+    errName === "AbortError" ||
+    /\b(?:timed?\s*out|timeout|aborted)\b/i.test(rawMsg)
+  ) {
+    return new WebSearchError({
+      kind: "timeout",
+      provider,
+      message: safeMsg || `${provider} search timed out`,
+    });
+  }
+
+  return new WebSearchError({
+    kind: "network_error",
+    provider,
+    message: safeMsg || `${provider} search failed`,
+  });
+}
+
+function parseJsonObjectPayload<T extends Record<string, unknown>>(
+  rawText: string,
+  provider: ConcreteWebSearchProvider,
+  label: string,
+  httpStatus: number,
+): T {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(rawText);
+  } catch {
+    throw new WebSearchError({
+      kind: "markup_changed",
+      provider,
+      httpStatus,
+      message: `${label} returned invalid JSON payload`,
+    });
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new WebSearchError({
+      kind: "markup_changed",
+      provider,
+      httpStatus,
+      message: `${label} returned unexpected JSON shape`,
+    });
+  }
+  return parsed as T;
+}
+
+export async function readCappedResponseBytes(res: Response, maxBytes: number): Promise<Uint8Array> {
   if (!res.body) {
-    return (await res.text()).slice(0, maxBytes);
+    const buf = new Uint8Array(await res.arrayBuffer());
+    return buf.byteLength > maxBytes ? buf.subarray(0, maxBytes) : buf;
   }
   const reader = res.body.getReader();
-  const decoder = new TextDecoder();
+  const chunks: Uint8Array[] = [];
   let received = 0;
-  let text = "";
   try {
     while (received < maxBytes) {
       const { value, done } = await reader.read();
       if (done) break;
-      if (!value) continue;
+      if (!value || value.byteLength === 0) continue;
       const remaining = maxBytes - received;
       const slice = value.byteLength > remaining ? value.subarray(0, remaining) : value;
+      chunks.push(slice);
       received += slice.byteLength;
-      text += decoder.decode(slice, { stream: received < maxBytes });
       if (received >= maxBytes) {
         await reader.cancel().catch(() => {});
         break;
       }
     }
-    text += decoder.decode();
-    return text;
   } finally {
     reader.releaseLock();
   }
+  const out = new Uint8Array(received);
+  let offset = 0;
+  for (const chunk of chunks) {
+    out.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return out;
+}
+
+export async function readCappedResponseText(res: Response, maxBytes: number): Promise<string> {
+  const bytes = await readCappedResponseBytes(res, maxBytes);
+  return new TextDecoder("utf-8", { fatal: false }).decode(bytes);
 }
 
 function isTrustedLocalLoopbackUrl(url: URL): boolean {
@@ -210,6 +478,14 @@ function resolveSearxngUrl(deps: WebSearchRuntimeDeps): string | null {
   }
 }
 
+interface RawProviderSearchResult {
+  query: string;
+  providerUsed: ConcreteWebSearchProvider;
+  httpStatus: number;
+  answer?: string;
+  results: WebSearchResultItem[];
+}
+
 async function searchWithTavily(
   query: string,
   maxResults: number,
@@ -217,7 +493,7 @@ async function searchWithTavily(
   signal: AbortSignal,
   fetchFn: PublicFetchFn,
   depth: "basic" | "advanced" = "basic",
-): Promise<WebSearchResponse> {
+): Promise<RawProviderSearchResult> {
   const { response: res } = await fetchFn("https://api.tavily.com/search", {
     method: "POST",
     allowHttp: false,
@@ -235,9 +511,9 @@ async function searchWithTavily(
     signal,
   });
   if (!res.ok) {
-    throw new Error(`Tavily HTTP ${res.status}`);
+    throw classifyHttpStatusFailure("tavily", res.status, "Tavily");
   }
-  const data = JSON.parse(await readCappedResponseText(res, 512 * 1024)) as {
+  const data = parseJsonObjectPayload<{
     answer?: string;
     results?: Array<{
       title?: string;
@@ -246,17 +522,20 @@ async function searchWithTavily(
       published_date?: string;
       score?: number;
     }>;
-  };
-  const results: WebSearchResultItem[] = (data.results ?? []).slice(0, maxResults).map((r) => ({
-    title: stripUnsafeInvisibleUnicode(String(r.title ?? "")).sanitized.trim(),
-    url: String(r.url ?? "").trim(),
-    snippet: stripUnsafeInvisibleUnicode(String(r.content ?? "")).sanitized.trim(),
-    ...(r.published_date ? { publishedDate: String(r.published_date) } : {}),
-    ...(typeof r.score === "number" ? { score: r.score } : {}),
-  }));
+  }>(await readCappedResponseText(res, 512 * 1024), "tavily", "Tavily", res.status);
+  const results: WebSearchResultItem[] = (Array.isArray(data.results) ? data.results : [])
+    .slice(0, maxResults)
+    .map((r) => ({
+      title: stripUnsafeInvisibleUnicode(String(r.title ?? "")).sanitized.trim(),
+      url: String(r.url ?? "").trim(),
+      snippet: stripUnsafeInvisibleUnicode(String(r.content ?? "")).sanitized.trim(),
+      ...(r.published_date ? { publishedDate: String(r.published_date) } : {}),
+      ...(typeof r.score === "number" ? { score: r.score } : {}),
+    }));
   return {
     query,
     providerUsed: "tavily",
+    httpStatus: res.status,
     ...(data.answer ? { answer: stripUnsafeInvisibleUnicode(data.answer).sanitized.trim() } : {}),
     results: results.filter((r) => Boolean(r.url)),
   };
@@ -268,7 +547,7 @@ async function searchWithBrave(
   apiKey: string,
   signal: AbortSignal,
   fetchFn: PublicFetchFn,
-): Promise<WebSearchResponse> {
+): Promise<RawProviderSearchResult> {
   const url = `https://api.search.brave.com/res/v1/web/search?q=${encodeURIComponent(query)}&count=${maxResults}`;
   const { response: res } = await fetchFn(url, {
     allowHttp: false,
@@ -279,9 +558,9 @@ async function searchWithBrave(
     signal,
   });
   if (!res.ok) {
-    throw new Error(`Brave Search HTTP ${res.status}`);
+    throw classifyHttpStatusFailure("brave", res.status, "Brave Search");
   }
-  const data = JSON.parse(await readCappedResponseText(res, 512 * 1024)) as {
+  const data = parseJsonObjectPayload<{
     web?: {
       results?: Array<{
         title?: string;
@@ -290,16 +569,19 @@ async function searchWithBrave(
         page_age?: string;
       }>;
     };
-  };
-  const results: WebSearchResultItem[] = (data.web?.results ?? []).slice(0, maxResults).map((r) => ({
-    title: stripHtmlToCleanText(String(r.title ?? "")),
-    url: String(r.url ?? "").trim(),
-    snippet: stripHtmlToCleanText(String(r.description ?? "")),
-    ...(r.page_age ? { publishedDate: String(r.page_age) } : {}),
-  }));
+  }>(await readCappedResponseText(res, 512 * 1024), "brave", "Brave Search", res.status);
+  const results: WebSearchResultItem[] = (Array.isArray(data.web?.results) ? data.web.results : [])
+    .slice(0, maxResults)
+    .map((r) => ({
+      title: stripHtmlToCleanText(String(r.title ?? "")),
+      url: String(r.url ?? "").trim(),
+      snippet: stripHtmlToCleanText(String(r.description ?? "")),
+      ...(r.page_age ? { publishedDate: String(r.page_age) } : {}),
+    }));
   return {
     query,
     providerUsed: "brave",
+    httpStatus: res.status,
     results: results.filter((r) => Boolean(r.url)),
   };
 }
@@ -310,7 +592,7 @@ async function searchWithExa(
   apiKey: string,
   signal: AbortSignal,
   fetchFn: PublicFetchFn,
-): Promise<WebSearchResponse> {
+): Promise<RawProviderSearchResult> {
   const { response: res } = await fetchFn("https://api.exa.ai/search", {
     method: "POST",
     allowHttp: false,
@@ -327,9 +609,9 @@ async function searchWithExa(
     signal,
   });
   if (!res.ok) {
-    throw new Error(`Exa HTTP ${res.status}`);
+    throw classifyHttpStatusFailure("exa", res.status, "Exa");
   }
-  const data = JSON.parse(await readCappedResponseText(res, 512 * 1024)) as {
+  const data = parseJsonObjectPayload<{
     results?: Array<{
       title?: string;
       url?: string;
@@ -337,19 +619,22 @@ async function searchWithExa(
       publishedDate?: string;
       score?: number;
     }>;
-  };
-  const results: WebSearchResultItem[] = (data.results ?? []).slice(0, maxResults).map((r) => ({
-    title: stripUnsafeInvisibleUnicode(String(r.title ?? "")).sanitized.trim(),
-    url: String(r.url ?? "").trim(),
-    snippet: stripUnsafeInvisibleUnicode(String(r.text ?? ""))
-      .sanitized.trim()
-      .slice(0, 600),
-    ...(r.publishedDate ? { publishedDate: String(r.publishedDate) } : {}),
-    ...(typeof r.score === "number" ? { score: r.score } : {}),
-  }));
+  }>(await readCappedResponseText(res, 512 * 1024), "exa", "Exa", res.status);
+  const results: WebSearchResultItem[] = (Array.isArray(data.results) ? data.results : [])
+    .slice(0, maxResults)
+    .map((r) => ({
+      title: stripUnsafeInvisibleUnicode(String(r.title ?? "")).sanitized.trim(),
+      url: String(r.url ?? "").trim(),
+      snippet: stripUnsafeInvisibleUnicode(String(r.text ?? ""))
+        .sanitized.trim()
+        .slice(0, 600),
+      ...(r.publishedDate ? { publishedDate: String(r.publishedDate) } : {}),
+      ...(typeof r.score === "number" ? { score: r.score } : {}),
+    }));
   return {
     query,
     providerUsed: "exa",
+    httpStatus: res.status,
     results: results.filter((r) => Boolean(r.url)),
   };
 }
@@ -360,7 +645,7 @@ async function searchWithPerplexity(
   apiKey: string,
   signal: AbortSignal,
   fetchFn: PublicFetchFn,
-): Promise<WebSearchResponse> {
+): Promise<RawProviderSearchResult> {
   const { response: res } = await fetchFn("https://api.perplexity.ai/chat/completions", {
     method: "POST",
     allowHttp: false,
@@ -386,24 +671,26 @@ async function searchWithPerplexity(
     signal,
   });
   if (!res.ok) {
-    throw new Error(`Perplexity HTTP ${res.status}`);
+    throw classifyHttpStatusFailure("perplexity", res.status, "Perplexity");
   }
-  const data = JSON.parse(await readCappedResponseText(res, 512 * 1024)) as {
+  const data = parseJsonObjectPayload<{
     citations?: string[];
     search_results?: Array<{ title?: string; url?: string; snippet?: string; date?: string }>;
     choices?: Array<{ message?: { content?: string } }>;
-  };
+  }>(await readCappedResponseText(res, 512 * 1024), "perplexity", "Perplexity", res.status);
   const answer = stripUnsafeInvisibleUnicode(data.choices?.[0]?.message?.content ?? "").sanitized.trim();
-  const structured = (data.search_results ?? []).slice(0, maxResults).map((r) => ({
-    title: stripUnsafeInvisibleUnicode(String(r.title ?? r.url ?? "")).sanitized.trim(),
-    url: String(r.url ?? "").trim(),
-    snippet: stripUnsafeInvisibleUnicode(String(r.snippet ?? "")).sanitized.trim(),
-    ...(r.date ? { publishedDate: String(r.date) } : {}),
-  }));
+  const structured = (Array.isArray(data.search_results) ? data.search_results : [])
+    .slice(0, maxResults)
+    .map((r) => ({
+      title: stripUnsafeInvisibleUnicode(String(r.title ?? r.url ?? "")).sanitized.trim(),
+      url: String(r.url ?? "").trim(),
+      snippet: stripUnsafeInvisibleUnicode(String(r.snippet ?? "")).sanitized.trim(),
+      ...(r.date ? { publishedDate: String(r.date) } : {}),
+    }));
   const fallbackCitations =
     structured.length > 0
       ? structured
-      : (data.citations ?? []).slice(0, maxResults).map((cUrl, idx) => ({
+      : (Array.isArray(data.citations) ? data.citations : []).slice(0, maxResults).map((cUrl, idx) => ({
           title: `Source ${idx + 1}`,
           url: String(cUrl).trim(),
           snippet: answer.slice(0, 260),
@@ -411,6 +698,7 @@ async function searchWithPerplexity(
   return {
     query,
     providerUsed: "perplexity",
+    httpStatus: res.status,
     ...(answer ? { answer } : {}),
     results: fallbackCitations.filter((r) => Boolean(r.url)),
   };
@@ -423,7 +711,7 @@ async function searchWithSearxng(
   signal: AbortSignal,
   fetchFn: PublicFetchFn,
   localFetchFn: typeof fetch,
-): Promise<WebSearchResponse> {
+): Promise<RawProviderSearchResult> {
   const endpoint = `${baseUrl}/search?q=${encodeURIComponent(query)}&format=json`;
   const parsed = new URL(endpoint);
   let res: Response;
@@ -441,9 +729,9 @@ async function searchWithSearxng(
     res = fetched.response;
   }
   if (!res.ok) {
-    throw new Error(`SearXNG HTTP ${res.status}`);
+    throw classifyHttpStatusFailure("searxng", res.status, "SearXNG");
   }
-  const data = JSON.parse(await readCappedResponseText(res, 512 * 1024)) as {
+  const data = parseJsonObjectPayload<{
     results?: Array<{
       title?: string;
       url?: string;
@@ -451,19 +739,101 @@ async function searchWithSearxng(
       publishedDate?: string;
       score?: number;
     }>;
-  };
-  const results: WebSearchResultItem[] = (data.results ?? []).slice(0, maxResults).map((r) => ({
-    title: stripHtmlToCleanText(String(r.title ?? "")),
-    url: String(r.url ?? "").trim(),
-    snippet: stripHtmlToCleanText(String(r.content ?? "")),
-    ...(r.publishedDate ? { publishedDate: String(r.publishedDate) } : {}),
-    ...(typeof r.score === "number" ? { score: r.score } : {}),
-  }));
+  }>(await readCappedResponseText(res, 512 * 1024), "searxng", "SearXNG", res.status);
+  const results: WebSearchResultItem[] = (Array.isArray(data.results) ? data.results : [])
+    .slice(0, maxResults)
+    .map((r) => ({
+      title: stripHtmlToCleanText(String(r.title ?? "")),
+      url: String(r.url ?? "").trim(),
+      snippet: stripHtmlToCleanText(String(r.content ?? "")),
+      ...(r.publishedDate ? { publishedDate: String(r.publishedDate) } : {}),
+      ...(typeof r.score === "number" ? { score: r.score } : {}),
+    }));
   return {
     query,
     providerUsed: "searxng",
+    httpStatus: res.status,
     results: results.filter((r) => Boolean(r.url)),
   };
+}
+
+/**
+ * Parses DuckDuckGo HTML results per result block so attribute reordering never drops
+ * valid links and missing snippets never shift onto neighboring sources (SB-001 & SB-017).
+ */
+export function parseDuckDuckGoHtmlResults(html: string, maxResults: number): WebSearchResultItem[] {
+  interface MatchedLink {
+    start: number;
+    end: number;
+    href: string;
+    innerHtml: string;
+  }
+
+  const anchorRegex = /<a\b([^>]*)>([\s\S]*?)<\/a>/gi;
+  const links: MatchedLink[] = [];
+  for (const match of html.matchAll(anchorRegex)) {
+    const attrs = match[1] ?? "";
+    const classAttr = extractHtmlAttr(attrs, "class");
+    if (!hasHtmlClass(classAttr, "result__a")) continue;
+    const href = extractHtmlAttr(attrs, "href")?.trim() ?? "";
+    if (!href) continue;
+    const start = match.index ?? 0;
+    // Skip explicit ad result blocks when wrapped in result--ad immediately before the link
+    const lookback = html.slice(Math.max(0, start - 320), start);
+    const lastDivClass = lookback.match(
+      /<div\b[^>]*class\s*=\s*(?:"([^"]*)"|'([^']*)')[^>]*>(?![\s\S]*<div\b)/i,
+    );
+    if (hasHtmlClass(lastDivClass?.[1] ?? lastDivClass?.[2] ?? null, "result--ad")) {
+      continue;
+    }
+    links.push({
+      start,
+      end: start + match[0].length,
+      href,
+      innerHtml: match[2] ?? "",
+    });
+  }
+
+  const nextResultContainerRegex =
+    /<div\b[^>]*class\s*=\s*(?:"[^"]*\b(?:web-result|results_links|result--no-result|result--ad)\b[^"]*"|'[^']*\b(?:web-result|results_links|result--no-result|result--ad)\b[^']*'|"result(?:\s+[^"]*)?"|'result(?:\s+[^']*)?')/i;
+  const snippetElementRegex = /<(a|div|span|p)\b([^>]*)>([\s\S]*?)<\/\1>/gi;
+
+  const results: WebSearchResultItem[] = [];
+  for (let i = 0; i < links.length && results.length < maxResults; i += 1) {
+    const link = links[i];
+    if (!link) continue;
+    const nextLinkStart = links[i + 1]?.start ?? html.length;
+    const tail = html.slice(link.end, nextLinkStart);
+    const containerMatch = tail.match(nextResultContainerRegex);
+    const segment = containerMatch?.index !== undefined ? tail.slice(0, containerMatch.index) : tail;
+
+    let snippet = "";
+    for (const snipMatch of segment.matchAll(snippetElementRegex)) {
+      const snipAttrs = snipMatch[2] ?? "";
+      const snipClass = extractHtmlAttr(snipAttrs, "class");
+      if (hasHtmlClass(snipClass, "result__snippet")) {
+        snippet = stripHtmlToCleanText(snipMatch[3] ?? "");
+        break;
+      }
+    }
+
+    let cleanHref = link.href;
+    try {
+      const parsed = new URL(link.href, "https://duckduckgo.com");
+      cleanHref = parsed.searchParams.get("uddg") ?? parsed.toString();
+    } catch {
+      // Keep raw href
+    }
+
+    if (!cleanHref) continue;
+    results.push({
+      title: stripHtmlToCleanText(link.innerHtml),
+      url: cleanHref,
+      snippet,
+    });
+  }
+
+  return results;
 }
 
 async function searchWithDuckDuckGo(
@@ -471,7 +841,7 @@ async function searchWithDuckDuckGo(
   maxResults: number,
   signal: AbortSignal,
   fetchFn: PublicFetchFn,
-): Promise<WebSearchResponse> {
+): Promise<RawProviderSearchResult> {
   const url = `https://html.duckduckgo.com/html/?q=${encodeURIComponent(query)}`;
   const { response: res } = await fetchFn(url, {
     allowHttp: false,
@@ -480,34 +850,59 @@ async function searchWithDuckDuckGo(
     },
     signal,
   });
-  if (!res.ok) {
-    throw new Error(`DuckDuckGo HTTP ${res.status}`);
-  }
-  const html = await readCappedResponseText(res, 512 * 1024);
-  const results: WebSearchResultItem[] = [];
-  const linkRegex = /<a[^>]*class="result__a"[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/gi;
-  const snippetRegex = /<a[^>]*class="result__snippet"[^>]*>([\s\S]*?)<\/a>/gi;
-  const links = Array.from(html.matchAll(linkRegex));
-  const snippets = Array.from(html.matchAll(snippetRegex));
-  for (let i = 0; i < Math.min(maxResults, links.length); i += 1) {
-    const href = links[i]?.[1] ?? "";
-    let cleanHref = href;
-    try {
-      const parsed = new URL(href, "https://duckduckgo.com");
-      cleanHref = parsed.searchParams.get("uddg") ?? parsed.toString();
-    } catch {
-      // Keep raw href
-    }
-    results.push({
-      title: stripHtmlToCleanText(links[i]?.[2] ?? ""),
-      url: cleanHref,
-      snippet: stripHtmlToCleanText(snippets[i]?.[1] ?? ""),
+
+  if (res.status === 202) {
+    throw new WebSearchError({
+      kind: "challenge",
+      provider: "duckduckgo",
+      httpStatus: 202,
+      message: "DuckDuckGo returned HTTP 202 verification challenge (anti-bot gate).",
     });
   }
+
+  if (res.status === 403) {
+    const body = await readCappedResponseText(res, 64 * 1024).catch(() => "");
+    if (DDG_CHALLENGE_PATTERNS.test(body)) {
+      throw new WebSearchError({
+        kind: "challenge",
+        provider: "duckduckgo",
+        httpStatus: 403,
+        message: "DuckDuckGo returned HTTP 403 verification challenge.",
+      });
+    }
+    throw classifyHttpStatusFailure("duckduckgo", 403, "DuckDuckGo");
+  }
+
+  if (!res.ok) {
+    throw classifyHttpStatusFailure("duckduckgo", res.status, "DuckDuckGo");
+  }
+
+  const html = await readCappedResponseText(res, 512 * 1024);
+  if (DDG_CHALLENGE_PATTERNS.test(html)) {
+    throw new WebSearchError({
+      kind: "challenge",
+      provider: "duckduckgo",
+      httpStatus: res.status,
+      message: "DuckDuckGo returned an anti-bot verification challenge page.",
+    });
+  }
+
+  const results = parseDuckDuckGoHtmlResults(html, maxResults);
+  if (results.length === 0 && !DDG_EMPTY_RESULT_PATTERNS.test(html)) {
+    throw new WebSearchError({
+      kind: "markup_changed",
+      provider: "duckduckgo",
+      httpStatus: res.status,
+      message:
+        "DuckDuckGo returned HTTP 200 HTML without parseable results or a known empty-results marker (possible markup/DOM change).",
+    });
+  }
+
   return {
     query,
     providerUsed: "duckduckgo",
-    results: results.filter((r) => Boolean(r.url)),
+    httpStatus: res.status,
+    results,
   };
 }
 
@@ -519,7 +914,7 @@ async function runSingleProviderSearch(
   signal: AbortSignal,
   isExplicit: boolean,
   depth: "basic" | "advanced" = "basic",
-): Promise<WebSearchResponse | null> {
+): Promise<RawProviderSearchResult | null> {
   const fetchFn = deps.fetchFn ?? safePublicFetch;
   const localFetchFn = deps.localFetchFn ?? fetch;
 
@@ -530,9 +925,12 @@ async function runSingleProviderSearch(
     const baseUrl = resolveSearxngUrl(deps);
     if (!baseUrl) {
       if (isExplicit) {
-        throw new Error(
-          "SearXNG search provider is selected, but no SearXNG URL is configured in Server Settings or SEARXNG_BASE_URL.",
-        );
+        throw new WebSearchError({
+          kind: "misconfigured",
+          provider: "searxng",
+          message:
+            "SearXNG search provider is selected, but no SearXNG URL is configured in Server Settings or SEARXNG_BASE_URL.",
+        });
       }
       return null;
     }
@@ -542,9 +940,11 @@ async function runSingleProviderSearch(
   const apiKey = resolveSearchProviderApiKey(provider, deps, isExplicit);
   if (!apiKey) {
     if (isExplicit) {
-      throw new Error(
-        `Search provider "${provider}" is selected, but no API key was found (save one in Vault / Server Settings or set ${PROVIDER_ENV_KEYS[provider].join(" / ")}).`,
-      );
+      throw new WebSearchError({
+        kind: "misconfigured",
+        provider,
+        message: `Search provider "${provider}" is selected, but no API key was found (save one in Vault / Server Settings or set ${PROVIDER_ENV_KEYS[provider].join(" / ")}).`,
+      });
     }
     return null;
   }
@@ -561,16 +961,36 @@ async function runSingleProviderSearch(
   return await searchWithPerplexity(query, maxResults, apiKey, signal, fetchFn);
 }
 
+function toWebSearchResponse(
+  raw: RawProviderSearchResult,
+  fallbackPolicy: WebSearchFallbackPolicy,
+  attempts: WebSearchAttemptRecord[],
+  fallbackFrom?: string,
+): WebSearchResponse {
+  const hasContent = raw.results.length > 0 || Boolean(raw.answer);
+  return {
+    query: raw.query,
+    providerUsed: raw.providerUsed,
+    status: hasContent ? "ok" : "empty",
+    fallbackPolicy,
+    attempts,
+    ...(fallbackFrom ? { fallbackFrom } : {}),
+    ...(raw.answer ? { answer: raw.answer } : {}),
+    results: raw.results,
+  };
+}
+
 /**
  * Executes a web search across configured multi-provider APIs (Tavily, Brave, Exa,
- * Perplexity, SearXNG) with automatic fallback to DuckDuckGo HTML when in `auto`
- * mode or when an upstream provider fails transiently.
+ * Perplexity, SearXNG) with explicit cross-provider fallback policy control (`strict`
+ * vs `allow_fallback`) and structured attempt/failure telemetry.
  */
 export async function executeWebSearch(
   params: {
     query: string;
     maxResults?: number;
     providerOverride?: WebSearchProvider;
+    fallbackPolicy?: WebSearchFallbackPolicy;
     searchDepth?: "basic" | "advanced";
     signal: AbortSignal;
   },
@@ -584,7 +1004,10 @@ export async function executeWebSearch(
   const maxResults = Math.min(10, Math.max(1, Number.isFinite(rawMax) ? Math.floor(rawMax) : 6));
   const selectedProvider: WebSearchProvider =
     params.providerOverride ?? deps.serverSettings?.webSearchProvider ?? "auto";
+  const fallbackPolicy: WebSearchFallbackPolicy =
+    params.fallbackPolicy ?? deps.serverSettings?.webSearchFallbackPolicy ?? "allow_fallback";
   const depth = params.searchDepth ?? "basic";
+  const attempts: WebSearchAttemptRecord[] = [];
 
   if (selectedProvider !== "auto") {
     try {
@@ -598,13 +1021,43 @@ export async function executeWebSearch(
         depth,
       );
       if (explicitRes) {
-        return explicitRes;
+        attempts.push({
+          provider: explicitRes.providerUsed,
+          outcome: explicitRes.results.length > 0 || explicitRes.answer ? "ok" : "empty",
+          httpStatus: explicitRes.httpStatus,
+        });
+        return toWebSearchResponse(explicitRes, fallbackPolicy, attempts);
       }
     } catch (err) {
-      if (selectedProvider === "duckduckgo") {
-        throw err;
+      const primaryErr = normalizeProviderError(err, selectedProvider, params.signal, query);
+      attempts.push({
+        provider: selectedProvider,
+        outcome: "failed",
+        ...(primaryErr.httpStatus !== undefined ? { httpStatus: primaryErr.httpStatus } : {}),
+        failureKind: primaryErr.kind,
+        reason: primaryErr.message,
+      });
+
+      if (
+        selectedProvider === "duckduckgo" ||
+        params.signal.aborted ||
+        primaryErr.kind === "aborted" ||
+        fallbackPolicy === "strict"
+      ) {
+        const blocked = fallbackPolicy === "strict" && selectedProvider !== "duckduckgo";
+        throw new WebSearchError({
+          message: blocked
+            ? `${primaryErr.message} (strict fallback policy prevented sending query to another provider)`
+            : primaryErr.message,
+          kind: primaryErr.kind,
+          provider: primaryErr.provider,
+          httpStatus: primaryErr.httpStatus,
+          attempts,
+          fallbackBlocked: blocked,
+        });
       }
-      // Graceful fallback to DuckDuckGo if the configured search API hits quota/network error
+
+      // Backward-compatible fallback to DuckDuckGo when fallbackPolicy === "allow_fallback"
       try {
         const ddg = await searchWithDuckDuckGo(
           query,
@@ -612,17 +1065,40 @@ export async function executeWebSearch(
           params.signal,
           deps.fetchFn ?? safePublicFetch,
         );
-        return {
-          ...ddg,
-          fallbackFrom: `${selectedProvider} (${err instanceof Error ? err.message : String(err)})`,
-        };
-      } catch {
-        throw err;
+        attempts.push({
+          provider: "duckduckgo",
+          outcome: ddg.results.length > 0 ? "ok" : "empty",
+          httpStatus: ddg.httpStatus,
+        });
+        return toWebSearchResponse(
+          ddg,
+          fallbackPolicy,
+          attempts,
+          `${selectedProvider} (${primaryErr.message})`,
+        );
+      } catch (ddgErr) {
+        const normalizedDdg = normalizeProviderError(ddgErr, "duckduckgo", params.signal, query);
+        attempts.push({
+          provider: "duckduckgo",
+          outcome: "failed",
+          ...(normalizedDdg.httpStatus !== undefined ? { httpStatus: normalizedDdg.httpStatus } : {}),
+          failureKind: normalizedDdg.kind,
+          reason: normalizedDdg.message,
+        });
+        throw new WebSearchError({
+          message: primaryErr.message,
+          kind: primaryErr.kind,
+          provider: primaryErr.provider,
+          httpStatus: primaryErr.httpStatus,
+          attempts,
+          fallbackBlocked: false,
+        });
       }
     }
   }
 
   let lastFailure: string | undefined;
+  let lastError: WebSearchError | undefined;
   for (const candidate of AUTO_PROVIDER_PRIORITY) {
     try {
       const res = await runSingleProviderSearch(
@@ -635,17 +1111,53 @@ export async function executeWebSearch(
         depth,
       );
       if (res) {
-        return lastFailure ? { ...res, fallbackFrom: lastFailure } : res;
+        attempts.push({
+          provider: res.providerUsed,
+          outcome: res.results.length > 0 || res.answer ? "ok" : "empty",
+          httpStatus: res.httpStatus,
+        });
+        return toWebSearchResponse(res, fallbackPolicy, attempts, lastFailure);
       }
     } catch (err) {
-      lastFailure = `${candidate} (${err instanceof Error ? err.message : String(err)})`;
-      if (candidate === "duckduckgo") {
-        throw err;
+      const normalized = normalizeProviderError(err, candidate, params.signal, query);
+      attempts.push({
+        provider: candidate,
+        outcome: "failed",
+        ...(normalized.httpStatus !== undefined ? { httpStatus: normalized.httpStatus } : {}),
+        failureKind: normalized.kind,
+        reason: normalized.message,
+      });
+      lastFailure = `${candidate} (${normalized.message})`;
+      lastError = normalized;
+
+      if (
+        candidate === "duckduckgo" ||
+        params.signal.aborted ||
+        normalized.kind === "aborted" ||
+        fallbackPolicy === "strict"
+      ) {
+        const blocked = fallbackPolicy === "strict" && candidate !== "duckduckgo";
+        throw new WebSearchError({
+          message: blocked
+            ? `${normalized.message} (strict fallback policy prevented sending query to another provider)`
+            : normalized.message,
+          kind: normalized.kind,
+          provider: normalized.provider,
+          httpStatus: normalized.httpStatus,
+          attempts,
+          fallbackBlocked: blocked,
+        });
       }
     }
   }
 
-  throw new Error(lastFailure ?? "All web search providers failed.");
+  throw new WebSearchError({
+    message: lastError?.message ?? lastFailure ?? "All web search providers failed.",
+    kind: lastError?.kind ?? "network_error",
+    provider: lastError?.provider ?? "duckduckgo",
+    httpStatus: lastError?.httpStatus,
+    attempts,
+  });
 }
 
 export function normalizeUrlForDedup(rawUrl: string): string {
@@ -653,10 +1165,12 @@ export function normalizeUrlForDedup(rawUrl: string): string {
     const parsed = new URL(rawUrl);
     parsed.hash = "";
     for (const key of Array.from(parsed.searchParams.keys())) {
-      if (/^(utm_|fbclid|gclid|ref|mc_cid|mc_eid)/i.test(key)) {
+      const lowerKey = key.toLowerCase();
+      if (lowerKey.startsWith("utm_") || KNOWN_TRACKING_QUERY_PARAMS.has(lowerKey)) {
         parsed.searchParams.delete(key);
       }
     }
+    parsed.searchParams.sort();
     const normalizedPath = parsed.pathname.replace(/\/+$/, "") || "/";
     parsed.pathname = normalizedPath;
     return `${parsed.protocol}//${parsed.host.toLowerCase()}${parsed.pathname}${parsed.search}`;
@@ -665,13 +1179,26 @@ export function normalizeUrlForDedup(rawUrl: string): string {
   }
 }
 
+function deduplicateExplicitQueries(explicitQueries: readonly string[]): string[] {
+  const unique: string[] = [];
+  const seen = new Set<string>();
+  for (const raw of explicitQueries) {
+    const cleaned = String(raw ?? "")
+      .replace(/\s+/g, " ")
+      .trim();
+    if (!cleaned) continue;
+    const dedupKey = cleaned.toLowerCase();
+    if (seen.has(dedupKey)) continue;
+    seen.add(dedupKey);
+    unique.push(cleaned);
+  }
+  return unique;
+}
+
 export function buildDeepResearchQueries(topic: string, explicitQueries?: readonly string[]): string[] {
-  const cleanedExplicit = (explicitQueries ?? [])
-    .map((q) => String(q ?? "").trim())
-    .filter(Boolean)
-    .slice(0, 5);
-  if (cleanedExplicit.length > 0) {
-    return Array.from(new Set(cleanedExplicit));
+  const uniqueExplicit = deduplicateExplicitQueries(explicitQueries ?? []);
+  if (uniqueExplicit.length > 0) {
+    return uniqueExplicit.slice(0, MAX_DEEP_RESEARCH_QUERIES);
   }
   const cleanTopic = topic.trim();
   const year = new Date().getFullYear();
@@ -682,10 +1209,75 @@ export function buildDeepResearchQueries(topic: string, explicitQueries?: readon
   ];
 }
 
+function normalizeMimeType(rawHeader: string | null): string {
+  return (rawHeader ?? "").split(";")[0]?.trim().toLowerCase() ?? "";
+}
+
+function isPdfMagicBytes(bytes: Uint8Array): boolean {
+  return (
+    bytes.byteLength >= 5 &&
+    bytes[0] === 0x25 && // %
+    bytes[1] === 0x50 && // P
+    bytes[2] === 0x44 && // D
+    bytes[3] === 0x46 && // F
+    bytes[4] === 0x2d // -
+  );
+}
+
+function looksLikeBinaryBuffer(bytes: Uint8Array): boolean {
+  const sampleLen = Math.min(bytes.byteLength, 2048);
+  let controlBytes = 0;
+  for (let i = 0; i < sampleLen; i += 1) {
+    const b = bytes[i] ?? 0;
+    if (b === 0) return true;
+    if (b < 9 || (b > 13 && b < 32)) controlBytes += 1;
+  }
+  return sampleLen > 0 && controlBytes / sampleLen > 0.15;
+}
+
+function isSupportedTextMime(mime: string): boolean {
+  if (!mime) return false;
+  if (mime.startsWith("text/")) return true;
+  return (
+    mime === "application/json" ||
+    mime === "application/ld+json" ||
+    mime === "application/xml" ||
+    mime === "application/xhtml+xml" ||
+    mime === "application/rss+xml" ||
+    mime === "application/atom+xml" ||
+    mime === "application/javascript" ||
+    mime === "application/ecmascript"
+  );
+}
+
+function isHtmlLikeMime(mime: string): boolean {
+  return mime === "text/html" || mime === "application/xhtml+xml";
+}
+
+function isXmlLikeMime(mime: string): boolean {
+  return (
+    mime === "application/xml" ||
+    mime === "application/rss+xml" ||
+    mime === "application/atom+xml" ||
+    mime === "text/xml"
+  );
+}
+
+function buildSnippetFallback(
+  snippet: string,
+  maxChars: number,
+): { excerpt: string; excerptSource: DeepResearchExcerptSource } {
+  const cleanSnippet = snippet.trim().slice(0, maxChars);
+  return {
+    excerpt: cleanSnippet,
+    excerptSource: cleanSnippet ? "snippet" : "none",
+  };
+}
+
 /**
  * Parallel multi-query web search + deduplicated concurrent page content extraction.
- * Designed to replace slow serial search/fetch loops during deep product, market,
- * or technical research.
+ * Separates HTTP outcome, text extraction quality, and excerpt provenance, and distinguishes
+ * complete, partial, valid empty, and failed research outcomes.
  */
 export async function runDeepResearch(
   params: {
@@ -694,6 +1286,7 @@ export async function runDeepResearch(
     maxSources?: number;
     maxCharsPerSource?: number;
     providerOverride?: WebSearchProvider;
+    fallbackPolicy?: WebSearchFallbackPolicy;
     signal: AbortSignal;
   },
   deps: WebSearchRuntimeDeps = {},
@@ -703,9 +1296,14 @@ export async function runDeepResearch(
     throw new Error("topic cannot be empty.");
   }
 
+  const uniqueExplicit = deduplicateExplicitQueries(params.queries ?? []);
+  const droppedQueries =
+    uniqueExplicit.length > MAX_DEEP_RESEARCH_QUERIES ? uniqueExplicit.slice(MAX_DEEP_RESEARCH_QUERIES) : [];
   const queriesRun = buildDeepResearchQueries(topic, params.queries);
   const maxSources = Math.min(8, Math.max(1, Math.floor(params.maxSources ?? 5)));
   const maxCharsPerSource = Math.min(8_000, Math.max(800, Math.floor(params.maxCharsPerSource ?? 4_000)));
+  const fallbackPolicy: WebSearchFallbackPolicy =
+    params.fallbackPolicy ?? deps.serverSettings?.webSearchFallbackPolicy ?? "allow_fallback";
   const fetchFn = deps.fetchFn ?? safePublicFetch;
 
   // 1. Run all search sub-queries in parallel
@@ -717,6 +1315,7 @@ export async function runDeepResearch(
           query: q,
           maxResults: 6,
           providerOverride: params.providerOverride,
+          fallbackPolicy,
           searchDepth: "advanced",
           signal: qSignal,
         },
@@ -727,7 +1326,8 @@ export async function runDeepResearch(
 
   const providersUsedSet = new Set<string>();
   const synthesizedAnswers: Array<{ query: string; provider: string; answer: string }> = [];
-  const failedQueries: Array<{ query: string; error: string }> = [];
+  const failedQueries: DeepResearchFailedQuery[] = [];
+  const queryAttempts: DeepResearchQueryAttemptSummary[] = [];
   const rankedUrls = new Map<
     string,
     {
@@ -742,14 +1342,36 @@ export async function runDeepResearch(
   searchSettled.forEach((outcome, qIdx) => {
     const query = queriesRun[qIdx] ?? topic;
     if (outcome.status === "rejected") {
-      failedQueries.push({
-        query,
-        error: outcome.reason instanceof Error ? outcome.reason.message : String(outcome.reason),
-      });
+      const err = outcome.reason;
+      if (err instanceof WebSearchError) {
+        failedQueries.push({
+          query,
+          error: sanitizeTelemetryReason(err.message, query),
+          kind: err.kind,
+          provider: err.provider,
+          ...(err.httpStatus !== undefined ? { httpStatus: err.httpStatus } : {}),
+        });
+        queryAttempts.push({
+          query,
+          status: "failed",
+          attempts: err.attempts,
+        });
+      } else {
+        const msg = sanitizeTelemetryReason(err instanceof Error ? err.message : String(err), query);
+        failedQueries.push({ query, error: msg });
+        queryAttempts.push({ query, status: "failed", attempts: [] });
+      }
       return;
     }
     const res = outcome.value;
     providersUsedSet.add(res.providerUsed);
+    queryAttempts.push({
+      query,
+      status: res.status,
+      providerUsed: res.providerUsed,
+      ...(res.fallbackFrom ? { fallbackFrom: res.fallbackFrom } : {}),
+      attempts: res.attempts,
+    });
     if (res.answer) {
       synthesizedAnswers.push({ query, provider: res.providerUsed, answer: res.answer });
     }
@@ -793,53 +1415,175 @@ export async function runDeepResearch(
           headers: { "User-Agent": "SapBot/1.0" },
           signal: fetchSignal,
         });
+        const contentType = normalizeMimeType(res.headers.get("content-type"));
         if (!res.ok) {
+          const fallback = buildSnippetFallback(candidate.snippet, maxCharsPerSource);
           return {
             index: idx + 1,
             title: candidate.title,
             url: finalUrl.toString(),
             snippet: candidate.snippet,
-            excerpt: candidate.snippet,
+            excerpt: fallback.excerpt,
             fetchStatus: "failed",
+            httpStatus: res.status,
+            ...(contentType ? { contentType } : {}),
+            extractionStatus: "failed",
+            excerptSource: fallback.excerptSource,
             fetchError: `HTTP ${res.status}`,
             matchedQueries: Array.from(candidate.matchedQueries),
           };
         }
-        const rawBody = await readCappedResponseText(res, Math.max(128 * 1024, maxCharsPerSource * 4));
-        const contentType = res.headers.get("content-type") ?? "";
-        const cleanText = contentType.includes("html")
-          ? stripHtmlToCleanText(rawBody)
-          : stripUnsafeInvisibleUnicode(rawBody).sanitized;
+
+        const isDeclaredPdf = contentType === "application/pdf";
+        const maxBytes = isDeclaredPdf
+          ? Math.min(2 * 1024 * 1024, Math.max(512 * 1024, maxCharsPerSource * 16))
+          : Math.min(512 * 1024, Math.max(128 * 1024, maxCharsPerSource * 4));
+        const rawBytes = await readCappedResponseBytes(res, maxBytes);
+        const isPdf = isDeclaredPdf || isPdfMagicBytes(rawBytes);
+
+        if (isPdf) {
+          const extractedRaw = await extractTextFromPdfBuffer(Buffer.from(rawBytes));
+          const extracted = stripUnsafeInvisibleUnicode(extractedRaw).sanitized.trim();
+          if (extracted && !extracted.startsWith("%PDF-")) {
+            return {
+              index: idx + 1,
+              title: candidate.title,
+              url: finalUrl.toString(),
+              snippet: candidate.snippet,
+              excerpt: extracted.slice(0, maxCharsPerSource),
+              fetchStatus: "ok",
+              httpStatus: res.status,
+              contentType: contentType || "application/pdf",
+              extractionStatus: "extracted",
+              excerptSource: "pdf",
+              matchedQueries: Array.from(candidate.matchedQueries),
+            };
+          }
+          const fallback = buildSnippetFallback(candidate.snippet, maxCharsPerSource);
+          return {
+            index: idx + 1,
+            title: candidate.title,
+            url: finalUrl.toString(),
+            snippet: candidate.snippet,
+            excerpt: fallback.excerpt,
+            fetchStatus: "unsupported",
+            httpStatus: res.status,
+            contentType: contentType || "application/pdf",
+            extractionStatus: "unsupported",
+            excerptSource: fallback.excerptSource,
+            fetchError: "PDF document contained no extractable text (unsupported or image-only PDF).",
+            matchedQueries: Array.from(candidate.matchedQueries),
+          };
+        }
+
+        const supportedText =
+          isSupportedTextMime(contentType) || (!contentType && !looksLikeBinaryBuffer(rawBytes));
+        if (!supportedText) {
+          const fallback = buildSnippetFallback(candidate.snippet, maxCharsPerSource);
+          return {
+            index: idx + 1,
+            title: candidate.title,
+            url: finalUrl.toString(),
+            snippet: candidate.snippet,
+            excerpt: fallback.excerpt,
+            fetchStatus: "unsupported",
+            httpStatus: res.status,
+            ...(contentType ? { contentType } : {}),
+            extractionStatus: "unsupported",
+            excerptSource: fallback.excerptSource,
+            fetchError: `Unsupported content type (${contentType || "binary"}).`,
+            matchedQueries: Array.from(candidate.matchedQueries),
+          };
+        }
+
+        const rawText = new TextDecoder("utf-8", { fatal: false }).decode(rawBytes);
+        const cleanText =
+          isHtmlLikeMime(contentType) || isXmlLikeMime(contentType)
+            ? stripHtmlToCleanText(rawText)
+            : stripUnsafeInvisibleUnicode(rawText).sanitized.trim();
+
+        if (!cleanText) {
+          const fallback = buildSnippetFallback(candidate.snippet, maxCharsPerSource);
+          return {
+            index: idx + 1,
+            title: candidate.title,
+            url: finalUrl.toString(),
+            snippet: candidate.snippet,
+            excerpt: fallback.excerpt,
+            fetchStatus: "empty",
+            httpStatus: res.status,
+            ...(contentType ? { contentType } : {}),
+            extractionStatus: "empty",
+            excerptSource: fallback.excerptSource,
+            fetchError: "HTTP 200 response contained no extractable text.",
+            matchedQueries: Array.from(candidate.matchedQueries),
+          };
+        }
+
         return {
           index: idx + 1,
           title: candidate.title,
           url: finalUrl.toString(),
           snippet: candidate.snippet,
-          excerpt: (cleanText || candidate.snippet).slice(0, maxCharsPerSource),
+          excerpt: cleanText.slice(0, maxCharsPerSource),
           fetchStatus: "ok",
+          httpStatus: res.status,
+          ...(contentType ? { contentType } : {}),
+          extractionStatus: "extracted",
+          excerptSource: "page",
           matchedQueries: Array.from(candidate.matchedQueries),
         };
       } catch (err) {
+        const fallback = buildSnippetFallback(candidate.snippet, maxCharsPerSource);
         return {
           index: idx + 1,
           title: candidate.title,
           url: candidate.url,
           snippet: candidate.snippet,
-          excerpt: candidate.snippet,
+          excerpt: fallback.excerpt,
           fetchStatus: "failed",
-          fetchError: err instanceof Error ? err.message : String(err),
+          extractionStatus: "failed",
+          excerptSource: fallback.excerptSource,
+          fetchError: sanitizeTelemetryReason(err instanceof Error ? err.message : String(err)),
           matchedQueries: Array.from(candidate.matchedQueries),
         };
       }
     }),
   );
 
+  const sourceSummary = {
+    total: fetchedSources.length,
+    extracted: fetchedSources.filter((s) => s.extractionStatus === "extracted").length,
+    empty: fetchedSources.filter((s) => s.extractionStatus === "empty").length,
+    unsupported: fetchedSources.filter((s) => s.extractionStatus === "unsupported").length,
+    failed: fetchedSources.filter((s) => s.extractionStatus === "failed").length,
+    snippetFallback: fetchedSources.filter((s) => s.excerptSource === "snippet").length,
+  };
+
+  let status: DeepResearchResponse["status"];
+  if (failedQueries.length === queriesRun.length) {
+    status = "failed";
+  } else if (failedQueries.length > 0) {
+    status = "partial";
+  } else if (fetchedSources.length === 0 && synthesizedAnswers.length === 0) {
+    status = "empty";
+  } else if (fetchedSources.some((s) => s.extractionStatus !== "extracted")) {
+    status = "partial";
+  } else {
+    status = "complete";
+  }
+
   return {
     topic,
+    status,
+    fallbackPolicy,
     queriesRun,
+    ...(droppedQueries.length > 0 ? { droppedQueries } : {}),
     providersUsed: Array.from(providersUsedSet),
     synthesizedAnswers,
     sources: fetchedSources,
+    sourceSummary,
     failedQueries,
+    queryAttempts,
   };
 }
