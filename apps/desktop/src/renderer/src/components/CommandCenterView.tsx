@@ -14,7 +14,7 @@ import {
   Users,
 } from "lucide-react";
 import type React from "react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useI18n } from "../i18n";
 import { DailyBriefPanel } from "./DailyBriefPanel";
 import { EvalSuitePanel } from "./EvalSuitePanel";
@@ -35,6 +35,8 @@ export function CommandCenterView({
   onOpenAgentChat,
   onFlash,
 }: CommandCenterViewProps): React.JSX.Element {
+  const onFlashRef = useRef(onFlash);
+  onFlashRef.current = onFlash;
   const { t } = useI18n();
   const [activeTab, setActiveTab] = useState<
     "overview" | "brief" | "multi-host" | "swarm" | "evals" | "memory-graph"
@@ -58,11 +60,11 @@ export function CommandCenterView({
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       setLoadError(msg);
-      onFlash(msg);
+      onFlashRef.current(msg);
     } finally {
       setLoading(false);
     }
-  }, [onFlash]);
+  }, []);
 
   useEffect(() => {
     const onVisibilityChange = () => {

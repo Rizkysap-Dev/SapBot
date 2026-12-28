@@ -306,6 +306,11 @@ function extractHttpError(status: number, data: unknown, fallbackText?: string):
   return `HTTP ${status}`;
 }
 
+function reconnectDelayMs(attempt: number, initialMs: number, capMs: number): number {
+  const base = Math.min(capMs, initialMs * 2 ** Math.min(attempt, 5));
+  return Math.min(capMs, Math.round(base * (0.8 + Math.random() * 0.4)));
+}
+
 export class DesktopRemoteManager {
   readonly #storePath: string;
   readonly #localOrchestrator: SapBotOrchestrator | null;
@@ -321,6 +326,7 @@ export class DesktopRemoteManager {
   #wsPongTimer: ReturnType<typeof setTimeout> | null = null;
   #wsReconnectTimer: ReturnType<typeof setTimeout> | null = null;
   #reconnectAttempt = 0;
+  #lastConnectionStateKey: string | null = null;
 
   #macNodeWs: WebSocket | null = null;
   #macNodeHeartbeat: ReturnType<typeof setInterval> | null = null;
@@ -329,6 +335,7 @@ export class DesktopRemoteManager {
   #macNodeConnectedAt: string | null = null;
   #macNodeLastHeartbeatAt: string | null = null;
   #macNodeConnectSeq = 0;
+  #macNodeReconnectAttempt = 0;
 
   #rdWs: WebSocket | null = null;
   #rdHeartbeat: ReturnType<typeof setInterval> | null = null;
@@ -446,6 +453,9 @@ export class DesktopRemoteManager {
 
   #emitState(): void {
     const snapshot = this.getConnectionState();
+    const key = JSON.stringify(snapshot);
+    if (key === this.#lastConnectionStateKey) return;
+    this.#lastConnectionStateKey = key;
     for (const listener of this.#stateListeners) {
       try {
         listener(snapshot);
@@ -1462,6 +1472,7 @@ export class DesktopRemoteManager {
     const seq = ++this.#connectSeq;
     this.#stopSocket();
     this.#reconnectAttempt = 0;
+    this.#macNodeReconnectAttempt = 0;
     this.#remoteAgentSummaries.clear();
     this.#remotePendingInteractionIds.clear();
     this.#remoteEstopStatus = {
@@ -1962,6 +1973,7 @@ export class DesktopRemoteManager {
     );
 
     if (!shouldConnect) {
+      this.#macNodeReconnectAttempt = 0;
       this.#stopMacNodeSocket();
       this.#emitMacNodeState();
       return;
@@ -1989,7 +2001,7 @@ export class DesktopRemoteManager {
     void this.#connectMacNodeSocket();
   }
 
-  #scheduleMacNodeReconnect(delayMs = 3_500): void {
+  #scheduleMacNodeReconnect(): void {
     const curCfg = this.getMacNodeConfig();
     if (
       !curCfg.enabled ||
@@ -2001,6 +2013,7 @@ export class DesktopRemoteManager {
       return;
     }
     if (this.#macNodeReconnectTimer) return;
+    const delayMs = reconnectDelayMs(this.#macNodeReconnectAttempt++, 2_000, 30_000);
     this.#macNodeReconnectTimer = setTimeout(() => {
       this.#macNodeReconnectTimer = null;
       this.#syncMacNodeConnection();
@@ -2100,6 +2113,8 @@ export class DesktopRemoteManager {
 
       ws.onmessage = (event) => {
         if (this.#macNodeWs !== ws) return;
+        // A rejected handshake can still fire onopen. Only reset after the server responds.
+        this.#macNodeReconnectAttempt = 0;
         this.#clearMacNodePongTimer();
         const text = decodeWsTextData(event.data);
         this.#macNodeLastHeartbeatAt = new Date().toISOString();
@@ -2136,12 +2151,12 @@ export class DesktopRemoteManager {
         }
       };
 
-      ws.onclose = () => {
-        if (this.#macNodeWs === ws) {
-          this.#stopMacNodeSocket();
-          this.#emitMacNodeState();
-          this.#scheduleMacNodeReconnect();
-        }
+      ws.onclose = (event) => {
+        if (this.#macNodeWs !== ws) return;
+        this.#stopMacNodeSocket();
+        this.#emitMacNodeState();
+        if (event.code === 4001 || event.code === 4003) return;
+        this.#scheduleMacNodeReconnect();
       };
 
       ws.onerror = () => {
@@ -2157,8 +2172,7 @@ export class DesktopRemoteManager {
   #scheduleReconnect(seq: number): void {
     if (seq !== this.#connectSeq || this.#state.activeServerId === "local") return;
     if (this.#wsReconnectTimer) return;
-    const delayMs = Math.min(20_000, 1000 * 2 ** Math.min(5, this.#reconnectAttempt));
-    this.#reconnectAttempt += 1;
+    const delayMs = reconnectDelayMs(this.#reconnectAttempt++, 1_000, 20_000);
     this.#wsReconnectTimer = setTimeout(() => {
       this.#wsReconnectTimer = null;
       if (seq !== this.#connectSeq || this.#state.activeServerId === "local") return;

@@ -1,7 +1,7 @@
 import type { MultiHostOverviewSnapshot } from "@sapbot/contracts";
 import { ArrowRightLeft, Cloud, Laptop, RefreshCw, ShieldAlert } from "lucide-react";
 import type React from "react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useI18n } from "../i18n";
 import { K3StatusDot } from "./ui/HorizonPrimitives";
 
@@ -10,6 +10,8 @@ interface MultiHostCockpitPanelProps {
 }
 
 export function MultiHostCockpitPanel({ onFlash }: MultiHostCockpitPanelProps): React.JSX.Element {
+  const onFlashRef = useRef(onFlash);
+  onFlashRef.current = onFlash;
   const { t } = useI18n();
   const [hosts, setHosts] = useState<MultiHostOverviewSnapshot[]>([]);
   const [loading, setLoading] = useState(true);
@@ -39,11 +41,11 @@ export function MultiHostCockpitPanel({ onFlash }: MultiHostCockpitPanelProps): 
       const snapshots = await api.probeAllHostsOverview();
       setHosts(snapshots);
     } catch (err) {
-      onFlash(err instanceof Error ? err.message : String(err));
+      onFlashRef.current(err instanceof Error ? err.message : String(err));
     } finally {
       setLoading(false);
     }
-  }, [onFlash, t]);
+  }, [t]);
 
   useEffect(() => {
     void loadHosts();

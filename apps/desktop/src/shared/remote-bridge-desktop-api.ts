@@ -360,6 +360,22 @@ export function createRemoteBridgeDesktopApi(transport: RemoteBridgeTransport): 
   let cachedSpeechModel: PersonalSettings["speechModel"] | null = null;
   let activePlayback: { stop: () => void } | null = null;
   let lastActiveServerId: string | null = null;
+  let settingsEpoch = 0;
+  let lastSync: { key: string } | null = null;
+
+  const syncLocalSettings = (settings: Partial<PersonalSettings>) => {
+    if (!transport.syncLocalPersonalSettings) return;
+    const synced = extractSyncedRemotePersonalSettings(settings);
+    if (Object.keys(synced).length === 0) return;
+    const key = JSON.stringify(synced);
+    if (lastSync?.key === key) return;
+    // Mark pending writes too. A failed write can be retried by the next read.
+    const write = { key };
+    lastSync = write;
+    void transport.syncLocalPersonalSettings(synced).catch(() => {
+      if (lastSync === write) lastSync = null;
+    });
+  };
 
   const getSessionPin = (): string | null =>
     transport.getSessionAdminPin ? transport.getSessionAdminPin() : localSessionAdminPin;
@@ -370,8 +386,10 @@ export function createRemoteBridgeDesktopApi(transport: RemoteBridgeTransport): 
   };
 
   transport.onConnectionState?.((connState) => {
-    if (lastActiveServerId !== null && lastActiveServerId !== connState.activeServerId) {
-      setSessionPin(null);
+    if (lastActiveServerId !== connState.activeServerId) {
+      if (lastActiveServerId !== null) setSessionPin(null);
+      settingsEpoch++;
+      lastSync = null;
     }
     lastActiveServerId = connState.activeServerId;
   });
@@ -791,29 +809,21 @@ export function createRemoteBridgeDesktopApi(transport: RemoteBridgeTransport): 
       (await req<{ deleted: boolean }>("DELETE", `/api/agent-data/tables/${enc(tableName)}`)).deleted,
 
     getPersonalSettings: async () => {
+      const epoch = settingsEpoch;
       const settings = (await req<{ settings: PersonalSettings }>("GET", "/api/settings/personal")).settings;
-      if (settings?.speechModel) {
-        cachedSpeechModel = settings.speechModel;
-      }
-      if (transport.syncLocalPersonalSettings) {
-        const synced = extractSyncedRemotePersonalSettings(settings);
-        if (Object.keys(synced).length > 0) {
-          void transport.syncLocalPersonalSettings(synced).catch(() => {});
-        }
+      if (epoch === settingsEpoch) {
+        if (settings?.speechModel) cachedSpeechModel = settings.speechModel;
+        syncLocalSettings(settings);
       }
       return settings;
     },
     updatePersonalSettings: async (patch) => {
+      const epoch = settingsEpoch;
       const updated = (await req<{ settings: PersonalSettings }>("PATCH", "/api/settings/personal", patch))
         .settings;
-      if (updated?.speechModel) {
-        cachedSpeechModel = updated.speechModel;
-      }
-      if (transport.syncLocalPersonalSettings) {
-        const localPatch = extractSyncedRemotePersonalSettings(patch);
-        if (Object.keys(localPatch).length > 0) {
-          void transport.syncLocalPersonalSettings(localPatch).catch(() => {});
-        }
+      if (epoch === settingsEpoch) {
+        if (updated?.speechModel) cachedSpeechModel = updated.speechModel;
+        syncLocalSettings(patch);
       }
       return updated;
     },

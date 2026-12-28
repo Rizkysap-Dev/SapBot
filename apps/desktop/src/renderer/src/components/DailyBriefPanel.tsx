@@ -12,7 +12,7 @@ import {
   Trash2,
 } from "lucide-react";
 import type React from "react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useI18n } from "../i18n";
 import { K3Checkbox } from "./K3Primitives.js";
 import { MarkdownBody } from "./MarkdownBody.js";
@@ -41,6 +41,8 @@ function parseTimeInput(
 }
 
 export function DailyBriefPanel({ onFlash }: DailyBriefPanelProps): React.JSX.Element {
+  const onFlashRef = useRef(onFlash);
+  onFlashRef.current = onFlash;
   const { t, language } = useI18n();
   const [loading, setLoading] = useState(true);
   const [generating, setGenerating] = useState(false);
@@ -66,11 +68,11 @@ export function DailyBriefPanel({ onFlash }: DailyBriefPanelProps): React.JSX.El
         prev && briefList.some((b) => b.id === prev) ? prev : (briefList[0]?.id ?? null),
       );
     } catch (err) {
-      onFlash(err instanceof Error ? err.message : String(err));
+      onFlashRef.current(err instanceof Error ? err.message : String(err));
     } finally {
       setLoading(false);
     }
-  }, [onFlash]);
+  }, []);
 
   useEffect(() => {
     void loadData();

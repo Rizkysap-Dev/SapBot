@@ -63,6 +63,7 @@ const state = {
   drawerOpen: false,
   inspectorCollapsed: false,
   ws: null,
+  wsConnectSeq: 0,
   wsReconnectTimer: null,
   wsReconnectAttempts: 0,
   estopEngaged: false,
@@ -723,6 +724,8 @@ async function api(method, path, body, opts) {
   };
 
   let { res, data } = await executeOnce();
+  // A superseded ticket response must not sign out a newer session.
+  if (options.isCurrent && !options.isCurrent()) return;
   if (!res.ok) {
     if (res.status === 401 && state.token) {
       disconnectSession("Session expired or unauthorized. Please sign in again.");
@@ -764,7 +767,7 @@ async function api(method, path, body, opts) {
         throw new Error(data.error || "Request failed (" + res.status + ")");
       }
     }
-    throw new Error(errMsg);
+    throw Object.assign(new Error(errMsg), { status: res.status });
   }
   return data;
 }
@@ -808,11 +811,11 @@ function disconnectSession(reason) {
   localStorage.removeItem(STORAGE_TOKEN_KEY);
   sessionStorage.removeItem(STORAGE_TOKEN_KEY);
   setDrawerOpen(false);
-  if (state.ws) {
-    try { state.ws.close(); } catch {}
-    state.ws = null;
-  }
+  state.wsConnectSeq += 1;
+  state.wsReconnectAttempts = 0;
   clearTimeout(state.wsReconnectTimer);
+  state.wsReconnectTimer = null;
+  closeWebSocket();
   $("console-view").classList.add("hidden");
   $("auth-view").classList.remove("hidden");
   if (reason) showAuthError(reason);
@@ -854,38 +857,70 @@ function updateWsUi(status, attempt = 0) {
   }
 }
 
+function closeWebSocket() {
+  const ws = state.ws;
+  if (!ws) return;
+  state.ws = null;
+  ws.onopen = ws.onmessage = ws.onclose = null;
+  try { ws.close(); } catch {}
+}
+
+function scheduleWsReconnect(seq) {
+  if (seq !== state.wsConnectSeq || !state.token) return;
+  clearTimeout(state.wsReconnectTimer);
+  const base = Math.min(30000, 1500 * 2 ** Math.min(state.wsReconnectAttempts, 5));
+  const delay = Math.min(30000, Math.round(base * (0.8 + Math.random() * 0.4)));
+  state.wsReconnectAttempts += 1;
+  updateWsUi("reconnecting", state.wsReconnectAttempts);
+  state.wsReconnectTimer = setTimeout(() => {
+    if (seq === state.wsConnectSeq) void connectWebSocket();
+  }, delay);
+}
+
 async function connectWebSocket() {
-  if (!state.token) return;
-  if (state.ws) {
-    try { state.ws.close(); } catch {}
-    state.ws = null;
-  }
+  clearTimeout(state.wsReconnectTimer);
+  state.wsReconnectTimer = null;
+  const seq = ++state.wsConnectSeq;
+  closeWebSocket();
+  const token = state.token;
+  if (!token) return;
+  const isCurrent = () => seq === state.wsConnectSeq && token === state.token;
   try {
-    const ticketRes = await api("POST", "/api/auth/ws-ticket", {});
+    const ticketRes = await api("POST", "/api/auth/ws-ticket", {}, { isCurrent, skipPinPrompt: true });
+    if (!isCurrent()) return;
+    if (!ticketRes?.ticket) throw new Error("Missing WebSocket ticket");
     const proto = location.protocol === "https:" ? "wss:" : "ws:";
     const ws = new WebSocket(proto + "//" + location.host + "/ws?ticket=" + encodeURIComponent(ticketRes.ticket));
     state.ws = ws;
     ws.onopen = () => {
+      if (state.ws !== ws) return;
+      clearTimeout(state.wsReconnectTimer);
+      state.wsReconnectTimer = null;
       state.wsReconnectAttempts = 0;
       updateWsUi("live");
     };
     ws.onmessage = (ev) => {
+      if (state.ws !== ws) return;
       try {
         handleWsEvent(JSON.parse(ev.data));
       } catch {}
     };
-    ws.onclose = () => {
-      if (state.token) {
-        state.wsReconnectAttempts += 1;
-        updateWsUi("reconnecting", state.wsReconnectAttempts);
-        clearTimeout(state.wsReconnectTimer);
-        state.wsReconnectTimer = setTimeout(() => void connectWebSocket(), 4000);
-      } else {
+    ws.onclose = (ev) => {
+      if (state.ws !== ws) return;
+      state.ws = null;
+      if (ev.code === 4001 || !state.token) {
         updateWsUi("http");
+        return;
       }
+      scheduleWsReconnect(seq);
     };
-  } catch {
-    updateWsUi("http");
+  } catch (err) {
+    if (!isCurrent()) return;
+    if (err.status >= 400 && err.status < 500 && err.status !== 408 && err.status !== 429) {
+      updateWsUi("http");
+      return;
+    }
+    scheduleWsReconnect(seq);
   }
 }
 
