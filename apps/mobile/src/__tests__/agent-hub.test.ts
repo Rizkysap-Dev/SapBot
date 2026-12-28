@@ -76,3 +76,72 @@ describe("Mobile agent and channel refresh", () => {
     expect(result.channels[0].name).toBe("latest");
   });
 });
+
+describe("Mobile approval refresh", () => {
+  it("keeps new requests once and removes resolved requests during loading", () => {
+    expect(run("approval-events").requests).toEqual(["other", "new"]);
+  });
+  it("preserves live draft status and newest-first order without duplicates", () => {
+    expect(run("approval-events").drafts).toEqual([
+      ["new", "pending"],
+      ["item", "expired"],
+      ["other", "pending"],
+    ]);
+  });
+  it("keeps a locally resolved interaction out of a late response", () => {
+    expect(run("approval-local").requests).toEqual(["other"]);
+  });
+  it("keeps the approved draft and corresponding agent together", () => {
+    const result = run("approval-local");
+    expect(result.drafts).toEqual([
+      ["item", "approved"],
+      ["other", "pending"],
+    ]);
+    expect(result.agent).toBe("approved");
+  });
+  for (const trigger of ["manual", "resume"]) {
+    it(`keeps the latest requests after a ${trigger} refresh`, () => {
+      expect(run(`approval-${trigger}`).requests).toEqual(["latest"]);
+    });
+    it(`reloads drafts on a ${trigger} refresh even with a connected socket`, () => {
+      expect(run(`approval-${trigger}`).drafts).toEqual([["latest", "pending"]]);
+    });
+  }
+  it("ignores failures from superseded approval reads", () => {
+    expect(run("approval-error").failures).toBe(0);
+  });
+  it("still reports a current draft error while refreshing requests", () => {
+    const result = run("approval-unavailable");
+    expect(result.sawError).toBe(true);
+    expect(result.requests).toEqual(["latest"]);
+    expect(result.drafts).toHaveLength(2);
+  });
+  it("allows a manual refresh on hosts without the draft endpoint", () => {
+    const result = run("approval-legacy");
+    expect(result.draftReads).toBe(2);
+    expect(result.sawError).toBe(false);
+    expect(result.requests).toEqual(["latest"]);
+  });
+  it("rejects obsolete reads and decisions after switching away and back", () => {
+    const result = run("approval-switch");
+    expect(result.submissions).toBe(0);
+    expect(result.interactionReads).toBe(3);
+    expect(result.draftReads).toBe(3);
+  });
+  it("does not report a previous host's decision as a success on the new host", () => {
+    const result = run("approval-inflight");
+    expect(result.staleResult).toBe(false);
+    expect(result.agent).toBe("latest");
+  });
+  it("dismisses the hub PIN retry when the request is resolved elsewhere", () => {
+    const result = run("approval-pin");
+    expect(result.prompted).toBe(true);
+    expect(result.pinVisible).toBe(false);
+  });
+  it("dismisses the hub PIN prompt when a governance proposal is invalidated", () => {
+    const result = run("approval-draft-pin");
+    expect(result.prompted).toBe(true);
+    expect(result.pinVisible).toBe(false);
+    expect(result.submissions).toBe(0);
+  });
+});

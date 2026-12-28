@@ -37,6 +37,9 @@ export function useLiveList<T extends { id: string }>() {
         // A live update may have reached us before the create response.
         apply((rows) => (rows.some((row) => row.id === item.id) ? rows : [...rows, item]));
       },
+      prepend(item: T) {
+        apply((rows) => [item, ...rows.filter((row) => row.id !== item.id)]);
+      },
       upsert(item: T) {
         apply((rows) =>
           rows.some((row) => row.id === item.id)
