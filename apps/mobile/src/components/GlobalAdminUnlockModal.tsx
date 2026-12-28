@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
@@ -74,6 +74,7 @@ export function GlobalAdminUnlockModal() {
   const pinLock = useOptionalAppPinLock();
   const {
     host,
+    client,
     pendingAdminPinChallenge,
     resolveAdminPinChallenge,
     biometricAdminPinAvailable,
@@ -89,6 +90,10 @@ export function GlobalAdminUnlockModal() {
   const [saveForBiometric, setSaveForBiometric] = useState(true);
   const [busy, setBusy] = useState(false);
   const [errorText, setErrorText] = useState<string | null>(null);
+  const mountedRef = useRef(true);
+  const sessionRef = useRef(0);
+  const busySessionRef = useRef<number | null>(null);
+  const userTouchedSaveBiometricRef = useRef(false);
   const autoPromptedIdRef = useRef<string | null>(null);
 
   const visible = pendingAdminPinChallenge !== null && !(pinLock?.locked ?? false);
@@ -97,111 +102,227 @@ export function GlobalAdminUnlockModal() {
   const isCritical = pendingAdminPinChallenge?.tier === "critical";
   const ttlMinutes = adminUnlockStatus?.ttlMinutes ?? 30;
 
+  const canBiometricRef = useRef(canBiometric);
+  canBiometricRef.current = canBiometric;
+  const hasStoredBiometricAdminPinRef = useRef(hasStoredBiometricAdminPin);
+  hasStoredBiometricAdminPinRef.current = hasStoredBiometricAdminPin;
+  const biometricLabelRef = useRef(biometricLabel);
+  biometricLabelRef.current = biometricLabel;
+  const languageRef = useRef(language);
+  languageRef.current = language;
+  const pinLockRef = useRef(pinLock);
+  pinLockRef.current = pinLock;
+  const hostActionsRef = useRef({
+    resolveAdminPinChallenge,
+    saveBiometricAdminPin,
+    unlockBiometricAdminPin,
+    unlockAdminSession,
+    setSessionAdminPin,
+  });
+  hostActionsRef.current = {
+    resolveAdminPinChallenge,
+    saveBiometricAdminPin,
+    unlockBiometricAdminPin,
+    unlockAdminSession,
+    setSessionAdminPin,
+  };
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      sessionRef.current += 1;
+      busySessionRef.current = null;
+    };
+  }, []);
+
+  useLayoutEffect(() => {
+    sessionRef.current += 1;
+    busySessionRef.current = null;
+    userTouchedSaveBiometricRef.current = false;
+    setBusy(false);
+    setPinInput("");
+    setErrorText(null);
+    setSaveForBiometric(canBiometricRef.current && !hasStoredBiometricAdminPinRef.current);
+    if (!visible || !pendingAdminPinChallenge?.id) {
+      autoPromptedIdRef.current = null;
+    }
+  }, [visible, client, host?.id, pendingAdminPinChallenge?.id]);
+
+  useEffect(() => {
+    if (!userTouchedSaveBiometricRef.current) {
+      setSaveForBiometric(canBiometric && !hasStoredBiometricAdminPin);
+    }
+  }, [canBiometric, hasStoredBiometricAdminPin]);
+
+  const verifyAndResolvePin = useCallback(
+    async (
+      session: number,
+      rawPin: string,
+      options: { fromBiometric: boolean; shouldSaveBiometric: boolean },
+    ): Promise<boolean> => {
+      const isCurrentSession = () => mountedRef.current && sessionRef.current === session;
+      const {
+        unlockAdminSession: activeUnlockAdminSession,
+        setSessionAdminPin: activeSetSessionAdminPin,
+        saveBiometricAdminPin: activeSaveBiometricAdminPin,
+        resolveAdminPinChallenge: activeResolveAdminPinChallenge,
+      } = hostActionsRef.current;
+      const cleanPin = rawPin.trim();
+      if (cleanPin.length < 4) {
+        if (isCurrentSession()) {
+          setErrorText(
+            languageRef.current === "en"
+              ? "Admin PIN must be at least 4 characters."
+              : "PIN Admin minimal 4 karakter.",
+          );
+        }
+        return false;
+      }
+      let sessionUnlocked = false;
+      let pinVerified = false;
+      try {
+        const unlocked = await activeUnlockAdminSession(cleanPin);
+        sessionUnlocked = unlocked.unlocked;
+        pinVerified = true;
+      } catch (err) {
+        if (!isCurrentSession()) return false;
+        const isLegacyMissingEndpoint =
+          err instanceof BridgeHttpError && (err.status === 404 || err.status === 405 || err.status === 501);
+        if (!isLegacyMissingEndpoint) {
+          setErrorText(
+            err instanceof Error && err.message
+              ? err.message
+              : languageRef.current === "en"
+                ? "Failed to verify Admin PIN."
+                : "Gagal memverifikasi PIN Admin.",
+          );
+          triggerHaptic("error");
+          return false;
+        }
+        // Older hosts without /api/admin/unlock (404/405/501) still accept X-SapBot-Admin-Pin directly.
+      }
+      if (!isCurrentSession()) return false;
+      activeSetSessionAdminPin(cleanPin);
+      if (pinVerified && !options.fromBiometric && options.shouldSaveBiometric && canBiometricRef.current) {
+        await activeSaveBiometricAdminPin(cleanPin).catch(() => {});
+      }
+      if (!isCurrentSession()) return false;
+      triggerHaptic("success");
+      activeResolveAdminPinChallenge({ pin: cleanPin, sessionUnlocked });
+      return true;
+    },
+    [],
+  );
+
   const completeWithPin = useCallback(
     async (
       rawPin: string,
       options: { fromBiometric: boolean; shouldSaveBiometric: boolean },
     ): Promise<boolean> => {
+      const session = sessionRef.current;
+      if (busySessionRef.current === session) return false;
+      const isCurrentSession = () => mountedRef.current && sessionRef.current === session;
       const cleanPin = rawPin.trim();
       if (cleanPin.length < 4) {
         setErrorText(
-          language === "en" ? "Admin PIN must be at least 4 characters." : "PIN Admin minimal 4 karakter.",
+          languageRef.current === "en"
+            ? "Admin PIN must be at least 4 characters."
+            : "PIN Admin minimal 4 karakter.",
         );
         return false;
       }
+      busySessionRef.current = session;
       setBusy(true);
       setErrorText(null);
-      let sessionUnlocked = false;
       try {
-        try {
-          const unlocked = await unlockAdminSession(cleanPin);
-          sessionUnlocked = unlocked.unlocked;
-        } catch (err) {
-          // Reject wrong PIN or lockout before saving to Keychain.
-          if (err instanceof BridgeHttpError && (err.status === 403 || err.status === 429)) {
-            setErrorText(err.message);
-            triggerHaptic("error");
-            return false;
-          }
-          // Older hosts without /api/admin/unlock (404) still accept X-SapBot-Admin-Pin directly.
-        }
-        setSessionAdminPin(cleanPin);
-        if (!options.fromBiometric && options.shouldSaveBiometric && canBiometric) {
-          await saveBiometricAdminPin(cleanPin).catch(() => {});
-        }
-        triggerHaptic("success");
-        resolveAdminPinChallenge({ pin: cleanPin, sessionUnlocked });
-        return true;
+        return await verifyAndResolvePin(session, cleanPin, options);
       } finally {
-        setBusy(false);
+        if (busySessionRef.current === session) busySessionRef.current = null;
+        if (isCurrentSession()) setBusy(false);
       }
     },
-    [
-      canBiometric,
-      language,
-      resolveAdminPinChallenge,
-      saveBiometricAdminPin,
-      setSessionAdminPin,
-      unlockAdminSession,
-    ],
+    [verifyAndResolvePin],
   );
 
   const triggerBiometricUnlock = useCallback(async () => {
-    if (!canBiometric || !hasStoredBiometricAdminPin || busy) return;
+    const session = sessionRef.current;
+    if (!canBiometricRef.current || !hasStoredBiometricAdminPinRef.current) return;
+    if (busySessionRef.current === session) return;
+    const isCurrentSession = () => mountedRef.current && sessionRef.current === session;
+    const activeUnlockBiometricAdminPin = hostActionsRef.current.unlockBiometricAdminPin;
+    const activePinLock = pinLockRef.current;
+    busySessionRef.current = session;
     setBusy(true);
     setErrorText(null);
     try {
+      const label = biometricLabelRef.current;
       const promptMessage =
-        language === "en"
-          ? `Unlock SapBot Admin with ${biometricLabel}`
-          : `Buka akses Admin SapBot dengan ${biometricLabel}`;
-      const runUnlock = () => unlockBiometricAdminPin(promptMessage);
-      const res = pinLock ? await pinLock.runWithPickerGuard(runUnlock) : await runUnlock();
+        languageRef.current === "en"
+          ? `Unlock SapBot Admin with ${label}`
+          : `Buka akses Admin SapBot dengan ${label}`;
+      const runUnlock = () => activeUnlockBiometricAdminPin(promptMessage);
+      const res = activePinLock ? await activePinLock.runWithPickerGuard(runUnlock) : await runUnlock();
+      if (!isCurrentSession()) return;
       if (res.ok) {
-        await completeWithPin(res.pin, { fromBiometric: true, shouldSaveBiometric: false });
+        await verifyAndResolvePin(session, res.pin, { fromBiometric: true, shouldSaveBiometric: false });
       } else {
         setErrorText(
-          language === "en"
-            ? `${biometricLabel} canceled. Try again or enter Admin PIN below.`
-            : `${biometricLabel} dibatalkan. Coba lagi atau ketik PIN Admin di bawah.`,
+          languageRef.current === "en"
+            ? `${label} canceled. Try again or enter Admin PIN below.`
+            : `${label} dibatalkan. Coba lagi atau ketik PIN Admin di bawah.`,
         );
         triggerHaptic("warning");
       }
+    } catch (err) {
+      if (!isCurrentSession()) return;
+      setErrorText(
+        err instanceof Error && err.message
+          ? err.message
+          : languageRef.current === "en"
+            ? `${biometricLabelRef.current} failed. Enter Admin PIN below.`
+            : `${biometricLabelRef.current} gagal. Ketik PIN Admin di bawah.`,
+      );
+      triggerHaptic("warning");
     } finally {
-      setBusy(false);
+      if (busySessionRef.current === session) busySessionRef.current = null;
+      if (isCurrentSession()) setBusy(false);
     }
-  }, [
-    biometricLabel,
-    busy,
-    canBiometric,
-    completeWithPin,
-    hasStoredBiometricAdminPin,
-    language,
-    pinLock,
-    unlockBiometricAdminPin,
-  ]);
+  }, [verifyAndResolvePin]);
+
+  const triggerBiometricUnlockRef = useRef(triggerBiometricUnlock);
+  triggerBiometricUnlockRef.current = triggerBiometricUnlock;
 
   useEffect(() => {
     if (!visible || !pendingAdminPinChallenge) {
       autoPromptedIdRef.current = null;
       return;
     }
-    setPinInput("");
-    setErrorText(null);
-    setSaveForBiometric(canBiometric && !hasStoredBiometricAdminPin);
-    const challengeKey = `${pendingAdminPinChallenge.id}:${pendingAdminPinChallenge.path}`;
+    const challengeKey = `${host?.id ?? ""}:${pendingAdminPinChallenge.id}:${pendingAdminPinChallenge.path}`;
     if (canBiometric && hasStoredBiometricAdminPin && autoPromptedIdRef.current !== challengeKey) {
       autoPromptedIdRef.current = challengeKey;
+      const session = sessionRef.current;
       const timer = setTimeout(() => {
-        void triggerBiometricUnlock();
+        if (!mountedRef.current || sessionRef.current !== session) return;
+        void triggerBiometricUnlockRef.current();
       }, 120);
       return () => clearTimeout(timer);
     }
     return undefined;
-  }, [visible, pendingAdminPinChallenge, canBiometric, hasStoredBiometricAdminPin, triggerBiometricUnlock]);
+  }, [
+    visible,
+    client,
+    host?.id,
+    pendingAdminPinChallenge?.id,
+    pendingAdminPinChallenge?.path,
+    canBiometric,
+    hasStoredBiometricAdminPin,
+  ]);
 
   const handleClose = () => {
-    if (busy) return;
+    if (busy || busySessionRef.current === sessionRef.current) return;
+    sessionRef.current += 1;
+    busySessionRef.current = null;
     setPinInput("");
     setErrorText(null);
     resolveAdminPinChallenge(null);
@@ -320,7 +441,10 @@ export function GlobalAdminUnlockModal() {
                     ? `Save Admin PIN for ${biometricLabel}`
                     : `Simpan PIN Admin untuk ${biometricLabel}`
                 }
-                onPress={() => setSaveForBiometric((prev) => !prev)}
+                onPress={() => {
+                  userTouchedSaveBiometricRef.current = true;
+                  setSaveForBiometric((prev) => !prev);
+                }}
               />
             </View>
           ) : null}

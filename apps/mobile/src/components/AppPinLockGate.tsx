@@ -111,55 +111,86 @@ export function AppPinLockGate({ children }: PropsWithChildren) {
   const [resetting, setResetting] = useState(false);
   const [biometricReady, setBiometricReady] = useState(false);
   const [biometricLabel, setBiometricLabel] = useState("Face ID");
+  const mountedRef = useRef(true);
   const biometricAutoAttemptedRef = useRef(false);
   const manualLockSuppressRef = useRef(false);
   const verifyingRef = useRef(false);
+  const resettingRef = useRef(false);
+  const lockEpochRef = useRef(0);
+  const pinStatusSeqRef = useRef(0);
   const appStateRef = useRef<string | null | undefined>(AppState.currentState);
   const wentBackgroundAtRef = useRef<number | null>(null);
   const inactiveSinceRef = useRef<number | null>(null);
   const pickerActiveCountRef = useRef(0);
   const suppressRelockUntilRef = useRef(0);
+  const externalAuthGuardSeqRef = useRef(0);
+  const externalAuthGuardsRef = useRef(new Map<number, number>());
 
   const shakeStyle = useAnimatedStyle(() => ({
     transform: [{ translateX: shakeX.value }],
   }));
 
+  const stringsRef = useRef(strings);
+  stringsRef.current = strings;
+  const tRef = useRef(t);
+  tRef.current = t;
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      lockEpochRef.current += 1;
+      pinStatusSeqRef.current += 1;
+      verifyingRef.current = false;
+      resettingRef.current = false;
+      externalAuthGuardsRef.current.clear();
+    };
+  }, []);
+
   const refreshPinStatus = useCallback(async () => {
+    const seq = ++pinStatusSeqRef.current;
     try {
       const enabled = await isAppPinEnabled();
+      if (!mountedRef.current || seq !== pinStatusSeqRef.current) return;
       setStorageReadError(null);
       setPinEnabled(enabled);
       if (!enabled) {
+        lockEpochRef.current += 1;
+        verifyingRef.current = false;
+        manualLockSuppressRef.current = false;
+        setVerifying(false);
         setLocked(false);
         setErrorText(null);
         setPinInput("");
       }
     } catch (err) {
+      if (!mountedRef.current || seq !== pinStatusSeqRef.current) return;
+      lockEpochRef.current += 1;
+      verifyingRef.current = false;
+      setVerifying(false);
       setPinEnabled(true);
       setLocked(true);
-      setStorageReadError(mapPinReadError(err, strings));
+      setStorageReadError(mapPinReadError(err, stringsRef.current));
     }
-  }, [strings]);
-
-  const stringsRef = useRef(strings);
-  stringsRef.current = strings;
+  }, []);
 
   useEffect(() => {
     let active = true;
+    const seq = ++pinStatusSeqRef.current;
     void (async () => {
       try {
         const enabled = await isAppPinEnabled();
-        if (!active) return;
+        if (!active || !mountedRef.current || seq !== pinStatusSeqRef.current) return;
         setStorageReadError(null);
         setPinEnabled(enabled);
         setLocked(enabled);
       } catch (err) {
-        if (!active) return;
+        if (!active || !mountedRef.current || seq !== pinStatusSeqRef.current) return;
         setPinEnabled(true);
         setLocked(true);
         setStorageReadError(mapPinReadError(err, stringsRef.current));
       } finally {
-        if (active) {
+        if (active && mountedRef.current) {
           setChecking(false);
         }
       }
@@ -172,64 +203,92 @@ export function AppPinLockGate({ children }: PropsWithChildren) {
   useEffect(() => {
     const INACTIVE_RELOCK_MS = 15_000;
     const BACKGROUND_RELOCK_MS = 20_000;
+    const hasActiveExternalAuthGuard = (now: number): boolean => {
+      for (const [guardId, expiresAt] of externalAuthGuardsRef.current) {
+        if (expiresAt > now) return true;
+        externalAuthGuardsRef.current.delete(guardId);
+      }
+      return false;
+    };
     const sub = AppState.addEventListener("change", (nextState) => {
       const prevState = appStateRef.current;
       appStateRef.current = nextState;
-      if (pickerActiveCountRef.current > 0 || Date.now() < suppressRelockUntilRef.current) {
+      const now = Date.now();
+      if (
+        pickerActiveCountRef.current > 0 ||
+        now < suppressRelockUntilRef.current ||
+        hasActiveExternalAuthGuard(now)
+      ) {
         wentBackgroundAtRef.current = null;
         inactiveSinceRef.current = null;
         return;
       }
       if (nextState === "background") {
         if (wentBackgroundAtRef.current === null) {
-          wentBackgroundAtRef.current = Date.now();
+          wentBackgroundAtRef.current = now;
         }
         inactiveSinceRef.current = null;
       } else if (nextState === "inactive") {
         if (inactiveSinceRef.current === null) {
-          inactiveSinceRef.current = Date.now();
+          inactiveSinceRef.current = now;
         }
       } else if (nextState === "active") {
-        const bgElapsed = wentBackgroundAtRef.current !== null ? Date.now() - wentBackgroundAtRef.current : 0;
-        const inactiveElapsed = inactiveSinceRef.current !== null ? Date.now() - inactiveSinceRef.current : 0;
+        const bgElapsed = wentBackgroundAtRef.current !== null ? now - wentBackgroundAtRef.current : 0;
+        const inactiveElapsed = inactiveSinceRef.current !== null ? now - inactiveSinceRef.current : 0;
         const shouldLock =
           (wentBackgroundAtRef.current !== null && bgElapsed >= BACKGROUND_RELOCK_MS) ||
           inactiveElapsed >= INACTIVE_RELOCK_MS;
         wentBackgroundAtRef.current = null;
         inactiveSinceRef.current = null;
         if (!shouldLock && prevState === "active") return;
+        const seq = ++pinStatusSeqRef.current;
         void isAppPinEnabled()
           .then((enabled) => {
+            if (!mountedRef.current || seq !== pinStatusSeqRef.current) return;
             setStorageReadError(null);
             setPinEnabled(enabled);
             if (!enabled) {
+              lockEpochRef.current += 1;
+              verifyingRef.current = false;
               manualLockSuppressRef.current = false;
+              setVerifying(false);
               setLocked(false);
               setErrorText(null);
               return;
             }
             if (shouldLock && prevState !== "active") {
+              lockEpochRef.current += 1;
+              verifyingRef.current = false;
               manualLockSuppressRef.current = false;
               clearSessionAdminPins();
+              setVerifying(false);
               setLocked(true);
               setPinInput("");
               setErrorText(null);
             }
           })
           .catch((err) => {
+            if (!mountedRef.current || seq !== pinStatusSeqRef.current) return;
+            lockEpochRef.current += 1;
+            verifyingRef.current = false;
+            setVerifying(false);
             setPinEnabled(true);
             setLocked(true);
-            setStorageReadError(mapPinReadError(err, strings, true));
+            setStorageReadError(mapPinReadError(err, stringsRef.current, true));
           });
       }
     });
     return () => sub.remove();
-  }, [clearSessionAdminPins, strings]);
+  }, [clearSessionAdminPins]);
 
   const lockNow = useCallback(() => {
     if (!pinEnabled) return;
+    lockEpochRef.current += 1;
+    pinStatusSeqRef.current += 1;
+    verifyingRef.current = false;
     manualLockSuppressRef.current = true;
     clearSessionAdminPins();
+    setVerifying(false);
     setPinInput("");
     setErrorText(null);
     setLocked(true);
@@ -243,7 +302,7 @@ export function AppPinLockGate({ children }: PropsWithChildren) {
       return await fn();
     } finally {
       pickerActiveCountRef.current = Math.max(0, pickerActiveCountRef.current - 1);
-      suppressRelockUntilRef.current = Date.now() + 2_000;
+      suppressRelockUntilRef.current = Math.max(suppressRelockUntilRef.current, Date.now() + 2_000);
       wentBackgroundAtRef.current = null;
       inactiveSinceRef.current = null;
     }
@@ -252,13 +311,15 @@ export function AppPinLockGate({ children }: PropsWithChildren) {
   const runWithExternalAuthGuard = useCallback(
     async <T,>(fn: () => Promise<T>, maxDurationMs = 180_000): Promise<T> => {
       const safeDuration = Math.max(20_000, Math.min(300_000, maxDurationMs));
-      suppressRelockUntilRef.current = Math.max(suppressRelockUntilRef.current, Date.now() + safeDuration);
+      const guardId = ++externalAuthGuardSeqRef.current;
+      externalAuthGuardsRef.current.set(guardId, Date.now() + safeDuration);
       wentBackgroundAtRef.current = null;
       inactiveSinceRef.current = null;
       try {
         return await fn();
       } finally {
-        suppressRelockUntilRef.current = Date.now() + 2_000;
+        externalAuthGuardsRef.current.delete(guardId);
+        suppressRelockUntilRef.current = Math.max(suppressRelockUntilRef.current, Date.now() + 2_000);
         wentBackgroundAtRef.current = null;
         inactiveSinceRef.current = null;
       }
@@ -267,19 +328,30 @@ export function AppPinLockGate({ children }: PropsWithChildren) {
   );
 
   const performRecoveryReset = useCallback(async () => {
-    if (resetting) return;
+    if (resettingRef.current) return;
+    resettingRef.current = true;
+    lockEpochRef.current += 1;
+    verifyingRef.current = false;
+    setVerifying(false);
     setResetting(true);
     try {
       await disableAppPin();
       await clearAllHosts();
       await refreshPinStatus();
-      triggerHaptic("warning");
+      if (mountedRef.current) {
+        triggerHaptic("warning");
+      }
     } catch (err) {
-      setErrorText(err instanceof Error ? err.message : strings.resetPinFailed);
+      if (mountedRef.current) {
+        setErrorText(err instanceof Error ? err.message : stringsRef.current.resetPinFailed);
+      }
     } finally {
-      setResetting(false);
+      resettingRef.current = false;
+      if (mountedRef.current) {
+        setResetting(false);
+      }
     }
-  }, [clearAllHosts, refreshPinStatus, resetting, strings.resetPinFailed]);
+  }, [clearAllHosts, refreshPinStatus]);
 
   const handleRequestResetPairing = useCallback(() => {
     const title = strings.resetPairingAlertTitle;
@@ -310,12 +382,14 @@ export function AppPinLockGate({ children }: PropsWithChildren) {
   ]);
 
   const handleBiometricUnlock = useCallback(async () => {
-    if (verifyingRef.current || resetting) return;
+    if (verifyingRef.current || resettingRef.current) return;
+    const epoch = lockEpochRef.current;
     verifyingRef.current = true;
     setVerifying(true);
     setErrorText(null);
     try {
       const res = await runWithPickerGuard(() => authenticateBiometricUnlock());
+      if (!mountedRef.current || lockEpochRef.current !== epoch) return;
       if (res.ok) {
         manualLockSuppressRef.current = false;
         triggerHaptic("success");
@@ -325,11 +399,16 @@ export function AppPinLockGate({ children }: PropsWithChildren) {
       } else if (res.error) {
         setErrorText(res.error);
       }
+    } catch (err) {
+      if (!mountedRef.current || lockEpochRef.current !== epoch) return;
+      setErrorText(mapPinReadError(err, stringsRef.current));
     } finally {
-      verifyingRef.current = false;
-      setVerifying(false);
+      if (lockEpochRef.current === epoch) {
+        verifyingRef.current = false;
+        if (mountedRef.current) setVerifying(false);
+      }
     }
-  }, [resetting, runWithPickerGuard]);
+  }, [runWithPickerGuard]);
 
   useEffect(() => {
     if (!locked || storageReadError) {
@@ -338,9 +417,9 @@ export function AppPinLockGate({ children }: PropsWithChildren) {
       return;
     }
     let active = true;
-    void Promise.all([getBiometricUnlockAvailability(), isBiometricUnlockEnabled()]).then(
-      ([avail, enabled]) => {
-        if (!active) return;
+    void Promise.all([getBiometricUnlockAvailability(), isBiometricUnlockEnabled()])
+      .then(([avail, enabled]) => {
+        if (!active || !mountedRef.current) return;
         const ready = Boolean(enabled && avail.supported && avail.enrolled);
         setBiometricReady(ready);
         setBiometricLabel(avail.label);
@@ -348,19 +427,24 @@ export function AppPinLockGate({ children }: PropsWithChildren) {
           biometricAutoAttemptedRef.current = true;
           void handleBiometricUnlock();
         }
-      },
-    );
+      })
+      .catch(() => {
+        if (active && mountedRef.current) setBiometricReady(false);
+      });
     return () => {
       active = false;
     };
   }, [handleBiometricUnlock, locked, storageReadError]);
 
   const handleUnlock = async () => {
-    if (verifying || !pinInput.trim()) return;
+    if (verifyingRef.current || resettingRef.current || !pinInput.trim()) return;
+    const epoch = lockEpochRef.current;
+    verifyingRef.current = true;
     setVerifying(true);
     setErrorText(null);
     try {
       const result = await verifyAppPin(pinInput);
+      if (!mountedRef.current || lockEpochRef.current !== epoch) return;
       if (result.ok) {
         manualLockSuppressRef.current = false;
         triggerHaptic("success");
@@ -378,10 +462,17 @@ export function AppPinLockGate({ children }: PropsWithChildren) {
             withTiming(0, { duration: 60 }),
           );
         }
-        setErrorText(mapPinVerifyError(result, strings, t));
+        setErrorText(mapPinVerifyError(result, stringsRef.current, tRef.current));
       }
+    } catch (err) {
+      if (!mountedRef.current || lockEpochRef.current !== epoch) return;
+      triggerHaptic("error");
+      setErrorText(mapPinReadError(err, stringsRef.current));
     } finally {
-      setVerifying(false);
+      if (lockEpochRef.current === epoch) {
+        verifyingRef.current = false;
+        if (mountedRef.current) setVerifying(false);
+      }
     }
   };
 
@@ -465,6 +556,7 @@ export function AppPinLockGate({ children }: PropsWithChildren) {
                         secureTextEntry
                         autoCapitalize="none"
                         autoCorrect={false}
+                        editable={!verifying && !resetting}
                         keyboardType="default"
                         maxLength={12}
                         autoFocus={!biometricReady}
