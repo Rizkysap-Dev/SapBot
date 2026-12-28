@@ -97,3 +97,21 @@ export class ProbeCache<T> {
     return entry.promise;
   }
 }
+
+/** Remove expired entries and reserve one slot for the next insertion. */
+export function pruneBoundedMap<K, V>(
+  map: Map<K, V>,
+  maxEntries: number,
+  isExpired?: (value: V) => boolean,
+): void {
+  if (isExpired) {
+    for (const [k, v] of map) {
+      if (isExpired(v)) map.delete(k);
+    }
+  }
+  while (map.size >= maxEntries) {
+    const oldestKey = map.keys().next().value;
+    if (oldestKey === undefined) break;
+    map.delete(oldestKey);
+  }
+}

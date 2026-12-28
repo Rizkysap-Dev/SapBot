@@ -537,6 +537,7 @@ interface ActiveAuthFlowRecord {
   child: ChildProcess | null;
   timeoutTimer: ReturnType<typeof setTimeout> | null;
   pollTimer: ReturnType<typeof setInterval> | null;
+  verificationInFlight: boolean;
   browserOpenedUrl: string | null;
   cleanupShim?: () => void;
   onComplete?: () => void;
@@ -686,6 +687,7 @@ export class ProviderAuthFlowManager {
       child: null,
       timeoutTimer: null,
       pollTimer: null,
+      verificationInFlight: false,
       browserOpenedUrl: null,
       onComplete: options?.onComplete,
     };
@@ -1615,7 +1617,13 @@ export class ProviderAuthFlowManager {
       clearInterval(record.pollTimer);
     }
     record.pollTimer = setInterval(() => {
-      void this.#verifyAndCompleteAccount(record, descriptor, 0, false);
+      if (record.verificationInFlight) return;
+      record.verificationInFlight = true;
+      void this.#verifyAndCompleteAccount(record, descriptor, 0, false)
+        .catch(() => false)
+        .finally(() => {
+          record.verificationInFlight = false;
+        });
     }, 2000);
     record.pollTimer.unref?.();
   }

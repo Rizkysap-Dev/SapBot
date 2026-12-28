@@ -1110,14 +1110,10 @@ export function ChannelWorkspaceView({
   const composerBoxRef = useRef<HTMLDivElement | null>(null);
   const composerInputRef = useRef<HTMLTextAreaElement | null>(null);
   const mentionBackdropRef = useRef<HTMLDivElement | null>(null);
-  const [channelFiles, setChannelFiles] = useState<
-    Array<{ agentId: string; agentName: string; entry: WorkspaceFileEntry }>
-  >([]);
+  const [channelFiles, setChannelFiles] = useState<Array<{ agentId: string; entry: WorkspaceFileEntry }>>([]);
   const [sharedSubPath, setSharedSubPath] = useState<string>("Shared");
   const [sharedFiles, setSharedFiles] = useState<WorkspaceFileEntry[]>([]);
-  const [channelMemories, setChannelMemories] = useState<
-    Array<{ agentId: string; agentName: string; item: MemoryItem }>
-  >([]);
+  const [channelMemories, setChannelMemories] = useState<Array<{ agentId: string; item: MemoryItem }>>([]);
   const [memoryAgentTarget, setMemoryAgentTarget] = useState<string>("");
   const [memoryDraft, setMemoryDraft] = useState("");
   const [browserUrlDraft, setBrowserUrlDraft] = useState("https://example.com");
@@ -1390,51 +1386,50 @@ export function ChannelWorkspaceView({
   const channelIdRef = useRef(channel.id);
   channelIdRef.current = channel.id;
 
+  const memberAgentIdsKey = JSON.stringify(
+    (memberAgents.length ? memberAgents : agents.slice(0, 1)).map((agent) => agent.id),
+  );
+  const routineAgentIdsKey = JSON.stringify(channel.memberAgentIds);
+  const agentNames = useMemo(() => new Map(agents.map((agent) => [agent.id, agent.name])), [agents]);
+  const inspectorTab = panelOpen && openPanelTabs.includes(panelTab) ? panelTab : null;
+  const extrasSequence = useRef(0);
   const loadChannelExtras = useCallback(async () => {
-    const targetChannelId = channel.id;
-    const scopeAgents = memberAgents.length > 0 ? memberAgents : agents.slice(0, 1);
-    const sharedAnchorAgent = scopeAgents[0] ?? agents[0] ?? null;
-    const [fileGroups, sharedList, memoryGroups, bState] = await Promise.all([
-      Promise.all(
-        scopeAgents.map(async (ag) => ({
-          agent: ag,
-          files: await window.sapbot.listFiles(ag.id).catch(() => [] as WorkspaceFileEntry[]),
-        })),
-      ),
-      sharedAnchorAgent
-        ? window.sapbot.listFiles(sharedAnchorAgent.id, sharedSubPath).catch(() => [] as WorkspaceFileEntry[])
-        : Promise.resolve([] as WorkspaceFileEntry[]),
-      Promise.all(
-        scopeAgents.map(async (ag) => ({
-          agent: ag,
-          memories: await window.sapbot.listMemories(ag.id).catch(() => [] as MemoryItem[]),
-        })),
-      ),
-      window.sapbot.browserGetState().catch(() => null),
-    ]);
-    if (channelIdRef.current !== targetChannelId) return;
-    setSharedFiles(sharedList);
-    setChannelFiles(
-      fileGroups.flatMap((g) =>
-        g.files
-          .filter((entry) => !entry.isDirectory)
-          .slice(0, 15)
-          .map((entry) => ({ agentId: g.agent.id, agentName: g.agent.name, entry })),
-      ),
-    );
-    setChannelMemories(
-      memoryGroups.flatMap((g) =>
-        g.memories.map((item) => ({ agentId: g.agent.id, agentName: g.agent.name, item })),
-      ),
-    );
-    if (bState) {
-      setBrowserState(bState);
-      setBrowserInfo({ open: bState.open, url: bState.url, title: bState.title });
-      if (bState.url && bState.url !== "about:blank") {
-        setBrowserUrlDraft(bState.url);
-      }
+    const sequence = ++extrasSequence.current;
+    const current = () => sequence === extrasSequence.current && channelIdRef.current === channel.id;
+    if (!inspectorTab) return;
+    const ids = JSON.parse(memberAgentIdsKey) as string[];
+    if (inspectorTab === "berkas") {
+      const [files, shared] = await Promise.all([
+        Promise.all(
+          ids.map(async (agentId) => {
+            const entries = await window.sapbot.listFiles(agentId).catch(() => [] as WorkspaceFileEntry[]);
+            return entries
+              .filter((entry) => !entry.isDirectory)
+              .slice(0, 15)
+              .map((entry) => ({ agentId, entry }));
+          }),
+        ),
+        ids[0] ? window.sapbot.listFiles(ids[0], sharedSubPath).catch(() => []) : [],
+      ]);
+      if (!current()) return;
+      setChannelFiles(files.flat());
+      setSharedFiles(shared);
+    } else if (inspectorTab === "memori" || inspectorTab === "pengaturan") {
+      const memories = await Promise.all(
+        ids.map(async (agentId) => {
+          const items = await window.sapbot.listMemories(agentId).catch(() => [] as MemoryItem[]);
+          return items.map((item) => ({ agentId, item }));
+        }),
+      );
+      if (current()) setChannelMemories(memories.flat());
+    } else if (inspectorTab === "browser") {
+      const state = await window.sapbot.browserGetState().catch(() => null);
+      if (!current() || !state) return;
+      setBrowserState(state);
+      setBrowserInfo({ open: state.open, url: state.url, title: state.title });
+      if (state.url && state.url !== "about:blank") setBrowserUrlDraft(state.url);
     }
-  }, [channel.id, memberAgents, agents, sharedSubPath]);
+  }, [channel.id, inspectorTab, memberAgentIdsKey, sharedSubPath]);
 
   const channelRequest = useRef(0);
   const [hasMore, setHasMore] = useState(false);
@@ -1748,7 +1743,10 @@ export function ChannelWorkspaceView({
 
   useEffect(() => {
     void loadChannelExtras();
-  }, [channel.id, loadChannelExtras]);
+    return () => {
+      extrasSequence.current++;
+    };
+  }, [loadChannelExtras]);
 
   const lastChannelMsgContent = messages[messages.length - 1]?.content ?? "";
   const streamingDraftLength = useMemo(
@@ -1849,17 +1847,20 @@ export function ChannelWorkspaceView({
   }, [channel.id, scheduleChannelSnapToBottom]);
 
   useEffect(() => {
-    void Promise.all(channel.memberAgentIds.map((id) => window.sapbot.listRoutines(id).catch(() => [])))
-      .then((groups) => setChannelRoutineCount(groups.reduce((sum, g) => sum + g.length, 0)))
-      .catch(() => setChannelRoutineCount(0));
-  }, [channel.memberAgentIds]);
+    if (inspectorTab !== "pengaturan") return;
+    let cancelled = false;
+    const ids = JSON.parse(routineAgentIdsKey) as string[];
+    void Promise.all(ids.map((id) => window.sapbot.listRoutines(id).catch(() => []))).then((groups) => {
+      if (!cancelled) setChannelRoutineCount(groups.reduce((sum, g) => sum + g.length, 0));
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [inspectorTab, routineAgentIdsKey]);
 
   const openPanel = (tab: ChannelPanelTab) => {
     setOpenPanelTabs((prev) => (prev.includes(tab) ? prev : [...prev, tab]));
     setPanelTab(tab);
-    if (tab === "berkas" || tab === "memori" || tab === "browser") {
-      void loadChannelExtras();
-    }
   };
 
   const closePanel = (tab: ChannelPanelTab) => {
@@ -4934,7 +4935,7 @@ export function ChannelWorkspaceView({
                       </div>
                     ) : (
                       <div className="max-h-56 space-y-1 overflow-y-auto">
-                        {channelFiles.map(({ agentId, agentName, entry }) => (
+                        {channelFiles.map(({ agentId, entry }) => (
                           <button
                             key={`${agentId}:${entry.relativePath}`}
                             type="button"
@@ -4946,7 +4947,7 @@ export function ChannelWorkspaceView({
                               <span className="truncate">{entry.relativePath}</span>
                             </span>
                             <span className="k3-elevated shrink-0 rounded px-1.5 py-0.5 text-[9px] text-[color:var(--k3-text-secondary)]">
-                              {agentName}
+                              {agentNames.get(agentId) ?? agentId}
                             </span>
                           </button>
                         ))}
@@ -5016,10 +5017,12 @@ export function ChannelWorkspaceView({
                         )}
                       </div>
                     ) : (
-                      channelMemories.map(({ agentName, item }) => (
+                      channelMemories.map(({ agentId, item }) => (
                         <div key={item.id} className="k3-surface rounded-xl p-2.5 text-xs">
                           <div className="mb-1 flex items-center justify-between text-[10px]">
-                            <span className="font-semibold text-violet-300">{agentName}</span>
+                            <span className="font-semibold text-violet-300">
+                              {agentNames.get(agentId) ?? agentId}
+                            </span>
                             {confirmDeleteMemoryId === item.id ? (
                               <div className="flex items-center gap-1 rounded border border-rose-500/40 bg-rose-950/50 px-1.5 py-0.5 text-[10px]">
                                 <button

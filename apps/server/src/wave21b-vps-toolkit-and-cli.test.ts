@@ -32,6 +32,24 @@ afterEach(() => {
 });
 
 describe("Wave 21B — VPS Fresh-Start Toolkit, Slim Docker + Terminal QR Pairing & Upgraded sapbot-cli", () => {
+  it("caps each desktop daemon log at one MiB and keeps draining output", () => {
+    if (process.platform === "win32") return;
+    const script = readFileSync(path.join(REPO_ROOT, "apps/server/desktop/sapbot-entrypoint.sh"), "utf8");
+    for (const name of ["xvfb", "openbox", "pcmanfm", "tint2"]) {
+      assert.ok(script.includes(`| capture_daemon_log /tmp/${name}.log`));
+    }
+    const capture = script.match(/capture_daemon_log\(\) \{[\s\S]*?\n {2}\}/)?.[0];
+    assert.ok(capture);
+    const log = path.join(makeTempDir("sapbot-log-"), "desktop.log");
+    const result = spawnSync("sh", ["-c", `${capture}\ncapture_daemon_log "$1"`, "sh", log], {
+      input: Buffer.alloc(3 * 1024 * 1024, 65),
+      timeout: 5000,
+    });
+    assert.equal(result.status, 0);
+    assert.equal(result.error, undefined);
+    assert.equal(readFileSync(log).byteLength, 1_048_576);
+  });
+
   it("21B-1: emits top-level pairingToken and renders a scannable terminal QR code for --print-pairing", async () => {
     assert.deepEqual(parseServerCliAction(["--print-pairing", "--json"]), {
       kind: "print-pairing",

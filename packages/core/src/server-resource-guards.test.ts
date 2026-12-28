@@ -1,14 +1,17 @@
 import assert from "node:assert/strict";
+import { once } from "node:events";
+import { readFileSync } from "node:fs";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { describe, it } from "node:test";
 import { setTimeout as wait } from "node:timers/promises";
 import { DEFAULT_SERVER_SETTINGS, PROVIDER_IDS } from "@sapbot/contracts";
+import { WebSocket } from "ws";
 import type { ProviderDriver } from "./providers/driver.js";
 import { ProviderRegistry } from "./providers/registry.js";
 import { SapBotOrchestrator } from "./runtime/orchestrator.js";
-import { terminateChildProcess } from "./runtime/resource-guards.js";
+import { pruneBoundedMap, terminateChildProcess } from "./runtime/resource-guards.js";
 import { HostBridgeServer } from "./server/host-bridge-server.js";
 import { ComputerUseController } from "./services/computer-use.js";
 import { ConnectorsManager } from "./services/connectors-manager.js";
@@ -52,6 +55,144 @@ async function withHost(
 }
 
 describe("Server resource guards", () => {
+  it("prunes stale entries before evicting the oldest remaining cache key", () => {
+    const entries = new Map([
+      ["first", 10],
+      ["expired", 0],
+      ["last", 20],
+    ]);
+    pruneBoundedMap(entries, 3, (value) => value === 0);
+    assert.deepEqual([...entries.keys()], ["first", "last"]);
+    entries.set("new", 30);
+    pruneBoundedMap(entries, 3);
+    assert.deepEqual([...entries.keys()], ["last", "new"]);
+  });
+
+  it("bounds each long-lived provider cache and skips overlapping verification ticks", () => {
+    const source = (file: string) => readFileSync(path.join(import.meta.dirname, file), "utf8");
+    assert.match(source("providers/cli-discovery.ts"), /pruneBoundedMap\(commandVersionCache, 256/);
+    assert.match(source("providers/model-sync.ts"), /pruneBoundedMap\(syncCache, 128/);
+    assert.match(source("runtime/orchestrator.ts"), /pruneBoundedMap\(this.pendingProfileLabels, 128/);
+    assert.match(
+      source("providers/provider-auth-flow.ts"),
+      /if \(record.verificationInFlight\) return;\s*record.verificationInFlight = true;[\s\S]*?\.finally\(\(\) => \{\s*record.verificationInFlight = false/,
+    );
+    const docker = source("tools/shell-guardrails.ts");
+    assert.match(docker, /missingDocker\.path === process.env.PATH/);
+    assert.match(docker, /missingDocker = \{ path: process.env.PATH, expiresAt: Date.now\(\) \+ 60_000 \}/);
+    assert.match(docker, /resolveDockerBinary\(options\)/);
+  });
+
+  it("reuses the disk scan and releases approval checks after a failure", () =>
+    withHost(async ({ db, orchestrator }) => {
+      let scans = 0;
+      db.listAgents = () => {
+        scans++;
+        return [];
+      };
+      assert.equal(orchestrator.getSystemMetrics().workspaceDiskBytes, 0);
+      orchestrator.getSystemMetrics();
+      assert.equal(scans, 1);
+      const cache = orchestrator as unknown as { workspaceUsage: { expiresAt: number } };
+      cache.workspaceUsage.expiresAt = 0;
+      orchestrator.getSystemMetrics();
+      assert.equal(scans, 2);
+      let attempts = 0;
+      orchestrator.notificationService.checkPendingApprovalEscalations = async () => {
+        attempts++;
+        if (attempts === 1) throw new Error("transient");
+        return { escalatedCount: 1 };
+      };
+      const first = orchestrator.checkApprovalEscalations();
+      const overlap = orchestrator.checkApprovalEscalations();
+      await assert.rejects(first, /transient/);
+      assert.equal((await overlap).escalatedCount, 0);
+      assert.equal((await orchestrator.checkApprovalEscalations()).escalatedCount, 1);
+      assert.equal(attempts, 2);
+    }));
+
+  it("limits authenticated voice clients to four and sheds a backlogged socket", () =>
+    withHost(async ({ bridge, url, token }) => {
+      const connect = async () => {
+        const ws = new WebSocket(`${url.replace("http:", "ws:")}/ws/voice-realtime`, {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        await once(ws, "open");
+        return ws;
+      };
+      const sockets: WebSocket[] = [];
+      try {
+        for (let i = 0; i < 4; i++) sockets.push(await connect());
+        await assert.rejects(connect(), /429/);
+        const hub = bridge as unknown as { wsHub: { voiceWss: { clients: Set<WebSocket> } } };
+        const [serverSocket] = hub.wsHub.voiceWss.clients;
+        assert.ok(serverSocket);
+        Object.defineProperty(serverSocket, "bufferedAmount", { value: 1_048_577 });
+        const first = sockets[0];
+        assert.ok(first);
+        const closed = once(first, "close", { signal: AbortSignal.timeout(2000) });
+        first.send(JSON.stringify({ type: "session.start", agentId: "demo" }));
+        assert.equal((await closed)[0], 1013);
+      } finally {
+        for (const ws of sockets) ws.terminate();
+      }
+    }));
+
+  it("serializes voice turns, cancels the old prompt and keeps only the newest replacement", () =>
+    withHost(async ({ orchestrator, url, token }) => {
+      const ws = new WebSocket(`${url.replace("http:", "ws:")}/ws/voice-realtime`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      await once(ws, "open");
+      const prompts: string[] = [];
+      const completed: string[] = [];
+      let release!: () => void;
+      const blocked = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      let firstSignal: AbortSignal | undefined;
+      orchestrator.runQuickPrompt = async (_agent, text, _history, options) => {
+        prompts.push(text);
+        if (text === "first") {
+          firstSignal = options?.signal;
+          await blocked;
+        }
+        return text;
+      };
+      orchestrator.synthesizeSpeechAudio = async () => {
+        throw new Error("text only");
+      };
+      ws.on("message", (data) => {
+        const message = JSON.parse(String(data));
+        if (message.type === "turn.completed") completed.push(message.reply);
+      });
+      const until = async (ready: () => boolean) => {
+        for (let n = 0; n < 200 && !ready(); n++) await wait(5);
+        assert.ok(ready());
+      };
+      try {
+        const commit = (text: string) => ws.send(JSON.stringify({ type: "turn.commit", text }));
+        ws.send(JSON.stringify({ type: "session.start", agentId: "demo" }));
+        commit("first");
+        await until(() => !!firstSignal);
+        commit("middle");
+        commit("latest");
+        // The pong confirms that both replacement frames reached the server.
+        const pong = once(ws, "pong", { signal: AbortSignal.timeout(2000) });
+        ws.ping();
+        await pong;
+        assert.equal(firstSignal?.aborted, true);
+        assert.deepEqual(prompts, ["first"]);
+        release();
+        await until(() => completed.length === 1);
+        assert.deepEqual(prompts, ["first", "latest"]);
+        assert.deepEqual(completed, ["latest"]);
+      } finally {
+        release();
+        ws.terminate();
+      }
+    }));
+
   it("shares external probes, evicts on disconnect and checks local vault permissions on every read", async () => {
     let reads = 0;
     const db = {

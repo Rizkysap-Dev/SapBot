@@ -102,11 +102,16 @@ if [ "${IS_ONE_OFF_CLI}" != "1" ] && { [ "${DESKTOP_MODE_NORM}" = "1" ] || [ "${
     [ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ] && export DBUS_SESSION_BUS_ADDRESS
   fi
 
+  # Keep the first MiB of each launch and drain the rest without closing the daemon's pipe.
+  capture_daemon_log() {
+    head -c 1048576 > "$1" || true
+    cat >/dev/null
+  }
+
   MAIN_PID="$$"
   (
     while kill -0 "$MAIN_PID" 2>/dev/null; do
-      : > /tmp/xvfb.log
-      Xvfb "$DISPLAY" -screen 0 "$RES" -ac +extension GLX +render -noreset >/tmp/xvfb.log 2>&1 || true
+      Xvfb "$DISPLAY" -screen 0 "$RES" -ac +extension GLX +render -noreset 2>&1 | capture_daemon_log /tmp/xvfb.log || true
       rm -f "/tmp/.X${DISP_NUM}-lock" "/tmp/.X11-unix/X${DISP_NUM}"
       sleep 1
     done
@@ -134,8 +139,7 @@ if [ "${IS_ONE_OFF_CLI}" != "1" ] && { [ "${DESKTOP_MODE_NORM}" = "1" ] || [ "${
   if command -v openbox >/dev/null 2>&1; then
     (
       while kill -0 "$MAIN_PID" 2>/dev/null; do
-        : > /tmp/openbox.log
-        openbox >/tmp/openbox.log 2>&1 || true
+        openbox 2>&1 | capture_daemon_log /tmp/openbox.log || true
         sleep 1
       done
     ) &
@@ -144,8 +148,7 @@ if [ "${IS_ONE_OFF_CLI}" != "1" ] && { [ "${DESKTOP_MODE_NORM}" = "1" ] || [ "${
   if command -v pcmanfm >/dev/null 2>&1; then
     (
       while kill -0 "$MAIN_PID" 2>/dev/null; do
-        : > /tmp/pcmanfm.log
-        pcmanfm --desktop --profile SapBot >/tmp/pcmanfm.log 2>&1 || true
+        pcmanfm --desktop --profile SapBot 2>&1 | capture_daemon_log /tmp/pcmanfm.log || true
         sleep 2
       done
     ) &
@@ -155,8 +158,7 @@ if [ "${IS_ONE_OFF_CLI}" != "1" ] && { [ "${DESKTOP_MODE_NORM}" = "1" ] || [ "${
     (
       sleep 0.5
       while kill -0 "$MAIN_PID" 2>/dev/null; do
-        : > /tmp/tint2.log
-        tint2 -c "${HOME:-/home/sapbot}/.config/tint2/tint2rc" >/tmp/tint2.log 2>&1 || true
+        tint2 -c "${HOME:-/home/sapbot}/.config/tint2/tint2rc" 2>&1 | capture_daemon_log /tmp/tint2.log || true
         sleep 2
       done
     ) &

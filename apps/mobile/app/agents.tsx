@@ -426,6 +426,9 @@ function AgentsWorkspace() {
   const labels = useRef({ t, hostShortLabel, strings });
   labels.current = { t, hostShortLabel, strings };
   const extrasRequest = useRef(0);
+  const lastSyncedEpochRef = useRef(0);
+  const connectedEpochRef = useRef(wsConnectedEpoch);
+  connectedEpochRef.current = wsConnectedEpoch;
   const channelRequests = useRef(new Map<string, symbol>());
   const loadedChannels = useRef(new Set<string>());
   const historyRef = useRef(channelMessagesById);
@@ -504,6 +507,8 @@ function AgentsWorkspace() {
       setLoadError(null);
     } catch (err) {
       if (marker !== extrasRequest.current || activeClient !== activeClientRef.current) return;
+      // A failed offline load should retry when the first connection succeeds.
+      if (connectedEpochRef.current === 0) lastSyncedEpochRef.current = 0;
       setLoadError(
         err instanceof Error
           ? err.message
@@ -539,6 +544,8 @@ function AgentsWorkspace() {
     setExpandedChannelHistoryIds({});
     setStatusMessage(null);
     setLoadError(null);
+    // The initial load covers the first handshake, including a mount after connection.
+    lastSyncedEpochRef.current = Math.max(1, connectedEpochRef.current);
     void loadExtras();
   }, [channelList, loadExtras, resetChannelAttachments]);
 
@@ -556,7 +563,8 @@ function AgentsWorkspace() {
   expandedChannelIdRef.current = expandedChannelId;
 
   useEffect(() => {
-    if (wsConnectedEpoch > 0) {
+    if (wsConnectedEpoch > lastSyncedEpochRef.current) {
+      lastSyncedEpochRef.current = wsConnectedEpoch;
       loadedChannels.current.clear();
       channelRequests.current.clear();
       setChannelAgentStatusesByChannel({});

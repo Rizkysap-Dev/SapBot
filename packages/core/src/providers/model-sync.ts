@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import type { ProviderDescriptor } from "@sapbot/contracts";
-import { terminateChildProcess } from "../runtime/resource-guards.js";
+import { pruneBoundedMap, terminateChildProcess } from "../runtime/resource-guards.js";
 import { assertSafeProviderEndpointUrlSync } from "../tools/network-security.js";
 import { buildProviderRuntimeConfig } from "./account-discovery.js";
 import {
@@ -1015,9 +1015,12 @@ export async function syncProviderModels(
     if (canUseCache) {
       const ttl =
         descriptor.id === "ollama" || descriptor.id === "lmstudio" ? LOCAL_SERVER_TTL_MS : REMOTE_SYNC_TTL_MS;
+      const now = Date.now();
+      syncCache.delete(cacheKey);
+      pruneBoundedMap(syncCache, 128, (entry) => entry.expiresAt <= now);
       syncCache.set(cacheKey, {
-        refreshedAt: options?.forceRefresh ? Date.now() : 0,
-        expiresAt: Date.now() + ttl,
+        refreshedAt: options?.forceRefresh ? now : 0,
+        expiresAt: now + ttl,
         result,
       });
     }

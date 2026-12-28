@@ -260,13 +260,6 @@ export function AutomationHubModal({
       setThemes(themeList);
       setBridgeInfo(liveBridgeInfo);
       setOutboundDeliveries(deliveries);
-
-      const firstAgentId = agents[0]?.id ?? "";
-      if (firstAgentId) {
-        setWhTargetId((prev) => prev || firstAgentId);
-        setBridgeTargetId((prev) => prev || firstAgentId);
-        setImportAgentId((prev) => prev || firstAgentId);
-      }
     } catch (err) {
       setStatusNote(
         err instanceof Error
@@ -274,7 +267,15 @@ export function AutomationHubModal({
           : t("Failed to load Automation Hub data.", "Gagal memuat data Pusat Otomasi."),
       );
     }
-  }, [open, agents, t]);
+  }, [open, t]);
+
+  const firstAgentId = agents[0]?.id;
+  useEffect(() => {
+    if (!open || !firstAgentId) return;
+    setWhTargetId((prev) => prev || firstAgentId);
+    setBridgeTargetId((prev) => prev || firstAgentId);
+    setImportAgentId((prev) => prev || firstAgentId);
+  }, [open, firstAgentId]);
 
   useEffect(() => {
     void loadAll();

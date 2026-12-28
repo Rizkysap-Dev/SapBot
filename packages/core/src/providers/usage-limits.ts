@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import type { AccountUsageLimits, UsageLimitWindow, UsageLimitWindowKind } from "@sapbot/contracts";
-import { TaskPool, terminateChildProcess } from "../runtime/resource-guards.js";
+import { pruneBoundedMap, TaskPool, terminateChildProcess } from "../runtime/resource-guards.js";
 import { stripInternalProcessEnv } from "../tools/tool-security.js";
 import { buildAugmentedEnv, resolveExecutable } from "./cli-discovery.js";
 import { fetchProviderEndpoint } from "./provider-http.js";
@@ -93,19 +93,6 @@ export function getCachedAccountUsageLimits(
 
 const MAX_LIMITS_CACHE_ENTRIES = 128;
 const MAX_GOOGLE_TOKEN_CACHE_ENTRIES = 64;
-
-function pruneBoundedMap<K, V>(map: Map<K, V>, maxEntries: number, isExpired?: (value: V) => boolean): void {
-  if (isExpired) {
-    for (const [k, v] of map) {
-      if (isExpired(v)) map.delete(k);
-    }
-  }
-  while (map.size >= maxEntries) {
-    const oldestKey = map.keys().next().value;
-    if (oldestKey === undefined) break;
-    map.delete(oldestKey);
-  }
-}
 
 export function setCachedAccountUsageLimits(
   providerId: string,
