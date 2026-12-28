@@ -1,9 +1,16 @@
 // Isolate React Native, Expo Audio, and Host mocks from the other Mobile tests.
 import { mock } from "bun:test";
-import type { Agent, PersonalSettings, WsServerEvent } from "@sapbot/contracts";
+import type {
+  Agent,
+  InteractionRequest,
+  PersonalSettings,
+  ResolveInteractionInput,
+  WsServerEvent,
+} from "@sapbot/contracts";
 import type { ReactNode } from "react";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
+import type { AdminPinPrompt } from "../src/client";
 
 const scenario = process.argv[2] ?? "";
 const platformOs = (process.argv[3] === "web" ? "web" : "ios") as "ios" | "web";
@@ -109,6 +116,19 @@ interface RecordedInput {
   onSubmitEditing?: () => void;
 }
 
+type Resolve = (input: ResolveInteractionInput) => Promise<void>;
+const cards = new Map<string, Resolve>();
+const prompts: Array<AdminPinPrompt | undefined> = [];
+const pendingDecision = Promise.withResolvers<void>();
+const pendingSend = Promise.withResolvers<void>();
+const pendingTranscript = Promise.withResolvers<void>();
+let locked = false;
+let unlockInside: boolean | undefined;
+function Unlock() {
+  unlockInside = recorded.insideModal;
+  return null;
+}
+
 const recorded = {
   triggerPressables: [] as RecordedPressable[],
   pressables: [] as RecordedPressable[],
@@ -120,6 +140,7 @@ const recorded = {
 };
 
 function resetModalRecorded() {
+  cards.clear();
   recorded.pressables.length = 0;
   recorded.inputs.length = 0;
   recorded.texts.length = 0;
@@ -203,7 +224,7 @@ mock.module("expo-audio", () => ({
   RecordingPresets: { HIGH_QUALITY: {} },
   requestRecordingPermissionsAsync: async () => {
     audioStats.permissionCalls += 1;
-    if (scenario === "native-recording-double-tap-guard") {
+    if (scenario === "native-recording-double-tap-guard" || scenario === "pin-permission") {
       return await pendingPermission.promise;
     }
     return { granted: true };
@@ -455,7 +476,7 @@ mock.module("../src/utils/chatHelpers", () => ({
 }));
 
 mock.module("../src/components/AppPinLockGate", () => ({
-  useAppPinLock: () => ({ locked: false }),
+  useAppPinLock: () => ({ locked }),
 }));
 
 mock.module("../src/components/MobileBotAvatar", () => ({
@@ -467,7 +488,10 @@ mock.module("../src/components/MobileIcons", () => ({
 }));
 
 mock.module("../src/components/MobileInteractionCard", () => ({
-  MobileInteractionCard: () => null,
+  MobileInteractionCard: ({ request, onResolve }: { request: InteractionRequest; onResolve: Resolve }) => {
+    cards.set(request.id, onResolve);
+    return null;
+  },
 }));
 
 mock.module("../src/components/MobileMarkdown", () => ({
@@ -520,7 +544,7 @@ function makeClient(hostId: "A" | "B") {
   return {
     getPersonalSettings: async (): Promise<PersonalSettings> =>
       ({
-        voiceWakeWordEnabled: false,
+        voiceWakeWordEnabled: scenario.startsWith("pin-standby"),
         voiceAutoSpeak: true,
       }) as PersonalSettings,
     updatePersonalSettings: async (patch: Partial<PersonalSettings>): Promise<PersonalSettings> => {
@@ -545,6 +569,7 @@ function makeClient(hostId: "A" | "B") {
     },
     transcribeVoice: async () => {
       transcribeCalls += 1;
+      if (scenario === "pin-transcribing") await pendingTranscript.promise;
       if (scenario === "web-command-recording-actually-starts") {
         return { ok: true, transcript: "Hai Sap deploy staging" };
       }
@@ -555,6 +580,10 @@ function makeClient(hostId: "A" | "B") {
     },
     sendMessage: async (_agentId: string, prompt: string) => {
       sentCommands.push(prompt);
+      if (scenario === "pin-send-failure") {
+        await pendingSend.promise;
+        throw new Error("Send failed");
+      }
       return { ok: true };
     },
     synthesizeVoice: async () => {
@@ -578,8 +607,13 @@ let currentHostState: {
   client: unknown;
   agents: Agent[];
   personalSettings: PersonalSettings | null;
-  pendingInteractions: never[];
-  resolveInteraction: () => Promise<void>;
+  pendingInteractions: InteractionRequest[];
+  pendingAdminPinChallenge?: { id: string } | null;
+  resolveInteraction: (
+    input: ResolveInteractionInput,
+    pin?: string | null,
+    prompt?: AdminPinPrompt,
+  ) => Promise<void>;
   isChatVoiceActive: () => boolean;
   wsConnectedEpoch: number;
   subscribeEvents: (listener: (ev: WsServerEvent) => void) => () => void;
@@ -600,7 +634,11 @@ let currentHostState: {
   ],
   personalSettings: { voiceWakeWordEnabled: false, voiceAutoSpeak: true } as PersonalSettings,
   pendingInteractions: [],
-  resolveInteraction: async () => {},
+  resolveInteraction: async (_input, _pin, prompt) => {
+    prompts.push(prompt);
+    await pendingDecision.promise;
+    if (scenario === "approval-error") throw new Error("Host only");
+  },
   isChatVoiceActive: () => false,
   wsConnectedEpoch: 1,
   subscribeEvents: (listener) => {
@@ -661,12 +699,15 @@ async function main() {
       ...currentHostState,
       host: { id: `host-${hostId}`, mode: "mac" },
       client: hostId === "A" ? clientA : clientB,
-      personalSettings: { voiceWakeWordEnabled: false, voiceAutoSpeak: true } as PersonalSettings,
+      personalSettings: {
+        voiceWakeWordEnabled: scenario.startsWith("pin-standby"),
+        voiceAutoSpeak: true,
+      } as PersonalSettings,
     };
     act(() => {
       root.render(
         <View style={rootMarker as never}>
-          <MobileVoiceHudProvider>
+          <MobileVoiceHudProvider adminUnlockModal={<Unlock />}>
             <MobileVoiceHudTrigger />
           </MobileVoiceHudProvider>
         </View>,
@@ -674,8 +715,156 @@ async function main() {
     });
   };
 
+  const request = {
+    id: "first",
+    kind: "permission",
+    status: "pending",
+    agentId: "agent-coord",
+    actionSummary: "Review task",
+  } as InteractionRequest;
+  if (scenario.startsWith("approval-")) {
+    currentHostState.pendingInteractions = [
+      request,
+      { ...request, id: "other", agentId: "other-agent" },
+      { ...request, id: "done", status: "resolved" },
+    ];
+    if (scenario === "approval-no-agent") currentHostState.agents = [];
+  }
   renderApp("A");
   await flush();
+
+  if (scenario.startsWith("approval-")) {
+    act(() => findButton("Open Voice HUD").onPress?.());
+    await flush();
+    const visibleCards = [...cards.keys()];
+    const submit = cards.get("first");
+    if (!submit || scenario === "approval-no-agent") {
+      console.log(JSON.stringify({ visibleCards }));
+      return;
+    }
+    const input = { interactionId: "first", approved: true };
+    const errors: string[] = [];
+    const send = (resolve: Resolve) => void resolve(input).catch((err) => errors.push(err.message));
+    act(() => send(submit));
+    await flush();
+    switch (scenario) {
+      case "approval-close":
+        act(() => findButton("Close Voice HUD").onPress?.());
+        break;
+      case "approval-host":
+        renderApp("B");
+        renderApp("A");
+        break;
+      case "approval-lock":
+        locked = true;
+        renderApp();
+        break;
+      case "approval-switch":
+        currentHostState.agents = [{ ...currentHostState.agents[0], id: "other-agent" }];
+        renderApp();
+        break;
+      case "approval-resolved":
+        currentHostState.pendingInteractions = [];
+        renderApp();
+        break;
+      case "approval-refresh":
+        currentHostState.agents = currentHostState.agents.map((agent) => ({ ...agent }));
+        currentHostState.pendingInteractions = [{ ...request }];
+        renderApp();
+        break;
+      case "approval-unmount":
+        act(() => root.unmount());
+        break;
+      case "approval-double":
+        act(() => send(submit));
+        break;
+    }
+    await flush();
+    pendingDecision.resolve();
+    await flush();
+    if (scenario === "approval-close" || scenario === "approval-host") {
+      act(() => findButton("Open Voice HUD").onPress?.());
+      await flush();
+      act(() => send(submit));
+      await flush();
+      const reopened = cards.get("first");
+      if (reopened) act(() => send(reopened));
+      await flush();
+    }
+    console.log(
+      JSON.stringify({
+        visibleCards,
+        currentCards: [...cards.keys()],
+        errors,
+        label: prompts[0]?.label,
+        aborted: prompts.map((prompt) => prompt?.signal.aborted ?? false),
+      }),
+    );
+    return;
+  }
+
+  if (scenario.startsWith("pin-")) {
+    const outside = unlockInside === false;
+    const standby = scenario.startsWith("pin-standby");
+    if (!standby) act(() => findButton("Open Voice HUD").onPress?.());
+    await flush();
+    const start = standby ? undefined : findButton("Start speaking").onPress;
+    if (scenario === "pin-send-failure") {
+      act(() => findButton("Run diagnostics").onPress?.());
+      await flush();
+    } else if (!standby && scenario !== "pin-timer") {
+      act(() => runTimers(220));
+      await flush();
+    }
+    if (scenario === "pin-transcribing") {
+      act(() => findButton("Finish speaking").onPress?.());
+      await flush();
+    }
+    if (scenario === "pin-standby-active") {
+      act(() => runTimers(600));
+      await flush();
+    }
+    const started = audioStats.recordCalls + webStats.recorderStartCalls;
+    currentHostState.pendingAdminPinChallenge = { id: "prompt" };
+    renderApp();
+    await flush();
+    const inside = unlockInside;
+    act(() => runTimers(220));
+    act(() => runTimers(600));
+    await flush();
+    if (scenario === "pin-timer") act(() => start?.());
+    await flush();
+    const during = audioStats.recordCalls + webStats.recorderStartCalls;
+    const stopped = audioStats.stopCalls + webStats.tracksStopped;
+    currentHostState.pendingAdminPinChallenge = null;
+    renderApp();
+    await flush();
+    pendingPermission.resolve({ granted: true });
+    pendingTranscript.resolve();
+    pendingSend.resolve();
+    await flush();
+    const after = audioStats.recordCalls + webStats.recorderStartCalls;
+    if (standby) act(() => runTimers(600));
+    if (scenario === "pin-timer" && !after) act(() => findButton("Start speaking").onPress?.());
+    await flush();
+    console.log(
+      JSON.stringify({
+        outside,
+        inside,
+        started,
+        during,
+        stopped,
+        after,
+        transcribeCalls,
+        sentCommands,
+        discarded: audioStats.deletedFiles.includes("file:///tmp/recorded-cmd.m4a"),
+        sendError: recorded.texts.includes("Send failed"),
+        thinking: recorded.texts.includes("Thinking..."),
+        resumed: audioStats.recordCalls + webStats.recorderStartCalls,
+      }),
+    );
+    return;
+  }
 
   if (scenario === "native-command-recording-actually-starts") {
     act(() => findButton("Open Voice HUD").onPress?.());

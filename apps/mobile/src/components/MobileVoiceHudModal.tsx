@@ -13,6 +13,7 @@ import { router } from "expo-router";
 import {
   createContext,
   type PropsWithChildren,
+  type ReactNode,
   useCallback,
   useContext,
   useEffect,
@@ -36,6 +37,7 @@ import {
 } from "react-native";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import { useHost } from "../context/HostContext";
+import { useInteractionApprovals } from "../hooks/usePendingDecision";
 import { type MobileTranslator, type SapBotMobileStrings, useI18n } from "../i18n";
 import { MOBILE_ACCENT_HEX, useHorizonPalette } from "../theme";
 import { getNativeAudioMime } from "../utils/chatHelpers";
@@ -284,7 +286,27 @@ export function MobileVoiceHudTrigger({ disabled = false }: MobileVoiceHudTrigge
   );
 }
 
-export function MobileVoiceHudProvider({ children }: PropsWithChildren) {
+function VoiceApprovals({ agentId }: { agentId: string }) {
+  const { client, pendingInteractions } = useHost();
+  const requests = useMemo(
+    () => pendingInteractions.filter((item) => item.status === "pending" && item.agentId === agentId),
+    [agentId, pendingInteractions],
+  );
+  const resolve = useInteractionApprovals(requests, client);
+  if (!requests.length) return null;
+  return (
+    <View style={{ gap: 8, marginTop: 12 }}>
+      {requests.map((request) => (
+        <MobileInteractionCard key={request.id} request={request} onResolve={resolve} />
+      ))}
+    </View>
+  );
+}
+
+export function MobileVoiceHudProvider({
+  children,
+  adminUnlockModal,
+}: PropsWithChildren<{ adminUnlockModal: ReactNode }>) {
   const { strings, t } = useI18n();
   const {
     host,
@@ -292,8 +314,7 @@ export function MobileVoiceHudProvider({ children }: PropsWithChildren) {
     client,
     agents,
     personalSettings: hostPersonalSettings,
-    pendingInteractions,
-    resolveInteraction,
+    pendingAdminPinChallenge,
     isChatVoiceActive,
     wsConnectedEpoch,
     subscribeEvents,
@@ -302,6 +323,9 @@ export function MobileVoiceHudProvider({ children }: PropsWithChildren) {
   const { locked: pinLocked } = useAppPinLock();
 
   const [modalOpen, setModalOpen] = useState(false);
+  const hudVisible = modalOpen && !pinLocked;
+  const inputBlocked = pinLocked || Boolean(pendingAdminPinChallenge);
+  const captureSession = useRef<symbol | null>(null);
   const [settings, setSettings] = useState<PersonalSettings | null>(null);
   const [standbyEnabled, setStandbyEnabled] = useState(false);
   const [appIsActive, setAppIsActive] = useState(() => AppState.currentState === "active");
@@ -864,7 +888,8 @@ export function MobileVoiceHudProvider({ children }: PropsWithChildren) {
   const dispatchVoiceCommand = useCallback(
     async (rawCommand: string) => {
       const trimmed = rawCommand.trim();
-      if (!trimmed || !client || dispatchingCommandRef.current) return;
+      const capture = captureSession.current;
+      if (!capture || !trimmed || !client || dispatchingCommandRef.current) return;
       const hostSession = hostSessionRef.current;
       dispatchingCommandRef.current = true;
       try {
@@ -881,7 +906,8 @@ export function MobileVoiceHudProvider({ children }: PropsWithChildren) {
           modalOpenRef.current &&
           hostSessionRef.current === hostSession &&
           hudSessionEpochRef.current === sessionEpoch;
-        if (!isStillValid()) return;
+        // A PIN blocks new commands, but a submitted message still owns its result.
+        if (captureSession.current !== capture || !isStillValid()) return;
 
         const target = coordinatorAgent ?? agents[0] ?? null;
         if (!target) {
@@ -933,11 +959,13 @@ export function MobileVoiceHudProvider({ children }: PropsWithChildren) {
   );
 
   const stopAndTranscribeCommandNative = useCallback(async () => {
-    if (!client) return;
+    const capture = captureSession.current;
+    if (!client || !capture) return;
     const hostSession = hostSessionRef.current;
     const sessionEpoch = hudSessionEpochRef.current;
     const transcribeSeq = ++transcribeSeqRef.current;
     const isStillValid = () =>
+      captureSession.current === capture &&
       mountedRef.current &&
       modalOpenRef.current &&
       hostSessionRef.current === hostSession &&
@@ -1061,11 +1089,17 @@ export function MobileVoiceHudProvider({ children }: PropsWithChildren) {
         webStreamRef.current = null;
       }
     } else {
-      const needsAudioModeReset = activeRecordingModeRef.current || nativeRecorderRef.current.isRecording;
+      // Standby and in-flight transcription each stop and clean up their own slice.
+      const recorder = nativeRecorderRef.current;
+      const needsAudioModeReset = activeRecordingModeRef.current;
       activeRecordingModeRef.current = false;
-      if (nativeRecorderRef.current.isRecording) {
-        void nativeRecorderRef.current
+      if (recordingRef.current && recorder.isRecording) {
+        const uri = recorder.uri;
+        void recorder
           .stop()
+          .then(() => {
+            if (uri) new ExpoFile(uri).delete();
+          })
           .catch(() => {})
           .finally(() => {
             void setAudioModeAsync({
@@ -1086,9 +1120,16 @@ export function MobileVoiceHudProvider({ children }: PropsWithChildren) {
     setTranscribing(false);
   }, []);
 
+  // A grant or transcript started before a PIN prompt must stay invalid after it closes.
+  useLayoutEffect(() => {
+    captureSession.current = inputBlocked ? null : Symbol();
+    if (inputBlocked) abortActiveRecording();
+  }, [abortActiveRecording, inputBlocked]);
+
   const startCommandRecording = useCallback(
     async (prefilledCommand?: string) => {
-      if (!client) return;
+      const capture = captureSession.current;
+      if (!client || !capture) return;
       const hostSession = hostSessionRef.current;
 
       if (prefilledCommand && prefilledCommand.trim().length >= 2) {
@@ -1100,6 +1141,7 @@ export function MobileVoiceHudProvider({ children }: PropsWithChildren) {
       try {
         const sessionEpoch = await stopSpeakingReply();
         const isStillValid = () =>
+          captureSession.current === capture &&
           mountedRef.current &&
           modalOpenRef.current &&
           hostSessionRef.current === hostSession &&
@@ -1281,8 +1323,8 @@ export function MobileVoiceHudProvider({ children }: PropsWithChildren) {
   isChatVoiceActiveRef.current = isChatVoiceActive;
 
   // Hands-Free "Hai Sap" Standby Loop while mobile app is foreground active, unlocked, and Standby is ON
-  useEffect(() => {
-    if (!standbyEnabled || !client || Platform.OS === "web" || pinLocked || !appIsActive) {
+  useLayoutEffect(() => {
+    if (!standbyEnabled || !client || Platform.OS === "web" || inputBlocked || !appIsActive) {
       return;
     }
 
@@ -1385,6 +1427,7 @@ export function MobileVoiceHudProvider({ children }: PropsWithChildren) {
         ) {
           if (nativeRecorderRef.current.isRecording && !recordingRef.current) {
             await nativeRecorderRef.current.stop().catch(() => {});
+            standbyUri = nativeRecorderRef.current.uri ?? null;
           }
           return;
         }
@@ -1463,10 +1506,10 @@ export function MobileVoiceHudProvider({ children }: PropsWithChildren) {
       activeSleepResolve?.();
       activeSleepResolve = null;
     };
-  }, [appIsActive, client, pinLocked, standbyEnabled]);
+  }, [appIsActive, client, inputBlocked, standbyEnabled]);
 
   const openVoiceHud = useCallback(() => {
-    if (!host || !client || pinLocked) return;
+    if (!host || !client || !captureSession.current) return;
     triggerHaptic("medium");
     if (openAutoRecordTimerRef.current) {
       clearTimeout(openAutoRecordTimerRef.current);
@@ -1494,7 +1537,7 @@ export function MobileVoiceHudProvider({ children }: PropsWithChildren) {
         }
       }, 220);
     }
-  }, [client, host, pinLocked, startCommandRecording]);
+  }, [client, host, startCommandRecording]);
 
   const handleCloseVoiceHud = useCallback(() => {
     if (openAutoRecordTimerRef.current) {
@@ -1547,8 +1590,10 @@ export function MobileVoiceHudProvider({ children }: PropsWithChildren) {
   return (
     <MobileVoiceHudContext.Provider value={hudContextValue}>
       {children}
+      {/* Present one unlock dialog from the active native modal layer. */}
+      {!hudVisible ? adminUnlockModal : null}
       <Modal
-        visible={modalOpen && !pinLocked}
+        visible={hudVisible}
         animationType="fade"
         presentationStyle="fullScreen"
         onRequestClose={handleCloseVoiceHud}
@@ -1697,26 +1742,9 @@ export function MobileVoiceHudProvider({ children }: PropsWithChildren) {
                   </View>
                 )}
 
-                {(() => {
-                  const voicePending = pendingInteractions.filter(
-                    (req) =>
-                      req.status === "pending" && (!coordinatorAgent || req.agentId === coordinatorAgent.id),
-                  );
-                  if (voicePending.length === 0) return null;
-                  return (
-                    <View style={{ gap: 8, marginTop: 12 }}>
-                      {voicePending.map((req) => (
-                        <MobileInteractionCard
-                          key={req.id}
-                          request={req}
-                          onResolve={async (input) => {
-                            await resolveInteraction(input);
-                          }}
-                        />
-                      ))}
-                    </View>
-                  );
-                })()}
+                {hudVisible && coordinatorAgent ? (
+                  <VoiceApprovals key={coordinatorAgent.id} agentId={coordinatorAgent.id} />
+                ) : null}
               </ScrollView>
 
               {/* Zone 3: Dedicated Pure Spectral Horizon Runway (Zero Overlapping Text) */}
@@ -1854,6 +1882,7 @@ export function MobileVoiceHudProvider({ children }: PropsWithChildren) {
             </SafeAreaView>
           </KeyboardAvoidingView>
         </SafeAreaProvider>
+        {hudVisible ? adminUnlockModal : null}
       </Modal>
     </MobileVoiceHudContext.Provider>
   );
