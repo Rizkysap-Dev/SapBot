@@ -5,7 +5,7 @@ import {
   type PermissionMode,
   type ProviderAvailability,
 } from "@sapbot/contracts";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import type { SapBotMobileClient } from "../../client";
 import { useHost } from "../../context/HostContext";
@@ -62,50 +62,106 @@ export function CreateAgentModal({
   const [creatingBot, setCreatingBot] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
 
+  const mountedRef = useRef(true);
+  const sessionRef = useRef(0);
+  const createBusySessionRef = useRef<number | null>(null);
+  const refreshBusySessionRef = useRef<number | null>(null);
+  const turboConfirmSessionRef = useRef<number | null>(null);
+  const latestProvidersRef = useRef(providers);
+  latestProvidersRef.current = providers;
+  const stringsRef = useRef(strings);
+  stringsRef.current = strings;
+  const isVpsHostRef = useRef(isVpsHost);
+  isVpsHostRef.current = isVpsHost;
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+  const onCreatedRef = useRef(onCreated);
+  onCreatedRef.current = onCreated;
+  const onProvidersUpdatedRef = useRef(onProvidersUpdated);
+  onProvidersUpdatedRef.current = onProvidersUpdated;
+  const setSessionAdminPinRef = useRef(setSessionAdminPin);
+  setSessionAdminPinRef.current = setSessionAdminPin;
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      sessionRef.current += 1;
+      createBusySessionRef.current = null;
+      refreshBusySessionRef.current = null;
+      turboConfirmSessionRef.current = null;
+    };
+  }, []);
+
   const handleRefreshProviders = async (silent = false) => {
-    if (!client || refreshingProviders) return;
+    const session = sessionRef.current;
+    if (!client || refreshingProviders || refreshBusySessionRef.current === session) return;
+    const isCurrentSession = () => mountedRef.current && sessionRef.current === session;
+    const activeClient = client;
+    refreshBusySessionRef.current = session;
     if (!silent) setCreateError(null);
     setRefreshingProviders(true);
     try {
-      const fresh = await client.listProviders(true);
+      const fresh = await activeClient.listProviders(true);
+      if (!isCurrentSession()) return;
       if (fresh.length > 0) {
-        onProvidersUpdated(fresh);
+        onProvidersUpdatedRef.current(fresh);
       }
     } catch (err) {
+      if (!isCurrentSession()) return;
       if (!silent) {
-        setCreateError(err instanceof Error ? err.message : strings.hubBotRefreshModelsFailed);
+        setCreateError(err instanceof Error ? err.message : stringsRef.current.hubBotRefreshModelsFailed);
       }
     } finally {
-      setRefreshingProviders(false);
+      if (refreshBusySessionRef.current === session) refreshBusySessionRef.current = null;
+      if (isCurrentSession()) setRefreshingProviders(false);
     }
   };
 
-  useEffect(() => {
-    if (!visible) return;
+  useLayoutEffect(() => {
+    sessionRef.current += 1;
+    const session = sessionRef.current;
+    createBusySessionRef.current = null;
+    refreshBusySessionRef.current = null;
+    turboConfirmSessionRef.current = null;
+    setCreatingBot(false);
+    setRefreshingProviders(false);
     setCreateError(null);
     setPinRequiredFromServer(false);
+    setAdminPinConfigured(null);
+    if (!visible) return;
+
     setNewName("");
     setNewRole("");
     setNewSystemPrompt("");
     setNewPermissionMode("workspace-only");
     setModelQuery("");
-    const firstProv = providers[0];
+    const firstProv = latestProvidersRef.current[0];
     setNewProviderId(firstProv?.id ?? "");
     setNewModel(firstProv?.models?.[0] ?? "");
     if (client) {
       void client
         .listProviders(true)
         .then((fresh) => {
-          if (fresh.length > 0) onProvidersUpdated(fresh);
+          if (mountedRef.current && sessionRef.current === session && fresh.length > 0) {
+            onProvidersUpdatedRef.current(fresh);
+          }
         })
         .catch(() => {});
       void client
         .getAdminPinStatus()
-        .then((res) => setAdminPinConfigured(res.configured))
-        .catch(() => setAdminPinConfigured(null));
+        .then((res) => {
+          if (mountedRef.current && sessionRef.current === session) {
+            setAdminPinConfigured(res.configured);
+          }
+        })
+        .catch(() => {
+          if (mountedRef.current && sessionRef.current === session) {
+            setAdminPinConfigured(null);
+          }
+        });
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [visible]);
+  }, [visible, client]);
 
   const selectedProvider = providers.find((p) => p.id === newProviderId);
   const filteredCreateModels = (() => {
@@ -131,7 +187,10 @@ export function CreateAgentModal({
     pinRequiredFromServer;
 
   const handleCreateBot = async () => {
-    if (!client) return;
+    const session = sessionRef.current;
+    if (!client || creatingBot || createBusySessionRef.current === session) return;
+    const isCurrentSession = () => mountedRef.current && sessionRef.current === session;
+    const activeClient = client;
     const trimmedName = newName.trim();
     if (!trimmedName) {
       setCreateError(strings.hubBotNameRequired);
@@ -146,10 +205,11 @@ export function CreateAgentModal({
       setCreateError(t("hubBotPinNeededError", { host: hostShortLabel }));
       return;
     }
+    createBusySessionRef.current = session;
     setCreatingBot(true);
     setCreateError(null);
     try {
-      const created = await client.createAgent(
+      const created = await activeClient.createAgent(
         {
           name: trimmedName,
           role: newRole.trim(),
@@ -161,31 +221,41 @@ export function CreateAgentModal({
         },
         pin || undefined,
       );
+      if (!isCurrentSession()) return;
       if (pin) {
-        setSessionAdminPin(pin);
+        setSessionAdminPinRef.current(pin);
       }
-      await onCreated(created);
-      onClose();
+      await onCreatedRef.current(created);
+      if (!isCurrentSession()) return;
+      onCloseRef.current();
     } catch (err) {
+      if (!isCurrentSession()) return;
       if (isAdminPinUnconfiguredError(err)) {
         setAdminPinConfigured(false);
         setPinRequiredFromServer(false);
-        setCreateError(isVpsHost ? strings.hubBotPinUnsetVps : strings.hubBotPinUnsetMac);
+        setCreateError(
+          isVpsHostRef.current ? stringsRef.current.hubBotPinUnsetVps : stringsRef.current.hubBotPinUnsetMac,
+        );
       } else if (isAdminPinRequiredError(err)) {
         setPinRequiredFromServer(true);
         if (pin) {
-          setSessionAdminPin("");
+          setSessionAdminPinRef.current("");
         }
-        void client
+        void activeClient
           .getAdminPinStatus()
-          .then((res) => setAdminPinConfigured(res.configured))
+          .then((res) => {
+            if (mountedRef.current && sessionRef.current === session) {
+              setAdminPinConfigured(res.configured);
+            }
+          })
           .catch(() => {});
-        setCreateError(err instanceof Error ? err.message : strings.chatAdminPinRejected);
+        setCreateError(err instanceof Error ? err.message : stringsRef.current.chatAdminPinRejected);
       } else {
-        setCreateError(err instanceof Error ? err.message : strings.hubCreateBotFailed);
+        setCreateError(err instanceof Error ? err.message : stringsRef.current.hubCreateBotFailed);
       }
     } finally {
-      setCreatingBot(false);
+      if (createBusySessionRef.current === session) createBusySessionRef.current = null;
+      if (isCurrentSession()) setCreatingBot(false);
     }
   };
 
@@ -366,16 +436,26 @@ export function CreateAgentModal({
             key={mode.id}
             onPress={() => {
               if (mode.id === "turbo" && newPermissionMode !== "turbo") {
+                const session = sessionRef.current;
+                if (turboConfirmSessionRef.current === session) return;
+                turboConfirmSessionRef.current = session;
                 void confirmTurboModeEnable({
                   language,
                   scope: "agent",
                   targetName: newName.trim() || undefined,
-                }).then((ok) => {
-                  if (ok) {
-                    setNewPermissionMode("turbo");
-                    setCreateError(null);
-                  }
-                });
+                })
+                  .then((ok) => {
+                    if (!mountedRef.current || sessionRef.current !== session) return;
+                    if (ok) {
+                      setNewPermissionMode("turbo");
+                      setCreateError(null);
+                    }
+                  })
+                  .finally(() => {
+                    if (turboConfirmSessionRef.current === session) {
+                      turboConfirmSessionRef.current = null;
+                    }
+                  });
                 return;
               }
               setNewPermissionMode(mode.id);

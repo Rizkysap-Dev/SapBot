@@ -1,5 +1,5 @@
 import type { Agent, Channel, ChannelRoutingMode } from "@sapbot/contracts";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Pressable, Switch, Text, TextInput, View } from "react-native";
 import type { SapBotMobileClient } from "../../client";
 import { useHost } from "../../context/HostContext";
@@ -42,36 +42,65 @@ export function CreateChannelModal({ visible, client, agents, onClose, onCreated
   const [pinRequired, setPinRequired] = useState(false);
   const [adminPinConfigured, setAdminPinConfigured] = useState<boolean | null>(null);
 
+  const mountedRef = useRef(true);
+  const sessionRef = useRef(0);
+  const createBusySessionRef = useRef<number | null>(null);
+  const latestAgentsRef = useRef(agents);
+  latestAgentsRef.current = agents;
+  const stringsRef = useRef(strings);
+  stringsRef.current = strings;
+  const isVpsHostRef = useRef(isVpsHost);
+  isVpsHostRef.current = isVpsHost;
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+  const onCreatedRef = useRef(onCreated);
+  onCreatedRef.current = onCreated;
+  const setSessionAdminPinRef = useRef(setSessionAdminPin);
+  setSessionAdminPinRef.current = setSessionAdminPin;
+
   useEffect(() => {
-    if (!visible) return;
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      sessionRef.current += 1;
+      createBusySessionRef.current = null;
+    };
+  }, []);
+
+  useLayoutEffect(() => {
+    sessionRef.current += 1;
+    createBusySessionRef.current = null;
+    setCreatingChannel(false);
     setCreateChannelError(null);
     setPinRequired(false);
     setAdminPinConfigured(null);
+    if (!visible) return;
+
     setNewChannelName("");
     setNewChannelTopic("");
     setNewChannelInstructions("");
-    const initialMembers = agents.slice(0, 2).map((a) => a.id);
+    const initialMembers = latestAgentsRef.current.slice(0, 2).map((a) => a.id);
     setNewChannelMembers(initialMembers);
     setNewChannelLeadId(initialMembers[0] ?? null);
     setNewRoutingMode("lead");
     setNewBrowserPolicy("shared");
     setNewKeepMemories(true);
     setNewMirrorToBridge(false);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [visible]);
+  }, [visible, client]);
 
   const toggleChannelMember = (agentId: string) => {
-    setNewChannelMembers((prev) => {
-      const next = prev.includes(agentId) ? prev.filter((id) => id !== agentId) : [...prev, agentId];
-      if (!next.includes(newChannelLeadId ?? "")) {
-        setNewChannelLeadId(next[0] ?? null);
-      }
-      return next;
-    });
+    const next = newChannelMembers.includes(agentId)
+      ? newChannelMembers.filter((id) => id !== agentId)
+      : [...newChannelMembers, agentId];
+    setNewChannelMembers(next);
+    setNewChannelLeadId((lead) => (lead && next.includes(lead) ? lead : (next[0] ?? null)));
   };
 
   const handleCreateChannel = async () => {
-    if (!client) return;
+    const session = sessionRef.current;
+    if (!client || creatingChannel || createBusySessionRef.current === session) return;
+    const isCurrentSession = () => mountedRef.current && sessionRef.current === session;
+    const activeClient = client;
     const trimmedName = newChannelName.trim();
     if (!trimmedName) {
       setCreateChannelError(strings.hubChannelNameRequired);
@@ -86,10 +115,11 @@ export function CreateChannelModal({ visible, client, agents, onClose, onCreated
       setCreateChannelError(t("hubBotPinNeededError", { host: hostShortLabel }));
       return;
     }
+    createBusySessionRef.current = session;
     setCreatingChannel(true);
     setCreateChannelError(null);
     try {
-      const created = await client.createChannel(
+      const created = await activeClient.createChannel(
         {
           name: trimmedName,
           topic: newChannelTopic.trim(),
@@ -106,31 +136,40 @@ export function CreateChannelModal({ visible, client, agents, onClose, onCreated
         },
         pin || undefined,
       );
+      if (!isCurrentSession()) return;
       if (pin) {
-        setSessionAdminPin(pin);
+        setSessionAdminPinRef.current(pin);
       }
-      onCreated(created);
-      onClose();
+      onCreatedRef.current(created);
+      onCloseRef.current();
     } catch (err) {
+      if (!isCurrentSession()) return;
       if (isAdminPinUnconfiguredError(err)) {
         setPinRequired(false);
         setAdminPinConfigured(false);
-        setCreateChannelError(isVpsHost ? strings.hubBotPinUnsetVps : strings.hubBotPinUnsetMac);
+        setCreateChannelError(
+          isVpsHostRef.current ? stringsRef.current.hubBotPinUnsetVps : stringsRef.current.hubBotPinUnsetMac,
+        );
       } else if (isAdminPinRequiredError(err)) {
         setPinRequired(true);
         if (pin) {
-          setSessionAdminPin("");
+          setSessionAdminPinRef.current("");
         }
-        void client
+        void activeClient
           .getAdminPinStatus()
-          .then((res) => setAdminPinConfigured(res.configured))
+          .then((res) => {
+            if (mountedRef.current && sessionRef.current === session) {
+              setAdminPinConfigured(res.configured);
+            }
+          })
           .catch(() => {});
-        setCreateChannelError(err instanceof Error ? err.message : strings.chatAdminPinRejected);
+        setCreateChannelError(err instanceof Error ? err.message : stringsRef.current.chatAdminPinRejected);
       } else {
-        setCreateChannelError(err instanceof Error ? err.message : strings.hubCreateChannelFailed);
+        setCreateChannelError(err instanceof Error ? err.message : stringsRef.current.hubCreateChannelFailed);
       }
     } finally {
-      setCreatingChannel(false);
+      if (createBusySessionRef.current === session) createBusySessionRef.current = null;
+      if (isCurrentSession()) setCreatingChannel(false);
     }
   };
 
@@ -217,9 +256,7 @@ export function CreateChannelModal({ visible, client, agents, onClose, onCreated
                   key={a.id}
                   onPress={() => toggleChannelMember(a.id)}
                   onLongPress={() => {
-                    if (!newChannelMembers.includes(a.id)) {
-                      setNewChannelMembers((prev) => [...prev, a.id]);
-                    }
+                    setNewChannelMembers((prev) => (prev.includes(a.id) ? prev : [...prev, a.id]));
                     setNewChannelLeadId(a.id);
                   }}
                   style={[styles.modalChip, active && styles.modalChipActive]}
