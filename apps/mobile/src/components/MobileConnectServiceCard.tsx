@@ -3,7 +3,7 @@ import type {
   InteractionRequest,
   ResolveInteractionInput,
 } from "@sapbot/contracts";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Linking, Platform, StyleSheet, Text, TextInput, View } from "react-native";
 import { useHost } from "../context/HostContext";
 import { useI18n } from "../i18n";
@@ -72,17 +72,46 @@ export function MobileConnectServiceCard({ request, onResolve }: MobileConnectSe
   const [submittingManual, setSubmittingManual] = useState(false);
 
   const mountedRef = useRef(true);
+  const sessionRef = useRef(0);
   const pollGenRef = useRef(0);
+  const busySessionRef = useRef<number | null>(null);
+  const pollSessionRef = useRef<number | null>(null);
+  const manualSessionRef = useRef<number | null>(null);
+  const stringsRef = useRef(strings);
+  stringsRef.current = strings;
+  const onResolveRef = useRef(onResolve);
+  onResolveRef.current = onResolve;
+  const latestInitRef = useRef({
+    configured: request.configured,
+    requiredKeys: request.requiredKeys,
+    defaultRedirectUri: resolvedDefaultRedirectUri,
+  });
+  latestInitRef.current = {
+    configured: request.configured,
+    requiredKeys: request.requiredKeys,
+    defaultRedirectUri: resolvedDefaultRedirectUri,
+  };
+
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      sessionRef.current += 1;
       pollGenRef.current += 1;
+      busySessionRef.current = null;
+      pollSessionRef.current = null;
+      manualSessionRef.current = null;
     };
   }, []);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
+    sessionRef.current += 1;
     pollGenRef.current += 1;
+    busySessionRef.current = null;
+    pollSessionRef.current = null;
+    manualSessionRef.current = null;
+    const initSnapshot = latestInitRef.current;
+    setBusy(false);
     setPollingFlow(false);
     setSubmittingManual(false);
     setError(null);
@@ -90,27 +119,35 @@ export function MobileConnectServiceCard({ request, onResolve }: MobileConnectSe
     setPinDraft("");
     setShowManualToken(false);
     setManualToken("");
-    setConfigured(request.configured);
-    setShowAppConfig(!request.configured);
-    setRedirectUri(resolvedDefaultRedirectUri);
+    setConfigured(initSnapshot.configured);
+    setShowAppConfig(!initSnapshot.configured);
+    setClientId("");
+    setClientSecret("");
+    setRedirectUri(initSnapshot.defaultRedirectUri);
     setActiveConnectorFlow(null);
     setManualCallbackUrl("");
     const init: Record<string, string> = {};
-    for (const f of request.requiredKeys) {
+    for (const f of initSnapshot.requiredKeys) {
       init[f.key] = "";
     }
     setSecretFields(init);
-  }, [
-    request.id,
-    request.configured,
-    request.defaultRedirectUri,
-    resolvedDefaultRedirectUri,
-    request.requiredKeys,
-  ]);
+  }, [client, request.id]);
 
   const submit = async (patch: Omit<ResolveInteractionInput, "interactionId">) => {
-    if (busy || submittingManual) return;
+    const session = sessionRef.current;
+    const reqId = request.id;
+    if (
+      busy ||
+      submittingManual ||
+      busySessionRef.current === session ||
+      manualSessionRef.current === session
+    ) {
+      return;
+    }
+    const isCurrentSession = () => mountedRef.current && sessionRef.current === session;
+    busySessionRef.current = session;
     pollGenRef.current += 1;
+    if (pollSessionRef.current === session) pollSessionRef.current = null;
     setPollingFlow(false);
     if (patch.approved === false && activeConnectorFlow?.flowId && client) {
       void client.cancelConnectorOAuth(activeConnectorFlow.flowId).catch(() => {});
@@ -119,15 +156,17 @@ export function MobileConnectServiceCard({ request, onResolve }: MobileConnectSe
     setBusy(true);
     setError(null);
     try {
-      await onResolve({ interactionId: request.id, ...patch });
+      await onResolveRef.current({ interactionId: reqId, ...patch });
     } catch (err) {
+      if (!isCurrentSession()) return;
       triggerHaptic("error");
       if (isAdminPinRequiredError(err)) {
         setNeedsPinPrompt(true);
       }
-      setError(err instanceof Error ? err.message : strings.failedSubmitResponse);
+      setError(err instanceof Error ? err.message : stringsRef.current.failedSubmitResponse);
     } finally {
-      if (mountedRef.current) setBusy(false);
+      if (busySessionRef.current === session) busySessionRef.current = null;
+      if (isCurrentSession()) setBusy(false);
     }
   };
 
@@ -136,8 +175,22 @@ export function MobileConnectServiceCard({ request, onResolve }: MobileConnectSe
 
   const handleMcpOAuth = async (overridePin?: string) => {
     const serverId = request.serverId;
-    if (!client || !serverId || busy || pollingFlow) return;
+    const session = sessionRef.current;
+    const reqId = request.id;
+    if (
+      !client ||
+      !serverId ||
+      busy ||
+      pollingFlow ||
+      busySessionRef.current === session ||
+      pollSessionRef.current === session
+    ) {
+      return;
+    }
+    pollSessionRef.current = session;
     const myGen = ++pollGenRef.current;
+    const isCurrentPoll = () =>
+      mountedRef.current && sessionRef.current === session && pollGenRef.current === myGen;
     setPollingFlow(true);
     setError(null);
     setNeedsPinPrompt(false);
@@ -145,48 +198,64 @@ export function MobileConnectServiceCard({ request, onResolve }: MobileConnectSe
       const pin = resolveAdminPin(overridePin);
       await guardOAuth(async () => {
         const flow = await client.startMcpOAuth({ serverId }, pin);
+        if (!isCurrentPoll()) return;
         await Linking.openURL(flow.authUrl);
 
         const deadline = Date.now() + 180_000;
-        while (mountedRef.current && pollGenRef.current === myGen && Date.now() < deadline) {
+        while (isCurrentPoll() && Date.now() < deadline) {
           await new Promise<void>((resolve) => setTimeout(() => resolve(), 1500));
-          if (!mountedRef.current || pollGenRef.current !== myGen) return;
+          if (!isCurrentPoll()) return;
           const latest = await client.getMcpOAuthFlow(flow.flowId);
-          if (!latest || pollGenRef.current !== myGen) continue;
+          if (!latest || !isCurrentPoll()) continue;
           if (latest.status === "completed") {
             await client.toggleMcpServer(serverId, true, pin).catch(() => null);
-            await onResolve({ interactionId: request.id, approved: true });
+            if (!isCurrentPoll()) return;
+            await onResolveRef.current({ interactionId: reqId, approved: true });
             return;
           }
           if (latest.status === "failed" || latest.status === "cancelled") {
-            throw new Error(latest.error ?? strings.mcpOAuthSignInFailed);
+            throw new Error(latest.error ?? stringsRef.current.mcpOAuthSignInFailed);
           }
         }
-        if (mountedRef.current && pollGenRef.current === myGen) {
+        if (isCurrentPoll()) {
           throw new Error(strings.mcpOAuthTimeout);
         }
       });
     } catch (err) {
-      if (pollGenRef.current !== myGen) return;
+      if (!isCurrentPoll()) return;
       triggerHaptic("error");
       if (isAdminPinRequiredError(err)) {
         setNeedsPinPrompt(true);
       }
-      if (mountedRef.current) {
-        setError(err instanceof Error ? err.message : strings.failedSubmitResponse);
-      }
+      setError(err instanceof Error ? err.message : stringsRef.current.failedSubmitResponse);
     } finally {
-      if (mountedRef.current && pollGenRef.current === myGen) {
+      if (pollSessionRef.current === session && pollGenRef.current === myGen) {
+        pollSessionRef.current = null;
+      }
+      if (isCurrentPoll()) {
         setPollingFlow(false);
       }
     }
   };
 
   const handleConnectorOAuth = async (overridePin?: string) => {
-    if (!client || busy || pollingFlow) return;
+    const session = sessionRef.current;
+    const reqId = request.id;
+    if (
+      !client ||
+      busy ||
+      pollingFlow ||
+      busySessionRef.current === session ||
+      pollSessionRef.current === session
+    ) {
+      return;
+    }
     const isGoogle = request.serviceKind === "google_workspace";
     const pin = resolveAdminPin(overridePin);
+    pollSessionRef.current = session;
     const myGen = ++pollGenRef.current;
+    const isCurrentPoll = () =>
+      mountedRef.current && sessionRef.current === session && pollGenRef.current === myGen;
     setPollingFlow(true);
     setError(null);
     setNeedsPinPrompt(false);
@@ -203,86 +272,108 @@ export function MobileConnectServiceCard({ request, onResolve }: MobileConnectSe
           } else {
             await client.configureLinkedIn(cfg, pin);
           }
+          if (!isCurrentPoll()) return;
           setConfigured(true);
           setShowAppConfig(false);
           setClientSecret("");
         } else if (!configured) {
-          throw new Error(strings.enterClientIdFirst);
+          throw new Error(stringsRef.current.enterClientIdFirst);
         }
       }
 
       await guardOAuth(async () => {
+        if (!isCurrentPoll()) return;
         const flowInput = redirectUri.trim() ? { redirectUri: redirectUri.trim() } : undefined;
         const flow = isGoogle
           ? await client.startGoogleWorkspaceOAuth(flowInput, pin)
           : await client.startLinkedInOAuth(flowInput, pin);
-        if (!mountedRef.current || pollGenRef.current !== myGen) return;
+        if (!isCurrentPoll()) return;
         setActiveConnectorFlow(flow);
         if (flow.authUrl) {
           await Linking.openURL(flow.authUrl);
         }
 
         const deadline = Date.now() + 180_000;
-        while (mountedRef.current && pollGenRef.current === myGen && Date.now() < deadline) {
+        while (isCurrentPoll() && Date.now() < deadline) {
           await new Promise<void>((resolve) => setTimeout(() => resolve(), 1500));
-          if (!mountedRef.current || pollGenRef.current !== myGen) return;
+          if (!isCurrentPoll()) return;
           const latest = await client.getConnectorOAuthFlow(flow.flowId);
-          if (!latest || pollGenRef.current !== myGen) continue;
+          if (!latest || !isCurrentPoll()) continue;
           setActiveConnectorFlow(latest);
           if (latest.status === "completed") {
             setActiveConnectorFlow(null);
-            await onResolve({ interactionId: request.id, approved: true });
+            await onResolveRef.current({ interactionId: reqId, approved: true });
             return;
           }
           if (latest.status === "error" || latest.status === "cancelled") {
-            throw new Error(latest.error ?? strings.mcpOAuthSignInFailed);
+            throw new Error(latest.error ?? stringsRef.current.mcpOAuthSignInFailed);
           }
         }
-        if (mountedRef.current && pollGenRef.current === myGen) {
+        if (isCurrentPoll()) {
           throw new Error(strings.mcpOAuthTimeout);
         }
       });
     } catch (err) {
-      if (pollGenRef.current !== myGen) return;
+      if (!isCurrentPoll()) return;
       triggerHaptic("error");
       if (isAdminPinRequiredError(err)) {
         setNeedsPinPrompt(true);
       }
-      if (mountedRef.current) {
-        setError(err instanceof Error ? err.message : strings.failedSubmitResponse);
-      }
+      setError(err instanceof Error ? err.message : stringsRef.current.failedSubmitResponse);
     } finally {
-      if (mountedRef.current && pollGenRef.current === myGen) {
+      if (pollSessionRef.current === session && pollGenRef.current === myGen) {
+        pollSessionRef.current = null;
+      }
+      if (isCurrentPoll()) {
         setPollingFlow(false);
       }
     }
   };
 
   const handleManualCallbackComplete = async () => {
-    if (!client || !activeConnectorFlow || !manualCallbackUrl.trim() || submittingManual) return;
+    const session = sessionRef.current;
+    const reqId = request.id;
+    const flowId = activeConnectorFlow?.flowId;
+    if (
+      !client ||
+      !flowId ||
+      !manualCallbackUrl.trim() ||
+      submittingManual ||
+      busy ||
+      manualSessionRef.current === session ||
+      busySessionRef.current === session
+    ) {
+      return;
+    }
+    const isCurrentSession = () => mountedRef.current && sessionRef.current === session;
+    manualSessionRef.current = session;
     setSubmittingManual(true);
     setError(null);
     try {
       const res = await client.completeConnectorOAuth(
-        { flowId: activeConnectorFlow.flowId, callbackUrlOrCode: manualCallbackUrl.trim() },
+        { flowId, callbackUrlOrCode: manualCallbackUrl.trim() },
         resolveAdminPin(),
       );
+      if (!isCurrentSession()) return;
       if (res.status === "completed") {
         pollGenRef.current += 1;
+        if (pollSessionRef.current === session) pollSessionRef.current = null;
         setPollingFlow(false);
         setActiveConnectorFlow(null);
         setManualCallbackUrl("");
-        await onResolve({ interactionId: request.id, approved: true });
+        await onResolveRef.current({ interactionId: reqId, approved: true });
         return;
       }
       setError(res.error ?? "OAuth completion failed.");
     } catch (err) {
+      if (!isCurrentSession()) return;
       if (isAdminPinRequiredError(err)) {
         setNeedsPinPrompt(true);
       }
-      setError(err instanceof Error ? err.message : strings.failedSubmitResponse);
+      setError(err instanceof Error ? err.message : stringsRef.current.failedSubmitResponse);
     } finally {
-      if (mountedRef.current) setSubmittingManual(false);
+      if (manualSessionRef.current === session) manualSessionRef.current = null;
+      if (isCurrentSession()) setSubmittingManual(false);
     }
   };
 
@@ -452,7 +543,7 @@ export function MobileConnectServiceCard({ request, onResolve }: MobileConnectSe
               style={styles.input}
             />
             <BiometricRemotePinButton
-              disabled={busy}
+              disabled={busy || pollingFlow || submittingManual}
               onUnlocked={(unlockedPin) => {
                 setSessionAdminPin(unlockedPin);
                 setPinDraft(unlockedPin);
