@@ -409,6 +409,7 @@ function HostSettings() {
 
         {personalSettings ? (
           <VoiceHandsFreeSection
+            client={client}
             personalSettings={personalSettings}
             agents={agents}
             isVpsHost={isVpsHost}
