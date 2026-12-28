@@ -1,6 +1,6 @@
 import type { NotificationInboxSummary } from "@sapbot/contracts";
 import { router } from "expo-router";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { useHost } from "../context/HostContext";
 import { useI18n } from "../i18n";
@@ -41,51 +41,88 @@ function InboxContent({ visible, onClose }: MobileInboxModalProps) {
   const [busy, setBusy] = useState(false);
   const [statusNote, setStatusNote] = useState<string | null>(null);
   const [retryConfirmedFor, setRetryConfirmedFor] = useState<string | null>(null);
-  const batch = JSON.stringify(outboxItems.map((item) => [item.hostKey, item.id]));
-  const confirming = retryConfirmedFor === batch;
-
-  const retryOutbox = async () => {
-    if (!confirming) {
-      setRetryConfirmedFor(batch);
-      return;
-    }
-    setRetryConfirmedFor(null);
-    setBusy(true);
-    try {
-      const { remaining } = await flushOutbox({ confirmedIds: outboxItems.map((item) => item.id) });
-      setStatusNote(
-        remaining.length ? t("Some messages are still queued.", "Sebagian pesan masih dalam antrean.") : null,
-      );
-    } catch {
-      // The provider reports both automatic and manual retry failures in the outbox.
-      setStatusNote(null);
-    } finally {
-      setBusy(false);
-    }
-  };
   const [quietHoursOpen, setQuietHoursOpen] = useState(false);
   const [startHour, setStartHour] = useState("22");
   const [endHour, setEndHour] = useState("7");
   const [dndTimezone, setDndTimezone] = useState("");
   const [escalateMins, setEscalateMins] = useState("5");
 
-  const load = useCallback(async () => {
-    if (!client) return;
-    setLoading(true);
-    try {
-      const res = await client.listNotifications({ limit: 30 });
-      setSummary(res);
-      setStartHour(String(res.preferences.dndStartHour));
-      setEndHour(String(res.preferences.dndEndHour));
-      setDndTimezone(res.preferences.dndTimezone ?? "");
-      setEscalateMins(String(res.preferences.escalateApprovalMinutes));
-      await refreshUnreadNotifications();
-    } catch (err) {
-      setStatusNote(err instanceof Error ? err.message : t("Failed to load inbox.", "Gagal memuat inbox."));
-    } finally {
-      setLoading(false);
-    }
-  }, [client, refreshUnreadNotifications, t]);
+  const mountedRef = useRef(true);
+  const sessionRef = useRef(0);
+  const loadSeqRef = useRef(0);
+  const busySessionRef = useRef<number | null>(null);
+  const removingOutboxIdsRef = useRef(new Set<string>());
+  const tappedNotifRef = useRef(false);
+  const quietHoursDirtyRef = useRef(false);
+  const tRef = useRef(t);
+  tRef.current = t;
+  const refreshUnreadRef = useRef(refreshUnreadNotifications);
+  refreshUnreadRef.current = refreshUnreadNotifications;
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      sessionRef.current += 1;
+      loadSeqRef.current += 1;
+      busySessionRef.current = null;
+      removingOutboxIdsRef.current.clear();
+      tappedNotifRef.current = false;
+    };
+  }, []);
+
+  useLayoutEffect(() => {
+    sessionRef.current += 1;
+    loadSeqRef.current += 1;
+    busySessionRef.current = null;
+    removingOutboxIdsRef.current.clear();
+    tappedNotifRef.current = false;
+    quietHoursDirtyRef.current = false;
+    setSummary(null);
+    setLoading(false);
+    setBusy(false);
+    setStatusNote(null);
+    setRetryConfirmedFor(null);
+    setQuietHoursOpen(false);
+  }, [client]);
+
+  const batch = JSON.stringify(outboxItems.map((item) => [item.hostKey, item.id]));
+  const confirming = retryConfirmedFor === batch;
+
+  const load = useCallback(
+    async (options?: { forceSyncQuietHours?: boolean }): Promise<boolean> => {
+      if (!client) return false;
+      const session = sessionRef.current;
+      const seq = ++loadSeqRef.current;
+      const isCurrentLoad = () =>
+        mountedRef.current && sessionRef.current === session && loadSeqRef.current === seq;
+      const activeClient = client;
+      setLoading(true);
+      try {
+        const res = await activeClient.listNotifications({ limit: 30 });
+        if (!isCurrentLoad()) return false;
+        setSummary(res);
+        if (options?.forceSyncQuietHours || !quietHoursDirtyRef.current) {
+          setStartHour(String(res.preferences.dndStartHour));
+          setEndHour(String(res.preferences.dndEndHour));
+          setDndTimezone(res.preferences.dndTimezone ?? "");
+          setEscalateMins(String(res.preferences.escalateApprovalMinutes));
+          if (options?.forceSyncQuietHours) quietHoursDirtyRef.current = false;
+        }
+        await refreshUnreadRef.current().catch(() => {});
+        return isCurrentLoad();
+      } catch (err) {
+        if (!isCurrentLoad()) return false;
+        setStatusNote(
+          err instanceof Error ? err.message : tRef.current("Failed to load inbox.", "Gagal memuat inbox."),
+        );
+        return false;
+      } finally {
+        if (isCurrentLoad()) setLoading(false);
+      }
+    },
+    [client],
+  );
 
   useEffect(() => {
     setRetryConfirmedFor(null);
@@ -95,48 +132,169 @@ function InboxContent({ visible, onClose }: MobileInboxModalProps) {
     }
   }, [visible, load]);
 
+  const retryOutbox = async () => {
+    const session = sessionRef.current;
+    if (busy || busySessionRef.current === session) return;
+    if (!confirming) {
+      setRetryConfirmedFor(batch);
+      return;
+    }
+    const isCurrentSession = () => mountedRef.current && sessionRef.current === session;
+    busySessionRef.current = session;
+    setRetryConfirmedFor(null);
+    setBusy(true);
+    try {
+      const { remaining } = await flushOutbox({ confirmedIds: outboxItems.map((item) => item.id) });
+      if (!isCurrentSession()) return;
+      setStatusNote(
+        remaining.length
+          ? tRef.current("Some messages are still queued.", "Sebagian pesan masih dalam antrean.")
+          : null,
+      );
+    } catch {
+      // The provider reports both automatic and manual retry failures in the outbox.
+      if (isCurrentSession()) setStatusNote(null);
+    } finally {
+      if (busySessionRef.current === session) busySessionRef.current = null;
+      if (isCurrentSession()) setBusy(false);
+    }
+  };
+
   const handleEnablePush = async () => {
+    const session = sessionRef.current;
+    if (busy || busySessionRef.current === session) return;
+    const isCurrentSession = () => mountedRef.current && sessionRef.current === session;
+    busySessionRef.current = session;
     setBusy(true);
     setStatusNote(null);
     try {
       const res = await registerPushNotifications(true);
+      if (!isCurrentSession()) return;
       if (res.ok) {
-        setStatusNote(t("Expo push notifications enabled!", "Notifikasi push Expo aktif!"));
+        setStatusNote(tRef.current("Expo push notifications enabled!", "Notifikasi push Expo aktif!"));
       } else {
-        setStatusNote(res.reason || t("Could not register push token.", "Gagal mendaftarkan token push."));
+        setStatusNote(
+          res.reason || tRef.current("Could not register push token.", "Gagal mendaftarkan token push."),
+        );
       }
+    } catch (err) {
+      if (!isCurrentSession()) return;
+      setStatusNote(
+        err instanceof Error
+          ? err.message
+          : tRef.current("Could not register push token.", "Gagal mendaftarkan token push."),
+      );
     } finally {
-      setBusy(false);
+      if (busySessionRef.current === session) busySessionRef.current = null;
+      if (isCurrentSession()) setBusy(false);
     }
   };
 
   const handleToggleDnd = async () => {
-    if (!client || !summary) return;
+    const session = sessionRef.current;
+    if (!client || !summary || busy || busySessionRef.current === session) return;
+    const isCurrentSession = () => mountedRef.current && sessionRef.current === session;
+    const activeClient = client;
+    const nextDnd = !summary.preferences.dndEnabled;
+    busySessionRef.current = session;
     setBusy(true);
+    setStatusNote(null);
     try {
-      await client.updateNotificationPreferences({ dndEnabled: !summary.preferences.dndEnabled });
+      await activeClient.updateNotificationPreferences({ dndEnabled: nextDnd });
+      if (!isCurrentSession()) return;
       await load();
+    } catch (err) {
+      if (!isCurrentSession()) return;
+      setStatusNote(
+        err instanceof Error
+          ? err.message
+          : tRef.current("Failed to update Do Not Disturb.", "Gagal mengubah Jangan Ganggu."),
+      );
     } finally {
-      setBusy(false);
+      if (busySessionRef.current === session) busySessionRef.current = null;
+      if (isCurrentSession()) setBusy(false);
     }
   };
 
   const handleSaveQuietHours = async () => {
-    if (!client) return;
+    const session = sessionRef.current;
+    if (!client || busy || busySessionRef.current === session) return;
+    const isCurrentSession = () => mountedRef.current && sessionRef.current === session;
+    const activeClient = client;
+    const parseIntClamped = (raw: string, max: number) => {
+      const n = Number(raw);
+      return Number.isFinite(n) ? Math.max(0, Math.min(max, Math.trunc(n))) : 0;
+    };
+    busySessionRef.current = session;
     setBusy(true);
+    setStatusNote(null);
     try {
-      await client.updateNotificationPreferences({
+      await activeClient.updateNotificationPreferences({
         dndEnabled: true,
-        dndStartHour: Math.max(0, Math.min(23, Number(startHour) || 0)),
-        dndEndHour: Math.max(0, Math.min(23, Number(endHour) || 0)),
+        dndStartHour: parseIntClamped(startHour, 23),
+        dndEndHour: parseIntClamped(endHour, 23),
         dndTimezone: dndTimezone.trim(),
-        escalateApprovalMinutes: Math.max(0, Math.min(1440, Number(escalateMins) || 0)),
+        escalateApprovalMinutes: parseIntClamped(escalateMins, 1440),
       });
+      if (!isCurrentSession()) return;
+      quietHoursDirtyRef.current = false;
       setQuietHoursOpen(false);
-      await load();
-      setStatusNote(t("Quiet hours saved.", "Jam tenang disimpan."));
+      const loaded = await load({ forceSyncQuietHours: true });
+      if (!isCurrentSession()) return;
+      if (loaded) {
+        setStatusNote(tRef.current("Quiet hours saved.", "Jam tenang disimpan."));
+      }
+    } catch (err) {
+      if (!isCurrentSession()) return;
+      setStatusNote(
+        err instanceof Error
+          ? err.message
+          : tRef.current("Failed to save quiet hours.", "Gagal menyimpan jam tenang."),
+      );
     } finally {
-      setBusy(false);
+      if (busySessionRef.current === session) busySessionRef.current = null;
+      if (isCurrentSession()) setBusy(false);
+    }
+  };
+
+  const handleMarkAllRead = async () => {
+    const session = sessionRef.current;
+    if (!client || busy || busySessionRef.current === session) return;
+    const isCurrentSession = () => mountedRef.current && sessionRef.current === session;
+    const activeClient = client;
+    busySessionRef.current = session;
+    setBusy(true);
+    setStatusNote(null);
+    try {
+      await activeClient.markAllNotificationsRead();
+      if (!isCurrentSession()) return;
+      await load();
+    } catch (err) {
+      if (!isCurrentSession()) return;
+      setStatusNote(
+        err instanceof Error
+          ? err.message
+          : tRef.current("Failed to mark notifications read.", "Gagal menandai notifikasi terbaca."),
+      );
+    } finally {
+      if (busySessionRef.current === session) busySessionRef.current = null;
+      if (isCurrentSession()) setBusy(false);
+    }
+  };
+
+  const handleRemoveOutboxItem = async (itemId: string) => {
+    const session = sessionRef.current;
+    if (busy || busySessionRef.current === session || removingOutboxIdsRef.current.has(itemId)) return;
+    const isCurrentSession = () => mountedRef.current && sessionRef.current === session;
+    removingOutboxIdsRef.current.add(itemId);
+    try {
+      await removeOutboxItem(itemId);
+    } catch {
+      if (isCurrentSession()) {
+        setStatusNote(tRef.current("Could not remove message.", "Gagal menghapus pesan."));
+      }
+    } finally {
+      removingOutboxIdsRef.current.delete(itemId);
     }
   };
 
@@ -218,7 +376,12 @@ function InboxContent({ visible, onClose }: MobileInboxModalProps) {
             <MotionPressable
               haptic="light"
               disabled={!summary || busy}
-              onPress={() => setQuietHoursOpen((v) => !v)}
+              onPress={() =>
+                setQuietHoursOpen((v) => {
+                  if (v) quietHoursDirtyRef.current = false;
+                  return !v;
+                })
+              }
               style={[styles.secondaryBtn, { borderColor: palette.border, backgroundColor: palette.surface }]}
             >
               <Text style={[styles.secondaryBtnText, { color: palette.textMuted }]}>
@@ -236,7 +399,10 @@ function InboxContent({ visible, onClose }: MobileInboxModalProps) {
                   </Text>
                   <TextInput
                     value={startHour}
-                    onChangeText={setStartHour}
+                    onChangeText={(value) => {
+                      quietHoursDirtyRef.current = true;
+                      setStartHour(value);
+                    }}
                     keyboardType="number-pad"
                     style={[styles.input, { color: palette.text, borderColor: palette.border }]}
                   />
@@ -247,7 +413,10 @@ function InboxContent({ visible, onClose }: MobileInboxModalProps) {
                   </Text>
                   <TextInput
                     value={endHour}
-                    onChangeText={setEndHour}
+                    onChangeText={(value) => {
+                      quietHoursDirtyRef.current = true;
+                      setEndHour(value);
+                    }}
                     keyboardType="number-pad"
                     style={[styles.input, { color: palette.text, borderColor: palette.border }]}
                   />
@@ -258,7 +427,10 @@ function InboxContent({ visible, onClose }: MobileInboxModalProps) {
                   </Text>
                   <TextInput
                     value={escalateMins}
-                    onChangeText={setEscalateMins}
+                    onChangeText={(value) => {
+                      quietHoursDirtyRef.current = true;
+                      setEscalateMins(value);
+                    }}
                     keyboardType="number-pad"
                     style={[styles.input, { color: palette.text, borderColor: palette.border }]}
                   />
@@ -274,7 +446,10 @@ function InboxContent({ visible, onClose }: MobileInboxModalProps) {
                 <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
                   <TextInput
                     value={dndTimezone}
-                    onChangeText={setDndTimezone}
+                    onChangeText={(value) => {
+                      quietHoursDirtyRef.current = true;
+                      setDndTimezone(value);
+                    }}
                     autoCapitalize="none"
                     autoCorrect={false}
                     placeholder={t(
@@ -288,7 +463,10 @@ function InboxContent({ visible, onClose }: MobileInboxModalProps) {
                     haptic="light"
                     onPress={() => {
                       const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
-                      if (tz) setDndTimezone(tz);
+                      if (tz) {
+                        quietHoursDirtyRef.current = true;
+                        setDndTimezone(tz);
+                      }
                     }}
                     style={[
                       styles.secondaryBtn,
@@ -387,11 +565,7 @@ function InboxContent({ visible, onClose }: MobileInboxModalProps) {
                   accessibilityRole="button"
                   accessibilityLabel={t("Remove queued message", "Hapus pesan dari antrean")}
                   disabled={busy}
-                  onPress={() =>
-                    void removeOutboxItem(item.id).catch(() =>
-                      setStatusNote(t("Could not remove message.", "Gagal menghapus pesan.")),
-                    )
-                  }
+                  onPress={() => void handleRemoveOutboxItem(item.id)}
                   style={styles.iconBtn}
                 >
                   <MobileIcon name="trash" size={14} color={palette.textMuted} />
@@ -409,20 +583,7 @@ function InboxContent({ visible, onClose }: MobileInboxModalProps) {
             {t("INBOX HISTORY", "RIWAYAT NOTIFIKASI")}
           </Text>
           {summary && summary.unreadCount > 0 ? (
-            <MotionPressable
-              haptic="light"
-              disabled={busy}
-              onPress={async () => {
-                if (!client) return;
-                setBusy(true);
-                try {
-                  await client.markAllNotificationsRead();
-                  await load();
-                } finally {
-                  setBusy(false);
-                }
-              }}
-            >
+            <MotionPressable haptic="light" disabled={busy} onPress={() => void handleMarkAllRead()}>
               <Text style={[styles.linkText, { color: palette.accent }]}>
                 {t("Mark all read", "Tandai semua terbaca")}
               </Text>
@@ -442,11 +603,12 @@ function InboxContent({ visible, onClose }: MobileInboxModalProps) {
               key={item.id}
               haptic="light"
               onPress={() => {
-                if (!host || !client) return;
+                if (!host || !client || tappedNotifRef.current) return;
+                tappedNotifRef.current = true;
                 if (!item.readAt) {
                   void client
                     .markNotificationRead(item.id)
-                    .then(refreshUnreadNotifications)
+                    .then(() => refreshUnreadRef.current())
                     .catch(() => {});
                 }
                 const route = notificationRoute(host, item);

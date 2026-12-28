@@ -1,6 +1,13 @@
 import { LinearGradient } from "expo-linear-gradient";
 import { router, usePathname } from "expo-router";
-import { type ComponentRef, type PropsWithChildren, useRef, useState } from "react";
+import {
+  type ComponentRef,
+  type PropsWithChildren,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { Platform, Pressable, StyleSheet, Text, TextInput, useWindowDimensions, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useHost } from "../context/HostContext";
@@ -68,13 +75,94 @@ export function HorizonShell({
   const [resumePinDraft, setResumePinDraft] = useState("");
   const [resumeBusy, setResumeBusy] = useState(false);
   const [resumeError, setResumeError] = useState<string | null>(null);
+  const [unpairBusy, setUnpairBusy] = useState(false);
+  const mountedRef = useRef(true);
+  const sessionRef = useRef(0);
+  const resumeBusySessionRef = useRef<number | null>(null);
+  const unpairBusySessionRef = useRef<number | null>(null);
+  const languageRef = useRef(language);
+  languageRef.current = language;
   const bellBadgeCount = unreadNotificationCount + pendingInteractions.length + outboxItems.length;
+  const showHostHeaderActions = Boolean(host && !hideDock);
   const isLight = palette.mode === "light";
   const isVpsHost = host?.mode === "vps" || hostPlatform === "linux";
   const { width: windowWidth } = useWindowDimensions();
   const tabletMaxWidthStyle = windowWidth >= 768 || Platform.OS === "web" ? styles.tabletMaxWidth : undefined;
   const rootRef = useRef<ComponentRef<typeof View> | null>(null);
   const { keyboardVisible, keyboardPadding } = useMeasuredKeyboardPadding(rootRef, avoidKeyboard);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      sessionRef.current += 1;
+      resumeBusySessionRef.current = null;
+      unpairBusySessionRef.current = null;
+    };
+  }, []);
+
+  useLayoutEffect(() => {
+    sessionRef.current += 1;
+    resumeBusySessionRef.current = null;
+    unpairBusySessionRef.current = null;
+    setInboxOpen(false);
+    setResumePinDraft("");
+    setResumeBusy(false);
+    setResumeError(null);
+    setUnpairBusy(false);
+  }, [client, host?.id, hideDock]);
+
+  const handleResumeBridge = async () => {
+    if (!client) return;
+    const session = sessionRef.current;
+    if (resumeBusy || resumeBusySessionRef.current === session) return;
+    const isCurrentSession = () => mountedRef.current && sessionRef.current === session;
+    const activeClient = client;
+    const activeSetSessionAdminPin = setSessionAdminPin;
+    const activeRefreshAgents = refreshAgents;
+    resumeBusySessionRef.current = session;
+    setResumeBusy(true);
+    setResumeError(null);
+    const pin = resumePinDraft.trim() || sessionAdminPin || undefined;
+    try {
+      await activeClient.setBridgePaused(false, pin);
+      if (!isCurrentSession()) return;
+      if (pin) activeSetSessionAdminPin(pin);
+      setResumePinDraft("");
+      await activeRefreshAgents().catch(() => {});
+    } catch (err) {
+      if (!isCurrentSession()) return;
+      setResumeError(
+        err instanceof Error
+          ? err.message
+          : languageRef.current === "en"
+            ? "Failed to resume bridge."
+            : "Gagal melanjutkan bridge.",
+      );
+    } finally {
+      if (resumeBusySessionRef.current === session) resumeBusySessionRef.current = null;
+      if (isCurrentSession()) setResumeBusy(false);
+    }
+  };
+
+  const handleSignOutHost = async () => {
+    const session = sessionRef.current;
+    if (unpairBusy || unpairBusySessionRef.current === session) return;
+    const isCurrentSession = () => mountedRef.current && sessionRef.current === session;
+    const activeUnpair = unpair;
+    unpairBusySessionRef.current = session;
+    setUnpairBusy(true);
+    try {
+      const removed = await activeUnpair();
+      if (!isCurrentSession()) return;
+      if (removed) router.replace("/");
+    } catch {
+      // Unpair failure is non-fatal; user can retry or reconnect.
+    } finally {
+      if (unpairBusySessionRef.current === session) unpairBusySessionRef.current = null;
+      if (isCurrentSession()) setUnpairBusy(false);
+    }
+  };
 
   const resolvedTone =
     hostPillTone ??
@@ -195,48 +283,50 @@ export function HorizonShell({
               </View>
 
               <View style={styles.headerRight}>
-                {host ? (
-                  <MotionPressable
-                    haptic="light"
-                    accessibilityRole="button"
-                    accessibilityLabel={t("Notifications & Push Inbox", "Notifikasi & Push Inbox")}
-                    onPress={() => setInboxOpen(true)}
-                    style={[
-                      styles.backBtn,
-                      {
-                        backgroundColor: isLight ? "#FFFFFF" : "#141518",
-                        borderColor: isLight ? "#E2E4E9" : "#24252B",
-                        borderWidth: 1,
-                        borderRadius: 999,
-                        padding: 6,
-                        position: "relative",
-                      },
-                    ]}
-                  >
-                    <MobileIcon name="bell" size={15} color={palette.text} />
-                    {bellBadgeCount > 0 ? (
-                      <View
-                        style={{
-                          position: "absolute",
-                          top: -4,
-                          right: -4,
-                          minWidth: 16,
-                          height: 16,
-                          borderRadius: 8,
-                          backgroundColor: palette.danger,
-                          alignItems: "center",
-                          justifyContent: "center",
-                          paddingHorizontal: 3,
-                        }}
-                      >
-                        <Text style={{ color: "#FFFFFF", fontSize: 9, fontWeight: "800" }}>
-                          {bellBadgeCount > 99 ? "99+" : bellBadgeCount}
-                        </Text>
-                      </View>
-                    ) : null}
-                  </MotionPressable>
+                {showHostHeaderActions ? (
+                  <>
+                    <MotionPressable
+                      haptic="light"
+                      accessibilityRole="button"
+                      accessibilityLabel={t("Notifications & Push Inbox", "Notifikasi & Push Inbox")}
+                      onPress={() => setInboxOpen(true)}
+                      style={[
+                        styles.backBtn,
+                        {
+                          backgroundColor: isLight ? "#FFFFFF" : "#141518",
+                          borderColor: isLight ? "#E2E4E9" : "#24252B",
+                          borderWidth: 1,
+                          borderRadius: 999,
+                          padding: 6,
+                          position: "relative",
+                        },
+                      ]}
+                    >
+                      <MobileIcon name="bell" size={15} color={palette.text} />
+                      {bellBadgeCount > 0 ? (
+                        <View
+                          style={{
+                            position: "absolute",
+                            top: -4,
+                            right: -4,
+                            minWidth: 16,
+                            height: 16,
+                            borderRadius: 8,
+                            backgroundColor: palette.danger,
+                            alignItems: "center",
+                            justifyContent: "center",
+                            paddingHorizontal: 3,
+                          }}
+                        >
+                          <Text style={{ color: "#FFFFFF", fontSize: 9, fontWeight: "800" }}>
+                            {bellBadgeCount > 99 ? "99+" : bellBadgeCount}
+                          </Text>
+                        </View>
+                      ) : null}
+                    </MotionPressable>
+                    <MobileVoiceHudTrigger disabled={connectionState !== "connected"} />
+                  </>
                 ) : null}
-                <MobileVoiceHudTrigger disabled={connectionState !== "connected"} />
 
                 <View
                   style={[
@@ -296,6 +386,7 @@ export function HorizonShell({
                         secureTextEntry
                         autoCapitalize="none"
                         autoCorrect={false}
+                        editable={!resumeBusy}
                         placeholder={
                           language === "en" ? "Admin PIN (if required)" : "PIN Admin (jika diminta)"
                         }
@@ -315,28 +406,7 @@ export function HorizonShell({
                       <MotionPressable
                         haptic="medium"
                         disabled={resumeBusy}
-                        onPress={() => {
-                          setResumeBusy(true);
-                          setResumeError(null);
-                          const pin = resumePinDraft.trim() || sessionAdminPin || undefined;
-                          void client
-                            .setBridgePaused(false, pin)
-                            .then(async () => {
-                              if (pin) setSessionAdminPin(pin);
-                              setResumePinDraft("");
-                              await refreshAgents().catch(() => {});
-                            })
-                            .catch((err) => {
-                              setResumeError(
-                                err instanceof Error
-                                  ? err.message
-                                  : language === "en"
-                                    ? "Failed to resume bridge."
-                                    : "Gagal melanjutkan bridge.",
-                              );
-                            })
-                            .finally(() => setResumeBusy(false));
-                        }}
+                        onPress={() => void handleResumeBridge()}
                         style={[
                           styles.authAlertBtn,
                           { backgroundColor: palette.dockActiveBg, borderColor: palette.dockActiveBg },
@@ -370,13 +440,10 @@ export function HorizonShell({
                     </MotionPressable>
                     <MotionPressable
                       haptic="warning"
+                      disabled={unpairBusy}
                       accessibilityRole="button"
                       accessibilityLabel={strings.shellSignOutHostAction}
-                      onPress={() => {
-                        void unpair().then((removed) => {
-                          if (removed) router.replace("/");
-                        });
-                      }}
+                      onPress={() => void handleSignOutHost()}
                       style={[
                         styles.authAlertBtn,
                         { backgroundColor: palette.surface, borderColor: palette.borderStrong },
@@ -498,7 +565,9 @@ export function HorizonShell({
           </View>
         </SafeAreaView>
       ) : null}
-      {host ? <MobileInboxModal visible={inboxOpen} onClose={() => setInboxOpen(false)} /> : null}
+      {showHostHeaderActions ? (
+        <MobileInboxModal visible={inboxOpen} onClose={() => setInboxOpen(false)} />
+      ) : null}
     </View>
   );
 }
