@@ -8,7 +8,11 @@ import type {
 } from "@sapbot/contracts";
 import { Trash2 } from "lucide-react";
 import type React from "react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import {
+  createScopedServerSaveController,
+  type ScopedServerSaveController,
+} from "../../../../../shared/server-settings-save.js";
 import { useI18n } from "../../../i18n";
 import { BrowserProxiesPanel } from "../../BrowserProxiesPanel";
 import { ConnectorsPanel } from "../../ConnectorsPanel";
@@ -74,6 +78,7 @@ const MEDIA_VOICE_PROVIDER_OPTIONS: Array<{
 ];
 
 export interface BrowserProfilesSectionProps {
+  hostKey?: string;
   serverSettings: ServerSettings;
   vaultItems?: VaultItem[];
   onUpdateServer: (patch: Partial<ServerSettings>) => Promise<void>;
@@ -82,6 +87,7 @@ export interface BrowserProfilesSectionProps {
 }
 
 export function BrowserProfilesSection({
+  hostKey = "local",
   serverSettings,
   vaultItems = [],
   onUpdateServer,
@@ -95,13 +101,51 @@ export function BrowserProfilesSection({
   const [confirmProfileId, setConfirmProfileId] = useState<string | null>(null);
   const [searxngUrlDraft, setSearxngUrlDraft] = useState(serverSettings.webSearchSearxngUrl ?? "");
   const [quickKeyDraft, setQuickKeyDraft] = useState("");
-  const [savingSearchKey, setSavingSearchKey] = useState(false);
   const [mediaImageModelDraft, setMediaImageModelDraft] = useState(serverSettings.mediaImageModel ?? "");
   const [mediaImageBaseUrlDraft, setMediaImageBaseUrlDraft] = useState(
     serverSettings.mediaImageBaseUrl ?? "",
   );
   const [mediaVoiceModelDraft, setMediaVoiceModelDraft] = useState(serverSettings.mediaVoiceModel ?? "");
   const [mediaVoiceIdDraft, setMediaVoiceIdDraft] = useState(serverSettings.mediaVoiceId ?? "");
+  const [pendingKeys, setPendingKeys] = useState<ReadonlySet<string>>(() => new Set());
+
+  const saveControllerRef = useRef<ScopedServerSaveController | null>(null);
+  if (!saveControllerRef.current) {
+    saveControllerRef.current = createScopedServerSaveController(hostKey, (next) => {
+      setPendingKeys(next);
+    });
+  }
+  const previousHostKeyRef = useRef(hostKey);
+
+  useEffect(() => {
+    return () => {
+      saveControllerRef.current?.dispose();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (previousHostKeyRef.current !== hostKey) {
+      previousHostKeyRef.current = hostKey;
+      saveControllerRef.current?.setHostKey(hostKey);
+      setSearxngUrlDraft(serverSettings.webSearchSearxngUrl ?? "");
+      setQuickKeyDraft("");
+      setMediaImageModelDraft(serverSettings.mediaImageModel ?? "");
+      setMediaImageBaseUrlDraft(serverSettings.mediaImageBaseUrl ?? "");
+      setMediaVoiceModelDraft(serverSettings.mediaVoiceModel ?? "");
+      setMediaVoiceIdDraft(serverSettings.mediaVoiceId ?? "");
+      setProfileNameDraft("");
+      setProfileProxyDraft("");
+      setProfileUserAgentDraft("");
+      setConfirmProfileId(null);
+    }
+  }, [
+    hostKey,
+    serverSettings.mediaImageBaseUrl,
+    serverSettings.mediaImageModel,
+    serverSettings.mediaVoiceId,
+    serverSettings.mediaVoiceModel,
+    serverSettings.webSearchSearxngUrl,
+  ]);
 
   useEffect(() => {
     setSearxngUrlDraft(serverSettings.webSearchSearxngUrl ?? "");
@@ -123,45 +167,62 @@ export function BrowserProfilesSection({
     setMediaVoiceIdDraft(serverSettings.mediaVoiceId ?? "");
   }, [serverSettings.mediaVoiceId]);
 
+  const isSaving = (key: string): boolean => pendingKeys.has(key);
+  const savingSearchKey = isSaving("webSearchQuickKey");
+
+  const runServerPatch = (
+    key: string,
+    patch: Partial<ServerSettings>,
+    successMessage: string,
+    errorFallbackMessage: string,
+    onSuccess?: () => void,
+  ): Promise<unknown> => {
+    const controller = saveControllerRef.current;
+    if (!controller) return Promise.resolve();
+    return controller.runSave({
+      key,
+      run: () => onUpdateServer(patch),
+      successMessage,
+      errorFallbackMessage,
+      onSuccess,
+      onNotify,
+    });
+  };
+
   const apiKeyVaultItems = vaultItems.filter((item) => item.itemType === "api-key");
   const selectedProvider = serverSettings.webSearchProvider ?? "auto";
 
   const handleSaveQuickSearchKey = async (): Promise<void> => {
     const cleanKey = quickKeyDraft.trim();
-    if (!cleanKey) return;
-    setSavingSearchKey(true);
-    try {
-      const providerTag =
-        selectedProvider === "auto" || selectedProvider === "duckduckgo" || selectedProvider === "searxng"
-          ? "tavily"
-          : selectedProvider;
-      const created = await window.sapbot.createVaultItem({
-        label: `Web Search API Key (${providerTag})`,
-        itemType: "api-key",
-        username: "",
-        secret: cleanKey,
-        domain: providerTag,
-        notes: "Saved from Server Settings → Web Search & Deep Research",
-        allowedAgentIds: [],
-      });
-      await onUpdateServer({ webSearchVaultItemId: created.id });
-      await onRefreshAutomationData?.();
-      setQuickKeyDraft("");
-      onNotify(
-        t(
-          "Search API key encrypted in Vault and linked.",
-          "Kunci API pencarian terenkripsi di Vault dan terhubung.",
-        ),
-      );
-    } catch (err) {
-      onNotify(
-        err instanceof Error
-          ? err.message
-          : t("Failed to save search API key.", "Gagal menyimpan kunci API pencarian."),
-      );
-    } finally {
-      setSavingSearchKey(false);
-    }
+    const controller = saveControllerRef.current;
+    if (!cleanKey || !controller) return;
+    await controller.runSave({
+      key: "webSearchQuickKey",
+      run: async () => {
+        const providerTag =
+          selectedProvider === "auto" || selectedProvider === "duckduckgo" || selectedProvider === "searxng"
+            ? "tavily"
+            : selectedProvider;
+        const created = await window.sapbot.createVaultItem({
+          label: `Web Search API Key (${providerTag})`,
+          itemType: "api-key",
+          username: "",
+          secret: cleanKey,
+          domain: providerTag,
+          notes: "Saved from Server Settings → Web Search & Deep Research",
+          allowedAgentIds: [],
+        });
+        await onUpdateServer({ webSearchVaultItemId: created.id });
+        await onRefreshAutomationData?.();
+      },
+      successMessage: t(
+        "Search API key encrypted in Vault and linked.",
+        "Kunci API pencarian terenkripsi di Vault dan terhubung.",
+      ),
+      errorFallbackMessage: t("Failed to save search API key.", "Gagal menyimpan kunci API pencarian."),
+      onSuccess: () => setQuickKeyDraft(""),
+      onNotify,
+    });
   };
 
   return (
@@ -172,8 +233,8 @@ export function BrowserProfilesSection({
         <div className="space-y-3 p-4">
           <p className="text-xs text-[var(--k3-text-secondary)]">
             {t(
-              "Powers both web_search and parallel deep_research tools. API keys are stored encrypted inside the AES-256-GCM Vault (or read from TAVILY_API_KEY / BRAVE_SEARCH_API_KEY / EXA_API_KEY / PERPLEXITY_API_KEY).",
-              "Digunakan oleh tool web_search dan deep_research paralel. Kunci API disimpan terenkripsi di Vault AES-256-GCM (atau otomatis dibaca dari env/kredensial Perplexity).",
+              "Powers both web_search and parallel deep_research tools. API keys are stored encrypted inside the AES-256-GCM Vault (or read from TAVILY_API_KEY, BRAVE_SEARCH_API_KEY / BRAVE_API_KEY, EXA_API_KEY, PERPLEXITY_API_KEY, Perplexity LLM credentials, or SEARXNG_BASE_URL). In Auto mode, queries try configured providers in priority order and fall back on transient errors; choosing a specific provider may still fall back to DuckDuckGo unless strict fallback is enforced.",
+              "Digunakan oleh tool web_search dan deep_research paralel. Kunci API disimpan terenkripsi di Vault AES-256-GCM (atau dibaca dari TAVILY_API_KEY, BRAVE_SEARCH_API_KEY / BRAVE_API_KEY, EXA_API_KEY, PERPLEXITY_API_KEY, kredensial LLM Perplexity, atau SEARXNG_BASE_URL). Pada mode Otomatis, kueri mencoba penyedia terkonfigurasi sesuai prioritas dan beralih saat terjadi gangguan sementara; memilih penyedia tertentu tetap dapat beralih ke DuckDuckGo kecuali kebijakan fallback ketat diaktifkan.",
             )}
           </p>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -184,12 +245,17 @@ export function BrowserProfilesSection({
               <select
                 aria-label={t("Search Provider", "Penyedia Pencarian")}
                 value={selectedProvider}
+                disabled={isSaving("webSearchProvider")}
                 onChange={(e) => {
                   const next = e.target.value as WebSearchProvider;
-                  void onUpdateServer({ webSearchProvider: next });
-                  onNotify(t("Web search provider updated.", "Penyedia pencarian web diperbarui."));
+                  void runServerPatch(
+                    "webSearchProvider",
+                    { webSearchProvider: next },
+                    t("Web search provider updated.", "Penyedia pencarian web diperbarui."),
+                    t("Failed to update web search provider.", "Gagal memperbarui penyedia pencarian web."),
+                  );
                 }}
-                className="k3-input w-full px-3 py-1.5 text-xs"
+                className="k3-input w-full px-3 py-1.5 text-xs disabled:opacity-50"
               >
                 {WEB_SEARCH_PROVIDER_OPTIONS.map((opt) => (
                   <option key={opt.value} value={opt.value}>
@@ -206,11 +272,17 @@ export function BrowserProfilesSection({
               <select
                 aria-label={t("Linked Vault API Key", "Kunci API Vault Terkait")}
                 value={serverSettings.webSearchVaultItemId ?? ""}
+                disabled={isSaving("webSearchVaultItemId")}
                 onChange={(e) => {
-                  void onUpdateServer({ webSearchVaultItemId: e.target.value });
-                  onNotify(t("Search Vault key updated.", "Kunci Vault pencarian diperbarui."));
+                  const nextVaultId = e.target.value;
+                  void runServerPatch(
+                    "webSearchVaultItemId",
+                    { webSearchVaultItemId: nextVaultId },
+                    t("Search Vault key updated.", "Kunci Vault pencarian diperbarui."),
+                    t("Failed to update search Vault key.", "Gagal memperbarui kunci Vault pencarian."),
+                  );
                 }}
-                className="k3-input w-full px-3 py-1.5 text-xs"
+                className="k3-input w-full px-3 py-1.5 text-xs disabled:opacity-50"
               >
                 <option value="">
                   {t(
@@ -261,8 +333,12 @@ export function BrowserProfilesSection({
             <form
               onSubmit={(e) => {
                 e.preventDefault();
-                void onUpdateServer({ webSearchSearxngUrl: searxngUrlDraft.trim() });
-                onNotify(t("SearXNG URL saved.", "URL SearXNG tersimpan."));
+                void runServerPatch(
+                  "webSearchSearxngUrl",
+                  { webSearchSearxngUrl: searxngUrlDraft.trim() },
+                  t("SearXNG URL saved.", "URL SearXNG tersimpan."),
+                  t("Failed to save SearXNG URL.", "Gagal menyimpan URL SearXNG."),
+                );
               }}
               className="flex gap-2"
             >
@@ -279,10 +355,15 @@ export function BrowserProfilesSection({
               />
               <button
                 type="submit"
-                disabled={searxngUrlDraft.trim() === (serverSettings.webSearchSearxngUrl ?? "").trim()}
+                disabled={
+                  isSaving("webSearchSearxngUrl") ||
+                  searxngUrlDraft.trim() === (serverSettings.webSearchSearxngUrl ?? "").trim()
+                }
                 className="k3-cta-secondary shrink-0 px-3 py-1.5 text-xs disabled:opacity-50"
               >
-                {t("Save URL", "Simpan URL")}
+                {isSaving("webSearchSearxngUrl")
+                  ? t("Saving...", "Menyimpan...")
+                  : t("Save URL", "Simpan URL")}
               </button>
             </form>
           </div>
@@ -307,11 +388,17 @@ export function BrowserProfilesSection({
               <select
                 aria-label={t("Image Provider", "Penyedia Gambar")}
                 value={serverSettings.mediaImageProvider ?? "auto"}
+                disabled={isSaving("mediaImageProvider")}
                 onChange={(e) => {
-                  void onUpdateServer({ mediaImageProvider: e.target.value as MediaImageProvider });
-                  onNotify(t("Image provider updated.", "Penyedia gambar diperbarui."));
+                  const next = e.target.value as MediaImageProvider;
+                  void runServerPatch(
+                    "mediaImageProvider",
+                    { mediaImageProvider: next },
+                    t("Image provider updated.", "Penyedia gambar diperbarui."),
+                    t("Failed to update image provider.", "Gagal memperbarui penyedia gambar."),
+                  );
                 }}
-                className="k3-input w-full px-3 py-1.5 text-xs"
+                className="k3-input w-full px-3 py-1.5 text-xs disabled:opacity-50"
               >
                 {MEDIA_IMAGE_PROVIDER_OPTIONS.map((opt) => (
                   <option key={opt.value} value={opt.value}>
@@ -328,11 +415,17 @@ export function BrowserProfilesSection({
               <select
                 aria-label={t("Image Vault API Key", "Kunci Vault Gambar")}
                 value={serverSettings.mediaImageVaultItemId ?? ""}
+                disabled={isSaving("mediaImageVaultItemId")}
                 onChange={(e) => {
-                  void onUpdateServer({ mediaImageVaultItemId: e.target.value });
-                  onNotify(t("Image Vault key updated.", "Kunci Vault gambar diperbarui."));
+                  const nextVaultId = e.target.value;
+                  void runServerPatch(
+                    "mediaImageVaultItemId",
+                    { mediaImageVaultItemId: nextVaultId },
+                    t("Image Vault key updated.", "Kunci Vault gambar diperbarui."),
+                    t("Failed to update image Vault key.", "Gagal memperbarui kunci Vault gambar."),
+                  );
                 }}
-                className="k3-input w-full px-3 py-1.5 text-xs"
+                className="k3-input w-full px-3 py-1.5 text-xs disabled:opacity-50"
               >
                 <option value="">
                   {t(
@@ -353,8 +446,12 @@ export function BrowserProfilesSection({
             <form
               onSubmit={(e) => {
                 e.preventDefault();
-                void onUpdateServer({ mediaImageModel: mediaImageModelDraft.trim() });
-                onNotify(t("Image model saved.", "Model gambar tersimpan."));
+                void runServerPatch(
+                  "mediaImageModel",
+                  { mediaImageModel: mediaImageModelDraft.trim() },
+                  t("Image model saved.", "Model gambar tersimpan."),
+                  t("Failed to save image model.", "Gagal menyimpan model gambar."),
+                );
               }}
               className="flex gap-2"
             >
@@ -371,18 +468,25 @@ export function BrowserProfilesSection({
               />
               <button
                 type="submit"
-                disabled={mediaImageModelDraft.trim() === (serverSettings.mediaImageModel ?? "").trim()}
+                disabled={
+                  isSaving("mediaImageModel") ||
+                  mediaImageModelDraft.trim() === (serverSettings.mediaImageModel ?? "").trim()
+                }
                 className="k3-cta-secondary shrink-0 px-3 py-1.5 text-xs disabled:opacity-50"
               >
-                {t("Save", "Simpan")}
+                {isSaving("mediaImageModel") ? t("Saving...", "Menyimpan...") : t("Save", "Simpan")}
               </button>
             </form>
 
             <form
               onSubmit={(e) => {
                 e.preventDefault();
-                void onUpdateServer({ mediaImageBaseUrl: mediaImageBaseUrlDraft.trim() });
-                onNotify(t("Custom image endpoint saved.", "Endpoint gambar kustom tersimpan."));
+                void runServerPatch(
+                  "mediaImageBaseUrl",
+                  { mediaImageBaseUrl: mediaImageBaseUrlDraft.trim() },
+                  t("Custom image endpoint saved.", "Endpoint gambar kustom tersimpan."),
+                  t("Failed to save custom image endpoint.", "Gagal menyimpan endpoint gambar kustom."),
+                );
               }}
               className="flex gap-2"
             >
@@ -399,10 +503,13 @@ export function BrowserProfilesSection({
               />
               <button
                 type="submit"
-                disabled={mediaImageBaseUrlDraft.trim() === (serverSettings.mediaImageBaseUrl ?? "").trim()}
+                disabled={
+                  isSaving("mediaImageBaseUrl") ||
+                  mediaImageBaseUrlDraft.trim() === (serverSettings.mediaImageBaseUrl ?? "").trim()
+                }
                 className="k3-cta-secondary shrink-0 px-3 py-1.5 text-xs disabled:opacity-50"
               >
-                {t("Save", "Simpan")}
+                {isSaving("mediaImageBaseUrl") ? t("Saving...", "Menyimpan...") : t("Save", "Simpan")}
               </button>
             </form>
           </div>
@@ -415,11 +522,17 @@ export function BrowserProfilesSection({
               <select
                 aria-label={t("Voiceover Provider", "Penyedia Voiceover")}
                 value={serverSettings.mediaVoiceProvider ?? "auto"}
+                disabled={isSaving("mediaVoiceProvider")}
                 onChange={(e) => {
-                  void onUpdateServer({ mediaVoiceProvider: e.target.value as MediaVoiceProvider });
-                  onNotify(t("Voiceover provider updated.", "Penyedia voiceover diperbarui."));
+                  const next = e.target.value as MediaVoiceProvider;
+                  void runServerPatch(
+                    "mediaVoiceProvider",
+                    { mediaVoiceProvider: next },
+                    t("Voiceover provider updated.", "Penyedia voiceover diperbarui."),
+                    t("Failed to update voiceover provider.", "Gagal memperbarui penyedia voiceover."),
+                  );
                 }}
-                className="k3-input w-full px-3 py-1.5 text-xs"
+                className="k3-input w-full px-3 py-1.5 text-xs disabled:opacity-50"
               >
                 {MEDIA_VOICE_PROVIDER_OPTIONS.map((opt) => (
                   <option key={opt.value} value={opt.value}>
@@ -436,11 +549,17 @@ export function BrowserProfilesSection({
               <select
                 aria-label={t("Voiceover Vault API Key", "Kunci Vault Voiceover")}
                 value={serverSettings.mediaVoiceVaultItemId ?? ""}
+                disabled={isSaving("mediaVoiceVaultItemId")}
                 onChange={(e) => {
-                  void onUpdateServer({ mediaVoiceVaultItemId: e.target.value });
-                  onNotify(t("Voiceover Vault key updated.", "Kunci Vault voiceover diperbarui."));
+                  const nextVaultId = e.target.value;
+                  void runServerPatch(
+                    "mediaVoiceVaultItemId",
+                    { mediaVoiceVaultItemId: nextVaultId },
+                    t("Voiceover Vault key updated.", "Kunci Vault voiceover diperbarui."),
+                    t("Failed to update voiceover Vault key.", "Gagal memperbarui kunci Vault voiceover."),
+                  );
                 }}
-                className="k3-input w-full px-3 py-1.5 text-xs"
+                className="k3-input w-full px-3 py-1.5 text-xs disabled:opacity-50"
               >
                 <option value="">
                   {t(
@@ -461,8 +580,12 @@ export function BrowserProfilesSection({
             <form
               onSubmit={(e) => {
                 e.preventDefault();
-                void onUpdateServer({ mediaVoiceModel: mediaVoiceModelDraft.trim() });
-                onNotify(t("Voiceover model saved.", "Model voiceover tersimpan."));
+                void runServerPatch(
+                  "mediaVoiceModel",
+                  { mediaVoiceModel: mediaVoiceModelDraft.trim() },
+                  t("Voiceover model saved.", "Model voiceover tersimpan."),
+                  t("Failed to save voiceover model.", "Gagal menyimpan model voiceover."),
+                );
               }}
               className="flex gap-2"
             >
@@ -479,18 +602,25 @@ export function BrowserProfilesSection({
               />
               <button
                 type="submit"
-                disabled={mediaVoiceModelDraft.trim() === (serverSettings.mediaVoiceModel ?? "").trim()}
+                disabled={
+                  isSaving("mediaVoiceModel") ||
+                  mediaVoiceModelDraft.trim() === (serverSettings.mediaVoiceModel ?? "").trim()
+                }
                 className="k3-cta-secondary shrink-0 px-3 py-1.5 text-xs disabled:opacity-50"
               >
-                {t("Save", "Simpan")}
+                {isSaving("mediaVoiceModel") ? t("Saving...", "Menyimpan...") : t("Save", "Simpan")}
               </button>
             </form>
 
             <form
               onSubmit={(e) => {
                 e.preventDefault();
-                void onUpdateServer({ mediaVoiceId: mediaVoiceIdDraft.trim() });
-                onNotify(t("Default Voice ID saved.", "Voice ID bawaan tersimpan."));
+                void runServerPatch(
+                  "mediaVoiceId",
+                  { mediaVoiceId: mediaVoiceIdDraft.trim() },
+                  t("Default Voice ID saved.", "Voice ID bawaan tersimpan."),
+                  t("Failed to save default Voice ID.", "Gagal menyimpan Voice ID bawaan."),
+                );
               }}
               className="flex gap-2"
             >
@@ -507,10 +637,13 @@ export function BrowserProfilesSection({
               />
               <button
                 type="submit"
-                disabled={mediaVoiceIdDraft.trim() === (serverSettings.mediaVoiceId ?? "").trim()}
+                disabled={
+                  isSaving("mediaVoiceId") ||
+                  mediaVoiceIdDraft.trim() === (serverSettings.mediaVoiceId ?? "").trim()
+                }
                 className="k3-cta-secondary shrink-0 px-3 py-1.5 text-xs disabled:opacity-50"
               >
-                {t("Save", "Simpan")}
+                {isSaving("mediaVoiceId") ? t("Saving...", "Menyimpan...") : t("Save", "Simpan")}
               </button>
             </form>
           </div>
@@ -535,11 +668,17 @@ export function BrowserProfilesSection({
                   createdAt: new Date().toISOString(),
                 },
               ];
-              void onUpdateServer({ browserProfiles: next });
-              setProfileNameDraft("");
-              setProfileProxyDraft("");
-              setProfileUserAgentDraft("");
-              onNotify(t("Browser profile created!", "Profil peramban berhasil dibuat!"));
+              void runServerPatch(
+                "browserProfiles:add",
+                { browserProfiles: next },
+                t("Browser profile created!", "Profil peramban berhasil dibuat!"),
+                t("Failed to create browser profile.", "Gagal membuat profil peramban."),
+                () => {
+                  setProfileNameDraft("");
+                  setProfileProxyDraft("");
+                  setProfileUserAgentDraft("");
+                },
+              );
             }}
             className="grid grid-cols-1 gap-2 sm:grid-cols-3"
           >
@@ -576,71 +715,86 @@ export function BrowserProfilesSection({
               />
               <button
                 type="submit"
-                disabled={!profileNameDraft.trim()}
+                disabled={!profileNameDraft.trim() || isSaving("browserProfiles:add")}
                 className="k3-cta-primary shrink-0 px-3.5 py-1.5 text-xs disabled:opacity-50"
               >
-                {t("Add Profile", "Tambah Profil")}
+                {isSaving("browserProfiles:add")
+                  ? t("Adding...", "Menambahkan...")
+                  : t("Add Profile", "Tambah Profil")}
               </button>
             </div>
           </form>
 
           {serverSettings.browserProfiles.length > 0 && (
             <div className="k3-surface divide-y divide-[var(--k3-border-subtle)] overflow-hidden">
-              {serverSettings.browserProfiles.map((prof) => (
-                <div
-                  key={prof.id}
-                  className="k3-row-hover flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5 text-xs"
-                >
-                  <div className="min-w-0 flex-1">
-                    <div className="font-semibold text-[var(--k3-text-primary)]">{prof.name}</div>
-                    <div className="truncate font-mono text-[10px] text-[var(--k3-text-secondary)]">
-                      {prof.proxyUrl
-                        ? `${t("Proxy", "Proksi")}: ${prof.proxyUrl}`
-                        : t(
-                            "Direct connection · Isolated cookie jar",
-                            "Koneksi langsung · Cookie terisolasi",
-                          )}
-                    </div>
-                    {prof.userAgent ? (
-                      <div className="mt-0.5 truncate font-mono text-[10px] text-[#8A94E8]">
-                        UA: {prof.userAgent}
+              {serverSettings.browserProfiles.map((prof) => {
+                const deleteKey = `browserProfiles:delete:${prof.id}`;
+                const deletingThis = isSaving(deleteKey);
+                return (
+                  <div
+                    key={prof.id}
+                    className="k3-row-hover flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5 text-xs"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="font-semibold text-[var(--k3-text-primary)]">{prof.name}</div>
+                      <div className="truncate font-mono text-[10px] text-[var(--k3-text-secondary)]">
+                        {prof.proxyUrl
+                          ? `${t("Proxy", "Proksi")}: ${prof.proxyUrl}`
+                          : t(
+                              "Direct connection · Isolated cookie jar",
+                              "Koneksi langsung · Cookie terisolasi",
+                            )}
                       </div>
-                    ) : null}
-                  </div>
-                  {confirmProfileId === prof.id ? (
-                    <div className="inline-flex shrink-0 items-center gap-1">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setConfirmProfileId(null);
-                          void onUpdateServer({
-                            browserProfiles: serverSettings.browserProfiles.filter((p) => p.id !== prof.id),
-                          });
-                        }}
-                        className="k3-cta-danger px-2 py-0.5 text-[10px]"
-                      >
-                        {t("Delete?", "Hapus?")}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setConfirmProfileId(null)}
-                        className="k3-cta-secondary px-1.5 py-0.5 text-[10px]"
-                      >
-                        {t("Cancel", "Batal")}
-                      </button>
+                      {prof.userAgent ? (
+                        <div className="mt-0.5 truncate font-mono text-[10px] text-[#8A94E8]">
+                          UA: {prof.userAgent}
+                        </div>
+                      ) : null}
                     </div>
-                  ) : (
-                    <button
-                      type="button"
-                      aria-label={t(`Delete profile ${prof.name}`, `Hapus profil ${prof.name}`)}
-                      onClick={() => setConfirmProfileId(prof.id)}
-                      className="shrink-0 text-[#E5484D] hover:opacity-80"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
-                  )}
-                </div>
-              ))}
+                    {confirmProfileId === prof.id ? (
+                      <div className="inline-flex shrink-0 items-center gap-1">
+                        <button
+                          type="button"
+                          disabled={deletingThis}
+                          onClick={() => {
+                            void runServerPatch(
+                              deleteKey,
+                              {
+                                browserProfiles: serverSettings.browserProfiles.filter(
+                                  (p) => p.id !== prof.id,
+                                ),
+                              },
+                              t("Browser profile deleted.", "Profil peramban dihapus."),
+                              t("Failed to delete browser profile.", "Gagal menghapus profil peramban."),
+                              () => setConfirmProfileId(null),
+                            );
+                          }}
+                          className="k3-cta-danger px-2 py-0.5 text-[10px] disabled:opacity-50"
+                        >
+                          {deletingThis ? t("Deleting...", "Menghapus...") : t("Delete?", "Hapus?")}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={deletingThis}
+                          onClick={() => setConfirmProfileId(null)}
+                          className="k3-cta-secondary px-1.5 py-0.5 text-[10px] disabled:opacity-50"
+                        >
+                          {t("Cancel", "Batal")}
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        aria-label={t(`Delete profile ${prof.name}`, `Hapus profil ${prof.name}`)}
+                        onClick={() => setConfirmProfileId(prof.id)}
+                        className="shrink-0 text-[#E5484D] hover:opacity-80"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
             </div>
           )}
         </div>

@@ -4,7 +4,11 @@ import { readFile, unlink } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
-import type { ComputerUseActionInput, ComputerUseResult } from "@sapbot/contracts";
+import type {
+  ComputerUseActionInput,
+  ComputerUseReadinessReason,
+  ComputerUseResult,
+} from "@sapbot/contracts";
 import { terminateChildProcess } from "../runtime/resource-guards.js";
 import { resolveChromiumSandboxArgs } from "../tools/network-security.js";
 
@@ -429,6 +433,61 @@ export class MacOsJxaInputWorker {
   }
 }
 
+export interface ComputerUseStatusData {
+  enabled: boolean;
+  ready: boolean;
+  reason: ComputerUseReadinessReason;
+  platform: string;
+  display?: string;
+  driverAvailable?: boolean;
+  displayAvailable?: boolean;
+  actionableMessage?: string;
+}
+
+export interface ComputerUseControllerOptions {
+  linuxDisplay?: string | (() => string);
+}
+
+interface LinuxReadinessProbeResult {
+  ready: boolean;
+  reason: "ready" | "driver_missing" | "display_unavailable";
+  driverAvailable: boolean;
+  displayAvailable: boolean;
+  actionableMessage?: string;
+}
+
+function combineExecErrorText(err: unknown): string {
+  if (!err || typeof err !== "object") return String(err ?? "");
+  const rec = err as { message?: unknown; stderr?: unknown; stdout?: unknown; code?: unknown };
+  return [rec.message, rec.stderr, rec.stdout, rec.code]
+    .filter((part) => part !== undefined && part !== null)
+    .map((part) => String(part))
+    .join(" ");
+}
+
+function classifyLinuxExecError(err: unknown): "driver_missing" | "display_unavailable" | null {
+  if (typeof err === "object" && err !== null && "computerUseReason" in err) {
+    const tagged = (err as { computerUseReason?: unknown }).computerUseReason;
+    if (tagged === "driver_missing" || tagged === "display_unavailable") {
+      return tagged;
+    }
+  }
+  const code =
+    typeof err === "object" && err !== null && "code" in err ? (err as { code?: unknown }).code : undefined;
+  const combined = combineExecErrorText(err);
+  if (code === "ENOENT" || /\bENOENT\b|command not found/i.test(combined)) {
+    return "driver_missing";
+  }
+  if (
+    /can't open display|cannot open display|unable to open display|no display|failed creating new xdo instance|xdo_new|invalid mit-magic-cookie|authorization required/i.test(
+      combined,
+    )
+  ) {
+    return "display_unavailable";
+  }
+  return null;
+}
+
 export class ComputerUseController {
   private enabled = false;
   private onHighlight: ComputerUseHighlightHandler | null = null;
@@ -436,6 +495,7 @@ export class ComputerUseController {
   private readonly runExec: ComputerUseExecRunner;
   private readonly xdotoolWorker: LinuxXdotoolPipeWorker | null;
   private readonly macJxaWorker: MacOsJxaInputWorker | null;
+  private readonly linuxDisplayOption?: string | (() => string);
 
   constructor(
     initialEnabled = false,
@@ -443,10 +503,12 @@ export class ComputerUseController {
     execRunner?: ComputerUseExecRunner,
     xdotoolPipeFactory?: XdotoolPipeFactory,
     macJxaPipeFactory?: MacOsJxaPipeFactory,
+    options?: ComputerUseControllerOptions,
   ) {
     this.enabled = initialEnabled;
     this.platform = platform;
     this.runExec = execRunner ?? defaultExecRunner;
+    this.linuxDisplayOption = options?.linuxDisplay;
     const allowLinuxPipe = platform === "linux" && (!execRunner || Boolean(xdotoolPipeFactory));
     this.xdotoolWorker = allowLinuxPipe
       ? new LinuxXdotoolPipeWorker(
@@ -486,7 +548,48 @@ export class ComputerUseController {
   }
 
   #linuxDisplay(): string {
+    if (typeof this.linuxDisplayOption === "function") {
+      return this.linuxDisplayOption().trim() || ":99";
+    }
+    if (typeof this.linuxDisplayOption === "string" && this.linuxDisplayOption.trim()) {
+      return this.linuxDisplayOption.trim();
+    }
     return process.env.DISPLAY?.trim() || ":99";
+  }
+
+  async #probeLinuxReadiness(): Promise<LinuxReadinessProbeResult> {
+    const display = this.#linuxDisplay();
+    try {
+      await this.runExec("xdotool", ["getdisplaygeometry"], {
+        timeout: 3_000,
+        env: { ...process.env, DISPLAY: display },
+      });
+      return {
+        ready: true,
+        reason: "ready",
+        driverAvailable: true,
+        displayAvailable: true,
+      };
+    } catch (err) {
+      const classified = classifyLinuxExecError(err);
+      if (classified === "driver_missing") {
+        return {
+          ready: false,
+          reason: "driver_missing",
+          driverAvailable: false,
+          displayAvailable: false,
+          actionableMessage:
+            "Linux X11 Computer Use driver (xdotool) is missing. Install xdotool (and scrot or ffmpeg for screenshots).",
+        };
+      }
+      return {
+        ready: false,
+        reason: "display_unavailable",
+        driverAvailable: true,
+        displayAvailable: false,
+        actionableMessage: `Linux X11 display (${display}) is unavailable. Start Xvfb or export a valid DISPLAY before running Computer Use.`,
+      };
+    }
   }
 
   async #runLinuxExec(
@@ -869,19 +972,33 @@ export class ComputerUseController {
           },
         ];
     let lastErr: unknown = null;
+    let sawDisplayError = false;
+    let missingDriverCount = 0;
     for (const attempt of attempts) {
       try {
         await this.#runLinuxExec(attempt.bin, attempt.args, { timeout: 12_000 });
         return;
       } catch (err) {
         lastErr = err;
+        const kind = classifyLinuxExecError(err);
+        if (kind === "driver_missing") {
+          missingDriverCount += 1;
+        } else if (kind === "display_unavailable") {
+          sawDisplayError = true;
+        }
       }
     }
     const detail =
       lastErr instanceof Error ? lastErr.message : "install scrot, imagemagick import, or ffmpeg";
-    throw new Error(
-      `Computer Use screenshot requires macOS or an active Linux X11 DISPLAY (${display}): ${detail}`,
-    );
+    const reason: "driver_missing" | "display_unavailable" =
+      missingDriverCount === attempts.length && !sawDisplayError ? "driver_missing" : "display_unavailable";
+    const wrapped = new Error(
+      reason === "driver_missing"
+        ? `Linux screenshot driver missing (install scrot, imagemagick import, or ffmpeg): ${detail}`
+        : `Linux X11 DISPLAY (${display}) is unavailable for screenshot capture: ${detail}`,
+    ) as Error & { computerUseReason?: ComputerUseReadinessReason };
+    wrapped.computerUseReason = reason;
+    throw wrapped;
   }
 
   async #readLinuxClipboard(): Promise<string> {
@@ -917,19 +1034,86 @@ export class ComputerUseController {
     options?: { forceAuthorized?: boolean },
   ): Promise<ComputerUseResult> {
     if (input.action === "status") {
+      if (!this.enabled) {
+        const payload: ComputerUseStatusData = {
+          enabled: false,
+          ready: false,
+          reason: "disabled",
+          platform: this.platform,
+          ...(this.platform === "linux" ? { display: this.#linuxDisplay() } : {}),
+          actionableMessage: "Enable Computer Use in SapBot Settings > Computer Use.",
+        };
+        return {
+          ok: true,
+          action: "status",
+          reason: "disabled",
+          summary: `Computer Use is currently disabled on ${this.platform}`,
+          screenshotDataUrl: null,
+          screenshotPath: null,
+          data: JSON.stringify(payload),
+        };
+      }
+
+      if (this.platform !== "darwin" && this.platform !== "linux") {
+        const actionableMessage = `Computer Use requires macOS or Linux X11 (current host: ${this.platform}).`;
+        const payload: ComputerUseStatusData = {
+          enabled: true,
+          ready: false,
+          reason: "platform_unsupported",
+          platform: this.platform,
+          actionableMessage,
+        };
+        return {
+          ok: true,
+          action: "status",
+          reason: "platform_unsupported",
+          summary: `Computer Use enabled on ${this.platform}, but not ready (platform_unsupported): ${actionableMessage}`,
+          screenshotDataUrl: null,
+          screenshotPath: null,
+          data: JSON.stringify(payload),
+        };
+      }
+
+      if (this.platform === "linux") {
+        const display = this.#linuxDisplay();
+        const probe = await this.#probeLinuxReadiness();
+        const payload: ComputerUseStatusData = {
+          enabled: true,
+          ready: probe.ready,
+          reason: probe.reason,
+          platform: this.platform,
+          display,
+          driverAvailable: probe.driverAvailable,
+          displayAvailable: probe.displayAvailable,
+          ...(probe.actionableMessage ? { actionableMessage: probe.actionableMessage } : {}),
+        };
+        return {
+          ok: true,
+          action: "status",
+          reason: probe.reason,
+          summary: probe.ready
+            ? `Computer Use enabled and ready on linux (DISPLAY=${display})`
+            : `Computer Use enabled on linux, but not ready (${probe.reason}): ${probe.actionableMessage ?? "X11 unavailable"}`,
+          screenshotDataUrl: null,
+          screenshotPath: null,
+          data: JSON.stringify(payload),
+        };
+      }
+
+      const payload: ComputerUseStatusData = {
+        enabled: true,
+        ready: true,
+        reason: "ready",
+        platform: this.platform,
+      };
       return {
         ok: true,
         action: "status",
-        summary: this.enabled
-          ? `Computer Use enabled on ${this.platform}`
-          : `Computer Use is currently disabled on ${this.platform}`,
+        reason: "ready",
+        summary: `Computer Use enabled and ready on ${this.platform}`,
         screenshotDataUrl: null,
         screenshotPath: null,
-        data: JSON.stringify({
-          enabled: this.enabled,
-          platform: this.platform,
-          display: this.platform === "linux" ? process.env.DISPLAY || ":99" : undefined,
-        }),
+        data: JSON.stringify(payload),
       };
     }
 
@@ -937,6 +1121,7 @@ export class ComputerUseController {
       return {
         ok: false,
         action: input.action,
+        reason: "disabled",
         summary: "Computer Use is disabled. Enable it first in SapBot Settings > Computer Use.",
         screenshotDataUrl: null,
         screenshotPath: null,
@@ -949,6 +1134,7 @@ export class ComputerUseController {
         return {
           ok: true,
           action: "list_apps",
+          reason: "platform_unsupported",
           summary: "Listed running applications (non-macOS fallback)",
           screenshotDataUrl: null,
           screenshotPath: null,
@@ -958,6 +1144,7 @@ export class ComputerUseController {
       return {
         ok: false,
         action: input.action,
+        reason: "platform_unsupported",
         summary: `Computer Use action "${input.action}" requires macOS or Linux X11 (current host: ${this.platform}). Connect a Mac Node or use Remote Desktop on a supported host.`,
         screenshotDataUrl: null,
         screenshotPath: null,
@@ -1150,12 +1337,17 @@ export class ComputerUseController {
       if (input.action === "list_apps") {
         if (this.platform === "linux") {
           const apps: Array<{ name: string; bundleId: string | null; active: boolean }> = [];
+          const display = this.#linuxDisplay();
           try {
             let activeWinId = "";
             try {
               const activeRes = await this.#runLinuxExec("xdotool", ["getactivewindow"], { timeout: 4000 });
               activeWinId = activeRes.stdout.trim();
-            } catch {
+            } catch (activeErr) {
+              const activeKind = classifyLinuxExecError(activeErr);
+              if (activeKind) {
+                throw activeErr;
+              }
               activeWinId = "";
             }
             const { stdout } = await this.#runLinuxExec(
@@ -1187,13 +1379,53 @@ export class ComputerUseController {
                 // ignore closed windows
               }
             }
-          } catch {
-            // Return empty array if no visible windows or xdotool fails
+          } catch (listErr) {
+            const directKind = classifyLinuxExecError(listErr);
+            if (directKind === "driver_missing") {
+              return {
+                ok: false,
+                action: "list_apps",
+                reason: "driver_missing",
+                summary:
+                  "Cannot list Linux X11 windows (driver_missing): xdotool is not installed. Install xdotool to inspect or control windows.",
+                screenshotDataUrl: null,
+                screenshotPath: null,
+                data: null,
+              };
+            }
+            if (directKind === "display_unavailable") {
+              return {
+                ok: false,
+                action: "list_apps",
+                reason: "display_unavailable",
+                summary: `Cannot list Linux X11 windows (display_unavailable): cannot open DISPLAY (${display}). Start Xvfb or export a valid DISPLAY.`,
+                screenshotDataUrl: null,
+                screenshotPath: null,
+                data: null,
+              };
+            }
+            // xdotool search exits with code 1 when an active display has 0 visible windows;
+            // verify display readiness before reporting an empty window list.
+            const probe = await this.#probeLinuxReadiness();
+            if (!probe.ready) {
+              return {
+                ok: false,
+                action: "list_apps",
+                reason: probe.reason,
+                summary:
+                  probe.actionableMessage ??
+                  `Cannot list Linux X11 windows (${probe.reason}) on DISPLAY (${display}).`,
+                screenshotDataUrl: null,
+                screenshotPath: null,
+                data: null,
+              };
+            }
           }
           const rawJson = JSON.stringify(apps);
           return {
             ok: true,
             action: "list_apps",
+            reason: "ready",
             summary: `Found ${apps.length} visible Linux X11 windows`,
             screenshotDataUrl: null,
             screenshotPath: null,
@@ -1577,19 +1809,36 @@ export class ComputerUseController {
       };
     } catch (err) {
       const rawMessage = err instanceof Error ? err.message : "Computer Use execution failed";
-      const isMissingLinuxTool =
-        this.platform === "linux" &&
-        typeof err === "object" &&
-        err !== null &&
-        "code" in err &&
-        (err as { code?: unknown }).code === "ENOENT";
-      const summary = isMissingLinuxTool
-        ? `Computer Use action "${input.action}" requires macOS or Linux X11 desktop tools (${rawMessage}).`
-        : rawMessage;
+      if (this.platform === "linux") {
+        const display = this.#linuxDisplay();
+        const kind = classifyLinuxExecError(err);
+        if (kind === "driver_missing") {
+          return {
+            ok: false,
+            action: input.action,
+            reason: "driver_missing",
+            summary: `Computer Use action "${input.action}" unavailable on Linux (driver_missing): install xdotool and screenshot tools (scrot or ffmpeg). (${rawMessage})`,
+            screenshotDataUrl: null,
+            screenshotPath: null,
+            data: null,
+          };
+        }
+        if (kind === "display_unavailable") {
+          return {
+            ok: false,
+            action: input.action,
+            reason: "display_unavailable",
+            summary: `Computer Use action "${input.action}" unavailable on Linux (display_unavailable): cannot open X11 DISPLAY (${display}). Start Xvfb or export a valid DISPLAY. (${rawMessage})`,
+            screenshotDataUrl: null,
+            screenshotPath: null,
+            data: null,
+          };
+        }
+      }
       return {
         ok: false,
         action: input.action,
-        summary,
+        summary: rawMessage,
         screenshotDataUrl: null,
         screenshotPath: null,
         data: null,
