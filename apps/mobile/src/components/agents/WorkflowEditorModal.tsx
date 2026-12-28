@@ -1,5 +1,5 @@
 import type { Agent, Workflow, WorkflowStep } from "@sapbot/contracts";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import type { SapBotMobileClient } from "../../client";
 import { useHost } from "../../context/HostContext";
@@ -94,30 +94,71 @@ export function WorkflowEditorModal({
   const [needsPinPrompt, setNeedsPinPrompt] = useState(false);
   const [adminPinConfigured, setAdminPinConfigured] = useState<boolean | null>(null);
 
+  const mountedRef = useRef(true);
+  const sessionRef = useRef(0);
+  const saveBusySessionRef = useRef<number | null>(null);
+  const latestInitRef = useRef({ workflow, agents });
+  latestInitRef.current = { workflow, agents };
+  const stringsRef = useRef(strings);
+  stringsRef.current = strings;
+  const tRef = useRef(t);
+  tRef.current = t;
+  const hostShortLabelRef = useRef(hostShortLabel);
+  hostShortLabelRef.current = hostShortLabel;
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+  const onSavedRef = useRef(onSaved);
+  onSavedRef.current = onSaved;
+  const setSessionAdminPinRef = useRef(setSessionAdminPin);
+  setSessionAdminPinRef.current = setSessionAdminPin;
+
   useEffect(() => {
-    if (!visible) return;
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      sessionRef.current += 1;
+      saveBusySessionRef.current = null;
+    };
+  }, []);
+
+  useLayoutEffect(() => {
+    sessionRef.current += 1;
+    const session = sessionRef.current;
+    saveBusySessionRef.current = null;
+    setSaving(false);
     setError(null);
     setNeedsPinPrompt(false);
+    setAdminPinConfigured(null);
     setStepsDirty(false);
-    if (workflow) {
-      setName(workflow.name);
-      setDescription(workflow.description);
-      setWebhookSlug(workflow.webhookSlug ?? "");
-      setSteps(hydrateStepsFromWorkflow(workflow, agents));
+    if (!visible) return;
+
+    const { workflow: currentWorkflow, agents: currentAgents } = latestInitRef.current;
+    if (currentWorkflow) {
+      setName(currentWorkflow.name);
+      setDescription(currentWorkflow.description);
+      setWebhookSlug(currentWorkflow.webhookSlug ?? "");
+      setSteps(hydrateStepsFromWorkflow(currentWorkflow, currentAgents));
     } else {
       setName("");
       setDescription("");
       setWebhookSlug("");
-      setSteps([makeEmptyStep(agents, 1)]);
+      setSteps([makeEmptyStep(currentAgents, 1)]);
     }
     if (client) {
       void client
         .getAdminPinStatus()
-        .then((res) => setAdminPinConfigured(res.configured))
-        .catch(() => setAdminPinConfigured(null));
+        .then((res) => {
+          if (mountedRef.current && sessionRef.current === session) {
+            setAdminPinConfigured(res.configured);
+          }
+        })
+        .catch(() => {
+          if (mountedRef.current && sessionRef.current === session) {
+            setAdminPinConfigured(null);
+          }
+        });
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [visible, workflow?.id]);
+  }, [visible, client, workflow?.id]);
 
   const updateStep = (idx: number, patch: Partial<WorkflowStep>) => {
     setStepsDirty(true);
@@ -146,7 +187,11 @@ export function WorkflowEditorModal({
   };
 
   const handleSave = async (pinOverride?: string) => {
-    if (!client || saving) return;
+    const session = sessionRef.current;
+    if (!client || saving || saveBusySessionRef.current === session) return;
+    const isCurrentSession = () => mountedRef.current && sessionRef.current === session;
+    const activeClient = client;
+    const activeWorkflow = workflow;
     const trimmedName = name.trim();
     const trimmedDesc = description.trim();
     const trimmedSlug = webhookSlug.trim();
@@ -174,16 +219,17 @@ export function WorkflowEditorModal({
     }
 
     const effectivePin = (pinOverride ?? sessionAdminPin).trim() || undefined;
+    saveBusySessionRef.current = session;
     setSaving(true);
     setError(null);
     try {
       const { nodes, edges } = buildLinearWorkflowGraph(cleanedSteps);
       const shouldPreserveCustomGraph =
-        Boolean(workflow) && (complex || !stepsDirty) && (workflow?.nodes.length ?? 0) > 0;
+        Boolean(activeWorkflow) && (complex || !stepsDirty) && (activeWorkflow?.nodes.length ?? 0) > 0;
 
-      const saved = workflow
-        ? await client.updateWorkflow(
-            workflow.id,
+      const saved = activeWorkflow
+        ? await activeClient.updateWorkflow(
+            activeWorkflow.id,
             {
               name: trimmedName,
               description: trimmedDesc,
@@ -192,7 +238,7 @@ export function WorkflowEditorModal({
             },
             effectivePin,
           )
-        : await client.createWorkflow(
+        : await activeClient.createWorkflow(
             {
               name: trimmedName,
               description: trimmedDesc,
@@ -204,27 +250,31 @@ export function WorkflowEditorModal({
             effectivePin,
           );
 
+      if (!isCurrentSession()) return;
       if (effectivePin) {
-        setSessionAdminPin(effectivePin);
+        setSessionAdminPinRef.current(effectivePin);
       }
       setNeedsPinPrompt(false);
       if (saved) {
-        await onSaved(saved, Boolean(workflow));
+        await onSavedRef.current(saved, Boolean(activeWorkflow));
       }
-      onClose();
+      if (!isCurrentSession()) return;
+      onCloseRef.current();
     } catch (err) {
+      if (!isCurrentSession()) return;
       if (isAdminPinUnconfiguredError(err)) {
         setAdminPinConfigured(false);
         setNeedsPinPrompt(true);
-        setError(t("hubAutomationPinUnset", { host: hostShortLabel }));
+        setError(tRef.current("hubAutomationPinUnset", { host: hostShortLabelRef.current }));
       } else if (isAdminPinRequiredError(err)) {
         setNeedsPinPrompt(true);
-        setError(err instanceof Error ? err.message : strings.hubWorkflowSaveFailed);
+        setError(err instanceof Error ? err.message : stringsRef.current.hubWorkflowSaveFailed);
       } else {
-        setError(err instanceof Error ? err.message : strings.hubWorkflowSaveFailed);
+        setError(err instanceof Error ? err.message : stringsRef.current.hubWorkflowSaveFailed);
       }
     } finally {
-      setSaving(false);
+      if (saveBusySessionRef.current === session) saveBusySessionRef.current = null;
+      if (isCurrentSession()) setSaving(false);
     }
   };
 

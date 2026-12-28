@@ -1,5 +1,5 @@
 import type { Agent, RoutineFlowLink, RoutineItem } from "@sapbot/contracts";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from "react-native";
 import type { SapBotMobileClient } from "../../client";
 import { useHost } from "../../context/HostContext";
@@ -69,6 +69,28 @@ export function RoutineEditorModal({
   const [pendingHandoffs, setPendingHandoffs] = useState<PendingHandoffDraft[]>([]);
   const [handoffBusy, setHandoffBusy] = useState(false);
 
+  const mountedRef = useRef(true);
+  const sessionRef = useRef(0);
+  const saveBusySessionRef = useRef<number | null>(null);
+  const handoffBusySessionRef = useRef<number | null>(null);
+  const confirmedImpactSignatureRef = useRef<string | null>(null);
+  const latestInitRef = useRef({ routine, agents });
+  latestInitRef.current = { routine, agents };
+  const stringsRef = useRef(strings);
+  stringsRef.current = strings;
+  const tRef = useRef(t);
+  tRef.current = t;
+  const hostShortLabelRef = useRef(hostShortLabel);
+  hostShortLabelRef.current = hostShortLabel;
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+  const onSavedRef = useRef(onSaved);
+  onSavedRef.current = onSaved;
+  const onLinksChangedRef = useRef(onLinksChanged);
+  onLinksChangedRef.current = onLinksChanged;
+  const setSessionAdminPinRef = useRef(setSessionAdminPin);
+  setSessionAdminPinRef.current = setSessionAdminPin;
+
   const agentNameMap = useMemo(() => {
     const map = new Map<string, string>();
     for (const a of agents) map.set(a.id, a.name);
@@ -76,31 +98,52 @@ export function RoutineEditorModal({
   }, [agents]);
 
   useEffect(() => {
-    if (!visible) return;
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      sessionRef.current += 1;
+      saveBusySessionRef.current = null;
+      handoffBusySessionRef.current = null;
+      confirmedImpactSignatureRef.current = null;
+    };
+  }, []);
+
+  useLayoutEffect(() => {
+    sessionRef.current += 1;
+    const session = sessionRef.current;
+    saveBusySessionRef.current = null;
+    handoffBusySessionRef.current = null;
+    confirmedImpactSignatureRef.current = null;
+    setSaving(false);
+    setHandoffBusy(false);
     setError(null);
     setNeedsPinPrompt(false);
+    setAdminPinConfigured(null);
     setHandoffInstruction("");
     setPendingHandoffs([]);
-    if (routine) {
-      setName(routine.name);
-      setAgentId(routine.agentId);
-      setPrompt(routine.prompt);
-      if (routine.cronExpression) {
+    if (!visible) return;
+
+    const { routine: currentRoutine, agents: currentAgents } = latestInitRef.current;
+    if (currentRoutine) {
+      setName(currentRoutine.name);
+      setAgentId(currentRoutine.agentId);
+      setPrompt(currentRoutine.prompt);
+      if (currentRoutine.cronExpression) {
         setScheduleMode("cron");
-        setCronExpression(routine.cronExpression);
-        setIntervalMinutes(String(routine.intervalMinutes || 60));
+        setCronExpression(currentRoutine.cronExpression);
+        setIntervalMinutes(String(currentRoutine.intervalMinutes || 60));
       } else {
         setScheduleMode("interval");
         setCronExpression("");
-        setIntervalMinutes(String(routine.intervalMinutes || 60));
+        setIntervalMinutes(String(currentRoutine.intervalMinutes || 60));
       }
-      setEnabled(routine.enabled);
-      setCatchUpMissed(routine.catchUpMissed !== false);
-      const otherAgent = agents.find((a) => a.id !== routine.agentId) ?? agents[0];
+      setEnabled(currentRoutine.enabled);
+      setCatchUpMissed(currentRoutine.catchUpMissed !== false);
+      const otherAgent = currentAgents.find((a) => a.id !== currentRoutine.agentId) ?? currentAgents[0];
       setHandoffToAgentId(otherAgent?.id ?? "");
     } else {
       setName("");
-      const firstAgent = agents[0];
+      const firstAgent = currentAgents[0];
       setAgentId(firstAgent?.id ?? "");
       setPrompt("");
       setScheduleMode("interval");
@@ -108,17 +151,24 @@ export function RoutineEditorModal({
       setCronExpression("");
       setEnabled(false);
       setCatchUpMissed(true);
-      const secondAgent = agents.find((a) => a.id !== firstAgent?.id) ?? firstAgent;
+      const secondAgent = currentAgents.find((a) => a.id !== firstAgent?.id) ?? firstAgent;
       setHandoffToAgentId(secondAgent?.id ?? "");
     }
     if (client) {
       void client
         .getAdminPinStatus()
-        .then((res) => setAdminPinConfigured(res.configured))
-        .catch(() => setAdminPinConfigured(null));
+        .then((res) => {
+          if (mountedRef.current && sessionRef.current === session) {
+            setAdminPinConfigured(res.configured);
+          }
+        })
+        .catch(() => {
+          if (mountedRef.current && sessionRef.current === session) {
+            setAdminPinConfigured(null);
+          }
+        });
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [visible, routine?.id]);
+  }, [visible, client, routine?.id]);
 
   const routineLinks = useMemo(
     () => (routine ? existingLinks.filter((l) => l.routineId === routine.id) : []),
@@ -139,71 +189,97 @@ export function RoutineEditorModal({
       setHandoffInstruction("");
       return;
     }
-    if (!client || handoffBusy) return;
+    const session = sessionRef.current;
+    if (!client || handoffBusy || handoffBusySessionRef.current === session) return;
+    const isCurrentSession = () => mountedRef.current && sessionRef.current === session;
+    const activeClient = client;
+    const activeRoutineId = routine.id;
+    const activeFromAgentId = agentId || routine.agentId;
     const pin = sessionAdminPin.trim() || undefined;
+    handoffBusySessionRef.current = session;
     setHandoffBusy(true);
     setError(null);
     try {
-      await client.createRoutineFlowLink(
+      await activeClient.createRoutineFlowLink(
         {
-          routineId: routine.id,
-          fromAgentId: agentId || routine.agentId,
+          routineId: activeRoutineId,
+          fromAgentId: activeFromAgentId,
           toAgentId: handoffToAgentId,
           instruction: handoffInstruction.trim(),
         },
         pin,
       );
-      if (pin) setSessionAdminPin(pin);
+      if (!isCurrentSession()) return;
+      if (pin) setSessionAdminPinRef.current(pin);
       setHandoffInstruction("");
       setNeedsPinPrompt(false);
-      await onLinksChanged();
+      await onLinksChangedRef.current();
     } catch (err) {
+      if (!isCurrentSession()) return;
       if (isAdminPinUnconfiguredError(err)) {
         setAdminPinConfigured(false);
         setNeedsPinPrompt(true);
-        setError(t("hubAutomationPinUnset", { host: hostShortLabel }));
+        setError(tRef.current("hubAutomationPinUnset", { host: hostShortLabelRef.current }));
       } else if (isAdminPinRequiredError(err)) {
         setNeedsPinPrompt(true);
-        setError(err instanceof Error ? err.message : strings.hubRoutineHandoffFailed);
+        setError(err instanceof Error ? err.message : stringsRef.current.hubRoutineHandoffFailed);
       } else {
-        setError(err instanceof Error ? err.message : strings.hubRoutineHandoffFailed);
+        setError(err instanceof Error ? err.message : stringsRef.current.hubRoutineHandoffFailed);
       }
     } finally {
-      setHandoffBusy(false);
+      if (handoffBusySessionRef.current === session) handoffBusySessionRef.current = null;
+      if (isCurrentSession()) setHandoffBusy(false);
     }
   };
 
   const handleDeleteLink = async (linkId: string) => {
-    if (!client || handoffBusy) return;
+    const session = sessionRef.current;
+    if (!client || handoffBusy || handoffBusySessionRef.current === session) return;
+    const isCurrentSession = () => mountedRef.current && sessionRef.current === session;
+    const activeClient = client;
     const pin = sessionAdminPin.trim() || undefined;
+    handoffBusySessionRef.current = session;
     setHandoffBusy(true);
     setError(null);
     try {
-      await client.deleteRoutineFlowLink(linkId, pin);
-      if (pin) setSessionAdminPin(pin);
+      await activeClient.deleteRoutineFlowLink(linkId, pin);
+      if (!isCurrentSession()) return;
+      if (pin) setSessionAdminPinRef.current(pin);
       setNeedsPinPrompt(false);
-      await onLinksChanged();
+      await onLinksChangedRef.current();
     } catch (err) {
+      if (!isCurrentSession()) return;
       if (isAdminPinUnconfiguredError(err)) {
         setAdminPinConfigured(false);
         setNeedsPinPrompt(true);
-        setError(t("hubAutomationPinUnset", { host: hostShortLabel }));
+        setError(tRef.current("hubAutomationPinUnset", { host: hostShortLabelRef.current }));
       } else if (isAdminPinRequiredError(err)) {
         setNeedsPinPrompt(true);
-        setError(err instanceof Error ? err.message : strings.hubRoutineHandoffFailed);
+        setError(err instanceof Error ? err.message : stringsRef.current.hubRoutineHandoffFailed);
       } else {
-        setError(err instanceof Error ? err.message : strings.hubRoutineHandoffFailed);
+        setError(err instanceof Error ? err.message : stringsRef.current.hubRoutineHandoffFailed);
       }
     } finally {
-      setHandoffBusy(false);
+      if (handoffBusySessionRef.current === session) handoffBusySessionRef.current = null;
+      if (isCurrentSession()) setHandoffBusy(false);
     }
   };
 
+  const handleSaveRef = useRef<(pinOverride?: string, impactConfirmed?: boolean) => Promise<void>>(
+    async () => {},
+  );
+
   const handleSave = async (pinOverride?: string, impactConfirmed = false) => {
-    if (!client || saving) return;
+    const session = sessionRef.current;
+    if (!client || saving || saveBusySessionRef.current === session) return;
+    const isCurrentSession = () => mountedRef.current && sessionRef.current === session;
+    const activeClient = client;
+    const activeRoutine = routine;
+    const activePendingHandoffs = pendingHandoffs;
     const trimmedName = name.trim();
     const trimmedPrompt = prompt.trim();
-    const parsedInterval = Number.parseInt(intervalMinutes.trim(), 10);
+    const trimmedInterval = intervalMinutes.trim();
+    const parsedInterval = /^\d+$/.test(trimmedInterval) ? Number.parseInt(trimmedInterval, 10) : Number.NaN;
     const trimmedCron = cronExpression.trim();
 
     if (!trimmedName) {
@@ -228,29 +304,44 @@ export function RoutineEditorModal({
       return;
     }
 
-    const nextInterval = scheduleMode === "interval" ? parsedInterval : (routine?.intervalMinutes ?? 60);
+    const nextInterval =
+      scheduleMode === "interval" ? parsedInterval : (activeRoutine?.intervalMinutes ?? 60);
     const nextCron = scheduleMode === "cron" ? trimmedCron : null;
     const activatingOrChangingActiveRoutine =
       enabled &&
-      (!routine?.enabled ||
-        agentId !== routine.agentId ||
-        trimmedPrompt !== routine.prompt ||
-        nextInterval !== routine.intervalMinutes ||
-        nextCron !== (routine.cronExpression ?? null));
+      (!activeRoutine?.enabled ||
+        agentId !== activeRoutine.agentId ||
+        trimmedPrompt !== activeRoutine.prompt ||
+        nextInterval !== activeRoutine.intervalMinutes ||
+        nextCron !== (activeRoutine.cronExpression ?? null));
 
-    if (activatingOrChangingActiveRoutine && !impactConfirmed) {
+    const impactSignature = JSON.stringify({
+      routineId: activeRoutine?.id ?? null,
+      agentId,
+      name: trimmedName,
+      prompt: trimmedPrompt,
+      intervalMinutes: nextInterval,
+      cronExpression: nextCron,
+      handoffs: activePendingHandoffs.map(({ toAgentId, instruction }) => ({ toAgentId, instruction })),
+    });
+    const hasConfirmedCurrentImpact =
+      impactConfirmed || confirmedImpactSignatureRef.current === impactSignature;
+
+    if (activatingOrChangingActiveRoutine && !hasConfirmedCurrentImpact) {
+      saveBusySessionRef.current = session;
       setSaving(true);
       setError(null);
       try {
-        const preview = await client.previewRoutineImpactDraft({
-          routineId: routine?.id,
+        const preview = await activeClient.previewRoutineImpactDraft({
+          routineId: activeRoutine?.id,
           agentId,
           name: trimmedName,
           prompt: trimmedPrompt,
           intervalMinutes: nextInterval,
           cronExpression: nextCron,
         });
-        const pendingNames = pendingHandoffs.map(
+        if (!isCurrentSession()) return;
+        const pendingNames = activePendingHandoffs.map(
           (draft) => agentNameMap.get(draft.toAgentId) ?? draft.toAgentId,
         );
         const handoffNames = [...preview.downstreamHandoffs.map((h) => h.toAgentName), ...pendingNames];
@@ -263,30 +354,38 @@ export function RoutineEditorModal({
             ? [`Warnings: ${preview.nonInteractiveWarnings.join("; ")}`]
             : []),
         ];
+        if (saveBusySessionRef.current === session) saveBusySessionRef.current = null;
         setSaving(false);
         confirmDestructiveAction({
           title: `Activate "${preview.routineName}"?`,
           message: lines.join("\n"),
-          cancelLabel: strings.cancel,
-          confirmLabel: strings.hubRoutineEnabledLabel,
-          onConfirm: () => void handleSave(pinOverride, true),
+          cancelLabel: stringsRef.current.cancel,
+          confirmLabel: stringsRef.current.hubRoutineEnabledLabel,
+          onConfirm: () => {
+            if (!isCurrentSession()) return;
+            confirmedImpactSignatureRef.current = impactSignature;
+            void handleSaveRef.current(pinOverride, true);
+          },
         });
         return;
       } catch (err) {
+        if (saveBusySessionRef.current === session) saveBusySessionRef.current = null;
+        if (!isCurrentSession()) return;
         setSaving(false);
-        setError(err instanceof Error ? err.message : strings.hubRoutineSaveFailed);
+        setError(err instanceof Error ? err.message : stringsRef.current.hubRoutineSaveFailed);
         return;
       }
     }
 
     const effectivePin = (pinOverride ?? sessionAdminPin).trim() || undefined;
+    saveBusySessionRef.current = session;
     setSaving(true);
     setError(null);
     try {
       let savedRoutine: RoutineItem | null = null;
-      if (routine) {
-        savedRoutine = await client.updateRoutine(
-          routine.id,
+      if (activeRoutine) {
+        savedRoutine = await activeClient.updateRoutine(
+          activeRoutine.id,
           {
             agentId,
             name: trimmedName,
@@ -299,7 +398,7 @@ export function RoutineEditorModal({
           effectivePin,
         );
       } else {
-        savedRoutine = await client.createRoutine(
+        savedRoutine = await activeClient.createRoutine(
           {
             agentId,
             name: trimmedName,
@@ -308,37 +407,43 @@ export function RoutineEditorModal({
             cronExpression: nextCron,
             enabled,
             catchUpMissed,
-            handoffs: pendingHandoffs.map(({ toAgentId, instruction }) => ({ toAgentId, instruction })),
+            handoffs: activePendingHandoffs.map(({ toAgentId, instruction }) => ({ toAgentId, instruction })),
           },
           effectivePin,
         );
       }
+      if (!isCurrentSession()) return;
       if (effectivePin) {
-        setSessionAdminPin(effectivePin);
+        setSessionAdminPinRef.current(effectivePin);
       }
       setNeedsPinPrompt(false);
       if (savedRoutine) {
-        await onSaved(savedRoutine, Boolean(routine));
+        await onSavedRef.current(savedRoutine, Boolean(activeRoutine));
       }
-      if (pendingHandoffs.length > 0) {
-        await onLinksChanged();
+      if (!isCurrentSession()) return;
+      if (activePendingHandoffs.length > 0) {
+        await onLinksChangedRef.current();
       }
-      onClose();
+      if (!isCurrentSession()) return;
+      onCloseRef.current();
     } catch (err) {
+      if (!isCurrentSession()) return;
       if (isAdminPinUnconfiguredError(err)) {
         setAdminPinConfigured(false);
         setNeedsPinPrompt(true);
-        setError(t("hubAutomationPinUnset", { host: hostShortLabel }));
+        setError(tRef.current("hubAutomationPinUnset", { host: hostShortLabelRef.current }));
       } else if (isAdminPinRequiredError(err)) {
         setNeedsPinPrompt(true);
-        setError(err instanceof Error ? err.message : strings.hubRoutineSaveFailed);
+        setError(err instanceof Error ? err.message : stringsRef.current.hubRoutineSaveFailed);
       } else {
-        setError(err instanceof Error ? err.message : strings.hubRoutineSaveFailed);
+        setError(err instanceof Error ? err.message : stringsRef.current.hubRoutineSaveFailed);
       }
     } finally {
-      setSaving(false);
+      if (saveBusySessionRef.current === session) saveBusySessionRef.current = null;
+      if (isCurrentSession()) setSaving(false);
     }
   };
+  handleSaveRef.current = handleSave;
 
   return (
     <KeyboardSheetModal
@@ -582,7 +687,7 @@ export function RoutineEditorModal({
             <>
               <Text style={shared.cardSub}>{strings.hubAutomationInlinePinSub}</Text>
               <BiometricRemotePinButton
-                disabled={saving}
+                disabled={saving || handoffBusy}
                 onUnlocked={(unlockedPin) => {
                   setSessionAdminPin(unlockedPin);
                   setError(null);
@@ -608,7 +713,7 @@ export function RoutineEditorModal({
 
       <Pressable
         disabled={saving || (needsPinPrompt && adminPinConfigured === false)}
-        onPress={() => void handleSave(undefined, needsPinPrompt)}
+        onPress={() => void handleSave()}
         style={[
           shared.createSubmitBtn,
           (saving || (needsPinPrompt && adminPinConfigured === false)) && { opacity: 0.45 },
