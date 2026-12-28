@@ -6,7 +6,7 @@ import {
   type ServerSettings,
   type SystemMetrics,
 } from "@sapbot/contracts";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Text, TextInput, View } from "react-native";
 import type { SapBotMobileClient } from "../../client";
 import { useHost } from "../../context/HostContext";
@@ -67,14 +67,29 @@ export function AppSecuritySection({
   onSetPolicyNotice: (notice: string | null) => void;
 }) {
   const themePref = useMobileThemePreference();
+  const mountedRef = useRef(true);
+  const hostSessionRef = useRef(0);
   const themeRequest = useRef(0);
+  const pinBusyRef = useRef(false);
+  const rdBusySessionRef = useRef<number | null>(null);
+  const stringsRef = useRef(strings);
+  stringsRef.current = strings;
+  const onSetServerSettingsRef = useRef(onSetServerSettings);
+  onSetServerSettingsRef.current = onSetServerSettings;
+  const onSetSessionAdminPinRef = useRef(onSetSessionAdminPin);
+  onSetSessionAdminPinRef.current = onSetSessionAdminPin;
+  const onSetPolicyNoticeRef = useRef(onSetPolicyNotice);
+  onSetPolicyNoticeRef.current = onSetPolicyNotice;
   const [themeSaveFailed, setThemeSaveFailed] = useState(false);
 
   function chooseTheme(next: MobileThemePreference) {
+    const session = hostSessionRef.current;
     const request = ++themeRequest.current;
     setThemeSaveFailed(false);
     void onUpdatePersonalSettings({ appearanceMode: next }).catch(() => {
-      if (themeRequest.current === request) setThemeSaveFailed(true);
+      if (mountedRef.current && hostSessionRef.current === session && themeRequest.current === request) {
+        setThemeSaveFailed(true);
+      }
     });
   }
 
@@ -92,6 +107,25 @@ export function AppSecuritySection({
   const [biometricEnabled, setBiometricEnabled] = useState(false);
   const [showRdEnablePinPrompt, setShowRdEnablePinPrompt] = useState(false);
   const [rdEnableBusy, setRdEnableBusy] = useState(false);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      hostSessionRef.current += 1;
+      themeRequest.current += 1;
+      rdBusySessionRef.current = null;
+    };
+  }, []);
+
+  useLayoutEffect(() => {
+    hostSessionRef.current += 1;
+    themeRequest.current += 1;
+    rdBusySessionRef.current = null;
+    setThemeSaveFailed(false);
+    setShowRdEnablePinPrompt(false);
+    setRdEnableBusy(false);
+  }, [client]);
 
   useEffect(() => {
     let active = true;
@@ -127,6 +161,7 @@ export function AppSecuritySection({
   };
 
   const handleSaveAppPin = async () => {
+    if (pinBusyRef.current) return;
     setPinNotice(null);
     const nextPin = newAppPin.trim();
     if (nextPin.length < 4 || nextPin.length > 12) {
@@ -137,72 +172,95 @@ export function AppSecuritySection({
       setPinNotice(strings.settingsAppPinMismatchError);
       return;
     }
+    pinBusyRef.current = true;
     setPinBusy(true);
     try {
       if (pinEnabled) {
         const check = await verifyAppPin(currentAppPin);
+        if (!mountedRef.current) return;
         if (!check.ok) {
           setPinNotice(formatPinCheckError(check));
           return;
         }
       }
       await setAppPin(nextPin);
+      if (!mountedRef.current) return;
       await onRefreshPinStatus();
+      if (!mountedRef.current) return;
       setCurrentAppPin("");
       setNewAppPin("");
       setConfirmAppPin("");
-      setPinNotice(pinEnabled ? strings.settingsAppPinUpdated : strings.settingsAppPinEnabled);
+      setPinNotice(
+        pinEnabled ? stringsRef.current.settingsAppPinUpdated : stringsRef.current.settingsAppPinEnabled,
+      );
       triggerHaptic("success");
     } catch (err) {
-      setPinNotice(err instanceof Error ? err.message : strings.settingsAppPinSaveFailed);
+      if (!mountedRef.current) return;
+      setPinNotice(err instanceof Error ? err.message : stringsRef.current.settingsAppPinSaveFailed);
       triggerHaptic("error");
     } finally {
-      setPinBusy(false);
+      pinBusyRef.current = false;
+      if (mountedRef.current) setPinBusy(false);
     }
   };
 
   const handleDisableAppPin = async () => {
-    if (!pinEnabled) return;
+    if (!pinEnabled || pinBusyRef.current) return;
     setPinNotice(null);
+    pinBusyRef.current = true;
     setPinBusy(true);
     try {
       const check = await verifyAppPin(currentAppPin);
+      if (!mountedRef.current) return;
       if (!check.ok) {
         setPinNotice(formatPinCheckError(check));
         triggerHaptic("error");
         return;
       }
       await disableAppPin();
+      if (!mountedRef.current) return;
       await onRefreshPinStatus();
+      if (!mountedRef.current) return;
       setCurrentAppPin("");
       setNewAppPin("");
       setConfirmAppPin("");
       setPinEditorOpen(false);
-      setPinNotice(strings.settingsAppPinDisabled);
+      setPinNotice(stringsRef.current.settingsAppPinDisabled);
       triggerHaptic("warning");
     } catch (err) {
-      setPinNotice(err instanceof Error ? err.message : strings.settingsAppPinDisableFailed);
+      if (!mountedRef.current) return;
+      setPinNotice(err instanceof Error ? err.message : stringsRef.current.settingsAppPinDisableFailed);
     } finally {
-      setPinBusy(false);
+      pinBusyRef.current = false;
+      if (mountedRef.current) setPinBusy(false);
     }
   };
 
   const handleToggleRemoteDesktop = async (nextValue: boolean, suppliedPin?: string) => {
-    if (!client || !serverSettings) return;
-    onSetPolicyNotice(null);
+    const session = hostSessionRef.current;
+    if (!client || !serverSettings || rdBusySessionRef.current === session) return;
+    const isCurrentSession = () => mountedRef.current && hostSessionRef.current === session;
+    onSetPolicyNoticeRef.current(null);
     if (!nextValue) {
+      rdBusySessionRef.current = session;
       const prev = serverSettings;
-      onSetServerSettings({ ...serverSettings, remoteDesktopEnabled: false });
+      onSetServerSettingsRef.current({ ...serverSettings, remoteDesktopEnabled: false });
       try {
         const updated = await client.updateServerSettings({ remoteDesktopEnabled: false });
-        onSetServerSettings(updated);
+        if (!isCurrentSession()) return;
+        onSetServerSettingsRef.current(updated);
         setShowRdEnablePinPrompt(false);
-        onSetPolicyNotice(strings.settingsRdDisabledNotice);
+        onSetPolicyNoticeRef.current(stringsRef.current.settingsRdDisabledNotice);
         triggerHaptic("warning");
       } catch (err) {
-        onSetServerSettings(prev);
-        onSetPolicyNotice(err instanceof Error ? err.message : strings.settingsRdDisableFailed);
+        if (!isCurrentSession()) return;
+        onSetServerSettingsRef.current(prev);
+        onSetPolicyNoticeRef.current(
+          err instanceof Error ? err.message : stringsRef.current.settingsRdDisableFailed,
+        );
         triggerHaptic("error");
+      } finally {
+        if (rdBusySessionRef.current === session) rdBusySessionRef.current = null;
       }
       return;
     }
@@ -210,25 +268,29 @@ export function AppSecuritySection({
     const effectivePin = (suppliedPin ?? sessionAdminPin).trim();
     if (!effectivePin) {
       setShowRdEnablePinPrompt(true);
-      onSetPolicyNotice(strings.settingsRdNeedPinNotice);
+      onSetPolicyNoticeRef.current(stringsRef.current.settingsRdNeedPinNotice);
       return;
     }
 
+    rdBusySessionRef.current = session;
     setRdEnableBusy(true);
     try {
       const updated = await client.updateServerSettings({ remoteDesktopEnabled: true }, effectivePin);
-      onSetServerSettings(updated);
-      onSetSessionAdminPin(effectivePin);
+      if (!isCurrentSession()) return;
+      onSetServerSettingsRef.current(updated);
+      onSetSessionAdminPinRef.current(effectivePin);
       setShowRdEnablePinPrompt(false);
-      onSetPolicyNotice(strings.settingsRdEnabledNotice);
+      onSetPolicyNoticeRef.current(stringsRef.current.settingsRdEnabledNotice);
       triggerHaptic("success");
     } catch (err) {
-      const msg = err instanceof Error ? err.message : strings.settingsRdEnableFailed;
+      if (!isCurrentSession()) return;
+      const msg = err instanceof Error ? err.message : stringsRef.current.settingsRdEnableFailed;
       setShowRdEnablePinPrompt(!isAdminPinUnconfiguredError(err));
-      onSetPolicyNotice(msg);
+      onSetPolicyNoticeRef.current(msg);
       triggerHaptic("error");
     } finally {
-      setRdEnableBusy(false);
+      if (rdBusySessionRef.current === session) rdBusySessionRef.current = null;
+      if (isCurrentSession()) setRdEnableBusy(false);
     }
   };
 
@@ -580,8 +642,79 @@ export function HostTelemetryPolicySection({
   const [showHostPersonalityPinPrompt, setShowHostPersonalityPinPrompt] = useState(false);
   const [hostPersonalityBusy, setHostPersonalityBusy] = useState(false);
   const [showGlobalTurboPinPrompt, setShowGlobalTurboPinPrompt] = useState(false);
+  const [pendingGlobalTurboValue, setPendingGlobalTurboValue] = useState<boolean | null>(null);
   const [globalTurboBusy, setGlobalTurboBusy] = useState(false);
   const [globalTurboNotice, setGlobalTurboNotice] = useState<string | null>(null);
+
+  const mountedRef = useRef(true);
+  const hostSessionRef = useRef(0);
+  const comfortBusySessionRef = useRef<number | null>(null);
+  const globalTurboBusySessionRef = useRef<number | null>(null);
+  const hostPersonalityBusySessionRef = useRef<number | null>(null);
+  const remoteAdminPinBusySessionRef = useRef<number | null>(null);
+  const rdApprovalBusySessionRef = useRef<number | null>(null);
+  const stringsRef = useRef(strings);
+  stringsRef.current = strings;
+  const tRef = useRef(t);
+  tRef.current = t;
+  const languageRef = useRef(language);
+  languageRef.current = language;
+  const onSetAdminPinConfiguredRef = useRef(onSetAdminPinConfigured);
+  onSetAdminPinConfiguredRef.current = onSetAdminPinConfigured;
+  const onSetServerSettingsRef = useRef(onSetServerSettings);
+  onSetServerSettingsRef.current = onSetServerSettings;
+  const onSetSessionAdminPinRef = useRef(onSetSessionAdminPin);
+  onSetSessionAdminPinRef.current = onSetSessionAdminPin;
+  const onSetPolicyNoticeRef = useRef(onSetPolicyNotice);
+  onSetPolicyNoticeRef.current = onSetPolicyNotice;
+  const onSetRemoteAdminPinNoticeRef = useRef(onSetRemoteAdminPinNotice);
+  onSetRemoteAdminPinNoticeRef.current = onSetRemoteAdminPinNotice;
+  const saveBiometricAdminPinRef = useRef(saveBiometricAdminPin);
+  saveBiometricAdminPinRef.current = saveBiometricAdminPin;
+  const clearBiometricAdminPinRef = useRef(clearBiometricAdminPin);
+  clearBiometricAdminPinRef.current = clearBiometricAdminPin;
+  const refreshAdminUnlockStatusRef = useRef(refreshAdminUnlockStatus);
+  refreshAdminUnlockStatusRef.current = refreshAdminUnlockStatus;
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      hostSessionRef.current += 1;
+      comfortBusySessionRef.current = null;
+      globalTurboBusySessionRef.current = null;
+      hostPersonalityBusySessionRef.current = null;
+      remoteAdminPinBusySessionRef.current = null;
+      rdApprovalBusySessionRef.current = null;
+    };
+  }, []);
+
+  useLayoutEffect(() => {
+    hostSessionRef.current += 1;
+    comfortBusySessionRef.current = null;
+    globalTurboBusySessionRef.current = null;
+    hostPersonalityBusySessionRef.current = null;
+    remoteAdminPinBusySessionRef.current = null;
+    rdApprovalBusySessionRef.current = null;
+    setComfortBusy(false);
+    setComfortNotice(null);
+    setRemoteAdminPinOpen(false);
+    setRemoteCurrentAdminPin("");
+    setRemoteNewAdminPin("");
+    setRemoteOwnerPassword("");
+    setRemoteAdminPinBusy(false);
+    setShowRdApprovalPinPrompt(false);
+    setPendingRdApprovalValue(null);
+    setRdApprovalBusy(false);
+    setHostPersonalityDraft("");
+    setHostPersonalityNotice(null);
+    setShowHostPersonalityPinPrompt(false);
+    setHostPersonalityBusy(false);
+    setShowGlobalTurboPinPrompt(false);
+    setPendingGlobalTurboValue(null);
+    setGlobalTurboBusy(false);
+    setGlobalTurboNotice(null);
+  }, [client]);
 
   const currentComfortLevel: SecurityComfortLevel =
     serverSettings?.securityComfortLevel ?? adminUnlockStatus?.comfortLevel ?? "comfortable";
@@ -594,33 +727,48 @@ export function HostTelemetryPolicySection({
     securityComfortLevel?: SecurityComfortLevel;
     adminUnlockTtlMinutes?: number;
   }) => {
-    if (!client || comfortBusy) return;
+    const session = hostSessionRef.current;
+    if (!client || comfortBusy || comfortBusySessionRef.current === session) return;
+    const isCurrentSession = () => mountedRef.current && hostSessionRef.current === session;
+    comfortBusySessionRef.current = session;
     setComfortBusy(true);
     setComfortNotice(null);
     try {
       const updated = await client.updateServerSettings(patch, sessionAdminPin.trim() || undefined);
-      onSetServerSettings(updated);
-      await refreshAdminUnlockStatus();
+      if (!isCurrentSession()) return;
+      onSetServerSettingsRef.current(updated);
+      await refreshAdminUnlockStatusRef.current();
+      if (!isCurrentSession()) return;
       setComfortNotice(
-        language === "en" ? "Security comfort policy updated." : "Pengaturan kenyamanan keamanan diperbarui.",
+        languageRef.current === "en"
+          ? "Security comfort policy updated."
+          : "Pengaturan kenyamanan keamanan diperbarui.",
       );
       triggerHaptic("success");
     } catch (err) {
+      if (!isCurrentSession()) return;
       setComfortNotice(
         err instanceof Error
           ? err.message
-          : language === "en"
+          : languageRef.current === "en"
             ? "Failed to update security policy."
             : "Gagal memperbarui kebijakan keamanan.",
       );
       triggerHaptic("error");
     } finally {
-      setComfortBusy(false);
+      if (comfortBusySessionRef.current === session) comfortBusySessionRef.current = null;
+      if (isCurrentSession()) setComfortBusy(false);
     }
   };
 
-  const commitGlobalTurbo = async (enable: boolean, suppliedPin?: string) => {
+  const commitGlobalTurbo = async (enable: boolean, suppliedPin?: string, existingSession?: number) => {
+    const session = existingSession ?? hostSessionRef.current;
     if (!client) return;
+    if (existingSession === undefined) {
+      if (globalTurboBusySessionRef.current === session) return;
+      globalTurboBusySessionRef.current = session;
+    }
+    const isCurrentSession = () => mountedRef.current && hostSessionRef.current === session;
     setGlobalTurboBusy(true);
     setGlobalTurboNotice(null);
     const pin = (suppliedPin ?? sessionAdminPin).trim() || undefined;
@@ -631,34 +779,67 @@ export function HostTelemetryPolicySection({
           : { globalTurboModeEnabled: false },
         pin,
       );
-      onSetServerSettings(updated);
+      if (!isCurrentSession()) return;
+      onSetServerSettingsRef.current(updated);
+      if (pin) onSetSessionAdminPinRef.current(pin);
       setShowGlobalTurboPinPrompt(false);
+      setPendingGlobalTurboValue(null);
       setGlobalTurboNotice(
         updated.globalTurboModeEnabled
-          ? language === "en"
+          ? languageRef.current === "en"
             ? "Global Turbo Mode enabled."
             : "Mode Turbo Global diaktifkan."
-          : language === "en"
+          : languageRef.current === "en"
             ? "Global Turbo Mode disabled."
             : "Mode Turbo Global dimatikan.",
       );
       triggerHaptic(updated.globalTurboModeEnabled ? "warning" : "selection");
     } catch (err) {
+      if (!isCurrentSession()) return;
       if (isAdminPinRequiredError(err)) {
+        setPendingGlobalTurboValue(enable);
         setShowGlobalTurboPinPrompt(true);
-        setGlobalTurboNotice(err instanceof Error ? err.message : strings.settingsRemotePinNeedCurrentUpdate);
+        setGlobalTurboNotice(
+          err instanceof Error ? err.message : stringsRef.current.settingsRemotePinNeedCurrentUpdate,
+        );
       } else {
         setGlobalTurboNotice(err instanceof Error ? err.message : "Failed to update Global Turbo.");
       }
       triggerHaptic("error");
     } finally {
-      setGlobalTurboBusy(false);
+      if (existingSession === undefined && globalTurboBusySessionRef.current === session) {
+        globalTurboBusySessionRef.current = null;
+      }
+      if (isCurrentSession()) setGlobalTurboBusy(false);
     }
+  };
+
+  const handleToggleGlobalTurbo = () => {
+    const session = hostSessionRef.current;
+    if (!client || !serverSettings || globalTurboBusy || globalTurboBusySessionRef.current === session) {
+      return;
+    }
+    const isCurrentSession = () => mountedRef.current && hostSessionRef.current === session;
+    const nextVal = !serverSettings.globalTurboModeEnabled;
+    globalTurboBusySessionRef.current = session;
+    void (async () => {
+      try {
+        if (nextVal) {
+          const confirmed = await confirmTurboModeEnable({ language: languageRef.current, scope: "global" });
+          if (!confirmed || !isCurrentSession()) return;
+        }
+        await commitGlobalTurbo(nextVal, undefined, session);
+      } finally {
+        if (globalTurboBusySessionRef.current === session) {
+          globalTurboBusySessionRef.current = null;
+        }
+      }
+    })();
   };
 
   useEffect(() => {
     setHostPersonalityDraft(serverSettings?.hostPersonality ?? "");
-  }, [serverSettings?.hostPersonality]);
+  }, [client, serverSettings?.hostPersonality]);
 
   useEffect(() => {
     if (openPinEditorSignal > 0) {
@@ -667,56 +848,65 @@ export function HostTelemetryPolicySection({
   }, [openPinEditorSignal]);
 
   const handleSaveHostPersonality = async (nextText: string, suppliedPin?: string) => {
-    if (!client || !serverSettings) return;
+    const session = hostSessionRef.current;
+    if (!client || !serverSettings || hostPersonalityBusySessionRef.current === session) return;
+    const isCurrentSession = () => mountedRef.current && hostSessionRef.current === session;
     setHostPersonalityNotice(null);
     const trimmed = nextText.slice(0, MAX_HOST_PERSONALITY_LENGTH);
     const effectivePin = (suppliedPin ?? sessionAdminPin).trim();
     if (adminPinConfigured && !effectivePin) {
       setShowHostPersonalityPinPrompt(true);
-      setHostPersonalityNotice(strings.settingsHostPersonalityNeedPin);
+      setHostPersonalityNotice(stringsRef.current.settingsHostPersonalityNeedPin);
       return;
     }
+    hostPersonalityBusySessionRef.current = session;
     setHostPersonalityBusy(true);
     try {
       const updated = await client.updateServerSettings(
         { hostPersonality: trimmed },
         effectivePin || undefined,
       );
-      onSetServerSettings(updated);
-      if (effectivePin) onSetSessionAdminPin(effectivePin);
+      if (!isCurrentSession()) return;
+      onSetServerSettingsRef.current(updated);
+      if (effectivePin) onSetSessionAdminPinRef.current(effectivePin);
       setShowHostPersonalityPinPrompt(false);
-      setHostPersonalityNotice(strings.settingsHostPersonalityUpdated);
+      setHostPersonalityNotice(stringsRef.current.settingsHostPersonalityUpdated);
       triggerHaptic("success");
     } catch (err) {
-      const msg = err instanceof Error ? err.message : strings.settingsHostPersonalityUpdateFailed;
+      if (!isCurrentSession()) return;
+      const msg = err instanceof Error ? err.message : stringsRef.current.settingsHostPersonalityUpdateFailed;
       setShowHostPersonalityPinPrompt(!isAdminPinUnconfiguredError(err));
       setHostPersonalityNotice(msg);
       triggerHaptic("error");
     } finally {
-      setHostPersonalityBusy(false);
+      if (hostPersonalityBusySessionRef.current === session) hostPersonalityBusySessionRef.current = null;
+      if (isCurrentSession()) setHostPersonalityBusy(false);
     }
   };
 
   const handleSaveRemoteAdminPin = async () => {
-    if (!client) return;
-    onSetRemoteAdminPinNotice(null);
+    const session = hostSessionRef.current;
+    if (!client || remoteAdminPinBusySessionRef.current === session) return;
+    const isCurrentSession = () => mountedRef.current && hostSessionRef.current === session;
+    onSetRemoteAdminPinNoticeRef.current(null);
     const nextPin = remoteNewAdminPin.trim();
     if (nextPin.length < 4 || nextPin.length > 32) {
-      onSetRemoteAdminPinNotice(strings.settingsRemotePinLengthError);
+      onSetRemoteAdminPinNoticeRef.current(stringsRef.current.settingsRemotePinLengthError);
       return;
     }
     if (adminPinConfigured && !remoteCurrentAdminPin.trim()) {
-      onSetRemoteAdminPinNotice(strings.settingsRemotePinNeedCurrentUpdate);
+      onSetRemoteAdminPinNoticeRef.current(stringsRef.current.settingsRemotePinNeedCurrentUpdate);
       return;
     }
     if (!adminPinConfigured && isDeviceSession && !remoteOwnerPassword.trim()) {
-      onSetRemoteAdminPinNotice(
-        language === "en"
+      onSetRemoteAdminPinNoticeRef.current(
+        languageRef.current === "en"
           ? "Enter your Owner account password to set the initial Remote Admin PIN."
           : "Masukkan password akun Owner Anda untuk mengatur PIN Admin pertama kali.",
       );
       return;
     }
+    remoteAdminPinBusySessionRef.current = session;
     setRemoteAdminPinBusy(true);
     const wasConfigured = Boolean(adminPinConfigured);
     const hostLabel = isVpsHost ? "VPS" : "Mac";
@@ -726,94 +916,117 @@ export function HostTelemetryPolicySection({
         currentPin: adminPinConfigured ? remoteCurrentAdminPin.trim() : undefined,
         ownerPassword: !adminPinConfigured && remoteOwnerPassword ? remoteOwnerPassword : undefined,
       });
-      onSetAdminPinConfigured(res.configured);
-      onSetSessionAdminPin(nextPin);
+      if (!isCurrentSession()) return;
+      onSetAdminPinConfiguredRef.current(res.configured);
+      onSetSessionAdminPinRef.current(nextPin);
       if (biometricAdminPinAvailable.supported && biometricAdminPinAvailable.enrolled) {
         if (saveRemotePinBiometric) {
-          await saveBiometricAdminPin(nextPin).catch(() => {});
+          await saveBiometricAdminPinRef.current(nextPin).catch(() => {});
         } else {
-          await clearBiometricAdminPin().catch(() => {});
+          await clearBiometricAdminPinRef.current().catch(() => {});
         }
       }
+      if (!isCurrentSession()) return;
       setRemoteCurrentAdminPin("");
       setRemoteNewAdminPin("");
       setRemoteOwnerPassword("");
       setRemoteAdminPinOpen(false);
-      onSetRemoteAdminPinNotice(
+      onSetRemoteAdminPinNoticeRef.current(
         wasConfigured
-          ? t("settingsRemotePinUpdated", { host: hostLabel })
-          : t("settingsRemotePinEnabled", { host: hostLabel }),
+          ? tRef.current("settingsRemotePinUpdated", { host: hostLabel })
+          : tRef.current("settingsRemotePinEnabled", { host: hostLabel }),
       );
       triggerHaptic("success");
     } catch (err) {
-      onSetRemoteAdminPinNotice(err instanceof Error ? err.message : strings.settingsRemotePinSaveFailed);
+      if (!isCurrentSession()) return;
+      onSetRemoteAdminPinNoticeRef.current(
+        err instanceof Error ? err.message : stringsRef.current.settingsRemotePinSaveFailed,
+      );
       triggerHaptic("error");
     } finally {
-      setRemoteAdminPinBusy(false);
+      if (remoteAdminPinBusySessionRef.current === session) remoteAdminPinBusySessionRef.current = null;
+      if (isCurrentSession()) setRemoteAdminPinBusy(false);
     }
   };
 
   const handleClearRemoteAdminPin = async () => {
-    if (!client || !adminPinConfigured) return;
-    onSetRemoteAdminPinNotice(null);
+    const session = hostSessionRef.current;
+    if (!client || !adminPinConfigured || remoteAdminPinBusySessionRef.current === session) return;
+    const isCurrentSession = () => mountedRef.current && hostSessionRef.current === session;
+    onSetRemoteAdminPinNoticeRef.current(null);
     if (!remoteCurrentAdminPin.trim()) {
-      onSetRemoteAdminPinNotice(strings.settingsRemotePinNeedCurrentClear);
+      onSetRemoteAdminPinNoticeRef.current(stringsRef.current.settingsRemotePinNeedCurrentClear);
       return;
     }
+    remoteAdminPinBusySessionRef.current = session;
     setRemoteAdminPinBusy(true);
     const hostLabel = isVpsHost ? "VPS" : "Mac";
     try {
       const res = await client.clearAdminPin(remoteCurrentAdminPin.trim());
-      await clearBiometricAdminPin().catch(() => {});
-      onSetAdminPinConfigured(res.configured);
-      onSetSessionAdminPin("");
+      if (!isCurrentSession()) return;
+      await clearBiometricAdminPinRef.current().catch(() => {});
+      if (!isCurrentSession()) return;
+      onSetAdminPinConfiguredRef.current(res.configured);
+      onSetSessionAdminPinRef.current("");
       setRemoteCurrentAdminPin("");
       setRemoteNewAdminPin("");
       setRemoteOwnerPassword("");
       setRemoteAdminPinOpen(false);
-      onSetRemoteAdminPinNotice(t("settingsRemotePinCleared", { host: hostLabel }));
+      onSetRemoteAdminPinNoticeRef.current(tRef.current("settingsRemotePinCleared", { host: hostLabel }));
       triggerHaptic("warning");
     } catch (err) {
-      onSetRemoteAdminPinNotice(err instanceof Error ? err.message : strings.settingsRemotePinClearFailed);
+      if (!isCurrentSession()) return;
+      onSetRemoteAdminPinNoticeRef.current(
+        err instanceof Error ? err.message : stringsRef.current.settingsRemotePinClearFailed,
+      );
       triggerHaptic("error");
     } finally {
-      setRemoteAdminPinBusy(false);
+      if (remoteAdminPinBusySessionRef.current === session) remoteAdminPinBusySessionRef.current = null;
+      if (isCurrentSession()) setRemoteAdminPinBusy(false);
     }
   };
 
   const handleToggleRemoteControlApproval = async (nextValue: boolean, suppliedPin?: string) => {
-    if (!client || !serverSettings) return;
-    onSetPolicyNotice(null);
+    const session = hostSessionRef.current;
+    if (!client || !serverSettings || rdApprovalBusySessionRef.current === session) return;
+    const isCurrentSession = () => mountedRef.current && hostSessionRef.current === session;
+    onSetPolicyNoticeRef.current(null);
     const effectivePin = (suppliedPin ?? sessionAdminPin).trim();
     if (!effectivePin) {
       setPendingRdApprovalValue(nextValue);
       setShowRdApprovalPinPrompt(true);
-      onSetPolicyNotice(strings.settingsApprovalNeedPinNotice);
+      onSetPolicyNoticeRef.current(stringsRef.current.settingsApprovalNeedPinNotice);
       return;
     }
 
+    rdApprovalBusySessionRef.current = session;
     setRdApprovalBusy(true);
     try {
       const updated = await client.updateServerSettings(
         { remoteControlRequireApproval: nextValue },
         effectivePin,
       );
-      onSetServerSettings(updated);
-      onSetSessionAdminPin(effectivePin);
+      if (!isCurrentSession()) return;
+      onSetServerSettingsRef.current(updated);
+      onSetSessionAdminPinRef.current(effectivePin);
       setShowRdApprovalPinPrompt(false);
       setPendingRdApprovalValue(null);
-      onSetPolicyNotice(
-        nextValue ? strings.settingsApprovalRequiredNotice : strings.settingsApprovalDirectNotice,
+      onSetPolicyNoticeRef.current(
+        nextValue
+          ? stringsRef.current.settingsApprovalRequiredNotice
+          : stringsRef.current.settingsApprovalDirectNotice,
       );
       triggerHaptic("selection");
     } catch (err) {
-      const msg = err instanceof Error ? err.message : strings.settingsApprovalFailed;
+      if (!isCurrentSession()) return;
+      const msg = err instanceof Error ? err.message : stringsRef.current.settingsApprovalFailed;
       setPendingRdApprovalValue(nextValue);
       setShowRdApprovalPinPrompt(!isAdminPinUnconfiguredError(err));
-      onSetPolicyNotice(msg);
+      onSetPolicyNoticeRef.current(msg);
       triggerHaptic("error");
     } finally {
-      setRdApprovalBusy(false);
+      if (rdApprovalBusySessionRef.current === session) rdApprovalBusySessionRef.current = null;
+      if (isCurrentSession()) setRdApprovalBusy(false);
     }
   };
 
@@ -904,10 +1117,14 @@ export function HostTelemetryPolicySection({
                 label: biometricAdminPinAvailable.label,
               })}
               onPress={() => {
+                const session = hostSessionRef.current;
                 void clearBiometricAdminPin()
                   .then(() => {
-                    onSetRemoteAdminPinNotice(
-                      t("settingsRemoteBiometricDisabled", { label: biometricAdminPinAvailable.label }),
+                    if (!mountedRef.current || hostSessionRef.current !== session) return;
+                    onSetRemoteAdminPinNoticeRef.current(
+                      tRef.current("settingsRemoteBiometricDisabled", {
+                        label: biometricAdminPinAvailable.label,
+                      }),
                     );
                     triggerHaptic("selection");
                   })
@@ -918,6 +1135,7 @@ export function HostTelemetryPolicySection({
             <MotionPressable
               haptic="light"
               onPress={() => {
+                const session = hostSessionRef.current;
                 void requestAdminUnlock({
                   path: "/api/admin/unlock",
                   method: "POST",
@@ -927,9 +1145,10 @@ export function HostTelemetryPolicySection({
                       ? `Verify Admin PIN to enable ${biometricAdminPinAvailable.label}.`
                       : `Verifikasi PIN Admin untuk mengaktifkan ${biometricAdminPinAvailable.label}.`,
                 }).then((res) => {
+                  if (!mountedRef.current || hostSessionRef.current !== session) return;
                   if (res?.pin) {
-                    onSetRemoteAdminPinNotice(
-                      language === "en"
+                    onSetRemoteAdminPinNoticeRef.current(
+                      languageRef.current === "en"
                         ? `${biometricAdminPinAvailable.label} ready for Admin PIN unlocks.`
                         : `${biometricAdminPinAvailable.label} siap dipakai untuk membuka akses Admin.`,
                     );
@@ -1017,9 +1236,11 @@ export function HostTelemetryPolicySection({
               <MotionPressable
                 haptic="warning"
                 onPress={() => {
+                  const session = hostSessionRef.current;
                   void lockAdminSession(false).then(() => {
+                    if (!mountedRef.current || hostSessionRef.current !== session) return;
                     setComfortNotice(
-                      language === "en"
+                      languageRef.current === "en"
                         ? "Admin session locked on this device."
                         : "Sesi Admin dikunci di perangkat ini.",
                     );
@@ -1393,17 +1614,7 @@ export function HostTelemetryPolicySection({
           value={Boolean(serverSettings?.globalTurboModeEnabled)}
           palette={palette}
           accessibilityLabel="Global Turbo Mode"
-          onPress={() => {
-            if (!client || !serverSettings || globalTurboBusy) return;
-            const nextVal = !serverSettings.globalTurboModeEnabled;
-            void (async () => {
-              if (nextVal) {
-                const confirmed = await confirmTurboModeEnable({ language, scope: "global" });
-                if (!confirmed) return;
-              }
-              await commitGlobalTurbo(nextVal);
-            })();
-          }}
+          onPress={handleToggleGlobalTurbo}
         />
       </View>
       {showGlobalTurboPinPrompt ? (
@@ -1412,7 +1623,7 @@ export function HostTelemetryPolicySection({
             disabled={globalTurboBusy}
             onUnlocked={(pin) => {
               onSetSessionAdminPin(pin);
-              void commitGlobalTurbo(true, pin);
+              void commitGlobalTurbo(pendingGlobalTurboValue ?? !serverSettings?.globalTurboModeEnabled, pin);
             }}
           />
           <TextInput
@@ -1424,7 +1635,10 @@ export function HostTelemetryPolicySection({
             returnKeyType="done"
             onSubmitEditing={() => {
               if (!globalTurboBusy && sessionAdminPin.trim()) {
-                void commitGlobalTurbo(true, sessionAdminPin.trim());
+                void commitGlobalTurbo(
+                  pendingGlobalTurboValue ?? !serverSettings?.globalTurboModeEnabled,
+                  sessionAdminPin.trim(),
+                );
               }
             }}
             maxLength={32}
@@ -1436,7 +1650,12 @@ export function HostTelemetryPolicySection({
             <MotionPressable
               haptic="light"
               disabled={globalTurboBusy || !sessionAdminPin.trim()}
-              onPress={() => void commitGlobalTurbo(true, sessionAdminPin.trim())}
+              onPress={() =>
+                void commitGlobalTurbo(
+                  pendingGlobalTurboValue ?? !serverSettings?.globalTurboModeEnabled,
+                  sessionAdminPin.trim(),
+                )
+              }
               style={[
                 styles.primaryCompactBtn,
                 styles.flexOne,
@@ -1449,7 +1668,10 @@ export function HostTelemetryPolicySection({
             </MotionPressable>
             <MotionPressable
               haptic="selection"
-              onPress={() => setShowGlobalTurboPinPrompt(false)}
+              onPress={() => {
+                setShowGlobalTurboPinPrompt(false);
+                setPendingGlobalTurboValue(null);
+              }}
               style={styles.secondaryBtn}
             >
               <Text style={styles.secondaryBtnText}>{strings.cancel}</Text>
