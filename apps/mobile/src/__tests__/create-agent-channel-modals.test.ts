@@ -148,3 +148,131 @@ describe("CreateAgentModal and CreateChannelModal isolation", () => {
     expect(res.onCloseCalls).toBe(1);
   });
 });
+
+describe("Mobile creation confirmations", () => {
+  for (const [kind, name] of [
+    ["agent", "Builder"],
+    ["channel", "Release"],
+  ]) {
+    const run = (mode: string) => runScenario(`creation:${kind}:${mode}`);
+    it(`creates a permitted ${kind} without extra prompts`, () => {
+      expect(run("plain")).toMatchObject({ labels: [], created: 1, closed: 1, before: 1 });
+    });
+    it(`names the ${kind} and keeps the retry on an equivalent refresh`, () => {
+      expect(run("refresh")).toMatchObject({
+        labels: [`Create ${kind} “${name}”`],
+        aborted: [false],
+        created: 1,
+        closed: 1,
+      });
+    });
+    it(`keeps the ${kind} draft after cancellation without an inline PIN field`, () => {
+      expect(run("cancel")).toMatchObject({ hidden: true, inline: false, name, created: 0, closed: 0 });
+    });
+    it(`keeps ${kind} policy denials separate from PIN errors`, () => {
+      expect(run("denied")).toMatchObject({ denied: true, labels: [], inline: false, pinWrites: 0 });
+    });
+    it(`retains the host-specific PIN setup message for ${kind}`, () => {
+      expect(run("unset")).toMatchObject({ unset: true, labels: [], inline: false, created: 0 });
+    });
+    it(`does not restore an old session PIN after retrying ${kind}`, () => {
+      expect(run("replace")).toMatchObject({
+        attempts: [{ pin: "old" }, { pin: "valid" }],
+        created: 1,
+        pinWrites: 0,
+      });
+    });
+    it(`does not restore a cleared PIN after ${kind} creation`, () => {
+      expect(run("cleared")).toMatchObject({ pinWrites: 0, created: 1 });
+    });
+    it(`does not read an expired PIN from an older ${kind} button`, () => {
+      expect(run("expire")).toMatchObject({ attempts: [{ pin: "" }, { pin: "valid" }] });
+    });
+    it(`consumes rapid taps on create ${kind} once`, () => {
+      expect(run("double")).toMatchObject({ before: 1, created: 1, closed: 1 });
+    });
+    for (const event of ["host", "lock", "reopen", "unmount", "edit", "option", "gone", "close"]) {
+      it(`cancels ${kind} confirmation on ${event}`, () => {
+        const result = run(event);
+        expect(result).toMatchObject({ aborted: [true], created: 0, closed: event === "close" ? 1 : 0 });
+        expect(result.attempts).toHaveLength(1);
+      });
+    }
+    it(`ignores a stale create ${kind} button after reopening`, () => {
+      expect(run("stale")).toMatchObject({ attempts: [], created: 0, name: "New draft" });
+    });
+    it(`ignores a delayed ${kind} challenge from a previous host`, () => {
+      expect(run("late")).toMatchObject({ attempts: [{ name }], labels: [], created: 0 });
+    });
+    it(`does not dismiss a revised ${kind} draft on a late response`, () => {
+      expect(run("flight")).toMatchObject({ closed: 0, name: "Revised" });
+    });
+    it(`keeps the ${kind} form busy across edits until the submitted request settles`, () => {
+      const result = run("resubmit");
+      expect(result.attempts).toHaveLength(1);
+      expect(result.closed).toBe(0);
+    });
+    it(`requires a created ${kind} before notifying the Hub`, () => {
+      expect(run("invalid")).toMatchObject({ created: 0, closed: 0 });
+    });
+  }
+  it("does not silently include a removed channel member", () => {
+    expect(runScenario("creation:channel:removedBefore").attempts).toEqual([]);
+  });
+  it("applies two member toggles in one render and preserves empty channels", () => {
+    expect(runScenario("creation:channel:members")).toMatchObject({
+      attempts: [
+        { memberAgentIds: [], ownerAgentId: null },
+        { memberAgentIds: [], ownerAgentId: null },
+      ],
+    });
+  });
+  it("allows explicit removal of a missing member before creating a channel", () => {
+    const body = { memberAgentIds: ["agent-a2"], ownerAgentId: "agent-a2" };
+    expect(runScenario("creation:channel:recover")).toMatchObject({ attempts: [body, body], created: 1 });
+  });
+  it("requests a PIN before creating with a privileged provider", () => {
+    expect(runScenario("creation:agent:custom")).toMatchObject({
+      before: 0,
+      created: 1,
+      attempts: [{ providerId: "custom:local", pin: "valid" }],
+    });
+  });
+  it("does not send Turbo settings if the host changes during confirmation", () => {
+    expect(runScenario("creation:agent:turboSwitch")).toMatchObject({
+      attempts: [],
+      aborted: [true],
+      created: 0,
+    });
+  });
+  it("confirms Turbo before transmitting privileged settings", () => {
+    expect(runScenario("creation:agent:turbo")).toMatchObject({
+      before: 0,
+      attempts: [{ permissionMode: "turbo", pin: "valid" }],
+      labels: ["Create agent “Builder” · Turbo"],
+      created: 1,
+    });
+  });
+  it("does not transmit after cancelling the privileged prompt", () => {
+    expect(runScenario("creation:agent:turboCancel")).toMatchObject({
+      attempts: [],
+      inline: false,
+      created: 0,
+      labels: ["Create agent “Builder” · Turbo"],
+    });
+  });
+  it("does not repeat a direct confirmation after a rejected privileged PIN", () => {
+    expect(runScenario("creation:agent:reject")).toMatchObject({
+      attempts: [{ pin: "valid" }],
+      labels: ["Create agent “Builder” · Turbo"],
+      created: 0,
+    });
+  });
+  it("retains the privileged creation guard when no PIN is configured", () => {
+    expect(runScenario("creation:agent:unconfigured")).toMatchObject({
+      attempts: [],
+      labels: [],
+      unset: true,
+    });
+  });
+});

@@ -619,9 +619,15 @@ export class SapBotMobileClient {
     return res.agents;
   }
 
-  async createAgent(input: CreateAgentInput, adminPin?: string | null): Promise<Agent> {
+  async createAgent(
+    input: CreateAgentInput,
+    adminPin?: string | null,
+    options?: { adminPrompt: AdminPinPrompt; skipAdminPinPrompt: boolean },
+  ): Promise<Agent> {
     const res = await this.request<{ agent: Agent }>("/api/agents", {
       method: "POST",
+      adminPrompt: options?.adminPrompt,
+      skipAdminPinPrompt: options?.skipAdminPinPrompt,
       headers: this.adminHeaders(adminPin),
       body: JSON.stringify(input),
     });
@@ -1004,9 +1010,14 @@ export class SapBotMobileClient {
     return res.channels;
   }
 
-  async createChannel(input: CreateChannelInput, adminPin?: string | null): Promise<Channel> {
+  async createChannel(
+    input: CreateChannelInput,
+    adminPin?: string | null,
+    adminPrompt?: AdminPinPrompt,
+  ): Promise<Channel> {
     const res = await this.request<{ channel: Channel }>("/api/channels", {
       method: "POST",
+      adminPrompt,
       headers: this.adminHeaders(adminPin),
       body: JSON.stringify(input),
     });
