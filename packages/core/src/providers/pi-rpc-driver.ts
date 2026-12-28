@@ -129,7 +129,9 @@ export class PiRpcDriver implements ProviderDriver {
     const caps = getProviderCapabilities(descriptor.id);
     const unsupportedKey = Boolean(credential?.apiKey?.trim());
     const configured = !unsupportedKey && Boolean(sub.signedIn || caps.noAuthRequired);
-    const version = resolved ? await readCommandVersion(resolved) : null;
+    const version = resolved
+      ? await readCommandVersion(resolved, ["--version"], 3500, { forceRefresh: options?.forceRefresh })
+      : null;
     const synced = await syncProviderModels(descriptor, {
       credential: credential ? { ...credential, apiKey: null } : credential,
       binaryPath: resolved,

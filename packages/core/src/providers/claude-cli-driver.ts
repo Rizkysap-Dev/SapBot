@@ -131,7 +131,9 @@ export class ClaudeCliDriver implements ProviderDriver {
     const sub = detectProviderSubscriptionStatus(descriptor.id, options?.accountProfileDir);
     const caps = getProviderCapabilities(descriptor.id);
     const configured = Boolean(sub.signedIn || hasKey || caps.noAuthRequired);
-    const version = resolved ? await readCommandVersion(resolved) : null;
+    const version = resolved
+      ? await readCommandVersion(resolved, ["--version"], 3500, { forceRefresh: options?.forceRefresh })
+      : null;
     const synced = await syncProviderModels(descriptor, {
       credential,
       binaryPath: resolved,

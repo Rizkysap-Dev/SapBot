@@ -1078,6 +1078,34 @@ describe("Wave 2 — Desktop main, HUD, IPC, embedded browser & remote parity", 
       },
     });
 
+    // Repeated syncWithSettings with unchanged voice flags must not re-emit IPC sync
+    const sentAfterFirstSync = voiceWin.webContents.sent.length;
+    hud.syncWithSettings(orchestrator.getPersonalSettings());
+    assert.equal(
+      voiceWin.webContents.sent
+        .slice(sentAfterFirstSync)
+        .filter((e) => e.channel === IPC_CHANNELS.voiceHudSettingsSyncEvent).length,
+      0,
+    );
+
+    // Changing wake word flag emits exactly one updated sync event
+    orchestrator.updatePersonalSettings({ voiceWakeWordEnabled: false });
+    hud.syncWithSettings(orchestrator.getPersonalSettings());
+    const afterToggle = voiceWin.webContents.sent
+      .slice(sentAfterFirstSync)
+      .filter((e) => e.channel === IPC_CHANNELS.voiceHudSettingsSyncEvent);
+    assert.deepEqual(afterToggle, [
+      {
+        channel: IPC_CHANNELS.voiceHudSettingsSyncEvent,
+        payload: {
+          voiceAssistantEnabled: true,
+          voiceWakeWordEnabled: false,
+        },
+      },
+    ]);
+    orchestrator.updatePersonalSettings({ voiceWakeWordEnabled: true });
+    hud.syncWithSettings(orchestrator.getPersonalSettings());
+
     const mockRemote = {
       onStreamEvent: () => () => {},
       onConnectionState: () => () => {},

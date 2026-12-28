@@ -364,23 +364,41 @@ function VoiceSpotlightHud() {
       : `${coordinatorAgent.name} · ${provName}`;
   }, [coordinatorAgent, providers, settings?.voiceOverrideModel, settings?.voiceOverrideProviderId]);
 
-  const refreshState = useCallback(async () => {
-    try {
-      const [personal, agentList, providerList, interactions] = await Promise.all([
-        window.sapbot.getPersonalSettings(),
-        window.sapbot.listAgents(),
-        window.sapbot.listProviders(),
-        window.sapbot.listInteractions().catch(() => [] as InteractionRequest[]),
-      ]);
-      settingsRef.current = personal;
-      agentsRef.current = agentList;
-      setSettings(personal);
-      setAgents(agentList);
-      setProviders(providerList);
-      setPendingInteractions(interactions.filter((item) => item.status === "pending"));
-    } catch {
-      // Ignore transient load error
+  const refreshInFlightRef = useRef<Promise<void> | null>(null);
+  const lastRefreshAtRef = useRef<number>(0);
+  const lastRemoteConnKeyRef = useRef<string | null>(null);
+
+  const refreshState = useCallback(async (options?: { force?: boolean }) => {
+    if (refreshInFlightRef.current) {
+      return refreshInFlightRef.current;
     }
+    const now = Date.now();
+    if (!options?.force && lastRefreshAtRef.current > 0 && now - lastRefreshAtRef.current < 1500) {
+      return;
+    }
+    const run = (async () => {
+      try {
+        const [personal, agentList, providerList, interactions] = await Promise.all([
+          window.sapbot.getPersonalSettings(),
+          window.sapbot.listAgents(),
+          window.sapbot.listProviders(),
+          window.sapbot.listInteractions().catch(() => [] as InteractionRequest[]),
+        ]);
+        settingsRef.current = personal;
+        agentsRef.current = agentList;
+        setSettings(personal);
+        setAgents(agentList);
+        setProviders(providerList);
+        setPendingInteractions(interactions.filter((item) => item.status === "pending"));
+        lastRefreshAtRef.current = Date.now();
+      } catch {
+        // Ignore transient load error
+      } finally {
+        refreshInFlightRef.current = null;
+      }
+    })();
+    refreshInFlightRef.current = run;
+    return run;
   }, []);
 
   const clearPendingConfirm = useCallback(() => {
@@ -1213,9 +1231,16 @@ function VoiceSpotlightHud() {
   ]);
 
   useEffect(() => {
-    void refreshState();
-    const offRemoteState = window.sapbot.remote?.onConnectionState(() => {
-      void refreshState();
+    void refreshState({ force: true });
+    const offRemoteState = window.sapbot.remote?.onConnectionState((connState) => {
+      const connKey = `${connState.activeServerId}:${connState.status}:${connState.activeUrl ?? ""}`;
+      if (connKey === lastRemoteConnKeyRef.current) {
+        return;
+      }
+      lastRemoteConnKeyRef.current = connKey;
+      if (connState.status === "connected" || connState.status === "local") {
+        void refreshState({ force: true });
+      }
     });
     const offVoiceSpeaking = window.sapbot.onVoiceSpeakingChanged(({ speaking: active }) => {
       globalSpeakingRef.current = active;
@@ -1223,13 +1248,21 @@ function VoiceSpotlightHud() {
         speakingCooldownUntilRef.current = Date.now() + 350;
       }
     });
-    const offSettingsSync = window.sapbot.onVoiceHudSettingsSync(() => {
-      void refreshState();
+    const offSettingsSync = window.sapbot.onVoiceHudSettingsSync((payload) => {
+      const current = settingsRef.current;
+      if (
+        current &&
+        (current.voiceAssistantEnabled !== false) === payload.voiceAssistantEnabled &&
+        Boolean(current.voiceWakeWordEnabled) === payload.voiceWakeWordEnabled
+      ) {
+        return;
+      }
+      void refreshState({ force: true });
     });
     const offTrigger = window.sapbot.onVoiceHudTrigger((payload) => {
       hudVisibleRef.current = payload.open;
       setHudVisible(payload.open);
-      const syncPromise = refreshState();
+      const syncPromise = refreshState({ force: payload.open });
       if (payload.open) {
         setTextInputOpen(false);
         setInputDraft("");

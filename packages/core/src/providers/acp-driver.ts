@@ -527,7 +527,9 @@ export class AcpDriver implements ProviderDriver {
     }
 
     const resolved = await resolveExecutable(spec.binary);
-    const version = resolved ? await readCommandVersion(resolved) : null;
+    const version = resolved
+      ? await readCommandVersion(resolved, ["--version"], 3500, { forceRefresh: options?.forceRefresh })
+      : null;
     const synced = await syncProviderModels(descriptor, {
       credential,
       binaryPath: resolved,

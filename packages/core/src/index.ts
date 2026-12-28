@@ -19,6 +19,7 @@ export { AcpDriver } from "./providers/acp-driver.js";
 export { ClaudeCliDriver } from "./providers/claude-cli-driver.js";
 export {
   buildAugmentedEnv,
+  clearCommandVersionCache,
   probeOllamaEndpoint,
   probeOpenAiModelsEndpoint,
   readCommandVersion,
