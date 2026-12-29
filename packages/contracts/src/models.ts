@@ -5462,7 +5462,7 @@ export const DailyBriefConfigSchema = z.object({
     .max(80)
     .refine(isValidDailyBriefTimezone, {
       message:
-        "Invalid IANA timezone (use 'local' or a valid IANA identifier such as 'Asia/Jakarta' or 'UTC').",
+        "Invalid IANA timezone (use 'local' or a valid IANA identifier such as 'UTC', 'America/New_York', 'Europe/London', or 'Asia/Tokyo').",
     })
     .default("local"),
   language: z.enum(["en", "id"]).default("id"),

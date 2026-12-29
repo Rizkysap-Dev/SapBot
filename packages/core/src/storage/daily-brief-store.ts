@@ -184,7 +184,7 @@ export class DailyBriefStore {
       const parsedObj = JSON.parse(raw) as Record<string, unknown>;
       const direct = DailyBriefConfigSchema.safeParse(parsedObj);
       if (direct.success) return direct.data;
-      // Preserve legacy saved fields if only the stored timezone is invalid IANA (SB-035)
+      // Preserve legacy saved fields if only the stored timezone is invalid IANA
       if (
         parsedObj &&
         typeof parsedObj === "object" &&

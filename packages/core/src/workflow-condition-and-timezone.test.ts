@@ -33,8 +33,8 @@ afterEach(() => {
   }
 });
 
-describe("SB-034 & SB-035: Workflow condition evaluator semantics & Daily Brief IANA timezone validation", () => {
-  it("SB-034: evaluates full logic.ts matrix with distinct v2 notempty/truthy semantics, case-insensitive operators, and strict argument validation", () => {
+describe("Workflow condition evaluator semantics & Daily Brief IANA timezone validation", () => {
+  it("evaluates condition operator matrix with distinct v2 notempty/truthy semantics, case-insensitive operators, and strict argument validation", () => {
     const inputs = ["", "no", "false", "tidak", "error", "gagal", "OK"] as const;
 
     // v2 semantics: notempty is strictly non-empty; truthy excludes English & Indonesian falsy sentinels
@@ -91,7 +91,7 @@ describe("SB-034 & SB-035: Workflow condition evaluator semantics & Daily Brief 
     assert.equal(legacyNotEmpty.preview.find((p) => p.input === "false")?.matched, false);
   });
 
-  it("SB-034: executeWorkflowGraph honors node.conditionSemantics ('v2' vs legacy default) cleanly", async () => {
+  it("executeWorkflowGraph honors node.conditionSemantics ('v2' vs legacy default) cleanly", async () => {
     const runWithInput = async (conditionSemantics: "legacy" | "v2" | undefined, inputText: string) => {
       const nodes = [
         WorkflowNodeSchema.parse({ id: "n1", kind: "trigger", title: "Start", x: 0, y: 0 }),
@@ -141,24 +141,30 @@ describe("SB-034 & SB-035: Workflow condition evaluator semantics & Daily Brief 
     assert.equal(await runWithInput("v2", ""), false);
   });
 
-  it("SB-035: rejects invalid IANA timezones in schema/update, preserves legacy DB rows with warning, and computes UTC/WIB/DST next schedules accurately", () => {
-    assert.equal(DailyBriefConfigSchema.safeParse({ timezone: "Asia/Jakarta" }).success, true);
+  it("rejects invalid IANA timezones in schema/update, preserves legacy DB rows with warning, and computes global midnight/DST schedules accurately", () => {
     assert.equal(DailyBriefConfigSchema.safeParse({ timezone: "UTC" }).success, true);
     assert.equal(DailyBriefConfigSchema.safeParse({ timezone: "local" }).success, true);
     assert.equal(DailyBriefConfigSchema.safeParse({ timezone: "America/New_York" }).success, true);
+    assert.equal(DailyBriefConfigSchema.safeParse({ timezone: "Europe/London" }).success, true);
+    assert.equal(DailyBriefConfigSchema.safeParse({ timezone: "Asia/Tokyo" }).success, true);
 
-    // Typo rejected on both full config and partial patch/import
-    assert.equal(DailyBriefConfigSchema.safeParse({ timezone: "Asia/Jakartaa" }).success, false);
-    assert.equal(UpdateDailyBriefConfigInputSchema.safeParse({ timezone: "Asia/Jakartaa" }).success, false);
+    // Invalid timezone identifiers rejected on both full config and partial patch/import
+    assert.equal(DailyBriefConfigSchema.safeParse({ timezone: "Invalid/Timezone" }).success, false);
+    assert.equal(
+      UpdateDailyBriefConfigInputSchema.safeParse({ timezone: "Invalid/Timezone" }).success,
+      false,
+    );
+    assert.equal(DailyBriefConfigSchema.safeParse({ timezone: "Mars/Olympus" }).success, false);
+    assert.equal(UpdateDailyBriefConfigInputSchema.safeParse({ timezone: "Mars/Olympus" }).success, false);
     assert.equal(DailyBriefConfigSchema.safeParse({ timezone: "" }).success, false);
 
     // Legacy invalid timezone stored directly in SQLite preserves other fields & reports explicit warning
-    const dir = makeTempDir("sapbot-sb035-tz-");
+    const dir = makeTempDir("sapbot-daily-brief-tz-");
     const db = new SapBotDatabase(path.join(dir, "brief.db"));
     try {
       db.setSetting(
         "daily_brief_config_json",
-        JSON.stringify({ enabled: true, hour: 9, minute: 30, timezone: "Asia/Jakartaa" }),
+        JSON.stringify({ enabled: true, hour: 9, minute: 30, timezone: "Invalid/Timezone" }),
       );
       const loaded = db.dailyBriefs.getConfig();
       assert.equal(loaded.enabled, true);
@@ -168,38 +174,49 @@ describe("SB-034 & SB-035: Workflow condition evaluator semantics & Daily Brief 
 
       const diag = db.dailyBriefs.getTimezoneDiagnostics();
       assert.equal(diag.valid, false);
-      assert.equal(diag.configuredTimezone, "Asia/Jakartaa");
-      assert.ok(diag.warning?.includes("Asia/Jakartaa"));
+      assert.equal(diag.configuredTimezone, "Invalid/Timezone");
+      assert.ok(diag.warning?.includes("Invalid/Timezone"));
     } finally {
       db.close();
     }
 
-    // UTC/WIB midnight boundary check (2026-12-29T17:00:00Z === 2026-12-30 00:00 WIB)
-    const utcMidnightWib = new Date("2026-12-29T17:00:00.000Z");
-    const wibParts = resolveLocalDatePartsDetailed(utcMidnightWib, "Asia/Jakarta");
-    assert.equal(wibParts.validTimezone, true);
-    assert.equal(wibParts.dateKey, "2026-12-30");
-    assert.equal(wibParts.hour, 0);
-    assert.equal(wibParts.minute, 0);
+    // Cross-continent midnight boundary check (2026-12-29T15:00:00Z === 2026-12-30 00:00 Asia/Tokyo)
+    const utcMidnightTokyo = new Date("2026-12-29T15:00:00.000Z");
+    const tokyoParts = resolveLocalDatePartsDetailed(utcMidnightTokyo, "Asia/Tokyo");
+    assert.equal(tokyoParts.validTimezone, true);
+    assert.equal(tokyoParts.dateKey, "2026-12-30");
+    assert.equal(tokyoParts.hour, 0);
+    assert.equal(tokyoParts.minute, 0);
 
-    const utcParts = resolveLocalDatePartsDetailed(utcMidnightWib, "UTC");
+    const utcParts = resolveLocalDatePartsDetailed(utcMidnightTokyo, "UTC");
     assert.equal(utcParts.dateKey, "2026-12-29");
-    assert.equal(utcParts.hour, 17);
+    assert.equal(utcParts.hour, 15);
 
-    const invalidParts = resolveLocalDatePartsDetailed(utcMidnightWib, "Asia/Jakartaa");
+    const invalidParts = resolveLocalDatePartsDetailed(utcMidnightTokyo, "Mars/Olympus");
     assert.equal(invalidParts.validTimezone, false);
     assert.equal(invalidParts.fallbackUsed, true);
-    assert.ok(invalidParts.warning?.includes("Asia/Jakartaa"));
+    assert.ok(invalidParts.warning?.includes("Mars/Olympus"));
 
-    // Next scheduled run across WIB midnight boundary (08:00 WIB === 01:00 UTC next morning)
-    const nextWib = computeNextDailyBriefSchedule(
-      { enabled: true, hour: 8, minute: 0, eveningEnabled: false, timezone: "Asia/Jakarta" },
-      utcMidnightWib,
+    // Next scheduled run across Asia/Tokyo midnight boundary (08:00 JST === 23:00 UTC previous day)
+    const nextTokyo = computeNextDailyBriefSchedule(
+      { enabled: true, hour: 8, minute: 0, eveningEnabled: false, timezone: "Asia/Tokyo" },
+      utcMidnightTokyo,
     );
-    assert.equal(nextWib.slot, "morning");
-    assert.equal(nextWib.localDateKey, "2026-12-30");
-    assert.equal(nextWib.localTime, "08:00");
-    assert.equal(nextWib.nextRunAtIso, "2026-12-30T01:00:00.000Z");
+    assert.equal(nextTokyo.slot, "morning");
+    assert.equal(nextTokyo.localDateKey, "2026-12-30");
+    assert.equal(nextTokyo.localTime, "08:00");
+    assert.equal(nextTokyo.nextRunAtIso, "2026-12-29T23:00:00.000Z");
+
+    // DST spring-forward in Europe/London (2026-03-29 01:00 GMT jumps to 02:00 BST)
+    const beforeUkSpringDst = new Date("2026-03-29T00:50:00.000Z"); // 00:50 GMT
+    const nextUkSpring = computeNextDailyBriefSchedule(
+      { enabled: true, hour: 1, minute: 30, eveningEnabled: false, timezone: "Europe/London" },
+      beforeUkSpringDst,
+    );
+    assert.equal(nextUkSpring.slot, "morning");
+    assert.equal(nextUkSpring.localDateKey, "2026-03-29");
+    assert.equal(nextUkSpring.localTime, "02:00");
+    assert.equal(nextUkSpring.nextRunAtIso, "2026-03-29T01:00:00.000Z");
 
     // DST spring-forward in America/New_York (2026-03-08 02:00 EST jumps to 03:00 EDT)
     const beforeSpringDst = new Date("2026-03-08T06:50:00.000Z"); // 01:50 EST

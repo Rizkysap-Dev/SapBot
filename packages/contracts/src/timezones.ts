@@ -111,7 +111,7 @@ export interface TimezoneWallClockParts {
 /**
  * Resolves YYYY-MM-DD, hour (0-23), and minute (0-59) in the requested IANA timezone
  * (or host local time when `"local"`), reporting explicitly if an invalid legacy timezone
- * caused a fallback to host local time (SB-035).
+ * caused a fallback to host local time.
  */
 export function resolveTimezoneWallClockParts(now: Date, timezone: string): TimezoneWallClockParts {
   const tz = timezone.trim();
@@ -167,7 +167,7 @@ export function resolveTimezoneWallClockParts(now: Date, timezone: string): Time
     fallbackUsed: invalidLegacy,
     effectiveTimezone: detectSystemTimezone(),
     warning: invalidLegacy
-      ? `Invalid IANA timezone "${tz}"; falling back to host local time (${detectSystemTimezone()}). Update Daily Brief timezone to a valid IANA identifier (e.g. Asia/Jakarta or UTC).`
+      ? `Invalid IANA timezone "${tz}"; falling back to host local time (${detectSystemTimezone()}). Update Daily Brief timezone to a valid IANA identifier (e.g. UTC, America/New_York, Europe/London, or Asia/Tokyo).`
       : null,
   };
 }
@@ -183,9 +183,9 @@ export interface NextDailyBriefRunPreview {
 }
 
 /**
- * Computes the exact next scheduled Daily Brief execution time (handling UTC/WIB day
+ * Computes the exact next scheduled Daily Brief execution time (handling cross-timezone day
  * boundaries and DST spring-forward/fall-back transitions accurately) for previewing
- * schedules before saving (SB-035).
+ * schedules before saving.
  */
 export function computeNextDailyBriefSchedule(
   config: {
