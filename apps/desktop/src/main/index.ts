@@ -25,7 +25,7 @@ import { resolveDesktopPaths } from "./app-paths.js";
 import { DesktopHudManager } from "./desktop-hud.js";
 import { EmbeddedBrowserManager } from "./embedded-browser.js";
 import { type RegisteredIpcController, registerIpcHandlers } from "./ipc.js";
-import { serveLocalMediaRequest } from "./media-protocol.js";
+import { MEDIA_PROTOCOL_CORS_HEADERS, serveLocalMediaRequest } from "./media-protocol.js";
 import { DesktopRemoteManager } from "./remote-manager.js";
 import { hasProtectedStorage } from "./secure-storage.js";
 import { hardenAppWebContents, isAllowedMediaFile, isTrustedAppUrl } from "./security-helpers.js";
@@ -893,6 +893,7 @@ protocol.registerSchemesAsPrivileged([
       standard: true,
       secure: true,
       supportFetchAPI: true,
+      corsEnabled: true,
       stream: true,
     },
   },
@@ -920,17 +921,24 @@ if (hasSingleInstanceLock) {
         const rawPath = parsed.searchParams.get("path") || decodeURIComponent(parsed.pathname);
         const isDownload = parsed.searchParams.get("download") === "1";
         if (remoteManager && remoteManager.getConnectionState().activeServerId !== "local" && rawPath) {
-          return remoteManager.fetchRemoteMedia(rawPath, request.headers, isDownload);
+          const reqMethod = request.method.toUpperCase() === "HEAD" ? "HEAD" : "GET";
+          return remoteManager.fetchRemoteMedia(rawPath, request.headers, isDownload, reqMethod);
         }
         const safePath = rawPath
           ? await isAllowedMediaFile(rawPath, desktopPaths.workspaceRoot, { allowDownloads: isDownload })
           : null;
         if (!safePath) {
-          return new Response("Forbidden or missing media file", { status: 403 });
+          return new Response("Forbidden or missing media file", {
+            status: 403,
+            headers: MEDIA_PROTOCOL_CORS_HEADERS,
+          });
         }
         return serveLocalMediaRequest(safePath, request, { isDownload });
       } catch {
-        return new Response("Invalid media request", { status: 400 });
+        return new Response("Invalid media request", {
+          status: 400,
+          headers: MEDIA_PROTOCOL_CORS_HEADERS,
+        });
       }
     });
     void bootstrap().catch((err) => {

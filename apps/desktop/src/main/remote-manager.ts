@@ -44,6 +44,7 @@ import {
   assessRemoteHostCompatibility,
   DESKTOP_CLIENT_VERSION,
 } from "../shared/pairing-diagnostics.js";
+import { buildRemoteMediaResponseHeaders, MEDIA_PROTOCOL_CORS_HEADERS } from "./media-protocol.js";
 import { hasProtectedStorage } from "./secure-storage.js";
 
 interface StoredServerProfile extends DesktopServerProfile {
@@ -2443,20 +2444,30 @@ export class DesktopRemoteManager {
     remotePath: string,
     requestHeaders?: Headers,
     forDownload = false,
+    method: "GET" | "HEAD" = "GET",
   ): Promise<Response> {
     const profile = this.#getActiveStoredProfile();
     if (!profile) {
-      return new Response("Remote server is not active", { status: 404 });
+      return new Response("Remote server is not active", {
+        status: 404,
+        headers: MEDIA_PROTOCOL_CORS_HEADERS,
+      });
     }
     const token = decryptSecret(profile.tokenEnc, profile.tokenPlain);
     if (!token) {
-      return new Response("Unauthorized remote media request", { status: 401 });
+      return new Response("Unauthorized remote media request", {
+        status: 401,
+        headers: MEDIA_PROTOCOL_CORS_HEADERS,
+      });
     }
     let baseUrl: string;
     try {
       baseUrl = assertAllowedRemoteEndpoint(this.#activeUrl ?? profile.url);
     } catch (err) {
-      return new Response(err instanceof Error ? err.message : "Unsafe remote endpoint", { status: 400 });
+      return new Response(err instanceof Error ? err.message : "Unsafe remote endpoint", {
+        status: 400,
+        headers: MEDIA_PROTOCOL_CORS_HEADERS,
+      });
     }
     const upstreamHeaders: Record<string, string> = {
       Authorization: `Bearer ${token}`,
@@ -2473,23 +2484,22 @@ export class DesktopRemoteManager {
       const upstream = await fetch(
         `${baseUrl}/api/media?path=${encodeURIComponent(remotePath)}${downloadParam}`,
         {
-          method: "GET",
+          method,
           headers: upstreamHeaders,
           signal: controller.signal,
         },
       );
-      const headers = new Headers(upstream.headers);
-      headers.set("X-Content-Type-Options", "nosniff");
-      if (path.extname(remotePath).toLowerCase() === ".svg") {
-        headers.set("Content-Security-Policy", "sandbox");
-      }
-      return new Response(upstream.body, {
+      const headers = buildRemoteMediaResponseHeaders(upstream.headers, remotePath);
+      return new Response(method === "HEAD" ? null : upstream.body, {
         status: upstream.status,
         statusText: upstream.statusText,
         headers,
       });
     } catch {
-      return new Response("Failed to fetch remote media", { status: 502 });
+      return new Response("Failed to fetch remote media", {
+        status: 502,
+        headers: MEDIA_PROTOCOL_CORS_HEADERS,
+      });
     } finally {
       clearTimeout(timer);
     }
