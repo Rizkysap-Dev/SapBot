@@ -2178,6 +2178,26 @@ function renderOverview() {
       ]),
       el("div", { className: "tiny mono muted", text: rdSummaryText }),
       rdHostCaps.length > 0 ? rdCapsWrap : null,
+      Array.isArray(rd?.tools) && rd.tools.length > 0
+        ? el("div", { className: "stack-sm", id: "overview-tool-readiness" }, [
+            el("div", { className: "tiny mono muted", text: "Tool readiness" }),
+            ...rd.tools.slice(0, 8).map((tool) =>
+              el("div", {
+                className: "tiny mono",
+                title: tool.detail,
+                text:
+                  tool.name +
+                  ": " +
+                  tool.status +
+                  " · " +
+                  tool.impact +
+                  " · " +
+                  tool.cost +
+                  (tool.lastUsedAt ? " · last used " + String(tool.lastUsedAt).slice(0, 10) : " · never used"),
+              }),
+            ),
+          ])
+        : null,
     ]),
   );
 

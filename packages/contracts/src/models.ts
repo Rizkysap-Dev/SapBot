@@ -1523,6 +1523,32 @@ export const AgentReadinessReportSchema = z.object({
 });
 export type AgentReadinessReport = z.infer<typeof AgentReadinessReportSchema>;
 
+export const ToolReadinessStatusSchema = z.enum(["ready", "needs_config", "unverified", "blocked"]);
+export type ToolReadinessStatus = z.infer<typeof ToolReadinessStatusSchema>;
+
+export const ToolReadinessKindSchema = z.enum(["host", "builtin", "mcp", "skill"]);
+export type ToolReadinessKind = z.infer<typeof ToolReadinessKindSchema>;
+
+export const ToolReadinessImpactSchema = z.enum(["read", "write", "exec", "external", "interactive"]);
+export type ToolReadinessImpact = z.infer<typeof ToolReadinessImpactSchema>;
+
+export const ToolReadinessCostSchema = z.enum(["free", "paid", "unknown"]);
+export type ToolReadinessCost = z.infer<typeof ToolReadinessCostSchema>;
+
+export const ToolReadinessItemSchema = z.object({
+  id: z.string().min(1),
+  name: z.string().min(1),
+  kind: ToolReadinessKindSchema,
+  status: ToolReadinessStatusSchema,
+  lastUsedAt: z.string().nullable(),
+  impact: ToolReadinessImpactSchema,
+  cost: ToolReadinessCostSchema,
+  readyNow: z.boolean(),
+  detail: z.string(),
+  reason: z.string().optional(),
+});
+export type ToolReadinessItem = z.infer<typeof ToolReadinessItemSchema>;
+
 export const ReadinessDiagnosticsSummarySchema = z.object({
   generatedAt: z.string(),
   hostMode: z.enum(["local", "vps"]),
@@ -1535,6 +1561,7 @@ export const ReadinessDiagnosticsSummarySchema = z.object({
     total: z.number().int().nonnegative(),
   }),
   hostCapabilities: z.array(HostCapabilityReadinessItemSchema).optional(),
+  tools: z.array(ToolReadinessItemSchema).optional(),
   agents: z.array(AgentReadinessReportSchema),
 });
 export type ReadinessDiagnosticsSummary = z.infer<typeof ReadinessDiagnosticsSummarySchema>;

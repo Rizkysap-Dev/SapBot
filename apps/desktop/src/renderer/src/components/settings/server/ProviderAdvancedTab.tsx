@@ -3,6 +3,7 @@ import {
   type ProviderAvailability,
   type ReadinessDiagnosticsSummary,
   type ServerSettings,
+  type ToolReadinessItem,
 } from "@sapbot/contracts";
 import { RefreshCw, Search, Trash2 } from "lucide-react";
 import type React from "react";
@@ -37,8 +38,19 @@ export function ProviderAdvancedTab({
     providers[0]?.models[0] ?? providers[0]?.defaultModel ?? "",
   );
   const [modelQuery, setModelQuery] = useState("");
+  const [readyNowOnly, setReadyNowOnly] = useState(false);
 
   const normalizedQuery = modelQuery.trim().toLowerCase();
+  const toolRows = (readiness?.tools ?? []).filter((item) => (readyNowOnly ? item.readyNow : true));
+
+  const toolStatusLabel = (item: ToolReadinessItem) =>
+    item.status === "ready"
+      ? t("Ready", "Siap")
+      : item.status === "needs_config"
+        ? t("Needs Setup", "Perlu Atur")
+        : item.status === "blocked"
+          ? t("Blocked", "Diblokir")
+          : t("Unverified", "Belum Dicek");
 
   return (
     <div className="space-y-6">
@@ -275,6 +287,55 @@ export function ProviderAdvancedTab({
                   </span>
                 </span>
               ))}
+            </div>
+          )}
+
+          {readiness?.tools && readiness.tools.length > 0 && (
+            <div className="space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-[11px] font-semibold text-[var(--k3-text-primary)]">
+                  {t("Tool readiness", "Kesiapan tool")}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setReadyNowOnly((prev) => !prev)}
+                  className={`rounded-[6px] border px-2 py-0.5 text-[10px] font-medium ${
+                    readyNowOnly
+                      ? "border-[#2CE58B]/40 bg-[#2CE58B]/15 text-[#2CE58B]"
+                      : "border-[var(--k3-border-subtle)] text-[var(--k3-text-secondary)]"
+                  }`}
+                >
+                  {t("Ready to use now", "Siap dipakai sekarang")}
+                </button>
+              </div>
+              <div className="k3-surface max-h-64 divide-y divide-[var(--k3-border-subtle)] overflow-auto">
+                {toolRows.map((item) => (
+                  <div key={item.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
+                    <div className="min-w-0">
+                      <div className="truncate text-[11px] font-semibold text-[var(--k3-text-primary)]">
+                        {item.name}
+                      </div>
+                      <div className="text-[10px] text-[var(--k3-text-tertiary)]">
+                        {item.impact} · {item.cost}
+                        {item.lastUsedAt
+                          ? ` · ${t("Last used", "Terakhir dipakai")} ${item.lastUsedAt.slice(0, 16).replace("T", " ")}`
+                          : ` · ${t("Never used", "Belum pernah dipakai")}`}
+                      </div>
+                    </div>
+                    <span
+                      className={`font-mono text-[10px] font-semibold ${
+                        item.status === "ready"
+                          ? "text-[#2CE58B]"
+                          : item.status === "needs_config" || item.status === "blocked"
+                            ? "text-[#E5484D]"
+                            : "text-[#FF9829]"
+                      }`}
+                    >
+                      {toolStatusLabel(item)}
+                    </span>
+                  </div>
+                ))}
+              </div>
             </div>
           )}
 

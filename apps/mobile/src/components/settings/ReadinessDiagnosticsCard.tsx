@@ -19,6 +19,7 @@ export function ReadinessDiagnosticsCard({ client, palette, cardStyle }: Readine
   const [readiness, setReadiness] = useState<ReadinessDiagnosticsSummary | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [readyNowOnly, setReadyNowOnly] = useState(false);
 
   const mountedRef = useRef(true);
   const hostSessionRef = useRef(0);
@@ -40,6 +41,7 @@ export function ReadinessDiagnosticsCard({ client, palette, cardStyle }: Readine
     setReadiness(null);
     setLoading(false);
     setError(null);
+    setReadyNowOnly(false);
   }, [client]);
 
   const loadReadiness = useCallback(
@@ -80,8 +82,13 @@ export function ReadinessDiagnosticsCard({ client, palette, cardStyle }: Readine
     void loadReadiness(false);
   }, [loadReadiness]);
 
-  const statusColor = (status: "ready" | "needs_config" | "unverified") =>
-    status === "ready" ? palette.emerald : status === "needs_config" ? palette.danger : palette.amber;
+  const statusColor = (status: "ready" | "needs_config" | "unverified" | "blocked") =>
+    status === "ready"
+      ? palette.emerald
+      : status === "needs_config" || status === "blocked"
+        ? palette.danger
+        : palette.amber;
+  const toolRows = (readiness?.tools ?? []).filter((item) => (readyNowOnly ? item.readyNow : true));
 
   return (
     <View style={cardStyle}>
@@ -158,6 +165,63 @@ export function ReadinessDiagnosticsCard({ client, palette, cardStyle }: Readine
                   </View>
                 );
               })}
+            </View>
+          ) : null}
+
+          {readiness.tools && readiness.tools.length > 0 ? (
+            <View style={localStyles.agentList}>
+              <View style={localStyles.headerRow}>
+                <Text style={[localStyles.metaText, { color: palette.textSecondary }]}>
+                  {copy("Tool readiness", "Kesiapan tool")}
+                </Text>
+                <MotionPressable
+                  accessibilityRole="button"
+                  accessibilityLabel={copy("Ready to use now", "Siap dipakai sekarang")}
+                  onPress={() => setReadyNowOnly((prev) => !prev)}
+                  style={[
+                    localStyles.refreshBtn,
+                    {
+                      backgroundColor: readyNowOnly ? palette.surface : palette.card,
+                      borderColor: palette.border,
+                    },
+                  ]}
+                >
+                  <Text style={[localStyles.refreshLabel, { color: palette.text }]}>
+                    {copy("Ready to use now", "Siap dipakai sekarang")}
+                  </Text>
+                </MotionPressable>
+              </View>
+              {toolRows.slice(0, 12).map((item) => (
+                <View
+                  key={item.id}
+                  style={[
+                    localStyles.agentRow,
+                    { backgroundColor: palette.surface, borderColor: palette.border },
+                  ]}
+                >
+                  <View style={localStyles.agentTopRow}>
+                    <View style={[localStyles.dot, { backgroundColor: statusColor(item.status) }]} />
+                    <Text numberOfLines={1} style={[localStyles.agentName, { color: palette.text }]}>
+                      {item.name}
+                    </Text>
+                    <Text style={[localStyles.agentStatus, { color: statusColor(item.status) }]}>
+                      {item.status === "ready"
+                        ? copy("Ready", "Siap")
+                        : item.status === "needs_config"
+                          ? copy("Setup", "Perlu Atur")
+                          : item.status === "blocked"
+                            ? copy("Blocked", "Diblokir")
+                            : copy("Check", "Periksa")}
+                    </Text>
+                  </View>
+                  <Text style={[localStyles.blockerText, { color: palette.textMuted }]}>
+                    {item.impact} · {item.cost}
+                    {item.lastUsedAt
+                      ? ` · ${copy("Last used", "Terakhir dipakai")} ${item.lastUsedAt.slice(0, 10)}`
+                      : ` · ${copy("Never used", "Belum pernah dipakai")}`}
+                  </Text>
+                </View>
+              ))}
             </View>
           ) : null}
 
