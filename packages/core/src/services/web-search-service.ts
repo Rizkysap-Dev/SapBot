@@ -774,9 +774,9 @@ async function searchWithSearxng(
 
 /**
  * Parses DuckDuckGo HTML results per result block so attribute reordering never drops
- * valid links, missing snippets never shift onto neighboring sources (SB-001 & SB-017),
- * nested snippet wrappers are extracted cleanly (SB-027), and nested ad containers
- * (`div.result--ad` with child divs) are accurately excluded (SB-028).
+ * valid links, missing snippets never shift onto neighboring sources,
+ * nested snippet wrappers are extracted cleanly, and nested ad containers
+ * (`div.result--ad` with child divs) are accurately excluded.
  */
 export function parseDuckDuckGoHtmlResults(html: string, maxResults: number): WebSearchResultItem[] {
   interface MatchedLink {
@@ -787,7 +787,7 @@ export function parseDuckDuckGoHtmlResults(html: string, maxResults: number): We
   }
 
   // Track open <div> ancestor stack in linear pass so links inside nested <div class="result--ad">
-  // blocks (with arbitrary child wrappers) are reliably excluded (SB-028).
+  // blocks (with arbitrary child wrappers) are reliably excluded.
   const links: MatchedLink[] = [];
   const divAdStack: boolean[] = [];
   const tokenRegex = /<div\b([^>]*)>|<\/div\s*>|<a\b([^>]*)>([\s\S]*?)<\/a>/gi;
@@ -831,7 +831,7 @@ export function parseDuckDuckGoHtmlResults(html: string, maxResults: number): We
     /<div\b[^>]*class\s*=\s*(?:"[^"]*\b(?:web-result|results_links|result--no-result|result--ad)\b[^"]*"|'[^']*\b(?:web-result|results_links|result--no-result|result--ad)\b[^']*'|"result(?:\s+[^"]*)?"|'result(?:\s+[^']*)?')/i;
   // Match only tags whose opening tag attributes explicitly carry `result__snippet`, so
   // outer wrapper divs like `<div class="body"><a class="result__snippet">...</a></div>`
-  // never swallow inner snippet elements (SB-027).
+  // never swallow inner snippet elements.
   const snippetElementRegex =
     /<(a|div|span|p)\b([^>]*\bclass\s*=\s*(?:"[^"]*\bresult__snippet\b[^"]*"|'[^']*\bresult__snippet\b[^']*')[^>]*)>([\s\S]*?)<\/\1>/gi;
 
@@ -916,7 +916,7 @@ async function searchWithDuckDuckGo(
 
   const html = await readCappedResponseText(res, 512 * 1024);
   // Parse organic results first so valid pages whose snippets mention captcha tools
-  // (e.g. "How to install h-captcha") are not falsely rejected as anti-bot gates (SB-026).
+  // (e.g. "How to install h-captcha") are not falsely rejected as anti-bot gates.
   const results = parseDuckDuckGoHtmlResults(html, maxResults);
   if (results.length === 0) {
     if (DDG_CHALLENGE_PATTERNS.test(html)) {

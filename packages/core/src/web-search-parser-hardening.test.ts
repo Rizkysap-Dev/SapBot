@@ -17,12 +17,12 @@ function fixtureFetch(body: string, status = 200, contentType = "text/html"): Pu
   });
 }
 
-describe("SB-026 to SB-028 (and SB-001/007/008/009/013/017): Web Search parser precision & research status honesty", () => {
+describe("Web Search parser precision & research status honesty", () => {
   const linkA = '<a href="https://example.org/a" class="result__a">A</a>';
   const linkB = '<a class="result__a" href="https://example.org/b">B</a>';
   const snippetB = '<a class="result__snippet">for B</a>';
 
-  it("SB-027: extracts snippets inside nested wrapper divs without shifting snippets onto earlier results (SB-017)", () => {
+  it("extracts snippets inside nested wrapper divs without shifting snippets onto earlier results", () => {
     const nested = parseDuckDuckGoHtmlResults(`${linkB}<div class="body">${snippetB}</div>`, 6);
     assert.equal(nested.length, 1);
     assert.equal(nested[0]?.title, "B");
@@ -39,7 +39,7 @@ describe("SB-026 to SB-028 (and SB-001/007/008/009/013/017): Web Search parser p
     assert.equal(pair[1]?.snippet, "for B");
   });
 
-  it("SB-028: excludes links inside nested div.result--ad containers while retaining subsequent organic results", () => {
+  it("excludes links inside nested div.result--ad containers while retaining subsequent organic results", () => {
     const html = `<div class="result--ad"><div class="body"><div class="wrap">${linkA}</div></div></div>${linkB}${snippetB}`;
     const results = parseDuckDuckGoHtmlResults(html, 6);
     assert.equal(results.length, 1);
@@ -48,9 +48,9 @@ describe("SB-026 to SB-028 (and SB-001/007/008/009/013/017): Web Search parser p
     assert.equal(results[0]?.snippet, "for B");
   });
 
-  it("SB-026: distinguishes genuine anti-bot challenges, valid results mentioning h-captcha, confirmed empty pages, and foreign markup with title/input query echo", async () => {
+  it("distinguishes genuine anti-bot challenges, valid results mentioning h-captcha, confirmed empty pages, and foreign markup with title/input query echo", async () => {
     const baseReq = {
-      query: "audit",
+      query: "sample query",
       providerOverride: "duckduckgo" as const,
       signal: new AbortController().signal,
     };
@@ -105,12 +105,12 @@ describe("SB-026 to SB-028 (and SB-001/007/008/009/013/017): Web Search parser p
     assert.equal(empty.results.length, 0);
   });
 
-  it("preserves SB-007 strict config, SB-008 partial deep research reporting, SB-009 URL dedup, and SB-013 query dedup", async () => {
+  it("preserves strict provider config validation, partial deep research reporting, URL dedup, and query dedup", async () => {
     let calls = 0;
     await assert.rejects(
       () =>
         executeWebSearch(
-          { query: "audit", providerOverride: "searxng", signal: new AbortController().signal },
+          { query: "sample query", providerOverride: "searxng", signal: new AbortController().signal },
           {
             env: {},
             fetchFn: async (url) => {
@@ -126,7 +126,7 @@ describe("SB-026 to SB-028 (and SB-001/007/008/009/013/017): Web Search parser p
     // Deep Research reports valid sources alongside partial query/fetch failures
     const research = await runDeepResearch(
       {
-        topic: "audit",
+        topic: "sample topic",
         queries: ["q-ok", "q-challenge"],
         providerOverride: "duckduckgo",
         signal: new AbortController().signal,
@@ -149,7 +149,7 @@ describe("SB-026 to SB-028 (and SB-001/007/008/009/013/017): Web Search parser p
     assert.equal(research.failedQueries.length, 1);
     assert.equal(research.failedQueries[0]?.kind, "challenge");
 
-    // SB-009 & SB-013 regression controls
+    // URL and query deduplication regression checks
     assert.equal(
       normalizeUrlForDedup("https://example.com/?refId=a") ===
         normalizeUrlForDedup("https://example.com/?refId=b"),
@@ -160,7 +160,7 @@ describe("SB-026 to SB-028 (and SB-001/007/008/009/013/017): Web Search parser p
         normalizeUrlForDedup("https://example.com/?utm_source=b"),
       true,
     );
-    assert.deepEqual(buildDeepResearchQueries("audit", ["a", "a", "b", "c", "d", "e"]), [
+    assert.deepEqual(buildDeepResearchQueries("sample topic", ["a", "a", "b", "c", "d", "e"]), [
       "a",
       "b",
       "c",
