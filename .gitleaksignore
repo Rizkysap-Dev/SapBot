@@ -12,3 +12,5 @@ b340a0cd1e6ce5101230644d7f24ec28856f6dcd:packages/core/src/wave1-mcp-foundation.
 b340a0cd1e6ce5101230644d7f24ec28856f6dcd:packages/core/src/wave1-mcp-foundation.test.ts:generic-api-key:74
 bae8d361aad1f36282480b9ff238f0cabeec4cf2:packages/core/src/wave1-remediation.test.ts:generic-api-key:878
 f83cb20f55b79683a56dae95120824995aa4b575:packages/core/src/security-hardening.test.ts:generic-api-key:53
+2e98258e110eab2d4cc92722d39ca35b9cd104e6:packages/core/src/security-auth-trust-boundaries.test.ts:gitlab-pat:417
+2e98258e110eab2d4cc92722d39ca35b9cd104e6:packages/core/src/security-auth-trust-boundaries.test.ts:gitlab-pat:425

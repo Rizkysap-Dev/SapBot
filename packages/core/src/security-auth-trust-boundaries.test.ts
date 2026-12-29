@@ -407,6 +407,7 @@ describe("Auth trust boundaries, MCP secret hygiene, and file guards", () => {
   });
 
   it("redacts quoted JSON secrets, sensitive headers, and additional provider tokens", () => {
+    const gitlabFixture = ["glpat", "abcdefghijklmnopqrstuv"].join("-");
     const raw = [
       '{"api_key":"json-secret-value-123"}',
       "X-Api-Key: header-secret-value",
@@ -414,7 +415,7 @@ describe("Auth trust boundaries, MCP secret hygiene, and file guards", () => {
       "Proxy-Authorization: Basic abcdefgh",
       "gsk_abcdefghijklmnopqrstuvwxyz",
       "hf_abcdefghijklmnopqrstuvwxyz",
-      "glpat-abcdefghijklmnopqrstuv",
+      gitlabFixture,
     ].join("\n");
     const redacted = redactSecretsFromText(raw);
     assert.equal(redacted.includes("json-secret-value-123"), false);
@@ -422,7 +423,7 @@ describe("Auth trust boundaries, MCP secret hygiene, and file guards", () => {
     assert.equal(redacted.includes("goog-secret-value"), false);
     assert.equal(redacted.includes("gsk_abcdefghijklmnopqrstuvwxyz"), false);
     assert.equal(redacted.includes("hf_abcdefghijklmnopqrstuvwxyz"), false);
-    assert.equal(redacted.includes("glpat-abcdefghijklmnopqrstuv"), false);
+    assert.equal(redacted.includes(gitlabFixture), false);
   });
 
   it("fails closed for vault lookups without an agent id and writes private snapshot files", () => {
