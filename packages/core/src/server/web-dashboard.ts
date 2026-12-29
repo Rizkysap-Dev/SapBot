@@ -44,8 +44,23 @@ export const WEB_DASHBOARD_JS = `${CLIENT_ICON_ENGINE_JS}
 const STORAGE_TOKEN_KEY = "sapbot.web.token";
 const STORAGE_THEME_KEY = "sapbot.web.theme";
 
+function readStoredSession() {
+  const sessionTok = sessionStorage.getItem(STORAGE_TOKEN_KEY) || "";
+  if (sessionTok) return { token: sessionTok, storage: "session" };
+  const localTok = localStorage.getItem(STORAGE_TOKEN_KEY) || "";
+  if (localTok) return { token: localTok, storage: "local" };
+  return { token: "", storage: null };
+}
+
+const initialSession = readStoredSession();
+
+function createSyncState() {
+  return { status: "idle", error: null, lastSyncedAt: null, hasLoadedOnce: false };
+}
+
 const state = {
-  token: localStorage.getItem(STORAGE_TOKEN_KEY) || sessionStorage.getItem(STORAGE_TOKEN_KEY) || "",
+  token: initialSession.token,
+  tokenStorage: initialSession.storage,
   adminPin: "",
   hostInfo: null,
   adminPinConfigured: true,
@@ -110,13 +125,25 @@ const state = {
   projects: [],
   selectedProjectId: "all",
   issues: [],
+  kanbanDrafts: new Map(),
+  kanbanPendingPatchIds: new Set(),
+  kanbanCreateBusy: false,
+  kanbanSync: createSyncState(),
+  kanbanLoadSeq: 0,
   confirmDeleteIssueId: null,
   swarms: [],
   artifacts: [],
+  swarmsSync: createSyncState(),
+  swarmsLoadSeq: 0,
   expandedArtifactIds: {},
   notifications: [],
   unreadCount: 0,
+  inboxSync: createSyncState(),
+  inboxLoadSeq: 0,
   inboxFilter: "all",
+  agentsSync: createSyncState(),
+  agentsLoadSeq: 0,
+  kanbanUi: null,
   interactions: [],
 };
 
@@ -797,12 +824,35 @@ async function downloadMediaFile(filePath, fileName) {
 function disconnectSession(reason) {
   resetMemoryCorrection();
   state.token = "";
+  state.tokenStorage = null;
   state.threadLoad++;
   state.agentLoad++;
   state.channelLoad++;
+  state.kanbanLoadSeq++;
+  state.swarmsLoadSeq++;
+  state.inboxLoadSeq++;
+  state.agentsLoadSeq++;
   state.loadedChannelId = null;
-  state.chatDrafts.clear();
-  state.channelDrafts.clear();
+  state.chatDrafts?.clear();
+  state.channelDrafts?.clear();
+  state.kanbanDrafts?.clear();
+  state.kanbanPendingPatchIds?.clear();
+  state.kanbanCreateBusy = false;
+  state.projects = [];
+  state.selectedProjectId = "all";
+  state.issues = [];
+  state.confirmDeleteIssueId = null;
+  state.kanbanSync = { status: "idle", error: null, lastSyncedAt: null, hasLoadedOnce: false };
+  state.swarms = [];
+  state.artifacts = [];
+  state.swarmsSync = { status: "idle", error: null, lastSyncedAt: null, hasLoadedOnce: false };
+  state.notifications = [];
+  state.unreadCount = 0;
+  state.inboxSync = { status: "idle", error: null, lastSyncedAt: null, hasLoadedOnce: false };
+  state.agents = [];
+  state.channels = [];
+  state.agentsSync = { status: "idle", error: null, lastSyncedAt: null, hasLoadedOnce: false };
+  state.kanbanUi = null;
   state.streamingByThread = {};
   state.selectedChannelId = state.selectedAgentId = state.selectedThreadId = null;
   state.messages = [];
@@ -3597,61 +3647,117 @@ function renderChannels() {
   if (hadFocus) input.focus();
 }
 
-function renderKanban() {
-  const panel = $("panel-kanban");
+function buildSyncBanner(id, resourceLabel, sync, onRetry) {
+  if (!sync || (sync.status !== "stale" && sync.status !== "failed")) return null;
+  const isStale = sync.status === "stale";
+  const prefix = isStale
+    ? "Stale " + resourceLabel + " (showing last synced snapshot" + (sync.lastSyncedAt ? " · " + sync.lastSyncedAt.slice(11, 19) + "Z" : "") + "): "
+    : "Failed to load " + resourceLabel + ": ";
+  return el("div", { id, className: "alert " + (isStale ? "alert-warn" : "alert-danger") + " row-between", role: "alert" }, [
+    el("span", { text: prefix + (sync.error || "Request failed.") }),
+    el(
+      "button",
+      {
+        id: id + "-retry-btn",
+        type: "button",
+        className: "btn btn-secondary btn-xs",
+        onClick: () => void onRetry(),
+      },
+      [svgIcon("refresh", 12), el("span", { text: "Retry" })],
+    ),
+  ]);
+}
+
+function ensureKanbanShell(panel) {
+  if (state.kanbanUi && state.kanbanUi.panel === panel && panel.contains(state.kanbanUi.toolbar)) {
+    return state.kanbanUi;
+  }
   panel.textContent = "";
 
-  const projFilter = el(
-    "select",
-    {
-      className: "input input-sm",
-      onChange: (ev) => {
-        state.selectedProjectId = ev.target.value;
-        renderKanban();
-      },
+  const saveDraft = () => {
+    state.kanbanDrafts.set(state.selectedProjectId, {
+      title: titleInput.value,
+      priority: prioritySel.value,
+    });
+  };
+
+  const restoreDraft = (projectId) => {
+    const saved = state.kanbanDrafts.get(projectId);
+    titleInput.value = saved ? saved.title : "";
+    prioritySel.value = saved ? saved.priority : "medium";
+  };
+
+  const projFilter = el("select", {
+    className: "input input-sm",
+    onChange: (ev) => {
+      saveDraft();
+      state.selectedProjectId = ev.target.value;
+      restoreDraft(state.selectedProjectId);
+      renderKanban();
     },
-    [
-      el("option", { value: "all", text: "All Projects (" + state.issues.length + ")" }),
-      ...state.projects.map((p) => el("option", { value: p.id, text: p.name })),
-    ],
-  );
-  projFilter.value = state.selectedProjectId;
+  });
 
   const titleInput = el("input", {
     type: "text",
     className: "input kanban-title-input",
     placeholder: "New issue title...",
+    onInput: () => saveDraft(),
   });
-  const prioritySel = el("select", { className: "input input-sm" }, [
-    el("option", { value: "low", text: "Low" }),
-    el("option", { value: "medium", text: "Medium" }),
-    el("option", { value: "high", text: "High" }),
-    el("option", { value: "urgent", text: "Urgent" }),
-  ]);
+
+  const prioritySel = el(
+    "select",
+    {
+      className: "input input-sm",
+      onChange: () => saveDraft(),
+    },
+    [
+      el("option", { value: "low", text: "Low" }),
+      el("option", { value: "medium", text: "Medium" }),
+      el("option", { value: "high", text: "High" }),
+      el("option", { value: "urgent", text: "Urgent" }),
+    ],
+  );
   prioritySel.value = "medium";
 
-  const createBar = el(
+  const submitBtn = el("button", { type: "submit", className: "btn btn-primary btn-sm" }, [
+    el("span", { text: "+ Add Issue" }),
+  ]);
+
+  const toolbar = el(
     "form",
     {
       className: "kanban-toolbar",
       onSubmit: async (ev) => {
         ev.preventDefault();
+        if (state.kanbanCreateBusy) return;
         const title = titleInput.value.trim();
         if (!title) return;
-        titleInput.value = "";
+        const scopeKey = state.selectedProjectId;
+        const priority = prioritySel.value;
+        state.kanbanCreateBusy = true;
+        submitBtn.disabled = true;
         try {
           const targetProjectId =
-            state.selectedProjectId !== "all" ? state.selectedProjectId : state.projects[0]?.id || null;
+            scopeKey !== "all" ? scopeKey : state.projects[0]?.id || null;
           await api("POST", "/api/issues", {
             projectId: targetProjectId,
             title,
             status: "backlog",
-            priority: prioritySel.value,
+            priority,
           });
+          state.kanbanDrafts.delete(scopeKey);
+          if (state.selectedProjectId === scopeKey) {
+            titleInput.value = "";
+            prioritySel.value = "medium";
+          }
           showToast("Issue created.");
           await loadKanban();
         } catch (err) {
+          saveDraft();
           showToast(err.message);
+        } finally {
+          state.kanbanCreateBusy = false;
+          submitBtn.disabled = false;
         }
       },
     },
@@ -3663,15 +3769,61 @@ function renderKanban() {
       el("div", { className: "kanban-create-inline" }, [
         titleInput,
         prioritySel,
-        el(
-          "button",
-          { type: "submit", className: "btn btn-primary btn-sm" },
-          [el("span", { text: "+ Add Issue" })],
-        ),
+        submitBtn,
       ]),
     ],
   );
-  panel.appendChild(createBar);
+
+  const bannerSlot = el("div", { id: "kanban-banner-slot" });
+  const gridSlot = el("div", { id: "kanban-grid-slot" });
+  panel.appendChild(toolbar);
+  panel.appendChild(bannerSlot);
+  panel.appendChild(gridSlot);
+
+  restoreDraft(state.selectedProjectId);
+  state.kanbanUi = {
+    panel,
+    toolbar,
+    projFilter,
+    titleInput,
+    prioritySel,
+    submitBtn,
+    bannerSlot,
+    gridSlot,
+    projectsSig: "",
+  };
+  return state.kanbanUi;
+}
+
+function renderKanban() {
+  const panel = $("panel-kanban");
+  const ui = ensureKanbanShell(panel);
+
+  const nextSig =
+    String(state.issues.length) +
+    "|" +
+    state.selectedProjectId +
+    "|" +
+    state.projects.map((p) => p.id + ":" + p.name).join(",");
+  if (ui.projectsSig !== nextSig) {
+    ui.projectsSig = nextSig;
+    const frag = document.createDocumentFragment();
+    frag.appendChild(el("option", { value: "all", text: "All Projects (" + state.issues.length + ")" }));
+    let hasSelected = state.selectedProjectId === "all";
+    for (const p of state.projects) {
+      if (p.id === state.selectedProjectId) hasSelected = true;
+      frag.appendChild(el("option", { value: p.id, text: p.name }));
+    }
+    if (!hasSelected) {
+      frag.appendChild(el("option", { value: state.selectedProjectId, text: "Project " + state.selectedProjectId }));
+    }
+    ui.projFilter.replaceChildren(frag);
+    ui.projFilter.value = state.selectedProjectId;
+  }
+
+  const banner = buildSyncBanner("kanban-sync-banner", "tasks", state.kanbanSync, loadKanban);
+  if (banner) ui.bannerSlot.replaceChildren(banner);
+  else ui.bannerSlot.replaceChildren();
 
   const visibleIssues =
     state.selectedProjectId === "all"
@@ -3686,6 +3838,12 @@ function renderKanban() {
     { id: "done", label: "DONE", dot: "status-dot-safe" },
   ];
   const grid = el("div", { className: "kanban-grid" });
+  const emptyColText =
+    state.kanbanSync.status === "failed"
+      ? "Unavailable (retry above)"
+      : state.kanbanSync.status === "empty"
+        ? "No issues (confirmed empty)"
+        : "No issues";
   for (const colDef of columns) {
     const colIssues = visibleIssues.filter((i) => i.status === colDef.id);
     const col = el("div", { className: "kanban-col" }, [
@@ -3698,25 +3856,42 @@ function renderKanban() {
       ]),
     ]);
     if (colIssues.length === 0) {
-      col.appendChild(el("div", { className: "tiny tertiary", text: "No issues" }));
+      col.appendChild(el("div", { className: "tiny tertiary", text: emptyColText }));
     }
     for (const issue of colIssues) {
+      const prevStatus = issue.status;
+      const isPatching = state.kanbanPendingPatchIds.has(issue.id);
       const sel = el("select", {
         className: "kanban-status-select",
+        disabled: isPatching,
         onChange: async (ev) => {
+          const nextStatus = ev.target.value;
+          if (nextStatus === prevStatus || state.kanbanPendingPatchIds.has(issue.id)) {
+            sel.value = prevStatus;
+            return;
+          }
+          state.kanbanPendingPatchIds.add(issue.id);
+          sel.disabled = true;
           try {
-            await api("PATCH", "/api/issues/" + encodeURIComponent(issue.id), { status: ev.target.value });
+            await api("PATCH", "/api/issues/" + encodeURIComponent(issue.id), { status: nextStatus });
+            issue.status = nextStatus;
             await loadKanban();
           } catch (err) {
+            sel.value = prevStatus;
             showToast(err.message);
+            renderKanban();
+          } finally {
+            state.kanbanPendingPatchIds.delete(issue.id);
+            sel.disabled = false;
           }
         },
       });
       for (const opt of columns) {
         const o = el("option", { value: opt.id, text: opt.label.toLowerCase().replace("_", " ") });
-        if (opt.id === issue.status) o.selected = true;
+        if (opt.id === prevStatus) o.selected = true;
         sel.appendChild(o);
       }
+      sel.value = prevStatus;
       const confirmingDel = state.confirmDeleteIssueId === issue.id;
       const prio = String(issue.priority || "medium").toLowerCase();
       const prioTone = prio === "urgent" ? "prio-urgent" : prio === "high" ? "prio-high" : prio === "low" ? "prio-low" : "prio-medium";
@@ -3764,12 +3939,14 @@ function renderKanban() {
     }
     grid.appendChild(col);
   }
-  panel.appendChild(grid);
+  ui.gridSlot.replaceChildren(grid);
 }
 
 function renderSwarmsAndArtifacts() {
   const panel = $("panel-swarms");
   panel.textContent = "";
+  const swarmsBanner = buildSyncBanner("swarms-sync-banner", "swarms & artifacts", state.swarmsSync, loadSwarmsAndArtifacts);
+  if (swarmsBanner) panel.appendChild(swarmsBanner);
 
   const swarmCol = el("div", { className: "card stack-sm" }, [
     el("div", { className: "row-between" }, [
@@ -3887,6 +4064,8 @@ function renderInbox() {
   }
 
   const shell = el("div", { className: "inbox-shell" });
+  const inboxBanner = buildSyncBanner("inbox-sync-banner", "notifications", state.inboxSync, loadInbox);
+  if (inboxBanner) shell.appendChild(inboxBanner);
   const filters = [
     ["all", "All"],
     ["unread", "Unread (" + state.unreadCount + ")"],
@@ -3957,10 +4136,16 @@ function renderInbox() {
   });
 
   if (filtered.length === 0) {
+    const emptyTitle =
+      state.inboxSync.status === "failed"
+        ? "Could not load notifications"
+        : state.notifications.length === 0
+          ? "Inbox is empty"
+          : "No notifications match this filter";
     shell.appendChild(
       el("div", { className: "empty-state-card" }, [
         el("span", { className: "empty-icon-capsule" }, [svgIcon("bell", 20)]),
-        el("div", { className: "fw-600", text: state.notifications.length === 0 ? "Inbox is empty" : "No notifications match this filter" }),
+        el("div", { className: "fw-600", text: emptyTitle }),
         el("div", { className: "tiny muted", text: "Alerts, brief digests, and approval requests appear here in real time." }),
       ]),
     );
@@ -4091,12 +4276,38 @@ async function loadOverviewAndBriefs() {
 }
 
 async function loadAgentsAndChannels() {
-  const [agRes, chRes] = await Promise.all([
-    api("GET", "/api/agents").catch(() => ({ agents: [] })),
-    api("GET", "/api/channels").catch(() => ({ channels: [] })),
+  const seq = ++state.agentsLoadSeq;
+  const [agRes, chRes] = await Promise.allSettled([
+    api("GET", "/api/agents"),
+    api("GET", "/api/channels"),
   ]);
-  state.agents = agRes.agents || [];
-  state.channels = chRes.channels || [];
+  if (seq !== state.agentsLoadSeq) return { ok: true };
+  let firstError = null;
+  if (agRes.status === "fulfilled") {
+    state.agents = Array.isArray(agRes.value?.agents) ? agRes.value.agents : [];
+  } else {
+    firstError = agRes.reason?.message || "Failed to load agents.";
+  }
+  if (chRes.status === "fulfilled") {
+    state.channels = Array.isArray(chRes.value?.channels) ? chRes.value.channels : [];
+  } else if (!firstError) {
+    firstError = chRes.reason?.message || "Failed to load channels.";
+  }
+  if (firstError) {
+    state.agentsSync = {
+      status: state.agentsSync.hasLoadedOnce ? "stale" : "failed",
+      error: firstError,
+      lastSyncedAt: state.agentsSync.lastSyncedAt,
+      hasLoadedOnce: state.agentsSync.hasLoadedOnce,
+    };
+  } else {
+    state.agentsSync = {
+      status: state.agents.length === 0 && state.channels.length === 0 ? "empty" : "complete",
+      error: null,
+      lastSyncedAt: new Date().toISOString(),
+      hasLoadedOnce: true,
+    };
+  }
   if (!state.selectedAgentId && state.agents[0]) {
     await selectAgent(state.agents[0].id);
   } else if (!$("chat-messages-box")) {
@@ -4107,33 +4318,110 @@ async function loadAgentsAndChannels() {
   } else if (!$("channel-messages-box")) {
     renderChannels();
   }
+  return { ok: !firstError, error: firstError };
 }
 
 async function loadKanban() {
-  const [projRes, issRes] = await Promise.all([
-    api("GET", "/api/projects").catch(() => ({ projects: [] })),
-    api("GET", "/api/issues?limit=200").catch(() => ({ issues: [] })),
+  const seq = ++state.kanbanLoadSeq;
+  const [projRes, issRes] = await Promise.allSettled([
+    api("GET", "/api/projects"),
+    api("GET", "/api/issues?limit=200"),
   ]);
-  state.projects = projRes.projects || [];
-  state.issues = issRes.issues || [];
+  if (seq !== state.kanbanLoadSeq) return { ok: true };
+  let firstError = null;
+  if (projRes.status === "fulfilled") {
+    state.projects = Array.isArray(projRes.value?.projects) ? projRes.value.projects : [];
+  } else {
+    firstError = projRes.reason?.message || "Failed to load projects.";
+  }
+  if (issRes.status === "fulfilled") {
+    state.issues = Array.isArray(issRes.value?.issues) ? issRes.value.issues : [];
+  } else {
+    firstError = issRes.reason?.message || "Failed to load issues.";
+  }
+  if (firstError) {
+    state.kanbanSync = {
+      status: state.kanbanSync.hasLoadedOnce ? "stale" : "failed",
+      error: firstError,
+      lastSyncedAt: state.kanbanSync.lastSyncedAt,
+      hasLoadedOnce: state.kanbanSync.hasLoadedOnce,
+    };
+  } else {
+    state.kanbanSync = {
+      status: state.issues.length === 0 ? "empty" : "complete",
+      error: null,
+      lastSyncedAt: new Date().toISOString(),
+      hasLoadedOnce: true,
+    };
+  }
   renderKanban();
+  return { ok: !firstError, error: firstError };
 }
 
 async function loadSwarmsAndArtifacts() {
-  const [swRes, artRes] = await Promise.all([
-    api("GET", "/api/swarms").catch(() => ({ swarms: [] })),
-    api("GET", "/api/artifacts?limit=50").catch(() => ({ artifacts: [] })),
+  const seq = ++state.swarmsLoadSeq;
+  const [swRes, artRes] = await Promise.allSettled([
+    api("GET", "/api/swarms"),
+    api("GET", "/api/artifacts?limit=50"),
   ]);
-  state.swarms = swRes.swarms || [];
-  state.artifacts = artRes.artifacts || [];
+  if (seq !== state.swarmsLoadSeq) return { ok: true };
+  let firstError = null;
+  if (swRes.status === "fulfilled") {
+    state.swarms = Array.isArray(swRes.value?.swarms) ? swRes.value.swarms : [];
+  } else {
+    firstError = swRes.reason?.message || "Failed to load swarms.";
+  }
+  if (artRes.status === "fulfilled") {
+    state.artifacts = Array.isArray(artRes.value?.artifacts) ? artRes.value.artifacts : [];
+  } else if (!firstError) {
+    firstError = artRes.reason?.message || "Failed to load artifacts.";
+  }
+  if (firstError) {
+    state.swarmsSync = {
+      status: state.swarmsSync.hasLoadedOnce ? "stale" : "failed",
+      error: firstError,
+      lastSyncedAt: state.swarmsSync.lastSyncedAt,
+      hasLoadedOnce: state.swarmsSync.hasLoadedOnce,
+    };
+  } else {
+    state.swarmsSync = {
+      status: state.swarms.length === 0 && state.artifacts.length === 0 ? "empty" : "complete",
+      error: null,
+      lastSyncedAt: new Date().toISOString(),
+      hasLoadedOnce: true,
+    };
+  }
   renderSwarmsAndArtifacts();
+  return { ok: !firstError, error: firstError };
 }
 
 async function loadInbox() {
-  const res = await api("GET", "/api/notifications?limit=40").catch(() => ({ items: [], unreadCount: 0 }));
-  state.notifications = res.items || [];
-  state.unreadCount = Number(res.unreadCount || 0);
-  renderInbox();
+  const seq = ++state.inboxLoadSeq;
+  try {
+    const res = await api("GET", "/api/notifications?limit=40");
+    if (seq !== state.inboxLoadSeq) return { ok: true };
+    state.notifications = Array.isArray(res?.items) ? res.items : [];
+    state.unreadCount = Number(res?.unreadCount || 0);
+    state.inboxSync = {
+      status: state.notifications.length === 0 ? "empty" : "complete",
+      error: null,
+      lastSyncedAt: new Date().toISOString(),
+      hasLoadedOnce: true,
+    };
+    renderInbox();
+    return { ok: true, error: null };
+  } catch (err) {
+    if (seq !== state.inboxLoadSeq) return { ok: true };
+    const msg = err?.message || "Failed to load notifications.";
+    state.inboxSync = {
+      status: state.inboxSync.hasLoadedOnce ? "stale" : "failed",
+      error: msg,
+      lastSyncedAt: state.inboxSync.lastSyncedAt,
+      hasLoadedOnce: state.inboxSync.hasLoadedOnce,
+    };
+    renderInbox();
+    return { ok: false, error: msg };
+  }
 }
 
 async function loadInteractions() {
@@ -5168,7 +5456,7 @@ function renderSecurityPanel() {
 }
 
 async function refreshAll() {
-  await Promise.all([
+  const results = await Promise.all([
     loadOverviewAndBriefs(),
     loadAgentsAndChannels(),
     loadKanban(),
@@ -5177,11 +5465,17 @@ async function refreshAll() {
     loadInteractions(),
     loadSecurityPanel(),
   ]);
+  const errors = results
+    .filter((r) => r && typeof r === "object" && r.ok === false && r.error)
+    .map((r) => r.error);
+  return { ok: errors.length === 0, errors };
 }
 
-async function enterConsole(token, remember = true) {
+async function enterConsole(token, remember) {
+  const persist = typeof remember === "boolean" ? remember : state.tokenStorage === "local";
   state.token = token;
-  if (remember) {
+  state.tokenStorage = persist ? "local" : "session";
+  if (persist) {
     localStorage.setItem(STORAGE_TOKEN_KEY, token);
     sessionStorage.removeItem(STORAGE_TOKEN_KEY);
   } else {
@@ -5480,7 +5774,17 @@ function wireEvents() {
   if (sheetLogoutBtn) sheetLogoutBtn.addEventListener("click", () => void doLogout());
 
   const refreshBtn = $("refresh-btn");
-  if (refreshBtn) refreshBtn.addEventListener("click", () => void refreshAll().then(() => showToast("Refreshed.")));
+  if (refreshBtn) {
+    refreshBtn.addEventListener("click", () => {
+      void refreshAll().then((res) => {
+        if (res && res.ok === false) {
+          showToast("Refresh failed: " + (res.errors[0] || "Some panels could not be updated."));
+        } else {
+          showToast("Refreshed.");
+        }
+      });
+    });
+  }
 
   const estopBtn = $("estop-btn");
   if (estopBtn) estopBtn.addEventListener("click", () => void toggleEstopAction(false));
@@ -5553,7 +5857,7 @@ async function boot() {
 
   if (state.token) {
     try {
-      await enterConsole(state.token);
+      await enterConsole(state.token, state.tokenStorage === "local");
     } catch {
       disconnectSession("");
     }
