@@ -18,15 +18,16 @@ export async function handleArtifactRoutes(ctx: RouteContext): Promise<boolean> 
     const kind = rawKind ? ArtifactKindSchema.parse(rawKind) : undefined;
     const rawLimit = Number(url.searchParams.get("limit") ?? 100);
     const limit = Number.isFinite(rawLimit) ? Math.max(1, Math.min(200, Math.round(rawLimit))) : 100;
-    const artifacts = orchestrator.listArtifacts({
+    const filter = {
       agentId: url.searchParams.get("agentId") ?? undefined,
       threadId: url.searchParams.get("threadId") ?? undefined,
       channelId: url.searchParams.get("channelId") ?? undefined,
       projectId: url.searchParams.get("projectId") ?? undefined,
       kind,
-      limit,
-    });
-    writeJson(res, 200, { artifacts });
+    };
+    const artifacts = orchestrator.listArtifacts({ ...filter, limit });
+    const total = orchestrator.countArtifacts(filter);
+    writeJson(res, 200, { artifacts, total, hasMore: artifacts.length < total });
     return true;
   }
 

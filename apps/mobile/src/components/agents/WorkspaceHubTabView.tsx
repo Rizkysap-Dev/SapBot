@@ -1,16 +1,19 @@
-import type {
-  Agent,
-  Artifact,
-  DailyBriefConfig,
-  DailyBriefRecord,
-  IssuePriority,
-  IssueStatus,
-  KnowledgeRagStatus,
-  KnowledgeSearchHit,
-  Project,
-  ProjectIssue,
-  SwarmSession,
-  SwarmSessionDetail,
+import {
+  type Agent,
+  type Artifact,
+  computeIssueCompletionPercent,
+  type DailyBriefConfig,
+  type DailyBriefRecord,
+  type IssuePriority,
+  type IssueStatus,
+  type IssueStatusCounts,
+  type IssueSummaryStats,
+  type KnowledgeRagStatus,
+  type KnowledgeSearchHit,
+  type Project,
+  type ProjectIssue,
+  type SwarmSession,
+  type SwarmSessionDetail,
 } from "@sapbot/contracts";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ActivityIndicator, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
@@ -34,6 +37,68 @@ export interface WorkspaceHubTabViewProps {
 }
 
 const ISSUE_STATUSES: IssueStatus[] = ["backlog", "in_progress", "review", "blocked", "done"];
+const MOBILE_KANBAN_PAGE_SIZE = 100;
+
+function deriveMobileIssueStats(list: readonly ProjectIssue[]): IssueSummaryStats {
+  const byStatus: IssueStatusCounts = { backlog: 0, in_progress: 0, review: 0, blocked: 0, done: 0 };
+  for (const item of list) {
+    byStatus[item.status] += 1;
+  }
+  const total = list.length;
+  const done = byStatus.done;
+  return {
+    total,
+    open: Math.max(0, total - done),
+    done,
+    completionPercent: computeIssueCompletionPercent(done, total),
+    byStatus,
+  };
+}
+
+function mergeMobileIssues(
+  existing: readonly ProjectIssue[],
+  incoming: readonly ProjectIssue[],
+): ProjectIssue[] {
+  const seen = new Set<string>();
+  const out: ProjectIssue[] = [];
+  for (const item of existing) {
+    if (seen.has(item.id)) continue;
+    seen.add(item.id);
+    out.push(item);
+  }
+  for (const item of incoming) {
+    if (seen.has(item.id)) continue;
+    seen.add(item.id);
+    out.push(item);
+  }
+  return out;
+}
+
+function adjustMobileIssueStats(
+  prev: IssueSummaryStats | null,
+  fromStatus: IssueStatus | null,
+  toStatus: IssueStatus | null,
+): IssueSummaryStats | null {
+  if (!prev) return null;
+  const byStatus: IssueStatusCounts = { ...prev.byStatus };
+  let total = prev.total;
+  if (fromStatus) {
+    byStatus[fromStatus] = Math.max(0, byStatus[fromStatus] - 1);
+    total = Math.max(0, total - 1);
+  }
+  if (toStatus) {
+    byStatus[toStatus] += 1;
+    total += 1;
+  }
+  const done = Math.min(total, byStatus.done);
+  return {
+    total,
+    open: Math.max(0, total - done),
+    done,
+    completionPercent: computeIssueCompletionPercent(done, total),
+    byStatus,
+  };
+}
 
 export function WorkspaceHubTabView({
   client,
@@ -63,6 +128,12 @@ export function WorkspaceHubTabView({
   // Kanban state
   const [projects, setProjects] = useState<Project[]>([]);
   const [issues, setIssues] = useState<ProjectIssue[]>([]);
+  const [issueStats, setIssueStats] = useState<IssueSummaryStats | null>(null);
+  const [globalIssueTotal, setGlobalIssueTotal] = useState<number | null>(null);
+  const [kanbanHasMore, setKanbanHasMore] = useState(false);
+  const [kanbanNextCursor, setKanbanNextCursor] = useState<string | null>(null);
+  const [kanbanNextOffset, setKanbanNextOffset] = useState<number | null>(null);
+  const [loadingMoreIssues, setLoadingMoreIssues] = useState(false);
   const [selectedProjectId, setSelectedProjectId] = useState<string>("all");
   const [newProjectName, setNewProjectName] = useState("");
   const [newIssueTitle, setNewIssueTitle] = useState("");
@@ -149,6 +220,12 @@ export function WorkspaceHubTabView({
     setConfirmDeleteBriefId(null);
     setProjects([]);
     setIssues([]);
+    setIssueStats(null);
+    setGlobalIssueTotal(null);
+    setKanbanHasMore(false);
+    setKanbanNextCursor(null);
+    setKanbanNextOffset(null);
+    setLoadingMoreIssues(false);
     setSelectedProjectId("all");
     setNewProjectName("");
     setNewIssueTitle("");
@@ -203,10 +280,40 @@ export function WorkspaceHubTabView({
           prev && res.briefs.some((b) => b.id === prev) ? prev : (res.briefs[0]?.id ?? null),
         );
       } else if (subTab === "kanban") {
-        const [projList, issueList] = await Promise.all([client.listProjects(), client.listIssues()]);
+        const filter = {
+          ...(selectedProjectId !== "all" ? { projectId: selectedProjectId } : {}),
+          limit: MOBILE_KANBAN_PAGE_SIZE,
+        };
+        const [projList, page] = await Promise.all([
+          client.listProjects(),
+          typeof client.listIssuesPage === "function"
+            ? client.listIssuesPage(filter)
+            : client.listIssues(filter).then((list) => {
+                const stats = deriveMobileIssueStats(list);
+                return {
+                  issues: list,
+                  total: stats.total,
+                  loaded: list.length,
+                  offset: 0,
+                  limit: MOBILE_KANBAN_PAGE_SIZE,
+                  hasMore: false,
+                  nextOffset: null,
+                  nextCursor: null,
+                  stats,
+                };
+              }),
+        ]);
         if (!isCurrent()) return;
         setProjects(projList);
-        setIssues(issueList);
+        setIssues(page.issues);
+        setIssueStats(page.stats);
+        if (selectedProjectId === "all") {
+          setGlobalIssueTotal(page.stats.total);
+        }
+        setKanbanHasMore(page.hasMore);
+        setKanbanNextCursor(page.nextCursor);
+        setKanbanNextOffset(page.nextOffset);
+        setLoadingMoreIssues(false);
       } else if (subTab === "swarm") {
         const list = await client.listSwarmSessions(20);
         if (!isCurrent()) return;
@@ -251,7 +358,51 @@ export function WorkspaceHubTabView({
         setLoading(false);
       }
     }
-  }, [client, subTab, filterAgentId, filterThreadId]);
+  }, [client, subTab, selectedProjectId, filterAgentId, filterThreadId]);
+
+  const handleLoadMoreIssues = useCallback(async () => {
+    if (loadingMoreIssues || !kanbanHasMore || typeof client.listIssuesPage !== "function") return;
+    const hostSession = hostSessionRef.current;
+    const seq = loadSeqRef.current;
+    const isCurrent = () =>
+      mountedRef.current && hostSessionRef.current === hostSession && loadSeqRef.current === seq;
+    setLoadingMoreIssues(true);
+    try {
+      const page = await client.listIssuesPage({
+        ...(selectedProjectId !== "all" ? { projectId: selectedProjectId } : {}),
+        limit: MOBILE_KANBAN_PAGE_SIZE,
+        ...(kanbanNextCursor ? { cursor: kanbanNextCursor } : { offset: kanbanNextOffset ?? issues.length }),
+      });
+      if (!isCurrent()) return;
+      setIssues((prev) => mergeMobileIssues(prev, page.issues));
+      setIssueStats(page.stats);
+      if (selectedProjectId === "all") {
+        setGlobalIssueTotal(page.stats.total);
+      }
+      setKanbanHasMore(page.hasMore && page.issues.length > 0);
+      setKanbanNextCursor(page.nextCursor);
+      setKanbanNextOffset(page.nextOffset);
+    } catch (err) {
+      if (!isCurrent()) return;
+      setNotice(
+        err instanceof Error
+          ? err.message
+          : tRef.current("Failed to load more issues.", "Gagal memuat tiket lainnya."),
+      );
+    } finally {
+      if (isCurrent()) {
+        setLoadingMoreIssues(false);
+      }
+    }
+  }, [
+    client,
+    issues.length,
+    kanbanHasMore,
+    kanbanNextCursor,
+    kanbanNextOffset,
+    loadingMoreIssues,
+    selectedProjectId,
+  ]);
 
   useEffect(() => {
     void loadSubTab();
@@ -590,7 +741,7 @@ export function WorkspaceHubTabView({
                   ]}
                 >
                   <Text style={[styles.chipText, { color: palette.text }]}>
-                    {t("All", "Semua")} ({issues.length})
+                    {t("All", "Semua")} ({globalIssueTotal ?? issues.length})
                   </Text>
                 </MotionPressable>
                 {projects.map((p) => (
@@ -652,6 +803,8 @@ export function WorkspaceHubTabView({
                       });
                       if (!isCurrent()) return;
                       setIssues((prev) => [created, ...prev]);
+                      setIssueStats((prev) => adjustMobileIssueStats(prev, null, created.status));
+                      setGlobalIssueTotal((prev) => (prev !== null ? prev + 1 : null));
                       setNewIssueTitle("");
                       setNotice(tRef.current("Issue added.", "Tiket ditambahkan."));
                     } catch (err) {
@@ -675,6 +828,21 @@ export function WorkspaceHubTabView({
                 </MotionPressable>
               </View>
             </View>
+
+            {(() => {
+              const stats = issueStats ?? deriveMobileIssueStats(visibleIssues);
+              const totalCount = Math.max(visibleIssues.length, stats.total);
+              return (
+                <View style={styles.inlineRow}>
+                  <Text style={[styles.metaText, { color: palette.textMuted, flex: 1 }]}>
+                    {t(
+                      `Showing ${visibleIssues.length} of ${totalCount} · ${stats.open} open · ${stats.completionPercent}% done`,
+                      `Menampilkan ${visibleIssues.length} dari ${totalCount} · ${stats.open} terbuka · ${stats.completionPercent}% selesai`,
+                    )}
+                  </Text>
+                </View>
+              );
+            })()}
 
             {visibleIssues.length === 0 ? (
               <Text style={[styles.emptyText, { color: palette.textMuted }]}>
@@ -827,6 +995,9 @@ export function WorkspaceHubTabView({
                                       setIssues((prev) =>
                                         prev.map((i) => (i.id === updated.id ? updated : i)),
                                       );
+                                      setIssueStats((prev) =>
+                                        adjustMobileIssueStats(prev, issue.status, updated.status),
+                                      );
                                     }
                                   } catch (err) {
                                     if (!isCurrent()) return;
@@ -888,6 +1059,8 @@ export function WorkspaceHubTabView({
                                 if (!isCurrent()) return;
                                 setConfirmDeleteIssueId(null);
                                 setIssues((prev) => prev.filter((i) => i.id !== issue.id));
+                                setIssueStats((prev) => adjustMobileIssueStats(prev, issue.status, null));
+                                setGlobalIssueTotal((prev) => (prev !== null ? Math.max(0, prev - 1) : null));
                                 setNotice(tRef.current("Issue deleted.", "Tiket dihapus."));
                               } catch (err) {
                                 if (!isCurrent()) return;
@@ -919,6 +1092,23 @@ export function WorkspaceHubTabView({
                 );
               })
             )}
+            {kanbanHasMore ? (
+              <MotionPressable
+                haptic="light"
+                disabled={loadingMoreIssues}
+                onPress={() => void handleLoadMoreIssues()}
+                style={[styles.smallSecondaryBtn, { borderColor: palette.border, alignItems: "center" }]}
+              >
+                <Text style={[styles.chipText, { color: palette.text }]}>
+                  {loadingMoreIssues
+                    ? t("Loading...", "Memuat...")
+                    : t(
+                        `Load more (${Math.max(0, (issueStats?.total ?? visibleIssues.length) - visibleIssues.length)} remaining)`,
+                        `Muat lagi (${Math.max(0, (issueStats?.total ?? visibleIssues.length) - visibleIssues.length)} tersisa)`,
+                      )}
+                </Text>
+              </MotionPressable>
+            ) : null}
           </View>
         ) : null}
 

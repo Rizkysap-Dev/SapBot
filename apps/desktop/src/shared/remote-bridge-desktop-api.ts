@@ -32,6 +32,7 @@ import {
   type ConfigImportBatchSummary,
   type ConnectorOAuthFlowStatus,
   type ConnectorVaultEntry,
+  computeIssueCompletionPercent,
   type DailyBriefConfig,
   type DailyBriefRecord,
   type DesktopServerProfile,
@@ -51,6 +52,8 @@ import {
   type InitOwnerAccountInput,
   type InteractionRequest,
   type InvokeExternalAgentResult,
+  type IssueListPage,
+  type IssueStatusCounts,
   type KnowledgeArchitectureSummary,
   type KnowledgeRagIndexResult,
   type KnowledgeRagStatus,
@@ -2265,12 +2268,75 @@ export function createRemoteBridgeDesktopApi(transport: RemoteBridgeTransport): 
       const qs = new URLSearchParams();
       if (filter?.projectId) qs.set("projectId", filter.projectId);
       if (filter?.status) qs.set("status", filter.status);
+      if (filter?.priority) qs.set("priority", filter.priority);
       if (filter?.assigneeAgentId) qs.set("assigneeAgentId", filter.assigneeAgentId);
+      if (filter?.unassigned) qs.set("unassigned", "true");
       if (filter?.parentIssueId) qs.set("parentIssueId", filter.parentIssueId);
       if (filter?.channelId) qs.set("channelId", filter.channelId);
+      if (filter?.search) qs.set("search", filter.search);
+      if (filter?.sort) qs.set("sort", filter.sort);
       if (filter?.limit) qs.set("limit", String(filter.limit));
+      if (filter?.offset) qs.set("offset", String(filter.offset));
+      if (filter?.cursor) qs.set("cursor", filter.cursor);
       const query = qs.toString();
       return (await req<{ issues: ProjectIssue[] }>("GET", `/api/issues${query ? `?${query}` : ""}`)).issues;
+    },
+    listIssuesPage: async (filter) => {
+      const qs = new URLSearchParams();
+      if (filter?.projectId) qs.set("projectId", filter.projectId);
+      if (filter?.status) qs.set("status", filter.status);
+      if (filter?.priority) qs.set("priority", filter.priority);
+      if (filter?.assigneeAgentId) qs.set("assigneeAgentId", filter.assigneeAgentId);
+      if (filter?.unassigned) qs.set("unassigned", "true");
+      if (filter?.parentIssueId) qs.set("parentIssueId", filter.parentIssueId);
+      if (filter?.channelId) qs.set("channelId", filter.channelId);
+      if (filter?.search) qs.set("search", filter.search);
+      if (filter?.sort) qs.set("sort", filter.sort);
+      if (filter?.limit) qs.set("limit", String(filter.limit));
+      if (filter?.offset) qs.set("offset", String(filter.offset));
+      if (filter?.cursor) qs.set("cursor", filter.cursor);
+      const query = qs.toString();
+      const res = await req<Partial<IssueListPage> & { issues: ProjectIssue[] }>(
+        "GET",
+        `/api/issues${query ? `?${query}` : ""}`,
+      );
+      const issues = Array.isArray(res.issues) ? res.issues : [];
+      if (res.stats && typeof res.total === "number") {
+        return {
+          issues,
+          total: res.total,
+          loaded: typeof res.loaded === "number" ? res.loaded : issues.length,
+          offset: typeof res.offset === "number" ? res.offset : (filter?.offset ?? 0),
+          limit: typeof res.limit === "number" ? res.limit : (filter?.limit ?? 100),
+          hasMore: Boolean(res.hasMore),
+          nextOffset: typeof res.nextOffset === "number" ? res.nextOffset : null,
+          nextCursor: typeof res.nextCursor === "string" ? res.nextCursor : null,
+          stats: res.stats,
+        };
+      }
+      const byStatus: IssueStatusCounts = { backlog: 0, in_progress: 0, review: 0, blocked: 0, done: 0 };
+      for (const item of issues) {
+        if (item.status in byStatus) byStatus[item.status] += 1;
+      }
+      const done = byStatus.done;
+      const total = issues.length;
+      return {
+        issues,
+        total,
+        loaded: total,
+        offset: filter?.offset ?? 0,
+        limit: filter?.limit ?? 100,
+        hasMore: false,
+        nextOffset: null,
+        nextCursor: null,
+        stats: {
+          total,
+          open: Math.max(0, total - done),
+          done,
+          completionPercent: computeIssueCompletionPercent(done, total),
+          byStatus,
+        },
+      };
     },
     createIssue: async (input) => (await req<{ issue: ProjectIssue }>("POST", "/api/issues", input)).issue,
     updateIssue: async (input) => {

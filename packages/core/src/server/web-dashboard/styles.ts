@@ -1695,6 +1695,44 @@ html[data-theme="light"] .alert-estop {
   border: 1px solid var(--k3-border-subtle);
   box-shadow: var(--k3-specular-top);
 }
+.kanban-controls-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.kanban-search-input {
+  width: 170px;
+  min-width: 130px;
+}
+.kanban-sort-select {
+  width: auto;
+}
+.kanban-summary-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: var(--k3-bg-pane);
+  border: 1px solid var(--k3-border-subtle);
+}
+.kanban-col-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.kanban-col-foot {
+  display: flex;
+  justify-content: center;
+  padding-top: 4px;
+}
+.kanban-col-more-btn {
+  width: 100%;
+  justify-content: center;
+}
 .kanban-create-inline {
   display: flex;
   align-items: center;

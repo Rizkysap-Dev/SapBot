@@ -170,6 +170,36 @@ export class ArtifactStore {
     return rows.map(mapArtifactRow);
   }
 
+  countArtifacts(filter?: Omit<ListArtifactsFilter, "limit">): number {
+    const clauses: string[] = [];
+    const params: SQLInputValue[] = [];
+    if (filter?.agentId) {
+      clauses.push("a.agent_id = ?");
+      params.push(filter.agentId);
+    }
+    if (filter?.threadId) {
+      clauses.push("a.thread_id = ?");
+      params.push(filter.threadId);
+    }
+    if (filter?.channelId) {
+      clauses.push("a.channel_id = ?");
+      params.push(filter.channelId);
+    }
+    if (filter?.projectId) {
+      clauses.push("a.project_id = ?");
+      params.push(filter.projectId);
+    }
+    if (filter?.kind) {
+      clauses.push("a.kind = ?");
+      params.push(filter.kind);
+    }
+    const where = clauses.length > 0 ? `WHERE ${clauses.join(" AND ")}` : "";
+    const row = this.#db.prepare(`SELECT COUNT(*) AS cnt FROM artifacts a ${where}`).get(...params) as
+      | { cnt?: number }
+      | undefined;
+    return Math.max(0, Number(row?.cnt ?? 0));
+  }
+
   getArtifact(id: string): Artifact | null {
     const row = this.#db.prepare(`${ARTIFACT_SELECT} WHERE a.id = ?`).get(id) as ArtifactRow | undefined;
     return row ? mapArtifactRow(row) : null;

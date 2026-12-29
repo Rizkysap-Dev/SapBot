@@ -61,6 +61,8 @@ import {
   type HeartbeatEventStatus,
   type HeartbeatEventType,
   type HostedSite,
+  type IssueListPage,
+  type IssueSummaryStats,
   type KnowledgeSyncConfig,
   KnowledgeSyncConfigSchema,
   type KnowledgeSyncConflict,
@@ -2085,6 +2087,14 @@ export class SapBotDatabase {
     return this.#projectIssueStore.listIssues(filter);
   }
 
+  listIssuesPage(filter?: ListIssuesFilter): IssueListPage {
+    return this.#projectIssueStore.listIssuesPage(filter);
+  }
+
+  getIssueStats(filter?: Omit<ListIssuesFilter, "limit" | "offset" | "cursor" | "sort">): IssueSummaryStats {
+    return this.#projectIssueStore.getIssueStats(filter);
+  }
+
   getIssue(id: string): ProjectIssue | null {
     return this.#projectIssueStore.getIssue(id);
   }
@@ -2181,6 +2191,10 @@ export class SapBotDatabase {
 
   listArtifacts(filter?: ListArtifactsFilter): Artifact[] {
     return this.#artifactStore.listArtifacts(filter);
+  }
+
+  countArtifacts(filter?: Omit<ListArtifactsFilter, "limit">): number {
+    return this.#artifactStore.countArtifacts(filter);
   }
 
   getArtifact(id: string): Artifact | null {

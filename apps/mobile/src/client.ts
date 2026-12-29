@@ -39,6 +39,7 @@ import {
   type CreateVaultItemInput,
   type CreateWebhookInput,
   type CreateWorkflowInput,
+  computeIssueCompletionPercent,
   createStreamCursor,
   type DailyBriefConfig,
   type DailyBriefRecord,
@@ -58,6 +59,10 @@ import {
   type HeartbeatEventType,
   type InteractionRequest,
   type InvokeExternalAgentResult,
+  type IssueListPage,
+  type IssuePriority,
+  type IssueSortOrder,
+  type IssueStatusCounts,
   isRemoteDesktopBinaryFrame,
   isRemoteDesktopVideoFrame,
   type KnowledgeRagIndexResult,
@@ -2903,15 +2908,83 @@ export class SapBotMobileClient {
   async listIssues(filter?: {
     projectId?: string;
     status?: ProjectIssue["status"];
+    priority?: IssuePriority;
     assigneeAgentId?: string;
+    unassigned?: boolean;
+    search?: string;
+    sort?: IssueSortOrder;
+    limit?: number;
+    offset?: number;
+    cursor?: string;
   }): Promise<ProjectIssue[]> {
+    const page = await this.listIssuesPage(filter);
+    return page.issues;
+  }
+
+  async listIssuesPage(filter?: {
+    projectId?: string;
+    status?: ProjectIssue["status"];
+    priority?: IssuePriority;
+    assigneeAgentId?: string;
+    unassigned?: boolean;
+    search?: string;
+    sort?: IssueSortOrder;
+    limit?: number;
+    offset?: number;
+    cursor?: string;
+  }): Promise<IssueListPage> {
     const qs = new URLSearchParams();
     if (filter?.projectId) qs.set("projectId", filter.projectId);
     if (filter?.status) qs.set("status", filter.status);
+    if (filter?.priority) qs.set("priority", filter.priority);
     if (filter?.assigneeAgentId) qs.set("assigneeAgentId", filter.assigneeAgentId);
+    if (filter?.unassigned) qs.set("unassigned", "true");
+    if (filter?.search) qs.set("search", filter.search);
+    if (filter?.sort) qs.set("sort", filter.sort);
+    if (filter?.limit) qs.set("limit", String(filter.limit));
+    if (filter?.offset) qs.set("offset", String(filter.offset));
+    if (filter?.cursor) qs.set("cursor", filter.cursor);
     const query = qs.toString();
-    const res = await this.request<{ issues: ProjectIssue[] }>(`/api/issues${query ? `?${query}` : ""}`);
-    return res.issues ?? [];
+    const res = await this.request<Partial<IssueListPage> & { issues?: ProjectIssue[] }>(
+      `/api/issues${query ? `?${query}` : ""}`,
+    );
+    const issues = Array.isArray(res.issues) ? res.issues : [];
+    if (res.stats && typeof res.total === "number") {
+      return {
+        issues,
+        total: res.total,
+        loaded: typeof res.loaded === "number" ? res.loaded : issues.length,
+        offset: typeof res.offset === "number" ? res.offset : (filter?.offset ?? 0),
+        limit: typeof res.limit === "number" ? res.limit : (filter?.limit ?? 100),
+        hasMore: Boolean(res.hasMore),
+        nextOffset: typeof res.nextOffset === "number" ? res.nextOffset : null,
+        nextCursor: typeof res.nextCursor === "string" ? res.nextCursor : null,
+        stats: res.stats,
+      };
+    }
+    const byStatus: IssueStatusCounts = { backlog: 0, in_progress: 0, review: 0, blocked: 0, done: 0 };
+    for (const item of issues) {
+      if (item.status in byStatus) byStatus[item.status] += 1;
+    }
+    const total = issues.length;
+    const done = byStatus.done;
+    return {
+      issues,
+      total,
+      loaded: total,
+      offset: filter?.offset ?? 0,
+      limit: filter?.limit ?? 100,
+      hasMore: false,
+      nextOffset: null,
+      nextCursor: null,
+      stats: {
+        total,
+        open: Math.max(0, total - done),
+        done,
+        completionPercent: computeIssueCompletionPercent(done, total),
+        byStatus,
+      },
+    };
   }
 
   async createIssue(input: {

@@ -470,6 +470,7 @@ const localApi: SapBotDesktopApi = {
   updateProject: (input) => ipcRenderer.invoke(IPC_CHANNELS.projectsUpdate, input),
   deleteProject: (id) => ipcRenderer.invoke(IPC_CHANNELS.projectsDelete, id),
   listIssues: (filter) => ipcRenderer.invoke(IPC_CHANNELS.issuesList, filter),
+  listIssuesPage: (filter) => ipcRenderer.invoke(IPC_CHANNELS.issuesListPage, filter),
   createIssue: (input) => ipcRenderer.invoke(IPC_CHANNELS.issuesCreate, input),
   updateIssue: (input) => ipcRenderer.invoke(IPC_CHANNELS.issuesUpdate, input),
   deleteIssue: (id) => ipcRenderer.invoke(IPC_CHANNELS.issuesDelete, id),

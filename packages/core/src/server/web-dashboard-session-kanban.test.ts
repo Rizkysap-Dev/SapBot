@@ -146,6 +146,7 @@ function mountWebConsole(options: {
   localStorage: FakeStorage;
   sessionStorage: FakeStorage;
   fetchImpl: (url: string, init?: RequestInit) => Promise<Response>;
+  enableOverview?: boolean;
 }): SandboxApp {
   const nodes = new Map<string, FakeNode>();
   const ensure = (id: string, tag = "div") => {
@@ -250,12 +251,12 @@ function mountWebConsole(options: {
       showToast = (msg) => { toasts.push(String(msg)); };
       connectWebSocket = async () => {};
       closeWebSocket = () => {};
-      renderOverview = () => {};
+      ${options.enableOverview ? "" : "renderOverview = () => {};"}
       renderChat = () => {};
       renderChannels = () => {};
       renderSecurityPanel = () => {};
       loadSecurityPanel = async () => {};
-      loadOverviewAndBriefs = async () => ({ ok: true });
+      ${options.enableOverview ? "" : "loadOverviewAndBriefs = async () => ({ ok: true });"}
       loadInteractions = async () => {};
       return {
         state,
@@ -427,6 +428,7 @@ describe("Hosted Web Console session storage persistence and Kanban sync resilie
       localStorage: createFakeStorage(),
       sessionStorage: createFakeStorage(),
       fetchImpl: fetchStub,
+      enableOverview: true,
     });
     await app.boot();
     await app.enterConsole("tok-1", false);
@@ -541,6 +543,7 @@ describe("Hosted Web Console session storage persistence and Kanban sync resilie
       localStorage: createFakeStorage(),
       sessionStorage: createFakeStorage(),
       fetchImpl: fetchStub,
+      enableOverview: true,
     });
     await app.boot();
     await app.enterConsole("tok-1", false);
@@ -610,5 +613,155 @@ describe("Hosted Web Console session storage persistence and Kanban sync resilie
     await slowReq;
     assert.equal(panel.allText().includes("STALE-RACE"), false);
     assert.ok(panel.allText().includes("TASK-A"));
+  });
+
+  it("displays accurate Overview stats and paginates >200 issues without duplicates while reusing DOM cards and capping per-column initial render", async () => {
+    const allIssues = Array.from({ length: 201 }, (_, i) => ({
+      id: `issue-${i + 1}`,
+      projectId: "p1",
+      title: i === 200 ? "Remaining Open Task" : `Completed Task ${i + 1}`,
+      status: i === 200 ? "backlog" : "done",
+      priority: i === 200 ? "low" : "high",
+      updatedAt: "2026-12-29T00:00:00.000Z",
+    }));
+
+    let renderTitleVersion = 1;
+    let oversizedDataset = false;
+
+    const fetchStub = async (url: string) => {
+      if (url.endsWith("/api/info")) return okJson({ hostName: "SapBot", mode: "local", version: "0.12.0" });
+      if (url.endsWith("/api/projects")) return okJson({ projects: [{ id: "p1", name: "Alpha" }] });
+      if (url.includes("/api/command-center/overview")) {
+        return okJson({
+          overview: {
+            agents: [],
+            budget: { spentUsd: 0, monthlyLimitUsd: 100 },
+            issues: {
+              total: 201,
+              open: 1,
+              done: 200,
+              completionPercent: 99,
+              byStatus: { backlog: 1, in_progress: 0, review: 0, blocked: 0, done: 200 },
+            },
+          },
+        });
+      }
+      if (url.includes("/api/issues")) {
+        const parsed = new URL(url, "https://console.example");
+        if (oversizedDataset) {
+          const big = Array.from({ length: 1000 }, (_, i) => ({
+            id: `big-${i}`,
+            projectId: "p1",
+            title: `Card v${renderTitleVersion} #${i}`,
+            status: "backlog",
+            priority: "high",
+            updatedAt: "2026-12-29T00:00:00.000Z",
+          }));
+          return okJson({
+            issues: big,
+            total: 1000,
+            loaded: 1000,
+            offset: 0,
+            limit: 1000,
+            hasMore: false,
+            nextOffset: null,
+            nextCursor: null,
+            stats: {
+              total: 1000,
+              open: 1000,
+              done: 0,
+              completionPercent: 0,
+              byStatus: { backlog: 1000, in_progress: 0, review: 0, blocked: 0, done: 0 },
+            },
+          });
+        }
+        const limit = Math.max(1, Number(parsed.searchParams.get("limit") || 100));
+        const cursor = parsed.searchParams.get("cursor");
+        const offset = cursor
+          ? Number(cursor.replace("cur:", ""))
+          : Number(parsed.searchParams.get("offset") || 0);
+        const slice = allIssues.slice(offset, offset + limit);
+        const nextOffset = offset + slice.length;
+        const hasMore = nextOffset < allIssues.length;
+        return okJson({
+          issues: slice,
+          total: allIssues.length,
+          loaded: slice.length,
+          offset,
+          limit,
+          hasMore,
+          nextOffset: hasMore ? nextOffset : null,
+          nextCursor: hasMore ? `cur:${nextOffset}` : null,
+          stats: {
+            total: 201,
+            open: 1,
+            done: 200,
+            completionPercent: 99,
+            byStatus: { backlog: 1, in_progress: 0, review: 0, blocked: 0, done: 200 },
+          },
+        });
+      }
+      if (url.endsWith("/api/agents")) return okJson({ agents: [] });
+      if (url.endsWith("/api/channels")) return okJson({ channels: [] });
+      if (url.endsWith("/api/swarms")) return okJson({ swarms: [], total: 0, hasMore: false });
+      if (url.includes("/api/artifacts")) return okJson({ artifacts: [], total: 0, hasMore: false });
+      if (url.includes("/api/notifications")) return okJson({ items: [], unreadCount: 0 });
+      return okJson({});
+    };
+
+    const app = mountWebConsole({
+      localStorage: createFakeStorage(),
+      sessionStorage: createFakeStorage(),
+      fetchImpl: fetchStub,
+      enableOverview: true,
+    });
+    await app.boot();
+    await app.enterConsole("tok-201", false);
+
+    // Page 1 loaded 100 of 201, yet Overview KPI MUST report 1 open and 99% (never 0 / 100%)
+    const overviewText = app.getNode("panel-overview").allText();
+    assert.ok(overviewText.includes("Open Issues"));
+    assert.ok(overviewText.includes("99%"));
+    assert.equal(overviewText.includes("100%"), false);
+
+    const kanbanPanel = app.getNode("panel-kanban");
+    assert.ok(kanbanPanel.allText().includes("All Projects (201)"));
+    assert.ok(kanbanPanel.allText().includes("Showing 100 of 201 tasks · 1 open · 99% done"));
+    assert.ok(kanbanPanel.allText().includes("Load more (101 remaining)"));
+
+    // Load page 2 and page 3 via button — reaches the 201st open task with zero duplicates
+    const loadMoreBtn = app.getNode("kanban-load-more-btn");
+    await loadMoreBtn.fire("click");
+    await new Promise((r) => setTimeout(r, 15));
+    assert.equal((app.state.issues as unknown[]).length, 200);
+    assert.ok(kanbanPanel.allText().includes("Showing 200 of 201 tasks"));
+
+    await loadMoreBtn.fire("click");
+    await new Promise((r) => setTimeout(r, 15));
+    assert.equal((app.state.issues as unknown[]).length, 201);
+    assert.ok(kanbanPanel.allText().includes("Remaining Open Task"));
+    assert.ok(kanbanPanel.allText().includes("Showing 201 of 201 tasks · 1 open · 99% done"));
+    assert.equal(kanbanPanel.allText().includes("Load more"), false);
+
+    // Oversized single-column payload (1,000 cards) renders progressively (100 cards + Show more)
+    // and reuses exact DOM card nodes in-place across refreshes
+    oversizedDataset = true;
+    await app.loadKanban();
+    const cardsBefore = kanbanPanel.findAll((n) => n.className === "issue-card");
+    assert.equal(cardsBefore.length, 100);
+    assert.ok(kanbanPanel.allText().includes("Show more (+900 loaded)"));
+    const firstCardBefore = cardsBefore[0];
+    assert.ok(firstCardBefore?.allText().includes("Card v1 #0"));
+
+    renderTitleVersion = 2;
+    await app.loadKanban();
+    const cardsAfter = kanbanPanel.findAll((n) => n.className === "issue-card");
+    assert.equal(cardsAfter.length, 100);
+    assert.equal(
+      cardsAfter[0],
+      firstCardBefore,
+      "Expected existing issue-card DOM node to be reused in place",
+    );
+    assert.ok(cardsAfter[0]?.allText().includes("Card v2 #0"));
   });
 });

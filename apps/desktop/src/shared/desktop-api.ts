@@ -91,6 +91,9 @@ import type {
   InstallMarketplaceSkillInput,
   InteractionRequest,
   InvokeExternalAgentResult,
+  IssueListPage,
+  IssuePriority,
+  IssueSortOrder,
   IssueStatus,
   KnowledgeArchitectureSummary,
   KnowledgeRagIndexResult,
@@ -879,11 +882,31 @@ export interface SapBotDesktopApi {
   listIssues(filter?: {
     projectId?: string;
     status?: IssueStatus;
+    priority?: IssuePriority;
     assigneeAgentId?: string;
+    unassigned?: boolean;
     parentIssueId?: string;
     channelId?: string;
+    search?: string;
+    sort?: IssueSortOrder;
     limit?: number;
+    offset?: number;
+    cursor?: string;
   }): Promise<ProjectIssue[]>;
+  listIssuesPage(filter?: {
+    projectId?: string;
+    status?: IssueStatus;
+    priority?: IssuePriority;
+    assigneeAgentId?: string;
+    unassigned?: boolean;
+    parentIssueId?: string;
+    channelId?: string;
+    search?: string;
+    sort?: IssueSortOrder;
+    limit?: number;
+    offset?: number;
+    cursor?: string;
+  }): Promise<IssueListPage>;
   createIssue(input: CreateProjectIssueInput): Promise<ProjectIssue>;
   updateIssue(input: UpdateProjectIssueInput): Promise<ProjectIssue | null>;
   deleteIssue(id: string): Promise<boolean>;

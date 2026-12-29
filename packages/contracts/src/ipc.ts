@@ -436,6 +436,7 @@ export const IPC_CHANNELS = {
   projectsUpdate: "sapbot:projects:update",
   projectsDelete: "sapbot:projects:delete",
   issuesList: "sapbot:issues:list",
+  issuesListPage: "sapbot:issues:list-page",
   issuesCreate: "sapbot:issues:create",
   issuesUpdate: "sapbot:issues:update",
   issuesDelete: "sapbot:issues:delete",
