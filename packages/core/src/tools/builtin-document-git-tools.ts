@@ -3,7 +3,7 @@ import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import path, { extname } from "node:path";
 import { promisify } from "node:util";
 import { extractZipArchive } from "../services/instance-transfer.js";
-import { extractTextFromPdfFile } from "../services/knowledge-rag-service.js";
+import { extractPdfDetailed } from "../services/knowledge-rag-service.js";
 import { runAppleVisionOcr } from "../services/screen-context.js";
 import type { BuiltinTool, BuiltinToolDeps } from "./builtin-types.js";
 import { safePublicFetch } from "./network-security.js";
@@ -79,12 +79,137 @@ export function extractTextFromDocxBuffer(buf: Buffer): string {
   return paragraphs.join("\n\n");
 }
 
-export function extractTextFromXlsxBuffer(buf: Buffer): string {
+export interface Utf16SafeSliceResult {
+  start: number;
+  end: number;
+  slice: string;
+  hasMore: boolean;
+  nextOffset?: number;
+}
+
+function isHighSurrogate(codeUnit: number): boolean {
+  return codeUnit >= 0xd800 && codeUnit <= 0xdbff;
+}
+
+function isLowSurrogate(codeUnit: number): boolean {
+  return codeUnit >= 0xdc00 && codeUnit <= 0xdfff;
+}
+
+/**
+ * Slices a string by UTF-16 offset/length without ever splitting a UTF-16 surrogate pair
+ * (e.g., emojis or astral Unicode symbols) across pagination boundaries.
+ */
+export function sliceUtf16Safe(text: string, rawOffset: number, rawMaxChars: number): Utf16SafeSliceResult {
+  let start = Math.min(text.length, Math.max(0, Math.trunc(rawOffset) || 0));
+  const maxChars = Math.max(1, Math.trunc(rawMaxChars) || 1);
+
+  if (
+    start > 0 &&
+    start < text.length &&
+    isLowSurrogate(text.charCodeAt(start)) &&
+    isHighSurrogate(text.charCodeAt(start - 1))
+  ) {
+    start -= 1;
+  }
+
+  let end = Math.min(text.length, start + maxChars);
+  if (
+    end > start &&
+    end < text.length &&
+    isHighSurrogate(text.charCodeAt(end - 1)) &&
+    isLowSurrogate(text.charCodeAt(end))
+  ) {
+    if (end - 1 > start) {
+      end -= 1;
+    } else {
+      end += 1;
+    }
+  }
+
+  const slice = text.slice(start, end);
+  const hasMore = end < text.length;
+  return {
+    start,
+    end,
+    slice,
+    hasMore,
+    ...(hasMore ? { nextOffset: end } : {}),
+  };
+}
+
+function resolveOpenXmlTarget(baseDir: string, rawTarget: string): string {
+  const cleaned = decodeXmlEntities(rawTarget).replace(/\\/g, "/").trim();
+  if (!cleaned) return "";
+  if (cleaned.startsWith("/")) {
+    return path.posix.normalize(cleaned.replace(/^\/+/, ""));
+  }
+  return path.posix.normalize(path.posix.join(baseDir, cleaned)).replace(/^\/+/, "");
+}
+
+function parseOpenXmlRelationships(relsXml: string | undefined, baseDir: string): Map<string, string> {
+  const map = new Map<string, string>();
+  if (!relsXml) return map;
+  for (const match of relsXml.matchAll(/<Relationship\b([^>]*?)\/?>/gi)) {
+    const attrs = match[1] ?? "";
+    const id = attrs.match(/\bId="([^"]+)"/i)?.[1];
+    const target = attrs.match(/\bTarget="([^"]+)"/i)?.[1];
+    if (id && target) {
+      map.set(id, resolveOpenXmlTarget(baseDir, target));
+    }
+  }
+  return map;
+}
+
+function columnLettersToIndex(letters: string): number {
+  let idx = 0;
+  const upper = letters.toUpperCase();
+  for (let i = 0; i < upper.length; i += 1) {
+    idx = idx * 26 + (upper.charCodeAt(i) - 64);
+  }
+  return idx - 1;
+}
+
+function parseCellColumnIndex(cellRef: string | undefined): number | null {
+  if (!cellRef) return null;
+  const m = cellRef.match(/^([A-Za-z]+)\d+$/);
+  if (!m?.[1]) return null;
+  return columnLettersToIndex(m[1]);
+}
+
+export interface XlsxFormulaInfo {
+  sheet: string;
+  cell: string;
+  formula: string;
+  cachedValueAvailable: boolean;
+}
+
+export interface XlsxExtractionOptions {
+  sheetOffset?: number;
+  maxSheets?: number;
+  rowOffset?: number;
+  maxRowsPerSheet?: number;
+}
+
+export interface XlsxExtractionResult {
+  text: string;
+  totalSheets: number;
+  extractedSheets: number;
+  sheetOffset: number;
+  sheetsTruncated: boolean;
+  truncatedSheets: Array<{ name: string; totalRows: number; extractedRows: number; rowOffset: number }>;
+  formulas: XlsxFormulaInfo[];
+  sourceTruncated: boolean;
+  warnings: string[];
+  continuation?: { nextSheetOffset?: number; nextRowOffset?: number };
+}
+
+export function extractXlsxDocument(buf: Buffer, options: XlsxExtractionOptions = {}): XlsxExtractionResult {
   const files = extractZipArchive(buf, {
-    maxEntries: 500,
+    maxEntries: 800,
     maxEntryBytes: 15 * 1024 * 1024,
     maxTotalBytes: 30 * 1024 * 1024,
   });
+
   const sharedStrings: string[] = [];
   const sharedXml = files.get("xl/sharedStrings.xml")?.toString("utf8");
   if (sharedXml) {
@@ -97,74 +222,291 @@ export function extractTextFromXlsxBuffer(buf: Buffer): string {
     }
   }
 
-  const sheetEntries = Array.from(files.entries())
-    .filter(([name]) => /^xl\/worksheets\/sheet\d+\.xml$/i.test(name))
-    .sort(([a], [b]) => a.localeCompare(b, undefined, { numeric: true }));
+  // Resolve real worksheet names and tab order from xl/workbook.xml + xl/_rels/workbook.xml.rels
+  const relsMap = parseOpenXmlRelationships(files.get("xl/_rels/workbook.xml.rels")?.toString("utf8"), "xl");
+  const workbookXml = files.get("xl/workbook.xml")?.toString("utf8");
+  const orderedSheets: Array<{ name: string; entryPath: string; buf: Buffer }> = [];
+  const seenPaths = new Set<string>();
 
-  if (sheetEntries.length === 0) {
+  if (workbookXml) {
+    for (const match of workbookXml.matchAll(/<(?:[\w.-]+:)?sheet\b([^>]*?)\/?>/gi)) {
+      const attrs = match[1] ?? "";
+      const rawName = attrs.match(/\bname="([^"]+)"/i)?.[1];
+      const relId = attrs.match(/\b[\w.-]+:id="([^"]+)"/i)?.[1] ?? attrs.match(/\brId="([^"]+)"/i)?.[1];
+      const targetPath = relId ? relsMap.get(relId) : undefined;
+      if (targetPath) {
+        const sheetBuf = files.get(targetPath);
+        if (sheetBuf) {
+          seenPaths.add(targetPath);
+          orderedSheets.push({
+            name: rawName ? decodeXmlEntities(rawName) : path.basename(targetPath, ".xml"),
+            entryPath: targetPath,
+            buf: sheetBuf,
+          });
+        }
+      }
+    }
+  }
+
+  // Fallback for minimal/non-standard XLSX archives without workbook.xml
+  if (orderedSheets.length === 0) {
+    const fallbackEntries = Array.from(files.entries())
+      .filter(([name]) => /^xl\/worksheets\/sheet\d+\.xml$/i.test(name))
+      .sort(([a], [b]) => a.localeCompare(b, undefined, { numeric: true }));
+    for (const [entryPath, sheetBuf] of fallbackEntries) {
+      if (seenPaths.has(entryPath)) continue;
+      orderedSheets.push({
+        name: path.basename(entryPath, ".xml"),
+        entryPath,
+        buf: sheetBuf,
+      });
+    }
+  }
+
+  if (orderedSheets.length === 0) {
     throw new Error("Invalid XLSX archive: no worksheet XML entries found.");
   }
 
+  const sheetOffset = Math.max(0, Math.trunc(options.sheetOffset ?? 0) || 0);
+  const maxSheets = Math.min(100, Math.max(1, Math.trunc(options.maxSheets ?? 12) || 12));
+  const rowOffset = Math.max(0, Math.trunc(options.rowOffset ?? 0) || 0);
+  const maxRowsPerSheet = Math.min(2_000, Math.max(1, Math.trunc(options.maxRowsPerSheet ?? 250) || 250));
+
+  const selectedSheets = orderedSheets.slice(sheetOffset, sheetOffset + maxSheets);
+  const sheetsTruncated = sheetOffset + selectedSheets.length < orderedSheets.length;
+  const truncatedSheets: XlsxExtractionResult["truncatedSheets"] = [];
+  const formulas: XlsxFormulaInfo[] = [];
   const sections: string[] = [];
-  for (const [sheetName, sheetBuf] of sheetEntries.slice(0, 12)) {
-    const xml = sheetBuf.toString("utf8");
-    const rows: string[] = [];
+
+  for (const sheet of selectedSheets) {
+    const xml = sheet.buf.toString("utf8");
+    const nonEmptyRows: string[] = [];
+
     for (const rowMatch of xml.matchAll(/<row\b[^>]*>([\s\S]*?)<\/row>/gi)) {
       const rowXml = rowMatch[1] ?? "";
-      const cells: string[] = [];
-      for (const cellMatch of rowXml.matchAll(/<c\b([^>]*)>([\s\S]*?)<\/c>/gi)) {
+      const colValues = new Map<number, string>();
+      let maxColIdx = -1;
+      let sequentialColIdx = 0;
+
+      for (const cellMatch of rowXml.matchAll(/<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/gi)) {
         const attrs = cellMatch[1] ?? "";
         const body = cellMatch[2] ?? "";
-        const typeMatch = attrs.match(/\bt="([^"]+)"/i);
-        const cellType = typeMatch?.[1] ?? "";
+        const cellRef = attrs.match(/\br="([^"]+)"/i)?.[1];
+        const parsedCol = parseCellColumnIndex(cellRef);
+        const colIdx = parsedCol !== null ? parsedCol : sequentialColIdx;
+        sequentialColIdx = colIdx + 1;
+
+        const cellType = attrs.match(/\bt="([^"]+)"/i)?.[1] ?? "";
+        const formulaMatch = body.match(/<f\b[^>]*>([\s\S]*?)<\/f>/i);
+        const formulaText = formulaMatch ? decodeXmlEntities(formulaMatch[1] ?? "").trim() : "";
+
+        let displayVal = "";
         if (cellType === "inlineStr") {
-          const tMatch = body.match(/<t\b[^>]*>([\s\S]*?)<\/t>/i);
-          cells.push(decodeXmlEntities(tMatch?.[1] ?? ""));
+          const textParts = Array.from(body.matchAll(/<t\b[^>]*>([\s\S]*?)<\/t>/gi)).map((m) =>
+            decodeXmlEntities(m[1] ?? ""),
+          );
+          displayVal = textParts.join("");
         } else {
           const vMatch = body.match(/<v\b[^>]*>([\s\S]*?)<\/v>/i);
           const rawVal = decodeXmlEntities(vMatch?.[1] ?? "");
           if (cellType === "s") {
             const idx = Number.parseInt(rawVal, 10);
-            cells.push(Number.isFinite(idx) ? (sharedStrings[idx] ?? rawVal) : rawVal);
+            displayVal = Number.isFinite(idx) ? (sharedStrings[idx] ?? rawVal) : rawVal;
           } else {
-            cells.push(rawVal);
+            displayVal = rawVal;
           }
         }
+
+        if (formulaText) {
+          const cachedAvailable = displayVal.trim().length > 0;
+          formulas.push({
+            sheet: sheet.name,
+            cell: cellRef ?? `col${colIdx + 1}`,
+            formula: `=${formulaText}`,
+            cachedValueAvailable: cachedAvailable,
+          });
+          if (!cachedAvailable) {
+            displayVal = `[formula: =${formulaText} (no cached value)]`;
+          }
+        }
+
+        if (displayVal.length > 0) {
+          colValues.set(colIdx, displayVal);
+          if (colIdx > maxColIdx) maxColIdx = colIdx;
+        }
       }
-      if (cells.some((c) => c.trim().length > 0)) {
-        rows.push(cells.join("\t"));
+
+      if (maxColIdx >= 0) {
+        const denseCells: string[] = [];
+        for (let c = 0; c <= maxColIdx; c += 1) {
+          denseCells.push(colValues.get(c) ?? "");
+        }
+        nonEmptyRows.push(denseCells.join("\t"));
       }
-      if (rows.length >= 250) break;
     }
-    const label = path.basename(sheetName, ".xml");
-    sections.push(`## ${label}\n${rows.join("\n")}`);
+
+    const pageRows = nonEmptyRows.slice(rowOffset, rowOffset + maxRowsPerSheet);
+    if (rowOffset + pageRows.length < nonEmptyRows.length) {
+      truncatedSheets.push({
+        name: sheet.name,
+        totalRows: nonEmptyRows.length,
+        extractedRows: pageRows.length,
+        rowOffset,
+      });
+    }
+    sections.push(`## ${sheet.name}\n${pageRows.join("\n")}`);
   }
-  return sections.join("\n\n");
+
+  const warnings: string[] = [];
+  let nextSheetOffset: number | undefined;
+  let nextRowOffset: number | undefined;
+
+  if (sheetsTruncated) {
+    nextSheetOffset = sheetOffset + selectedSheets.length;
+    const omitted = orderedSheets.length - nextSheetOffset;
+    warnings.push(
+      `Workbook has ${orderedSheets.length} sheets; extracted ${selectedSheets.length} starting at index ${sheetOffset} (${omitted} omitted). Pass sheetOffset=${nextSheetOffset} to continue.`,
+    );
+  }
+  for (const ts of truncatedSheets) {
+    const nextRow = ts.rowOffset + ts.extractedRows;
+    if (nextRowOffset === undefined) nextRowOffset = nextRow;
+    const omitted = ts.totalRows - nextRow;
+    warnings.push(
+      `Sheet "${ts.name}" has ${ts.totalRows} non-empty rows; extracted ${ts.extractedRows} starting at row ${ts.rowOffset} (${omitted} omitted). Pass rowOffset=${nextRow} to continue.`,
+    );
+  }
+  const uncachedFormulas = formulas.filter((f) => !f.cachedValueAvailable);
+  if (uncachedFormulas.length > 0) {
+    warnings.push(
+      `${uncachedFormulas.length} formula cell(s) have no cached value in the workbook (formulas are reported verbatim and never executed).`,
+    );
+  }
+
+  const sourceTruncated = sheetsTruncated || truncatedSheets.length > 0;
+  return {
+    text: sections.join("\n\n"),
+    totalSheets: orderedSheets.length,
+    extractedSheets: selectedSheets.length,
+    sheetOffset,
+    sheetsTruncated,
+    truncatedSheets,
+    formulas,
+    sourceTruncated,
+    warnings,
+    ...(nextSheetOffset !== undefined || nextRowOffset !== undefined
+      ? {
+          continuation: {
+            ...(nextSheetOffset !== undefined ? { nextSheetOffset } : {}),
+            ...(nextRowOffset !== undefined ? { nextRowOffset } : {}),
+          },
+        }
+      : {}),
+  };
 }
 
-export function extractTextFromPptxBuffer(buf: Buffer): string {
+export function extractTextFromXlsxBuffer(buf: Buffer): string {
+  return extractXlsxDocument(buf).text;
+}
+
+export interface PptxExtractionOptions {
+  slideOffset?: number;
+  maxSlides?: number;
+}
+
+export interface PptxExtractionResult {
+  text: string;
+  totalSlides: number;
+  extractedSlides: number;
+  slideOffset: number;
+  sourceTruncated: boolean;
+  warnings: string[];
+  continuation?: { nextSlideOffset?: number };
+}
+
+export function extractPptxDocument(buf: Buffer, options: PptxExtractionOptions = {}): PptxExtractionResult {
   const files = extractZipArchive(buf, {
     maxEntries: 800,
     maxEntryBytes: 15 * 1024 * 1024,
     maxTotalBytes: 30 * 1024 * 1024,
   });
-  const slides = Array.from(files.entries())
-    .filter(([name]) => /^ppt\/slides\/slide\d+\.xml$/i.test(name))
-    .sort(([a], [b]) => a.localeCompare(b, undefined, { numeric: true }));
-  if (slides.length === 0) {
+
+  // Follow true slide manifest order in ppt/presentation.xml + ppt/_rels/presentation.xml.rels
+  const relsMap = parseOpenXmlRelationships(
+    files.get("ppt/_rels/presentation.xml.rels")?.toString("utf8"),
+    "ppt",
+  );
+  const presXml = files.get("ppt/presentation.xml")?.toString("utf8");
+  const orderedSlides: Array<[string, Buffer]> = [];
+  const seenSlides = new Set<string>();
+
+  if (presXml) {
+    for (const match of presXml.matchAll(/<(?:[\w.-]+:)?sldId\b([^>]*?)\/?>/gi)) {
+      const attrs = match[1] ?? "";
+      // Match namespace-prefixed relationship id (r:id="rId7" or ns1:id="rId18"), ignoring bare numeric id="267"
+      const relId = attrs.match(/\b[\w.-]+:id="([^"]+)"/i)?.[1];
+      const targetPath = relId ? relsMap.get(relId) : undefined;
+      if (targetPath && !seenSlides.has(targetPath)) {
+        const slideBuf = files.get(targetPath);
+        if (slideBuf) {
+          seenSlides.add(targetPath);
+          orderedSlides.push([targetPath, slideBuf]);
+        }
+      }
+    }
+  }
+
+  // Fallback for minimal/non-standard PPTX archives without presentation.xml
+  if (orderedSlides.length === 0) {
+    const fallbackSlides = Array.from(files.entries())
+      .filter(([name]) => /^ppt\/slides\/slide\d+\.xml$/i.test(name))
+      .sort(([a], [b]) => a.localeCompare(b, undefined, { numeric: true }));
+    orderedSlides.push(...fallbackSlides);
+  }
+
+  if (orderedSlides.length === 0) {
     throw new Error("Invalid PPTX archive: no slide XML entries found.");
   }
-  return slides
-    .slice(0, 60)
+
+  const slideOffset = Math.max(0, Math.trunc(options.slideOffset ?? 0) || 0);
+  const maxSlides = Math.min(500, Math.max(1, Math.trunc(options.maxSlides ?? 60) || 60));
+  const pageSlides = orderedSlides.slice(slideOffset, slideOffset + maxSlides);
+  const sourceTruncated = slideOffset + pageSlides.length < orderedSlides.length;
+
+  const text = pageSlides
     .map(([name, slideBuf], idx) => {
       const xml = slideBuf.toString("utf8");
       const texts = Array.from(xml.matchAll(/<a:t\b[^>]*>([\s\S]*?)<\/a:t>/gi))
         .map((m) => decodeXmlEntities(m[1] ?? "").trim())
         .filter(Boolean);
       const slideLabel = path.basename(name, ".xml");
-      return `## Slide ${idx + 1} (${slideLabel})\n${texts.join("\n")}`;
+      return `## Slide ${slideOffset + idx + 1} (${slideLabel})\n${texts.join("\n")}`;
     })
     .join("\n\n");
+
+  const warnings: string[] = [];
+  let nextSlideOffset: number | undefined;
+  if (sourceTruncated) {
+    nextSlideOffset = slideOffset + pageSlides.length;
+    const omitted = orderedSlides.length - nextSlideOffset;
+    warnings.push(
+      `Presentation has ${orderedSlides.length} slides; extracted ${pageSlides.length} starting at index ${slideOffset} (${omitted} omitted). Pass slideOffset=${nextSlideOffset} to continue.`,
+    );
+  }
+
+  return {
+    text,
+    totalSlides: orderedSlides.length,
+    extractedSlides: pageSlides.length,
+    slideOffset,
+    sourceTruncated,
+    warnings,
+    ...(nextSlideOffset !== undefined ? { continuation: { nextSlideOffset } } : {}),
+  };
+}
+
+export function extractTextFromPptxBuffer(buf: Buffer): string {
+  return extractPptxDocument(buf).text;
 }
 
 export interface ParsedFeedItem {
@@ -267,6 +609,30 @@ export function createDocumentAndGitTools(deps: BuiltinToolDeps): BuiltinTool[] 
             type: "number",
             description: "Maximum characters to return (500-40000, default 16000).",
           },
+          sheetOffset: {
+            type: "number",
+            description: "Optional XLSX starting sheet index for continuation (default 0).",
+          },
+          maxSheets: {
+            type: "number",
+            description: "Optional XLSX maximum sheets to extract (1-100, default 12).",
+          },
+          rowOffset: {
+            type: "number",
+            description: "Optional XLSX starting non-empty row index per sheet (default 0).",
+          },
+          maxRowsPerSheet: {
+            type: "number",
+            description: "Optional XLSX maximum rows per sheet (1-2000, default 250).",
+          },
+          slideOffset: {
+            type: "number",
+            description: "Optional PPTX starting slide index for continuation (default 0).",
+          },
+          maxSlides: {
+            type: "number",
+            description: "Optional PPTX maximum slides to extract (1-500, default 60).",
+          },
         },
         required: ["path"],
       },
@@ -288,20 +654,67 @@ export function createDocumentAndGitTools(deps: BuiltinToolDeps): BuiltinTool[] 
         const ext = extname(resolved).toLowerCase();
         let format = ext.replace(/^\./, "") || "text";
         let extracted = "";
+        let sourceTruncated = false;
+        let extractionStatus: "complete" | "partial" | "empty" | "unreadable" = "complete";
+        let warnings: string[] = [];
+        let continuation: Record<string, number> | undefined;
+        let metadata: Record<string, unknown> | undefined;
 
         if (ext === ".pdf") {
           const buf = readFileSync(resolved);
-          extracted = await extractTextFromPdfFile(resolved, buf);
+          const pdf = await extractPdfDetailed(resolved, buf);
+          extracted = pdf.text;
           format = "pdf";
+          sourceTruncated = pdf.streamsTruncated;
+          extractionStatus = pdf.status;
+          warnings = pdf.warnings;
+          metadata = {
+            method: pdf.method,
+            ...(pdf.streamsTotal > 0
+              ? { streamsTotal: pdf.streamsTotal, streamsDecoded: pdf.streamsDecoded }
+              : {}),
+            ...(pdf.unsupportedFilters.length > 0 ? { unsupportedFilters: pdf.unsupportedFilters } : {}),
+          };
         } else if (ext === ".docx") {
           extracted = extractTextFromDocxBuffer(readFileSync(resolved));
           format = "docx";
+          if (!extracted.trim()) extractionStatus = "empty";
         } else if (ext === ".xlsx") {
-          extracted = extractTextFromXlsxBuffer(readFileSync(resolved));
+          const xlsx = extractXlsxDocument(readFileSync(resolved), {
+            sheetOffset: args.sheetOffset !== undefined ? Number(args.sheetOffset) : undefined,
+            maxSheets: args.maxSheets !== undefined ? Number(args.maxSheets) : undefined,
+            rowOffset: args.rowOffset !== undefined ? Number(args.rowOffset) : undefined,
+            maxRowsPerSheet: args.maxRowsPerSheet !== undefined ? Number(args.maxRowsPerSheet) : undefined,
+          });
+          extracted = xlsx.text;
           format = "xlsx";
+          sourceTruncated = xlsx.sourceTruncated;
+          warnings = xlsx.warnings;
+          continuation = xlsx.continuation;
+          extractionStatus = sourceTruncated ? "partial" : extracted.trim() ? "complete" : "empty";
+          metadata = {
+            totalSheets: xlsx.totalSheets,
+            extractedSheets: xlsx.extractedSheets,
+            sheetOffset: xlsx.sheetOffset,
+            ...(xlsx.truncatedSheets.length > 0 ? { truncatedSheets: xlsx.truncatedSheets } : {}),
+            ...(xlsx.formulas.length > 0 ? { formulas: xlsx.formulas } : {}),
+          };
         } else if (ext === ".pptx") {
-          extracted = extractTextFromPptxBuffer(readFileSync(resolved));
+          const pptx = extractPptxDocument(readFileSync(resolved), {
+            slideOffset: args.slideOffset !== undefined ? Number(args.slideOffset) : undefined,
+            maxSlides: args.maxSlides !== undefined ? Number(args.maxSlides) : undefined,
+          });
+          extracted = pptx.text;
           format = "pptx";
+          sourceTruncated = pptx.sourceTruncated;
+          warnings = pptx.warnings;
+          continuation = pptx.continuation;
+          extractionStatus = sourceTruncated ? "partial" : extracted.trim() ? "complete" : "empty";
+          metadata = {
+            totalSlides: pptx.totalSlides,
+            extractedSlides: pptx.extractedSlides,
+            slideOffset: pptx.slideOffset,
+          };
         } else if (IMAGE_EXTENSIONS.has(ext)) {
           format = "image-ocr";
           if (process.platform !== "darwin") {
@@ -311,9 +724,14 @@ export function createDocumentAndGitTools(deps: BuiltinToolDeps): BuiltinTool[] 
           }
           const ocr = await runAppleVisionOcr(resolved);
           extracted = ocr.text;
+          if (!extracted.trim()) {
+            extractionStatus = "unreadable";
+            warnings = ["OCR completed but detected no readable text in this image."];
+          }
         } else if (PLAIN_TEXT_EXTENSIONS.has(ext) || !ext) {
           extracted = readFileSync(resolved, "utf8");
           format = ext ? ext.slice(1) : "text";
+          if (!extracted.trim()) extractionStatus = "empty";
         } else {
           throw new Error(
             `Unsupported document extension "${ext}". Supported: .pdf, .docx, .xlsx, .pptx, .csv, .txt, .md, .json, and images on macOS.`,
@@ -326,20 +744,24 @@ export function createDocumentAndGitTools(deps: BuiltinToolDeps): BuiltinTool[] 
           40_000,
           Math.max(500, Math.trunc(Number(args.maxChars ?? 16_000) || 16_000)),
         );
-        const slice = safeText.slice(offset, offset + maxChars);
-        const hasMore = offset + slice.length < safeText.length;
+        const page = sliceUtf16Safe(safeText, offset, maxChars);
 
         return JSON.stringify(
           {
             path: resolved,
             format,
             sizeBytes: st.size,
+            extractionStatus,
             totalChars: safeText.length,
-            offset,
-            returnedChars: slice.length,
-            hasMore,
-            ...(hasMore ? { nextOffset: offset + slice.length } : {}),
-            content: slice,
+            offset: page.start,
+            returnedChars: page.slice.length,
+            hasMore: page.hasMore,
+            ...(page.hasMore ? { nextOffset: page.nextOffset } : {}),
+            sourceTruncated,
+            ...(warnings.length > 0 ? { warnings } : {}),
+            ...(continuation ? { continuation } : {}),
+            ...(metadata ? { metadata } : {}),
+            content: page.slice,
           },
           null,
           2,
