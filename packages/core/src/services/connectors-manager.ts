@@ -25,6 +25,11 @@ import { buildAugmentedEnv, readCommandVersion, resolveExecutable } from "../pro
 import { ProbeCache, terminateChildProcess } from "../runtime/resource-guards.js";
 import type { SapBotDatabase } from "../storage/database.js";
 import { registerRuntimeSecretValues } from "../tools/secret-redaction.js";
+import {
+  classifyConnectorHttpStatus,
+  formatConnectorAuthError,
+  readGitHubHttpFailure,
+} from "./connector-auth-status.js";
 import { ExternalOAuthConnectorManager } from "./external-oauth-connector.js";
 import {
   GOOGLE_WORKSPACE_OAUTH_SPEC,
@@ -197,8 +202,11 @@ export class ConnectorsManager {
             name: user.name ?? stored?.name ?? null,
             reposCount: repos.length,
             error: null,
+            authState: "connected",
+            reconnectRequired: false,
           };
         }
+        const authState = classifyConnectorHttpStatus(res.status, res.headers);
         await res.body?.cancel().catch(() => {});
         return {
           cliAvailable,
@@ -208,7 +216,9 @@ export class ConnectorsManager {
           login: stored?.login ?? null,
           name: stored?.name ?? null,
           reposCount: 0,
-          error: `Stored GitHub token returned HTTP ${res.status}`,
+          error: formatConnectorAuthError("GitHub", "status check", res.status, authState, true),
+          authState,
+          reconnectRequired: authState === "expired" || authState === "insufficient_permissions",
         };
       } catch (err) {
         return {
@@ -220,6 +230,8 @@ export class ConnectorsManager {
           name: null,
           reposCount: 0,
           error: err instanceof Error ? err.message : "Failed to reach GitHub API",
+          authState: "provider_unavailable",
+          reconnectRequired: false,
         };
       }
     }
@@ -238,6 +250,8 @@ export class ConnectorsManager {
           name: name || null,
           reposCount: repos.length,
           error: null,
+          authState: "connected",
+          reconnectRequired: false,
         };
       }
     }
@@ -251,7 +265,14 @@ export class ConnectorsManager {
       name: null,
       reposCount: 0,
       error: null,
+      authState: cliAvailable ? "ready" : "disconnected",
+      reconnectRequired: false,
     };
+  }
+
+  private async assertGitHubOk(action: string, res: Response): Promise<void> {
+    if (res.ok) return;
+    throw await readGitHubHttpFailure(action, res, Boolean(this.getActiveGitHubToken()));
   }
 
   async connectGitHub(token: string): Promise<GitHubConnectorStatus> {
@@ -268,8 +289,7 @@ export class ConnectorsManager {
       signal: AbortSignal.timeout(10_000),
     });
     if (!res.ok) {
-      await res.body?.cancel().catch(() => {});
-      throw new Error(`GitHub authentication failed (HTTP ${res.status}).`);
+      throw await readGitHubHttpFailure("authentication", res, false);
     }
     const user = (await res.json()) as { login?: string; name?: string };
     this.db.saveConnectorConfig("github", {
@@ -630,8 +650,7 @@ export class ConnectorsManager {
         signal: AbortSignal.timeout(10_000),
       });
       if (!res.ok) {
-        await res.body?.cancel().catch(() => {});
-        throw new Error(`GitHub repos HTTP ${res.status}`);
+        await this.assertGitHubOk("repository list", res);
       }
       const list = (await res.json()) as Array<{
         full_name?: string;
@@ -703,8 +722,7 @@ export class ConnectorsManager {
         signal: AbortSignal.timeout(10_000),
       });
       if (!res.ok) {
-        await res.body?.cancel().catch(() => {});
-        return [];
+        await this.assertGitHubOk("issue list", res);
       }
       const list = (await res.json()) as Array<{
         number?: number;
@@ -802,7 +820,7 @@ export class ConnectorsManager {
         signal: AbortSignal.timeout(10_000),
       });
       if (!res.ok) {
-        throw new Error(`GitHub issue fetch failed (HTTP ${res.status}).`);
+        await this.assertGitHubOk("issue fetch", res);
       }
       const item = (await res.json()) as {
         number?: number;
@@ -888,7 +906,7 @@ export class ConnectorsManager {
         signal: AbortSignal.timeout(12_000),
       });
       if (!res.ok) {
-        throw new Error(`GitHub create issue failed (HTTP ${res.status}).`);
+        await this.assertGitHubOk("issue create", res);
       }
       const created = (await res.json()) as {
         number?: number;
@@ -955,7 +973,7 @@ export class ConnectorsManager {
         },
       );
       if (!res.ok) {
-        throw new Error(`GitHub list pull requests failed (HTTP ${res.status}).`);
+        await this.assertGitHubOk("pull request list", res);
       }
       const items = (await res.json()) as Array<{
         number?: number;
@@ -1063,7 +1081,7 @@ export class ConnectorsManager {
         }),
       ]);
       if (!prRes.ok) {
-        throw new Error(`GitHub get pull request failed (HTTP ${prRes.status}).`);
+        await this.assertGitHubOk("pull request fetch", prRes);
       }
       const pr = (await prRes.json()) as {
         number?: number;
@@ -1194,7 +1212,7 @@ export class ConnectorsManager {
         signal: AbortSignal.timeout(12_000),
       });
       if (!res.ok) {
-        throw new Error(`GitHub comment creation failed (HTTP ${res.status}).`);
+        await this.assertGitHubOk("comment create", res);
       }
       const created = (await res.json()) as { id?: number; html_url?: string; body?: string };
       return {
@@ -1293,7 +1311,7 @@ export class ConnectorsManager {
         },
       );
       if (!res.ok) {
-        throw new Error(`GitHub code search failed (HTTP ${res.status}).`);
+        await this.assertGitHubOk("code search", res);
       }
       const payload = (await res.json()) as {
         total_count?: number;
@@ -2122,6 +2140,8 @@ export class ConnectorsManager {
       configured: Boolean(apiKey),
       accountLabel: apiKey ? (stored?.accountLabel ?? "Composio API Key") : null,
       error: null,
+      authState: apiKey ? "connected" : "disconnected",
+      reconnectRequired: false,
     };
   }
 
@@ -2198,7 +2218,12 @@ export class ConnectorsManager {
         });
       }
       if (!res.ok) {
-        return { ok: false, actions: [], error: `Composio HTTP ${res.status}` };
+        const authState = classifyConnectorHttpStatus(res.status, res.headers);
+        return {
+          ok: false,
+          actions: [],
+          error: formatConnectorAuthError("Composio", "action list", res.status, authState, true),
+        };
       }
       const data = (await res.json().catch(() => ({}))) as {
         items?: Array<{
@@ -2291,9 +2316,13 @@ export class ConnectorsManager {
       data: payload,
       error: res.ok
         ? null
-        : detail
-          ? `Composio HTTP ${res.status}: ${detail}`
-          : `Composio HTTP ${res.status}`,
+        : formatConnectorAuthError(
+            "Composio",
+            "action",
+            res.status,
+            classifyConnectorHttpStatus(res.status, res.headers),
+            true,
+          ) + (detail ? ` ${detail}` : ""),
     };
   }
 

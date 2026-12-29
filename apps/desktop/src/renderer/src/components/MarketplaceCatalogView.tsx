@@ -4,6 +4,7 @@ import {
   type CapabilityPermissionLevel,
   type CapabilityVerificationStatus,
   type CreateAgentInput,
+  isGitHubConnectorConnected,
   type McpServer,
   type MessagingBridge,
   parseSkillFrontmatter,
@@ -181,7 +182,7 @@ export function MarketplaceCatalogView({
         {
           id: "github",
           name: "GitHub",
-          connected: Boolean(github?.patConfigured || github?.ghAuthenticated),
+          connected: isGitHubConnectorConnected(github),
           detail: github?.login ? `@${github.login}` : "Repos · Issues · PRs · Code Search",
           toolsLabel: "8 tools",
         },

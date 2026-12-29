@@ -3,6 +3,7 @@ import {
   type GitHubConnectorStatus,
   type GitHubDeviceFlowState,
   type GoogleWorkspaceConnectorStatus,
+  isGitHubConnectorConnected,
   type LinkedInConnectorStatus,
   type McpServer,
   REMOTE_OAUTH_MCP_PRESETS,
@@ -806,15 +807,17 @@ export function McpConnectorsSection({
         <View style={{ flex: 1 }}>
           <Text style={styles.kvTitle}>GitHub Connector</Text>
           <Text style={styles.muted}>
-            {ghStatus?.ghAuthenticated || ghStatus?.patConfigured
+            {isGitHubConnectorConnected(ghStatus)
               ? t("Connected as @{login} ({repos} repos)", "Terhubung sebagai @{login} ({repos} repo)", {
-                  login: ghStatus.login ?? "github",
-                  repos: ghStatus.reposCount,
+                  login: ghStatus?.login ?? "github",
+                  repos: ghStatus?.reposCount ?? 0,
                 })
-              : t(
-                  "Not signed in — also automatically used by GitHub MCP",
-                  "Belum login — otomatis dipakai juga oleh GitHub MCP",
-                )}
+              : ghStatus?.error
+                ? ghStatus.error
+                : t(
+                    "Not signed in — also automatically used by GitHub MCP",
+                    "Belum login — otomatis dipakai juga oleh GitHub MCP",
+                  )}
           </Text>
         </View>
         <View style={{ flexDirection: "row", gap: 6 }}>
@@ -825,12 +828,12 @@ export function McpConnectorsSection({
             style={styles.pillBtn}
           >
             <Text style={styles.pillBtnText}>
-              {ghStatus?.ghAuthenticated
+              {isGitHubConnectorConnected(ghStatus) || ghStatus?.patConfigured
                 ? t("Re-authenticate", "Login Ulang")
                 : t("Browser Login", "Login Browser")}
             </Text>
           </MotionPressable>
-          {ghStatus?.ghAuthenticated || ghStatus?.patConfigured ? (
+          {isGitHubConnectorConnected(ghStatus) || ghStatus?.patConfigured ? (
             <MotionPressable
               haptic="light"
               disabled={busyId !== null}
@@ -1003,7 +1006,9 @@ export function McpConnectorsSection({
               ? t("Connected ({email})", "Terhubung ({email})", {
                   email: googleStatus.accountEmail ?? "Google",
                 })
-              : t("Connect Gmail, Drive, Calendar & Docs", "Hubungkan Gmail, Drive, Kalender & Docs")}
+              : googleStatus?.error
+                ? googleStatus.error
+                : t("Connect Gmail, Drive, Calendar & Docs", "Hubungkan Gmail, Drive, Kalender & Docs")}
           </Text>
         </View>
         <View style={{ flexDirection: "row", gap: 6 }}>
@@ -1021,7 +1026,9 @@ export function McpConnectorsSection({
             style={styles.pillBtn}
           >
             <Text style={styles.pillBtnText}>
-              {googleStatus?.connected ? t("Reconnect", "Hubung Ulang") : t("Sign In", "Login")}
+              {googleStatus?.connected || googleStatus?.reconnectRequired
+                ? t("Reconnect", "Hubung Ulang")
+                : t("Sign In", "Login")}
             </Text>
           </MotionPressable>
           {googleStatus?.connected ? (
@@ -1091,7 +1098,9 @@ export function McpConnectorsSection({
               ? t("Connected ({name})", "Terhubung ({name})", {
                   name: linkedinStatus.displayName ?? linkedinStatus.email ?? "LinkedIn",
                 })
-              : t("Connect profile & posting", "Hubungkan profil & posting")}
+              : linkedinStatus?.error
+                ? linkedinStatus.error
+                : t("Connect profile & posting", "Hubungkan profil & posting")}
           </Text>
         </View>
         <View style={{ flexDirection: "row", gap: 6 }}>
@@ -1109,7 +1118,9 @@ export function McpConnectorsSection({
             style={styles.pillBtn}
           >
             <Text style={styles.pillBtnText}>
-              {linkedinStatus?.connected ? t("Reconnect", "Hubung Ulang") : t("Sign In", "Login")}
+              {linkedinStatus?.connected || linkedinStatus?.reconnectRequired
+                ? t("Reconnect", "Hubung Ulang")
+                : t("Sign In", "Login")}
             </Text>
           </MotionPressable>
           {linkedinStatus?.connected ? (

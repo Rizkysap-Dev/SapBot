@@ -3159,6 +3159,17 @@ export const CreateAgentWaitInputSchema = z.object({
 });
 export type CreateAgentWaitInput = z.infer<typeof CreateAgentWaitInputSchema>;
 
+export const ConnectorAuthStateSchema = z.enum([
+  "connected",
+  "disconnected",
+  "expired",
+  "insufficient_permissions",
+  "rate_limited",
+  "provider_unavailable",
+  "ready",
+]);
+export type ConnectorAuthState = z.infer<typeof ConnectorAuthStateSchema>;
+
 export const GitHubConnectorStatusSchema = z.object({
   cliAvailable: z.boolean(),
   cliVersion: z.string().nullable(),
@@ -3168,8 +3179,18 @@ export const GitHubConnectorStatusSchema = z.object({
   name: z.string().nullable(),
   reposCount: z.number().int().nonnegative(),
   error: z.string().nullable(),
+  authState: ConnectorAuthStateSchema.default("disconnected"),
+  reconnectRequired: z.boolean().default(false),
 });
 export type GitHubConnectorStatus = z.infer<typeof GitHubConnectorStatusSchema>;
+
+export function isGitHubConnectorConnected(
+  status: Pick<GitHubConnectorStatus, "ghAuthenticated" | "authState"> | null | undefined,
+): boolean {
+  if (!status) return false;
+  if (status.authState) return status.authState === "connected";
+  return Boolean(status.ghAuthenticated);
+}
 
 export const GitHubDeviceFlowStatusSchema = z.enum(["pending", "completed", "failed", "cancelled"]);
 export type GitHubDeviceFlowStatus = z.infer<typeof GitHubDeviceFlowStatusSchema>;
@@ -3264,6 +3285,8 @@ export const ComposioConnectorStatusSchema = z.object({
   configured: z.boolean(),
   accountLabel: z.string().nullable(),
   error: z.string().nullable(),
+  authState: ConnectorAuthStateSchema.default("disconnected"),
+  reconnectRequired: z.boolean().default(false),
 });
 export type ComposioConnectorStatus = z.infer<typeof ComposioConnectorStatusSchema>;
 
@@ -3332,6 +3355,8 @@ export const GoogleWorkspaceConnectorStatusSchema = z.object({
   expiresAt: z.string().nullable(),
   defaultRedirectUri: z.string(),
   error: z.string().nullable(),
+  authState: ConnectorAuthStateSchema.default("disconnected"),
+  reconnectRequired: z.boolean().default(false),
 });
 export type GoogleWorkspaceConnectorStatus = z.infer<typeof GoogleWorkspaceConnectorStatusSchema>;
 
@@ -3355,6 +3380,8 @@ export const LinkedInConnectorStatusSchema = z.object({
   expiresAt: z.string().nullable(),
   defaultRedirectUri: z.string(),
   error: z.string().nullable(),
+  authState: ConnectorAuthStateSchema.default("disconnected"),
+  reconnectRequired: z.boolean().default(false),
 });
 export type LinkedInConnectorStatus = z.infer<typeof LinkedInConnectorStatusSchema>;
 

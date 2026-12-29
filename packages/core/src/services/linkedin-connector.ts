@@ -48,6 +48,8 @@ export class LinkedInConnectorService {
         expiresAt: null,
         defaultRedirectUri,
         error: null,
+        authState: "disconnected",
+        reconnectRequired: false,
       };
     }
 
@@ -91,6 +93,14 @@ export class LinkedInConnectorService {
         (isExpiredWithoutRefresh
           ? "LinkedIn OAuth token expired (60-day lifetime). Please reconnect."
           : null),
+      authState: isExpiredWithoutRefresh
+        ? "expired"
+        : current.accessToken
+          ? "connected"
+          : current.clientId
+            ? "ready"
+            : "disconnected",
+      reconnectRequired: isExpiredWithoutRefresh,
     };
   }
 
