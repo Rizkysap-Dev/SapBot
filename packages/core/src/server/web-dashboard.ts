@@ -208,6 +208,9 @@ const state = {
   wsConnectSeq: 0,
   wsReconnectTimer: null,
   wsReconnectAttempts: 0,
+  wsHeartbeatTimer: null,
+  wsPongTimer: null,
+  wsLastSequence: 0,
   estopEngaged: false,
   estopBusy: false,
   overview: null,
@@ -1066,7 +1069,38 @@ function updateWsUi(status, attempt = 0) {
   }
 }
 
+function stopWsHeartbeat() {
+  clearInterval(state.wsHeartbeatTimer);
+  clearTimeout(state.wsPongTimer);
+  state.wsHeartbeatTimer = null;
+  state.wsPongTimer = null;
+}
+
+function startWsHeartbeat(ws) {
+  stopWsHeartbeat();
+  state.wsHeartbeatTimer = setInterval(() => {
+    if (state.ws !== ws || ws.readyState !== 1) return;
+    try { ws.send("ping"); } catch {}
+    clearTimeout(state.wsPongTimer);
+    state.wsPongTimer = setTimeout(() => {
+      if (state.ws === ws) {
+        try { ws.close(); } catch {}
+      }
+    }, 10000);
+  }, 20000);
+}
+
+function reconcileDashboardAfterReconnect() {
+  state.streamingByThread = {};
+  state.channelStreamingByChannel = {};
+  void loadAgentsAndChannels();
+  void loadOverviewAndBriefs();
+  if (state.selectedThreadId) void loadThreadMessages(state.selectedThreadId, true);
+  if (state.selectedChannelId) void loadChannelMessages(state.selectedChannelId, true);
+}
+
 function closeWebSocket() {
+  stopWsHeartbeat();
   const ws = state.ws;
   if (!ws) return;
   state.ws = null;
@@ -1107,24 +1141,43 @@ async function connectWebSocket() {
       state.wsReconnectTimer = null;
       state.wsReconnectAttempts = 0;
       updateWsUi("live");
+      startWsHeartbeat(ws);
+      reconcileDashboardAfterReconnect();
     };
     ws.onmessage = (ev) => {
       if (state.ws !== ws) return;
+      if (ev.data === "pong") {
+        clearTimeout(state.wsPongTimer);
+        state.wsPongTimer = null;
+        return;
+      }
       try {
-        handleWsEvent(JSON.parse(ev.data));
+        const event = JSON.parse(ev.data);
+        if (typeof event?.sequence === "number") {
+          if (state.wsLastSequence && event.sequence > state.wsLastSequence + 1) {
+            reconcileDashboardAfterReconnect();
+          }
+          state.wsLastSequence = event.sequence;
+        }
+        handleWsEvent(event);
       } catch {}
     };
     ws.onclose = (ev) => {
       if (state.ws !== ws) return;
       state.ws = null;
+      stopWsHeartbeat();
       if (ev.code === 4001 || !state.token) {
-        updateWsUi("http");
+        disconnectSession("Session expired or unauthorized. Please sign in again.");
         return;
       }
       scheduleWsReconnect(seq);
     };
   } catch (err) {
     if (!isCurrent()) return;
+    if (err.status === 401) {
+      disconnectSession("Session expired or unauthorized. Please sign in again.");
+      return;
+    }
     if (err.status >= 400 && err.status < 500 && err.status !== 408 && err.status !== 429) {
       updateWsUi("http");
       return;
@@ -1249,6 +1302,26 @@ function handleWsEvent(event) {
       void selectChannel(state.channels[0]?.id || null);
     }
     if (state.activeNav === "channels") renderChannels();
+  } else if (event.type === "estop.updated" && event.status) {
+    state.estopEngaged = Boolean(event.status.engaged);
+    updateEstopBanner();
+  } else if (event.type === "turn.error") {
+    showToast(event.error || event.message || "Turn failed.");
+  } else if (event.type === "agent.upserted" || event.type === "agent.deleted") {
+    void loadAgentsAndChannels();
+  } else if (event.type === "thread.upserted") {
+    if (event.thread?.agentId === state.selectedAgentId && state.selectedAgentId) {
+      const agentId = state.selectedAgentId;
+      void api("GET", "/api/agents/" + encodeURIComponent(agentId) + "/threads")
+        .then((tRes) => {
+          if (state.selectedAgentId !== agentId || !Array.isArray(tRes.threads)) return;
+          state.threads = tRes.threads;
+          if (state.activeNav === "chat") renderChat();
+        })
+        .catch(() => {});
+    }
+  } else if (event.type === "issue.upserted") {
+    if (state.activeNav === "kanban") void loadKanban();
   }
 }
 
@@ -2842,13 +2915,17 @@ function renderChat() {
           content: base64,
           isText: false,
         });
-        if (res.attachment?.filePath) {
+        const stagedPath = res.attachment?.path || res.attachment?.filePath || "";
+        const stagedName = res.attachment?.name || res.attachment?.fileName || file.name;
+        if (stagedPath) {
           draft.attachments.push({
-            fileName: res.attachment.fileName || file.name,
-            filePath: res.attachment.filePath,
+            fileName: stagedName,
+            filePath: stagedPath,
           });
           renderStagedAttachmentsStrip();
           showToast("Attached " + file.name);
+        } else {
+          showToast("Attachment upload did not return a file path.");
         }
       } catch (err) {
         showToast(err.message);
@@ -3715,12 +3792,16 @@ function renderChannels() {
           content: base64,
           isText: false,
         });
-        if (res.attachment?.filePath) {
+        const stagedPath = res.attachment?.path || res.attachment?.filePath || "";
+        const stagedName = res.attachment?.name || res.attachment?.fileName || file.name;
+        if (stagedPath) {
           draft.attachments.push({
-            fileName: res.attachment.fileName || file.name,
-            filePath: res.attachment.filePath,
+            fileName: stagedName,
+            filePath: stagedPath,
           });
           renderChannels();
+        } else {
+          showToast("Attachment upload did not return a file path.");
         }
       } catch (err) {
         showToast(err.message);
@@ -6255,7 +6336,15 @@ async function toggleEstopAction(forceRelease = false) {
 }
 
 function wireEvents() {
-  document.addEventListener("visibilitychange", markVisibleChannelRead);
+  document.addEventListener("visibilitychange", () => {
+    markVisibleChannelRead();
+    if (document.visibilityState === "visible" && state.token && !state.ws) void connectWebSocket();
+  });
+  if (typeof window.addEventListener === "function") {
+    window.addEventListener("online", () => {
+      if (state.token && !state.ws) void connectWebSocket();
+    });
+  }
   setTheme(localStorage.getItem(STORAGE_THEME_KEY) === "light" ? "light" : "dark");
 
   const menuBtn = $("menu-toggle-btn");

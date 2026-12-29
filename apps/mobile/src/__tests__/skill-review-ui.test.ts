@@ -12,5 +12,8 @@ describe("Skill Review UI on Mobile", () => {
     expect(src).toContain("Confirm archive");
     expect(src).toContain("listSkillOverlapPairs");
     expect(src).toContain("confirm: true");
+    expect(src).toContain("sessionAdminPin");
+    expect(src.includes("idx") && src.includes("line") && src.includes("diffLines")).toBe(true);
+    expect(src).toMatch(/key=\{`\$\{idx\}-\$\{line\}`\}/);
   });
 });

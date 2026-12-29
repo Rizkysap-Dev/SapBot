@@ -112,7 +112,7 @@ describe("Mobile socket recovery", () => {
 
   it("does not downgrade or retry rejected device credentials", async () => {
     const { client, timers, sockets } = setup();
-    globalThis.fetch = (async () => Response.json({ error: "revoked" }, { status: 403 })) as typeof fetch;
+    globalThis.fetch = (async () => Response.json({ error: "revoked" }, { status: 401 })) as typeof fetch;
     const errors: string[] = [];
     const stop = client.connectWebSocket(
       () => {},
@@ -123,6 +123,22 @@ describe("Mobile socket recovery", () => {
     expect(errors).toEqual(["revoked"]);
     expect(sockets).toHaveLength(0);
     expect(timers.size).toBe(0);
+    stop();
+  });
+
+  it("retries Private LAN HTTP 403 ticket failures without treating them as revoked tokens", async () => {
+    const { client, timers, sockets } = setup();
+    globalThis.fetch = (async () => Response.json({ error: "forbidden" }, { status: 403 })) as typeof fetch;
+    const errors: string[] = [];
+    const stop = client.connectWebSocket(
+      () => {},
+      undefined,
+      (reason) => errors.push(reason),
+    );
+    await flush();
+    expect(errors).toEqual([]);
+    expect(sockets).toHaveLength(0);
+    expect(timers.size).toBe(1);
     stop();
   });
 

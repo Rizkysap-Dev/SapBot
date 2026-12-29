@@ -1640,11 +1640,14 @@ export class SapBotMobileClient {
         if (!ticket) return scheduleReconnect();
       } catch (err) {
         if (closedByCaller) return;
-        if (err instanceof BridgeHttpError && (err.status === 401 || err.status === 403)) {
+        if (err instanceof BridgeHttpError && err.status === 401) {
           closedByCaller = true;
           onStateChange?.("error");
           onTerminalAuthError?.(err.message || "Sesi atau token perangkat tidak valid. Silakan masuk ulang.");
           return;
+        }
+        if (err instanceof BridgeHttpError && err.status === 403) {
+          return scheduleReconnect();
         }
         // Only a legacy host without the ticket endpoint accepts first-frame authentication.
         if (!(err instanceof BridgeHttpError && err.status === 404)) return scheduleReconnect();

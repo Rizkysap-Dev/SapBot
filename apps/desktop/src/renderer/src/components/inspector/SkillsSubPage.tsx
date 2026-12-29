@@ -104,6 +104,7 @@ export function SkillsSubPage({ skills, agentId, allAgents = [], onReloadSkills 
             <div key={`${pair.leftPath}:${pair.rightPath}`} className="space-y-1">
               <div className="text-[11px] text-[var(--k3-text-secondary)]">
                 {pair.leftName} ↔ {pair.rightName} · {pair.overlapPercent}% overlap
+                {pair.leftSlug || pair.rightSlug ? ` · ${pair.leftSlug} / ${pair.rightSlug}` : ""}
               </div>
               <button
                 type="button"
@@ -133,13 +134,13 @@ export function SkillsSubPage({ skills, agentId, allAgents = [], onReloadSkills 
               <div>
                 {t("Archive", "Arsipkan")}: {mergePreview.archiveName}
               </div>
-              {mergePreview.diffLines.map((line) => (
-                <div key={line} className="font-mono text-[10px] text-[var(--k3-text-tertiary)]">
+              {mergePreview.diffLines.map((line, idx) => (
+                <div key={`${idx}-${line}`} className="font-mono text-[10px] text-[var(--k3-text-tertiary)]">
                   {line}
                 </div>
               ))}
               {mergePreview.blockReason ? (
-                <div className="text-amber-300">{mergePreview.blockReason}</div>
+                <div className="text-[var(--k3-warn)]">{mergePreview.blockReason}</div>
               ) : (
                 <button
                   type="button"

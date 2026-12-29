@@ -101,7 +101,7 @@ export function WorkflowRunTimeline({
           ) : pendingDelivery ? (
             <span
               role="status"
-              className="inline-flex items-center rounded-[8px] border border-amber-400/35 bg-amber-500/10 px-2.5 py-1 text-[11px] font-medium text-amber-200"
+              className="inline-flex items-center rounded-[8px] border border-amber-400/35 bg-amber-500/10 px-2.5 py-1 text-[11px] font-medium text-[var(--k3-warn)]"
             >
               {t("Awaiting delivery", "Menunggu pengiriman")}
             </span>

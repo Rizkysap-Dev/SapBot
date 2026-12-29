@@ -262,7 +262,7 @@ export function PermissionsSubPage({ agent, isRemoteHost, onUpdateAgent }: Permi
             }}
           />
           {providerCaps.policyEnforcementScope !== "full" && (
-            <div className="mt-2.5 rounded-xl border border-amber-500/25 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-100/90">
+            <div className="mt-2.5 rounded-xl border border-amber-500/25 bg-amber-500/10 px-3 py-2 text-[11px] text-[var(--k3-text-primary)]">
               <span className="font-semibold">
                 {providerDesc?.displayName ?? agent.providerId} (
                 {providerCaps.policyEnforcementScope === "native-with-cli"

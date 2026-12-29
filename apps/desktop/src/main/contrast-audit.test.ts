@@ -194,6 +194,11 @@ describe("Desktop & Hosted Web Console WCAG 2.1 contrast audit", () => {
             `${rel}:${i + 1} pairs bright solid fill with theme-remapped text-zinc/slate/gray-950 (turns white in Light Mode; use text-[#090A0C])`,
           );
         }
+        if (/\bbg-rose-950\b/.test(line) && /\btext-rose-1(?:00|50)\b/.test(line)) {
+          violations.push(
+            `${rel}:${i + 1} uses dark-only bg-rose-950 with light rose text (fails Light Mode contrast)`,
+          );
+        }
       }
     }
 

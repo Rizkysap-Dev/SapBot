@@ -2714,7 +2714,15 @@ export class DesktopRemoteManager {
     const response = (await this.#requestOnProfile(profile, {
       method: "POST",
       path: "/api/bundle/import",
-      body: isZip ? rawBuf : JSON.parse(rawBuf.toString("utf8")),
+      body: isZip
+        ? rawBuf
+        : (() => {
+            try {
+              return JSON.parse(rawBuf.toString("utf8"));
+            } catch {
+              throw new Error("Bundle JSON is invalid.");
+            }
+          })(),
       timeoutMs: 90_000,
     })) as { result?: BundleImportResult };
 

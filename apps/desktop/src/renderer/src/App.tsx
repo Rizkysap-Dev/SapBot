@@ -695,7 +695,11 @@ export function App() {
     setProviderAccounts(acctList);
   }, []);
 
+  const switchSeqRef = useRef(0);
   const reloadForServerSwitch = useCallback(async () => {
+    const seq = ++switchSeqRef.current;
+    setAgents([]);
+    setChannels([]);
     setThreads([]);
     setMessages([]);
     setQueueItems([]);
@@ -704,8 +708,12 @@ export function App() {
     setGovernanceDrafts([]);
     setReviewingGovernanceDraft(null);
     setSelectedThreadId(null);
+    setSelectedAgentId(null);
+    setSelectedChannelId(null);
+    setBridgeInfo(null);
     try {
       const [nextAgents] = await Promise.all([window.sapbot.listAgents(), loadMetadata()]);
+      if (seq !== switchSeqRef.current) return;
       setAgents(nextAgents);
       setSelectedChannelId(null);
       const firstAgent = nextAgents[0] ?? null;
@@ -713,6 +721,7 @@ export function App() {
       setSelectedThreadId(firstAgent?.activeThreadId ?? null);
       setBannerError(null);
     } catch (err) {
+      if (seq !== switchSeqRef.current) return;
       setBannerError(err instanceof Error ? err.message : "Failed to reload active server workspace.");
     }
   }, [loadMetadata]);
@@ -3014,7 +3023,7 @@ export function App() {
           {estopStatus?.engaged && (
             <div
               role="status"
-              className="flex items-center justify-between gap-3 rounded-2xl border border-rose-400/40 bg-rose-950 px-4 py-2 text-xs text-rose-100"
+              className="flex items-center justify-between gap-3 rounded-2xl border border-rose-500/40 bg-rose-500/15 px-4 py-2 text-xs text-[var(--k3-text-primary)]"
             >
               <span>
                 {t(
@@ -3039,7 +3048,7 @@ export function App() {
           {bannerError && (
             <div
               role="alert"
-              className="flex items-center justify-between gap-3 rounded-2xl border border-rose-500/40 bg-rose-950/75 px-4 py-2 text-xs text-rose-100 shadow-lg"
+              className="flex items-center justify-between gap-3 rounded-2xl border border-rose-500/40 bg-rose-500/15 px-4 py-2 text-xs text-[var(--k3-text-primary)] shadow-lg"
             >
               <span>{bannerError}</span>
               <div className="flex shrink-0 items-center gap-1.5">

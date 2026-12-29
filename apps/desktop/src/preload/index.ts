@@ -732,8 +732,42 @@ const remoteControlApi: SapBotRemoteControlApi = {
       body: all ? { all: true } : {},
     })) as AdminUnlockStatus;
   },
-  exportBundleFile: () => ipcRenderer.invoke(IPC_CHANNELS.remoteExportBundleFile),
-  importBundleFile: () => ipcRenderer.invoke(IPC_CHANNELS.remoteImportBundleFile),
+  exportBundleFile: async () => {
+    try {
+      return await ipcRenderer.invoke(IPC_CHANNELS.remoteExportBundleFile);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (!/admin pin/i.test(msg) || !adminPinPrompter) throw err;
+      preloadSessionAdminPin = null;
+      const result = await adminPinPrompter({
+        profileId: "remote",
+        profileName: "Remote VPS",
+        method: "GET",
+        path: "/api/bundle/export",
+        error: msg,
+      });
+      if (!result?.pin?.trim()) throw err;
+      return await ipcRenderer.invoke(IPC_CHANNELS.remoteExportBundleFile);
+    }
+  },
+  importBundleFile: async () => {
+    try {
+      return await ipcRenderer.invoke(IPC_CHANNELS.remoteImportBundleFile);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (!/admin pin/i.test(msg) || !adminPinPrompter) throw err;
+      preloadSessionAdminPin = null;
+      const result = await adminPinPrompter({
+        profileId: "remote",
+        profileName: "Remote VPS",
+        method: "POST",
+        path: "/api/bundle/import",
+        error: msg,
+      });
+      if (!result?.pin?.trim()) throw err;
+      return await ipcRenderer.invoke(IPC_CHANNELS.remoteImportBundleFile);
+    }
+  },
   pullFullBackupToLocal: async (input) => {
     const initialPin = input?.adminPin?.trim() || undefined;
     try {

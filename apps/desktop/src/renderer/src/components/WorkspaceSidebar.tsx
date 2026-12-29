@@ -763,7 +763,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
                 void onClearAgentError(agent.id);
               }}
               aria-label={t(`Dismiss error for ${agent.name}`, `Tutup notifikasi error untuk ${agent.name}`)}
-              className="rounded-lg p-1 text-amber-300/80 transition hover:bg-amber-500/20 hover:text-amber-100"
+              className="rounded-lg p-1 text-[var(--k3-warn)] transition hover:bg-amber-500/20"
             >
               <X className="h-3.5 w-3.5" />
             </button>

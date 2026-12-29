@@ -15,11 +15,14 @@ function dashboard() {
     onmessage: ((event: { data: string }) => void) | null = null;
     onclose: ((event: { code: number }) => void) | null = null;
     closed = false;
+    readyState = 1;
     constructor(public url: string) {
       sockets.push(this);
     }
+    send() {}
     close() {
       this.closed = true;
+      this.readyState = 3;
       this.onclose?.({ code: 1000 });
     }
   }
@@ -28,6 +31,11 @@ function dashboard() {
     wsConnectSeq: 0,
     wsReconnectAttempts: 0,
     wsReconnectTimer: null,
+    wsHeartbeatTimer: null,
+    wsPongTimer: null,
+    wsLastSequence: 0,
+    streamingByThread: {},
+    channelStreamingByChannel: {},
     ws: null,
     chatDrafts: new Map(),
     channelDrafts: new Map(),
@@ -41,7 +49,7 @@ function dashboard() {
   const code = [
     source("async function api(", "async function downloadMediaFile("),
     source("function disconnectSession(", "function updateWsUi("),
-    source("function closeWebSocket(", "function handleWsEvent("),
+    source("function stopWsHeartbeat(", "function handleWsEvent("),
     "({connectWebSocket,disconnectSession})",
   ].join("\n");
   const noop = () => {};
@@ -57,6 +65,15 @@ function dashboard() {
       return id;
     },
     clearTimeout: (timer: number) => timers.delete(timer),
+    setInterval: (run: () => void, delay: number) => {
+      timers.set(++id, { run, delay });
+      return id;
+    },
+    clearInterval: (timer: number) => timers.delete(timer),
+    loadAgentsAndChannels: async () => {},
+    loadOverviewAndBriefs: async () => {},
+    loadThreadMessages: async () => {},
+    loadChannelMessages: async () => {},
     resetMemoryCorrection: noop,
     setDrawerOpen: noop,
     showAuthError: noop,
@@ -94,13 +111,13 @@ describe("Hosted Web Console socket lifecycle", () => {
     onmessage?.({ data: '{"type":"stale"}' });
     onopen?.();
     next.onmessage?.({ data: '{"type":"current"}' });
-    assert.equal(web.timers.size, 0);
+    assert.equal(web.timers.size, 1);
     assert.deepEqual(web.statuses, ["live", "live"]);
     assert.equal(web.events.length, 1);
     assert.equal(JSON.stringify(web.events[0]), '{"type":"current"}');
     next.onclose?.({ code: 4001 });
     assert.equal(web.timers.size, 0);
-    assert.equal(web.statuses.at(-1), "http");
+    assert.equal(web.state.token, "");
   });
 
   it("ignores stale tickets, including a delayed 401, and cancels connections at sign-out", async () => {
@@ -152,7 +169,7 @@ describe("Hosted Web Console socket lifecycle", () => {
     const ws = await web.open();
     stale?.run();
     assert.equal(web.tickets.length, 0);
-    assert.equal(web.timers.size, 0);
+    assert.equal(web.timers.size, 1);
     ws.onclose?.({ code: 1006 });
     assert.equal(web.state.wsReconnectAttempts, 1);
     const retry = Array.from(web.timers.values())[0];
@@ -163,5 +180,13 @@ describe("Hosted Web Console socket lifecycle", () => {
     web.reply(503);
     await new Promise((resolve) => setImmediate(resolve));
     assert.equal(web.timers.size, 0);
+  });
+
+  it("stages attachments from host path and name fields", async () => {
+    const { WEB_DASHBOARD_JS } = await import("./web-dashboard.js");
+    assert.match(WEB_DASHBOARD_JS, /res\.attachment\?\.path \|\| res\.attachment\?\.filePath/);
+    assert.match(WEB_DASHBOARD_JS, /res\.attachment\?\.name \|\| res\.attachment\?\.fileName/);
+    assert.match(WEB_DASHBOARD_JS, /ws\.send\("ping"\)/);
+    assert.match(WEB_DASHBOARD_JS, /event\.type === "estop.updated"/);
   });
 });

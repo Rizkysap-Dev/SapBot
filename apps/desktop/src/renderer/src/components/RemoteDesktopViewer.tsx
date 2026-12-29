@@ -1077,8 +1077,8 @@ export function RemoteDesktopViewer({
   }
 
   const rootClassName = fullscreen
-    ? "fixed inset-0 z-50 flex flex-col bg-[var(--k3-bg-sidebar)] text-[var(--k3-text-primary)]"
-    : "flex h-full min-h-0 w-full min-w-0 flex-1 flex-col overflow-hidden";
+    ? "sapbot-always-dark fixed inset-0 z-50 flex flex-col bg-[var(--k3-bg-sidebar)] text-[var(--k3-text-primary)]"
+    : "sapbot-always-dark flex h-full min-h-0 w-full min-w-0 flex-1 flex-col overflow-hidden";
   const isClientMac = isDarwinPlatform();
 
   const viewerContent = (
@@ -1362,7 +1362,7 @@ export function RemoteDesktopViewer({
         {errorText && !pinRequired && hasMedia && (
           <div
             role="alert"
-            className="pointer-events-auto absolute top-2.5 left-1/2 z-20 flex max-w-lg -translate-x-1/2 items-center gap-2 rounded-xl border border-rose-500/45 bg-rose-950/90 px-3 py-1.5 text-[11px] text-rose-100 shadow-lg backdrop-blur-md"
+            className="pointer-events-auto absolute top-2.5 left-1/2 z-20 flex max-w-lg -translate-x-1/2 items-center gap-2 rounded-xl border border-rose-500/45 bg-rose-500/20 px-3 py-1.5 text-[11px] text-[var(--k3-text-primary)] shadow-lg backdrop-blur-md"
           >
             <ShieldAlert className="h-3.5 w-3.5 shrink-0 text-rose-300" />
             <span className="min-w-0 flex-1 truncate" title={errorText}>

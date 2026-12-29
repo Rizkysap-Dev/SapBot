@@ -9,7 +9,7 @@ import {
   REMOTE_OAUTH_MCP_PRESETS,
 } from "@sapbot/contracts";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { Linking, Text, TextInput, View } from "react-native";
+import { AppState, Linking, Text, TextInput, View } from "react-native";
 import type { SapBotMobileClient } from "../../client";
 import { useHost } from "../../context/HostContext";
 import { useI18n } from "../../i18n";
@@ -179,6 +179,13 @@ export function McpConnectorsSection({
   }, [loadData]);
 
   useEffect(() => {
+    const sub = AppState.addEventListener("change", (nextState) => {
+      if (nextState === "active") void loadData();
+    });
+    return () => sub.remove();
+  }, [loadData]);
+
+  useEffect(() => {
     if (!client || !ghFlow || ghFlow.status !== "pending") return;
     const session = hostSessionRef.current;
     let active = true;
@@ -247,7 +254,12 @@ export function McpConnectorsSection({
         while (isCurrentSession(session) && oauthPollGenRef.current === myGen && Date.now() < deadline) {
           await new Promise<void>((resolve) => setTimeout(() => resolve(), 1500));
           if (!isCurrentSession(session) || oauthPollGenRef.current !== myGen) return;
-          const latest = await client.getMcpOAuthFlow(flow.flowId);
+          let latest = null;
+          try {
+            latest = await client.getMcpOAuthFlow(flow.flowId);
+          } catch {
+            continue;
+          }
           if (!latest || !isCurrentSession(session) || oauthPollGenRef.current !== myGen) continue;
           if (latest.status === "completed") {
             await client.toggleMcpServer(srv.id, true, pin).catch(() => null);
@@ -447,7 +459,12 @@ export function McpConnectorsSection({
         while (isCurrentSession(session) && oauthPollGenRef.current === myGen && Date.now() < deadline) {
           await new Promise<void>((resolve) => setTimeout(() => resolve(), 1500));
           if (!isCurrentSession(session) || oauthPollGenRef.current !== myGen) return;
-          const latest = await client.getConnectorOAuthFlow(flow.flowId);
+          let latest = null;
+          try {
+            latest = await client.getConnectorOAuthFlow(flow.flowId);
+          } catch {
+            continue;
+          }
           if (!latest || !isCurrentSession(session) || oauthPollGenRef.current !== myGen) continue;
           if (latest.status === "completed") {
             await loadData();
@@ -1087,6 +1104,47 @@ export function McpConnectorsSection({
               fontSize: 13,
             }}
           />
+          <MotionPressable
+            haptic="medium"
+            disabled={busyId !== null}
+            onPress={() => {
+              const session = hostSessionRef.current;
+              if (!acquireBusy(session, "google-save")) return;
+              if (!googleClientId.trim()) {
+                setNotice(
+                  tRef.current(
+                    "Enter the Google Client ID to save configuration.",
+                    "Masukkan Google Client ID untuk menyimpan konfigurasi.",
+                  ),
+                );
+                releaseBusy(session);
+                return;
+              }
+              void client
+                .configureGoogleWorkspace(
+                  {
+                    clientId: googleClientId.trim(),
+                    ...(googleClientSecret.trim() ? { clientSecret: googleClientSecret.trim() } : {}),
+                  },
+                  pin,
+                )
+                .then((updated) => {
+                  if (!isCurrentSession(session)) return;
+                  setGoogleStatus(updated);
+                  setGoogleClientSecret("");
+                  setNotice(
+                    tRef.current("Google Workspace config saved.", "Konfigurasi Google Workspace disimpan."),
+                  );
+                })
+                .catch((err) =>
+                  handleActionError(err, tRef.current("Save failed.", "Gagal menyimpan."), session),
+                )
+                .finally(() => releaseBusy(session));
+            }}
+            style={styles.pillBtn}
+          >
+            <Text style={styles.pillBtnText}>{t("Save Config", "Simpan Konfigurasi")}</Text>
+          </MotionPressable>
         </View>
       ) : null}
 
@@ -1179,6 +1237,45 @@ export function McpConnectorsSection({
               fontSize: 13,
             }}
           />
+          <MotionPressable
+            haptic="medium"
+            disabled={busyId !== null}
+            onPress={() => {
+              const session = hostSessionRef.current;
+              if (!acquireBusy(session, "linkedin-save")) return;
+              if (!linkedinClientId.trim()) {
+                setNotice(
+                  tRef.current(
+                    "Enter the LinkedIn Client ID to save configuration.",
+                    "Masukkan LinkedIn Client ID untuk menyimpan konfigurasi.",
+                  ),
+                );
+                releaseBusy(session);
+                return;
+              }
+              void client
+                .configureLinkedIn(
+                  {
+                    clientId: linkedinClientId.trim(),
+                    ...(linkedinClientSecret.trim() ? { clientSecret: linkedinClientSecret.trim() } : {}),
+                  },
+                  pin,
+                )
+                .then((updated) => {
+                  if (!isCurrentSession(session)) return;
+                  setLinkedinStatus(updated);
+                  setLinkedinClientSecret("");
+                  setNotice(tRef.current("LinkedIn config saved.", "Konfigurasi LinkedIn disimpan."));
+                })
+                .catch((err) =>
+                  handleActionError(err, tRef.current("Save failed.", "Gagal menyimpan."), session),
+                )
+                .finally(() => releaseBusy(session));
+            }}
+            style={styles.pillBtn}
+          >
+            <Text style={styles.pillBtnText}>{t("Save Config", "Simpan Konfigurasi")}</Text>
+          </MotionPressable>
         </View>
       ) : null}
     </View>
