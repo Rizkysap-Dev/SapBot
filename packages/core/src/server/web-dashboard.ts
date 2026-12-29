@@ -206,6 +206,7 @@ const state = {
   inspectorCollapsed: false,
   ws: null,
   wsConnectSeq: 0,
+  wsHasConnectedOnce: false,
   wsReconnectTimer: null,
   wsReconnectAttempts: 0,
   wsHeartbeatTimer: null,
@@ -1024,7 +1025,9 @@ function disconnectSession(reason) {
   sessionStorage.removeItem(STORAGE_TOKEN_KEY);
   setDrawerOpen(false);
   state.wsConnectSeq += 1;
+  state.wsHasConnectedOnce = false;
   state.wsReconnectAttempts = 0;
+  state.wsLastSequence = 0;
   clearTimeout(state.wsReconnectTimer);
   state.wsReconnectTimer = null;
   closeWebSocket();
@@ -1142,7 +1145,11 @@ async function connectWebSocket() {
       state.wsReconnectAttempts = 0;
       updateWsUi("live");
       startWsHeartbeat(ws);
-      reconcileDashboardAfterReconnect();
+      const isReconnect = Boolean(state.wsHasConnectedOnce);
+      state.wsHasConnectedOnce = true;
+      if (isReconnect) {
+        reconcileDashboardAfterReconnect();
+      }
     };
     ws.onmessage = (ev) => {
       if (state.ws !== ws) return;
@@ -1306,6 +1313,12 @@ function handleWsEvent(event) {
     state.estopEngaged = Boolean(event.status.engaged);
     updateEstopBanner();
   } else if (event.type === "turn.error") {
+    if (event.threadId) {
+      delete state.streamingByThread[event.threadId];
+      if (event.threadId === state.selectedThreadId && state.activeNav === "chat") {
+        renderChatMessagesOnly();
+      }
+    }
     showToast(event.error || event.message || "Turn failed.");
   } else if (event.type === "agent.upserted" || event.type === "agent.deleted") {
     void loadAgentsAndChannels();

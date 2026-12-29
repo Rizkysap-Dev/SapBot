@@ -29,16 +29,26 @@ function dashboard() {
   const state = {
     token: "test",
     wsConnectSeq: 0,
+    wsHasConnectedOnce: false,
     wsReconnectAttempts: 0,
     wsReconnectTimer: null,
     wsHeartbeatTimer: null,
     wsPongTimer: null,
     wsLastSequence: 0,
-    streamingByThread: {},
-    channelStreamingByChannel: {},
+    streamingByThread: {} as Record<string, Record<string, string>>,
+    channelStreamingByChannel: {} as Record<string, Record<string, unknown>>,
+    selectedThreadId: null as string | null,
+    selectedChannelId: null as string | null,
+    activeNav: "chat",
     ws: null,
     chatDrafts: new Map(),
     channelDrafts: new Map(),
+  };
+  const reconcileCalls = {
+    agentsAndChannels: 0,
+    overviewAndBriefs: 0,
+    threadMessages: [] as string[],
+    channelMessages: [] as string[],
   };
   const source = (from: string, to: string) => {
     const start = WEB_DASHBOARD_JS.indexOf(from);
@@ -70,10 +80,18 @@ function dashboard() {
       return id;
     },
     clearInterval: (timer: number) => timers.delete(timer),
-    loadAgentsAndChannels: async () => {},
-    loadOverviewAndBriefs: async () => {},
-    loadThreadMessages: async () => {},
-    loadChannelMessages: async () => {},
+    loadAgentsAndChannels: async () => {
+      reconcileCalls.agentsAndChannels += 1;
+    },
+    loadOverviewAndBriefs: async () => {
+      reconcileCalls.overviewAndBriefs += 1;
+    },
+    loadThreadMessages: async (threadId: string) => {
+      reconcileCalls.threadMessages.push(threadId);
+    },
+    loadChannelMessages: async (channelId: string) => {
+      reconcileCalls.channelMessages.push(channelId);
+    },
     resetMemoryCorrection: noop,
     setDrawerOpen: noop,
     showAuthError: noop,
@@ -96,7 +114,7 @@ function dashboard() {
     ws.onopen?.();
     return ws;
   };
-  return { ...client, open, reply, timers, events, sockets, tickets, statuses, state };
+  return { ...client, open, reply, timers, events, sockets, tickets, statuses, state, reconcileCalls };
 }
 
 describe("Hosted Web Console socket lifecycle", () => {
@@ -188,5 +206,74 @@ describe("Hosted Web Console socket lifecycle", () => {
     assert.match(WEB_DASHBOARD_JS, /res\.attachment\?\.name \|\| res\.attachment\?\.fileName/);
     assert.match(WEB_DASHBOARD_JS, /ws\.send\("ping"\)/);
     assert.match(WEB_DASHBOARD_JS, /event\.type === "estop.updated"/);
+  });
+
+  it("only reconciles on actual reconnects via wsHasConnectedOnce and resets on sign-out", async () => {
+    const web = dashboard();
+    web.state.selectedThreadId = "thread-1";
+    web.state.selectedChannelId = "chan-1";
+    web.state.streamingByThread = { "thread-1": { "msg-1": "partial" } };
+
+    // First open after page boot must not trigger duplicate reconciliation.
+    assert.equal(web.state.wsHasConnectedOnce, false);
+    await web.open();
+    assert.equal(web.state.wsHasConnectedOnce, true);
+    assert.equal(web.reconcileCalls.agentsAndChannels, 0);
+    assert.equal(web.reconcileCalls.overviewAndBriefs, 0);
+    assert.deepEqual(web.reconcileCalls.threadMessages, []);
+    assert.deepEqual(web.reconcileCalls.channelMessages, []);
+    assert.deepEqual(web.state.streamingByThread, { "thread-1": { "msg-1": "partial" } });
+
+    // Reconnect open reconciles state and clears stale streaming drafts.
+    await web.open();
+    assert.equal(web.reconcileCalls.agentsAndChannels, 1);
+    assert.equal(web.reconcileCalls.overviewAndBriefs, 1);
+    assert.deepEqual(web.reconcileCalls.threadMessages, ["thread-1"]);
+    assert.deepEqual(web.reconcileCalls.channelMessages, ["chan-1"]);
+    assert.deepEqual(Object.keys(web.state.streamingByThread), []);
+
+    // Signing out resets wsHasConnectedOnce so the next fresh session does not reconcile on first open.
+    web.disconnectSession();
+    assert.equal(web.state.wsHasConnectedOnce, false);
+    web.state.token = "fresh-token";
+    await web.open();
+    assert.equal(web.state.wsHasConnectedOnce, true);
+    assert.equal(web.reconcileCalls.agentsAndChannels, 1);
+  });
+
+  it("clears streaming draft and re-renders active chat thread on turn.error", () => {
+    const start = WEB_DASHBOARD_JS.indexOf("function handleWsEvent(");
+    const end = WEB_DASHBOARD_JS.indexOf("function updateEstopBanner(", start);
+    assert.ok(start !== -1 && end > start);
+    const toasts: string[] = [];
+    let renderChatMessagesCalls = 0;
+    const state = {
+      activeNav: "chat",
+      selectedThreadId: "thread-active",
+      streamingByThread: {
+        "thread-active": { "msg-1": "halfway..." },
+        "thread-other": { "msg-2": "still running..." },
+      } as Record<string, Record<string, string>>,
+    };
+    const { handleWsEvent } = runInNewContext(`${WEB_DASHBOARD_JS.slice(start, end)}\n({handleWsEvent})`, {
+      state,
+      showToast: (msg: string) => toasts.push(msg),
+      renderChatMessagesOnly: () => {
+        renderChatMessagesCalls += 1;
+      },
+    }) as { handleWsEvent: (event: Record<string, unknown>) => void };
+
+    // Inactive thread clears its streaming state without re-rendering the active thread.
+    handleWsEvent({ type: "turn.error", threadId: "thread-other", error: "Other thread failed" });
+    assert.equal(state.streamingByThread["thread-other"], undefined);
+    assert.ok(state.streamingByThread["thread-active"]);
+    assert.equal(renderChatMessagesCalls, 0);
+    assert.deepEqual(toasts, ["Other thread failed"]);
+
+    // Active thread clears its streaming bubble and triggers re-render.
+    handleWsEvent({ type: "turn.error", threadId: "thread-active", error: "Model timeout" });
+    assert.equal(state.streamingByThread["thread-active"], undefined);
+    assert.equal(renderChatMessagesCalls, 1);
+    assert.deepEqual(toasts, ["Other thread failed", "Model timeout"]);
   });
 });
