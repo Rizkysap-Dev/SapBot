@@ -3972,6 +3972,10 @@ export class SapBotDatabase {
     return this.#vaultStore.getVaultSecretByQuery(query, itemType, agentId);
   }
 
+  getHostVaultSecretByQuery(query: string, itemType?: VaultItem["itemType"]): string | null {
+    return this.#vaultStore.getHostVaultSecretByQuery(query, itemType);
+  }
+
   // ---- Hosted Sites ----
 
   listHostedSites(): HostedSite[] {

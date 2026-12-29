@@ -757,6 +757,17 @@ export class BridgeAuthMiddleware {
       return true;
     }
 
+    if (!this.hasAdminPin() && (tier === "critical" || tier === "sensitive")) {
+      writeJson(res, 403, {
+        error: "Admin PIN is not configured. Set an Admin PIN before performing this protected action.",
+        code: "ADMIN_PIN_NOT_CONFIGURED",
+        tier,
+        comfortLevel,
+        adminPinConfigured: false,
+      });
+      return false;
+    }
+
     if (this.#consumeCriticalPasskeyProof(req, actionLabel)) {
       return true;
     }

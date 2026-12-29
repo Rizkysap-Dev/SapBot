@@ -443,7 +443,7 @@ function resolveSearchProviderApiKey(
   // 1. Explicit Vault item selected in Server Settings (applies when explicitly chosen or matches provider)
   if (configuredVaultId && deps.db) {
     const resolved = deps.db.getVaultSecret(configuredVaultId);
-    if (resolved?.secret && (!deps.agentId || isVaultItemAllowedForAgent(resolved.item, deps.agentId))) {
+    if (resolved?.secret && isVaultItemAllowedForAgent(resolved.item, deps.agentId)) {
       const labelAndDomain = `${resolved.item.label} ${resolved.item.domain}`.toLowerCase();
       if (isExplicitProvider || labelAndDomain.includes(provider)) {
         registerRuntimeSecretValues([resolved.secret]);
@@ -456,7 +456,7 @@ function resolveSearchProviderApiKey(
   if (deps.db) {
     const items = deps.db.listVaultItems();
     const matched = items.find((item) => {
-      if (deps.agentId && !isVaultItemAllowedForAgent(item, deps.agentId)) return false;
+      if (!isVaultItemAllowedForAgent(item, deps.agentId)) return false;
       const haystack = `${item.label} ${item.domain} ${item.notes}`.toLowerCase();
       return item.itemType === "api-key" && haystack.includes(provider);
     });

@@ -775,7 +775,7 @@ describe("Wave 2 — Desktop main, HUD, IPC, embedded browser & remote parity", 
         ownerPassword: "secret-password",
       });
 
-      // 3. exportBundleFile (.zip) sends X-SapBot-Admin-Pin header
+      // 3. exportBundleFile (.zip) relies on the timed admin unlock session instead of a cached PIN
       const outZipPath = path.join(dir, "exported.zip");
       nextDialogSavePath = outZipPath;
       const stateFile = path.join(dir, "remote-servers.json");
@@ -793,7 +793,7 @@ describe("Wave 2 — Desktop main, HUD, IPC, embedded browser & remote parity", 
       assert.equal(exportRes.ok, true);
       const zipReq = requests.find((r) => r.url === "/api/bundle/export?format=zip");
       assert.ok(zipReq);
-      assert.equal(zipReq.headers["x-sapbot-admin-pin"], "4321");
+      assert.equal(zipReq.headers["x-sapbot-admin-pin"], undefined);
 
       // 4. Mac Node kill-switch race: if kill switch triggers while ws-ticket is in flight, no WS opens
       let wsConstructedCount = 0;

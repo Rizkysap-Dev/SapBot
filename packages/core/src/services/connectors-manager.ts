@@ -313,10 +313,15 @@ export class ConnectorsManager {
 
   async getEffectiveGitHubToken(): Promise<string | null> {
     const storedToken = this.getActiveGitHubToken();
-    if (storedToken) return storedToken;
+    if (storedToken) {
+      registerRuntimeSecretValues([storedToken]);
+      return storedToken;
+    }
     const cliToken = await runCliCommand("gh", ["auth", "token"]);
     if (cliToken.ok && cliToken.stdout.trim()) {
-      return cliToken.stdout.trim();
+      const token = cliToken.stdout.trim();
+      registerRuntimeSecretValues([token]);
+      return token;
     }
     return null;
   }

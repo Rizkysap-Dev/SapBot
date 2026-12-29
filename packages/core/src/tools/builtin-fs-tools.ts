@@ -29,6 +29,7 @@ import {
   buildCommandProcessEnv,
   expandHome,
   isProtectedInternalPath,
+  isProtectedSapBotSystemFile,
   isWithinDir,
   resolveAuthorizedPath,
 } from "./tool-security";
@@ -253,6 +254,9 @@ export function createFsTools(
             if (protectInternal && isProtectedInternalPath(entryPath, deps.workspaceManager.sharedRoot)) {
               return false;
             }
+            if (isProtectedSapBotSystemFile(entryPath, deps.workspaceManager.sharedRoot)) {
+              return false;
+            }
             return !excludedExpanded.some((ex) => isWithinDir(entryPath, ex));
           })
           .map((e) => `${e.isDirectory() ? "[dir]" : "[file]"} ${e.name}`)
@@ -307,6 +311,9 @@ export function createFsTools(
         const isAllowedEntry = (entryPath: string): boolean => {
           if (!isWithinDir(entryPath, root)) return false;
           if (protectInternal && isProtectedInternalPath(entryPath, deps.workspaceManager.sharedRoot)) {
+            return false;
+          }
+          if (isProtectedSapBotSystemFile(entryPath, deps.workspaceManager.sharedRoot)) {
             return false;
           }
           return !excludedExpanded.some((ex) => isWithinDir(entryPath, ex));

@@ -839,6 +839,38 @@ export async function handleAuthRoutes(ctx: RouteContext): Promise<boolean> {
       if (!(await auth.requireAdminPinHttp(req, res, "Register Passkey credential", { tier: "critical" }))) {
         return true;
       }
+    } else if (authContext.kind !== "master") {
+      const body = z
+        .object({ ownerPassword: z.string().optional() })
+        .parse(await readJsonBody(req).catch(() => ({})));
+      const suppliedOwnerPassword = typeof body.ownerPassword === "string" ? body.ownerPassword : "";
+      const rate = auth.checkAdminPinRateLimit(req);
+      if (!rate.ok) {
+        res.setHeader("Retry-After", String(rate.retryAfterSeconds));
+        writeJson(res, 429, {
+          error: `Too many incorrect owner password attempts. Try again in ${rate.retryAfterSeconds}s.`,
+          retryAfterSeconds: rate.retryAfterSeconds,
+        });
+        return true;
+      }
+      const validOwnerPassword =
+        suppliedOwnerPassword.length > 0 &&
+        (await orchestrator.db.verifyOwnerPasswordAsync(suppliedOwnerPassword));
+      if (!validOwnerPassword) {
+        const failure = auth.recordAdminPinResult(
+          req,
+          false,
+          "Register Passkey credential",
+          "Passkey Registration Blocked",
+        );
+        writeJson(res, failure.locked ? 429 : 403, {
+          error:
+            "Owner password or master host session is required to register a Passkey when Admin PIN is not configured.",
+          ...(failure.locked ? { retryAfterSeconds: failure.retryAfterSeconds } : {}),
+        });
+        return true;
+      }
+      auth.recordAdminPinResult(req, true, "Register Passkey credential");
     }
     const owner = orchestrator.db.getPrimaryAuthUser();
     if (!owner) {
@@ -875,7 +907,7 @@ export async function handleAuthRoutes(ctx: RouteContext): Promise<boolean> {
       })),
       authenticatorSelection: {
         residentKey: "preferred",
-        userVerification: "preferred",
+        userVerification: "required",
       },
       timeout: 60_000,
       attestation: "none",
@@ -900,6 +932,10 @@ export async function handleAuthRoutes(ctx: RouteContext): Promise<boolean> {
         writeJson(res, 400, { error: "Passkey registration challenge expired or invalid." });
         return true;
       }
+      if (challengeRec.deviceId !== authContext.deviceId) {
+        writeJson(res, 403, { error: "Passkey registration challenge does not match this device." });
+        return true;
+      }
 
       const verified = verifyPasskeyRegistration({
         clientDataJSON: body.clientDataJSON,
@@ -908,6 +944,10 @@ export async function handleAuthRoutes(ctx: RouteContext): Promise<boolean> {
         rpId: challengeRec.rpId,
         expectedOrigin: ctx.publicUrl,
       });
+      if (!verified.userVerified) {
+        writeJson(res, 403, { error: "Passkey registration requires user verification." });
+        return true;
+      }
 
       const passkey = orchestrator.db.createAuthPasskey({
         userId: challengeRec.userId,
@@ -955,6 +995,13 @@ export async function handleAuthRoutes(ctx: RouteContext): Promise<boolean> {
   }
 
   if (method === "POST" && pathname === "/api/admin/unlock/passkey/options") {
+    if (!auth.hasAdminPin()) {
+      writeJson(res, 403, {
+        error: "Admin PIN is not configured. Set an Admin PIN before unlocking with a Passkey.",
+        code: "ADMIN_PIN_NOT_CONFIGURED",
+      });
+      return true;
+    }
     const passkeys = orchestrator.db.listAuthPasskeys();
     if (passkeys.length === 0) {
       writeJson(res, 404, { error: "No Passkeys registered on this host yet." });
@@ -971,7 +1018,7 @@ export async function handleAuthRoutes(ctx: RouteContext): Promise<boolean> {
       challenge: challengeRec.challenge,
       rpId,
       timeout: 60_000,
-      userVerification: "preferred",
+      userVerification: "required",
       allowCredentials: passkeys.map((pk) => ({
         id: pk.credentialId,
         type: "public-key",
@@ -982,6 +1029,22 @@ export async function handleAuthRoutes(ctx: RouteContext): Promise<boolean> {
   }
 
   if (method === "POST" && pathname === "/api/admin/unlock/passkey/verify") {
+    if (!auth.hasAdminPin()) {
+      writeJson(res, 403, {
+        error: "Admin PIN is not configured. Set an Admin PIN before unlocking with a Passkey.",
+        code: "ADMIN_PIN_NOT_CONFIGURED",
+      });
+      return true;
+    }
+    const unlockRate = auth.checkAdminPinRateLimit(req);
+    if (!unlockRate.ok) {
+      res.setHeader("Retry-After", String(unlockRate.retryAfterSeconds));
+      writeJson(res, 429, {
+        error: `Too many Passkey unlock attempts. Try again in ${unlockRate.retryAfterSeconds}s.`,
+        retryAfterSeconds: unlockRate.retryAfterSeconds,
+      });
+      return true;
+    }
     try {
       const body = z
         .object({
@@ -997,6 +1060,10 @@ export async function handleAuthRoutes(ctx: RouteContext): Promise<boolean> {
       const challengeRec = auth.passkeyChallenges.consume(body.challenge, "unlock");
       if (!challengeRec) {
         writeJson(res, 403, { error: "Passkey unlock challenge expired or invalid." });
+        return true;
+      }
+      if (challengeRec.deviceId !== authContext.deviceId) {
+        writeJson(res, 403, { error: "Passkey unlock challenge does not match this device." });
         return true;
       }
 
@@ -1017,6 +1084,11 @@ export async function handleAuthRoutes(ctx: RouteContext): Promise<boolean> {
         rpId: challengeRec.rpId,
         expectedOrigin: ctx.publicUrl,
       });
+      if (!verified.userVerified) {
+        auth.recordAdminPinResult(req, false, "Unlock admin session with Passkey", "Passkey Unlock Blocked");
+        writeJson(res, 403, { error: "Passkey unlock requires user verification." });
+        return true;
+      }
 
       orchestrator.db.touchAuthPasskeyUsage(passkey.id, verified.signCount);
       const unlocked = auth.unlockAdminSessionViaPasskey(req, authContext, passkey.label, body.ttlMinutes);
@@ -1025,6 +1097,7 @@ export async function handleAuthRoutes(ctx: RouteContext): Promise<boolean> {
         criticalProofToken: unlocked.criticalProofToken,
       });
     } catch (err) {
+      auth.recordAdminPinResult(req, false, "Unlock admin session with Passkey", "Passkey Unlock Blocked");
       writeJson(res, 403, {
         error: err instanceof Error ? err.message : "Passkey unlock verification failed.",
       });

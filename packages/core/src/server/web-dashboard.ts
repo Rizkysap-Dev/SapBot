@@ -874,9 +874,6 @@ async function api(method, path, body, opts) {
   const executeOnce = async (extraHeaders) => {
     const headers = { Accept: "application/json", ...(extraHeaders || {}) };
     if (state.token) headers.Authorization = "Bearer " + state.token;
-    if (state.adminPin && !headers["X-SapBot-Admin-Pin"] && !headers["X-SapBot-Passkey-Proof"]) {
-      headers["X-SapBot-Admin-Pin"] = state.adminPin;
-    }
     if (body !== undefined) headers["Content-Type"] = "application/json";
     const res = await fetch(path, {
       method,
