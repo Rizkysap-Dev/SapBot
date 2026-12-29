@@ -51,6 +51,7 @@ import {
 import { RemoteDesktopSecuritySection, VaultSection } from "./settings/server/VaultAndSecuritySection.js";
 import {
   buildNavMetaId,
+  filterDesktopSettingsSearch,
   localizeSettingsNavItem,
   PERSONAL_NAV_ITEMS,
   type PersonalTabId,
@@ -350,19 +351,7 @@ export function SettingsPage({
     [strings.agents, strings.hostedSites],
   );
 
-  const searchResults = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    if (!q) return [];
-    return SEARCH_INDEX.filter((row) => {
-      return (
-        row.title.toLowerCase().includes(q) ||
-        row.titleId.toLowerCase().includes(q) ||
-        row.description.toLowerCase().includes(q) ||
-        row.descriptionId.toLowerCase().includes(q) ||
-        row.keywords.toLowerCase().includes(q)
-      );
-    });
-  }, [searchQuery]);
+  const searchResults = useMemo(() => filterDesktopSettingsSearch(searchQuery, SEARCH_INDEX), [searchQuery]);
 
   const activeHeader = useMemo(() => {
     if (mode === "personal") {

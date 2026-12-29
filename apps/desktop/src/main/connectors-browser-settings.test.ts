@@ -179,5 +179,64 @@ describe("SB-011 & SB-012: ConnectorsAndBrowserSection async save safety and bil
     assert.match(idHelp, /Ketat/i);
     assert.match(idHelp, /fallback/i);
     assert.match(idHelp, /DuckDuckGo/i);
+    assert.match(section, /saveControllerRef\.current\?\.activate\(\)/);
+  });
+
+  it("reactivates cleanly across React dev StrictMode mount -> cleanup -> remount while ignoring true unmount completions", async () => {
+    const notifications: string[] = [];
+    let calls = 0;
+    const ctrl = createScopedServerSaveController("host-local");
+
+    // Simulate React dev StrictMode: mount -> cleanup(dispose) -> remount(activate)
+    ctrl.activate();
+    ctrl.dispose();
+    ctrl.activate();
+
+    const saved = await ctrl.runSave({
+      key: "webSearchProvider",
+      run: async () => {
+        calls += 1;
+      },
+      successMessage: "Web search provider updated.",
+      errorFallbackMessage: "Failed",
+      onNotify: (msg) => notifications.push(msg),
+    });
+    assert.equal(saved.status, "saved");
+    assert.equal(calls, 1);
+    assert.deepEqual(notifications, ["Web search provider updated."]);
+
+    const rejected = await ctrl.runSave({
+      key: "webSearchProvider",
+      run: async () => {
+        calls += 1;
+        throw new Error("rejected");
+      },
+      successMessage: "Web search provider updated.",
+      errorFallbackMessage: "Failed",
+      onNotify: (msg) => notifications.push(msg),
+    });
+    assert.equal(rejected.status, "failed");
+    assert.equal(calls, 2);
+    assert.deepEqual(notifications, ["Web search provider updated.", "rejected"]);
+
+    // True unmount disposes permanently until next mount and ignores late settlement
+    const late: { promise: Promise<void>; resolve: () => void } = {
+      promise: Promise.resolve(),
+      resolve: () => {},
+    };
+    late.promise = new Promise<void>((r) => {
+      late.resolve = r;
+    });
+    const inFlight = ctrl.runSave({
+      key: "webSearchProvider",
+      run: () => late.promise,
+      successMessage: "Should not notify",
+      errorFallbackMessage: "Failed",
+      onNotify: (msg) => notifications.push(msg),
+    });
+    ctrl.dispose();
+    late.resolve();
+    assert.equal((await inFlight).status, "stale");
+    assert.equal(notifications.length, 2);
   });
 });

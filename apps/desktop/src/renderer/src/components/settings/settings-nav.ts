@@ -24,46 +24,14 @@ import {
   Webhook,
 } from "lucide-react";
 import type React from "react";
+import {
+  filterDesktopSettingsSearch,
+  type PersonalTabId,
+  type ServerSectionId,
+  type SettingsSearchRow,
+} from "../../../../shared/settings-search.js";
 
-export type PersonalTabId =
-  | "general"
-  | "appearance"
-  | "notifications"
-  | "voice"
-  | "profile"
-  | "mobile-connect"
-  | "app-behavior"
-  | "computer-use"
-  | "updates";
-
-export type ServerSectionId =
-  | "general"
-  | "personality"
-  | "agents"
-  | "memory"
-  | "security"
-  | "vault"
-  | "desktop"
-  | "mcp"
-  | "storage"
-  | "sites"
-  | "providers"
-  | "import"
-  | "transfer"
-  | "routines"
-  | "browser-profiles"
-  | "connectors"
-  | "audit";
-
-export interface SettingsSearchRow {
-  mode: "personal" | "server";
-  tab: PersonalTabId | ServerSectionId;
-  title: string;
-  titleId: string;
-  description: string;
-  descriptionId: string;
-  keywords: string;
-}
+export { filterDesktopSettingsSearch, type PersonalTabId, type ServerSectionId, type SettingsSearchRow };
 
 export interface SettingsNavItem<T extends string> {
   id: T;
@@ -363,12 +331,12 @@ export const SEARCH_INDEX: readonly SettingsSearchRow[] = [
   {
     mode: "server",
     tab: "providers",
-    title: "Coding Agent Providers (Claude, Codex, Gemini, Grok, Cursor, Ollama)",
-    titleId: "Penyedia Agen Pemrograman (Claude, Codex, Gemini, Grok, Cursor, Ollama)",
-    description: "Connect CLI tools, API keys, local servers, and custom endpoints",
-    descriptionId: "Hubungkan alat CLI, kunci API, server lokal, dan endpoint kustom",
+    title: "Coding Agent Providers, Models & Readiness (OpenAI, Claude, Codex, Gemini, Ollama)",
+    titleId: "Penyedia Agen Pemrograman, Model & Kesiapan (OpenAI, Claude, Codex, Gemini, Ollama)",
+    description: "Connect CLI tools, API keys, local servers, custom endpoints, and readiness diagnostics",
+    descriptionId: "Hubungkan alat CLI, kunci API, server lokal, endpoint kustom, dan diagnostik kesiapan",
     keywords:
-      "providers claude codex gemini grok cursor cline kimi ollama api key penyedia akun email langganan",
+      "providers openai anthropic deepseek groq claude codex gemini grok cursor cline kimi ollama model models api key kunci api penyedia akun email langganan readiness kesiapan capability kemampuan diagnostics diagnostik",
   },
   {
     mode: "server",
@@ -461,10 +429,11 @@ export const SEARCH_INDEX: readonly SettingsSearchRow[] = [
     title: "Web Search, Image/Voiceover Media & Browser Profiles",
     titleId: "Pencarian Web, Media Gambar/Suara & Profil Browser",
     description:
-      "Tavily, Brave, Exa, Perplexity, SearXNG, Nano Banana, Flux, ElevenLabs, Chromium profiles & proxies",
-    descriptionId: "Pencarian web, pembuatan gambar & voiceover, sesi Chromium terisolasi, dan proksi",
+      "DuckDuckGo, Tavily, Brave, Exa, Perplexity, SearXNG, strict/fallback search policy, media & Chromium profiles",
+    descriptionId:
+      "Pencarian web DuckDuckGo/Tavily/Brave/Exa/SearXNG, kebijakan fallback, pembuatan gambar & voiceover, profil Chromium, dan proksi",
     keywords:
-      "web search tavily brave exa perplexity searxng image generation nano banana flux voiceover elevenlabs browser chrome profile proxy user-agent cookie session profil browser pencarian media",
+      "web search duckduckgo ddg fallback strict policy tavily brave exa perplexity searxng image generation nano banana flux voiceover elevenlabs browser chrome profile proxy user-agent cookie session profil browser pencarian cari web media",
   },
   {
     mode: "server",
@@ -476,7 +445,7 @@ export const SEARCH_INDEX: readonly SettingsSearchRow[] = [
     descriptionId:
       "Hubungkan GitHub, Gmail/Kalender/Drive, LinkedIn, Composio, Apple Apps, dan brankas eksternal",
     keywords:
-      "github google workspace gmail calendar drive linkedin composio apple 1password bitwarden proton pass oauth connector integrations konektor integrasi",
+      "github google workspace gmail calendar drive linkedin composio apple 1password bitwarden proton pass oauth connector integrations konektor integrasi kalender",
   },
   {
     mode: "server",

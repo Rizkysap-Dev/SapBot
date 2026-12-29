@@ -364,4 +364,37 @@ describe("Mobile Settings Category Menu — navigation, search & isolation", () 
     expect(res.detailId.texts).toContain("← Pengaturan");
     expect(res.detailId.pressables).toContain("Kembali ke Pengaturan");
   });
+
+  it("matches cross-order EN/ID queries for Mobile-present panels and excludes Desktop-only features", () => {
+    const mobilePresent: ReadonlyArray<{ query: string; expectedCategory: string }> = [
+      { query: "readiness", expectedCategory: "meetings_audit" },
+      { query: "kesiapan", expectedCategory: "meetings_audit" },
+      { query: "openai", expectedCategory: "providers_vault" },
+      { query: "model openai", expectedCategory: "providers_vault" },
+      { query: "openai model", expectedCategory: "providers_vault" },
+      { query: "api key", expectedCategory: "providers_vault" },
+      { query: "kunci api", expectedCategory: "providers_vault" },
+      { query: "mcp", expectedCategory: "connectors_bridges" },
+      { query: "telegram", expectedCategory: "connectors_bridges" },
+      { query: "google drive", expectedCategory: "connectors_bridges" },
+      { query: "drive google", expectedCategory: "connectors_bridges" },
+    ];
+    for (const { query, expectedCategory } of mobilePresent) {
+      const hits = filterSettingsCategories(query);
+      expect(hits.some((m) => m.category.id === expectedCategory)).toBe(true);
+    }
+
+    // Negative controls: Desktop-only settings panels must NOT be advertised inside Mobile Settings
+    for (const desktopOnly of [
+      "duckduckgo",
+      "web search",
+      "pencarian web",
+      "backup",
+      "cadangan",
+      "kanban",
+      "xyznonexistent",
+    ]) {
+      expect(filterSettingsCategories(desktopOnly)).toEqual([]);
+    }
+  });
 });
