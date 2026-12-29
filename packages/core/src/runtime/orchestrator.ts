@@ -90,6 +90,10 @@ import type {
   InstanceBundle,
   InteractionRequest,
   InvokeExternalAgentResult,
+  IssueListPage,
+  IssuePriority,
+  IssueSortOrder,
+  IssueSummaryStats,
   KnowledgeArchitectureSummary,
   KnowledgeRagIndexResult,
   KnowledgeRagStatus,
@@ -3625,6 +3629,10 @@ export class SapBotOrchestrator {
     return this.db.swarms.listSwarmSessions(limit);
   }
 
+  countSwarmSessions(): number {
+    return this.db.swarms.countSwarmSessions();
+  }
+
   getSwarmDetail(swarmId: string): SwarmSessionDetail | null {
     return this.db.swarms.getSwarmDetail(swarmId);
   }
@@ -4432,12 +4440,48 @@ export class SapBotOrchestrator {
   listIssues(filter?: {
     projectId?: string;
     status?: ProjectIssue["status"];
+    priority?: IssuePriority;
     assigneeAgentId?: string;
+    unassigned?: boolean;
     parentIssueId?: string;
     channelId?: string;
+    search?: string;
+    sort?: IssueSortOrder;
     limit?: number;
+    offset?: number;
+    cursor?: string;
   }): ProjectIssue[] {
     return this.db.listIssues(filter);
+  }
+
+  listIssuesPage(filter?: {
+    projectId?: string;
+    status?: ProjectIssue["status"];
+    priority?: IssuePriority;
+    assigneeAgentId?: string;
+    unassigned?: boolean;
+    parentIssueId?: string;
+    channelId?: string;
+    search?: string;
+    sort?: IssueSortOrder;
+    limit?: number;
+    offset?: number;
+    cursor?: string;
+  }): IssueListPage {
+    return this.db.listIssuesPage(filter);
+  }
+
+  getIssueStats(filter?: {
+    projectId?: string;
+    status?: ProjectIssue["status"];
+    priority?: IssuePriority;
+    assigneeAgentId?: string;
+    unassigned?: boolean;
+    parentIssueId?: string;
+    channelId?: string;
+    search?: string;
+  }): IssueSummaryStats {
+    return this.db.getIssueStats(filter);
   }
 
   createIssue(input: CreateProjectIssueInput): ProjectIssue {
@@ -4525,6 +4569,16 @@ export class SapBotOrchestrator {
     limit?: number;
   }): Artifact[] {
     return this.db.listArtifacts(filter);
+  }
+
+  countArtifacts(filter?: {
+    agentId?: string;
+    threadId?: string;
+    channelId?: string;
+    projectId?: string;
+    kind?: ArtifactKind;
+  }): number {
+    return this.db.countArtifacts(filter);
   }
 
   getArtifact(id: string): Artifact | null {

@@ -866,7 +866,9 @@ export async function handleAgentsThreadsRoutes(ctx: RouteContext): Promise<bool
   if (pathname === "/api/swarms" && method === "GET") {
     const limitRaw = Number(url.searchParams.get("limit") ?? 30);
     const limit = Number.isFinite(limitRaw) && limitRaw > 0 ? Math.min(100, Math.floor(limitRaw)) : 30;
-    writeJson(res, 200, { swarms: orchestrator.listSwarmSessions(limit) });
+    const swarms = orchestrator.listSwarmSessions(limit);
+    const total = orchestrator.countSwarmSessions();
+    writeJson(res, 200, { swarms, total, hasMore: swarms.length < total });
     return true;
   }
 

@@ -4879,6 +4879,29 @@ export const CommandCenterOverviewSchema = z.object({
     runningWorkflowRuns: z.number().int().nonnegative(),
     recentOutbound: z.number().int().nonnegative(),
   }),
+  issues: z
+    .object({
+      total: z.number().int().nonnegative().default(0),
+      open: z.number().int().nonnegative().default(0),
+      done: z.number().int().nonnegative().default(0),
+      completionPercent: z.number().int().min(0).max(100).default(0),
+      byStatus: z
+        .object({
+          backlog: z.number().int().nonnegative().default(0),
+          in_progress: z.number().int().nonnegative().default(0),
+          review: z.number().int().nonnegative().default(0),
+          blocked: z.number().int().nonnegative().default(0),
+          done: z.number().int().nonnegative().default(0),
+        })
+        .default({
+          backlog: 0,
+          in_progress: 0,
+          review: 0,
+          blocked: 0,
+          done: 0,
+        }),
+    })
+    .optional(),
   recentAuditLogs: z.array(AuditLogEntrySchema),
 });
 export type CommandCenterOverview = z.infer<typeof CommandCenterOverviewSchema>;
@@ -5001,6 +5024,45 @@ export type IssueStatus = z.infer<typeof IssueStatusSchema>;
 export const IssuePrioritySchema = z.enum(["low", "medium", "high", "urgent"]);
 export type IssuePriority = z.infer<typeof IssuePrioritySchema>;
 
+export const IssueSortOrderSchema = z.enum(["priority_desc", "open_first", "updated_desc", "created_desc"]);
+export type IssueSortOrder = z.infer<typeof IssueSortOrderSchema>;
+
+export const IssueStatusCountsSchema = z.object({
+  backlog: z.number().int().nonnegative().default(0),
+  in_progress: z.number().int().nonnegative().default(0),
+  review: z.number().int().nonnegative().default(0),
+  blocked: z.number().int().nonnegative().default(0),
+  done: z.number().int().nonnegative().default(0),
+});
+export type IssueStatusCounts = z.infer<typeof IssueStatusCountsSchema>;
+
+export const IssueSummaryStatsSchema = z.object({
+  total: z.number().int().nonnegative().default(0),
+  open: z.number().int().nonnegative().default(0),
+  done: z.number().int().nonnegative().default(0),
+  completionPercent: z.number().int().min(0).max(100).default(0),
+  byStatus: IssueStatusCountsSchema.default({
+    backlog: 0,
+    in_progress: 0,
+    review: 0,
+    blocked: 0,
+    done: 0,
+  }),
+});
+export type IssueSummaryStats = z.infer<typeof IssueSummaryStatsSchema>;
+
+/**
+ * Computes completion percentage from full issue totals without ever rounding
+ * up to 100% while at least one issue remains open.
+ */
+export function computeIssueCompletionPercent(doneCount: number, totalCount: number): number {
+  const total = Math.max(0, Math.trunc(Number(totalCount) || 0));
+  const done = Math.max(0, Math.min(total, Math.trunc(Number(doneCount) || 0)));
+  if (total === 0 || done === 0) return 0;
+  if (done >= total) return 100;
+  return Math.min(99, Math.floor((done / total) * 100));
+}
+
 export const ProjectIssueCommentSchema = z.object({
   id: z.string().min(1),
   issueId: z.string().min(1),
@@ -5031,6 +5093,19 @@ export const ProjectIssueSchema = z.object({
   completedAt: z.string().nullable().default(null),
 });
 export type ProjectIssue = z.infer<typeof ProjectIssueSchema>;
+
+export const IssueListPageSchema = z.object({
+  issues: z.array(ProjectIssueSchema),
+  total: z.number().int().nonnegative(),
+  loaded: z.number().int().nonnegative(),
+  offset: z.number().int().nonnegative(),
+  limit: z.number().int().positive(),
+  hasMore: z.boolean(),
+  nextOffset: z.number().int().nonnegative().nullable(),
+  nextCursor: z.string().nullable(),
+  stats: IssueSummaryStatsSchema,
+});
+export type IssueListPage = z.infer<typeof IssueListPageSchema>;
 
 export const CreateProjectIssueInputSchema = z.object({
   projectId: z.string().nullable().optional(),

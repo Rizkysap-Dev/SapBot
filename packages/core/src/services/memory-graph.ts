@@ -6,8 +6,12 @@ import {
   type BudgetUtilization,
   type CommandCenterAgentCard,
   type CommandCenterOverview,
+  computeIssueCompletionPercent,
   DEFAULT_SERVER_SETTINGS,
   type EstopStatus,
+  type IssueStatus,
+  type IssueStatusCounts,
+  type IssueSummaryStats,
   type MemoryGraphEdge,
   type MemoryGraphNode,
   type MemoryGraphQuery,
@@ -288,6 +292,35 @@ export function buildCommandCenterOverview(params: {
       .prepare("SELECT COUNT(*) AS cnt FROM outbound_deliveries WHERE created_at >= ?")
       .get(outboundCutoffIso) as { cnt?: number } | undefined;
 
+    const issueCountRows = readDb
+      .prepare("SELECT status, COUNT(*) AS cnt FROM project_issues GROUP BY status")
+      .all() as Array<{ status: string; cnt: number }>;
+    const issueByStatus: IssueStatusCounts = {
+      backlog: 0,
+      in_progress: 0,
+      review: 0,
+      blocked: 0,
+      done: 0,
+    };
+    let issueTotal = 0;
+    for (const row of issueCountRows) {
+      const cnt = Math.max(0, Number(row.cnt ?? 0));
+      issueTotal += cnt;
+      if (row.status in issueByStatus) {
+        issueByStatus[row.status as IssueStatus] += cnt;
+      } else {
+        issueByStatus.backlog += cnt;
+      }
+    }
+    const issueDone = issueByStatus.done;
+    const issueSummary: IssueSummaryStats = {
+      total: issueTotal,
+      open: Math.max(0, issueTotal - issueDone),
+      done: issueDone,
+      completionPercent: computeIssueCompletionPercent(issueDone, issueTotal),
+      byStatus: issueByStatus,
+    };
+
     const auditRows = readDb
       .prepare(
         `SELECT id, timestamp, actor, category, action, detail
@@ -334,6 +367,7 @@ export function buildCommandCenterOverview(params: {
         runningWorkflowRuns: Number(wfRunRow?.cnt ?? 0),
         recentOutbound: Number(outboundRow?.cnt ?? 0),
       },
+      issues: issueSummary,
       recentAuditLogs,
     };
   });

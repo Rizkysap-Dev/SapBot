@@ -184,7 +184,7 @@ export function createProjectIssueTools(deps: BuiltinToolDeps): BuiltinTool[] {
     {
       name: "list_issues",
       description:
-        "List project issues from SapBot's Kanban Board filtered optionally by projectId, status, assignee ('me' or agent name/id), parentIssueId, or channelId.",
+        "List project issues from SapBot's Kanban Board with full dataset summary stats and stable cursor/offset pagination.",
       risk: "read",
       parameters: {
         type: "object",
@@ -194,10 +194,21 @@ export function createProjectIssueTools(deps: BuiltinToolDeps): BuiltinTool[] {
             type: "string",
             enum: ["backlog", "in_progress", "review", "blocked", "done"],
           },
+          priority: {
+            type: "string",
+            enum: ["low", "medium", "high", "urgent"],
+          },
           assignee: { type: "string", description: "Filter by agent ID, name, or 'me'." },
           parentIssueId: { type: "string" },
           channelId: { type: "string" },
+          search: { type: "string", description: "Case-insensitive substring filter on title/description." },
+          sort: {
+            type: "string",
+            enum: ["priority_desc", "open_first", "updated_desc", "created_desc"],
+          },
           limit: { type: "number" },
+          offset: { type: "number" },
+          cursor: { type: "string", description: "Opaque pagination cursor returned by a previous call." },
         },
       },
       execute: async (args, ctx) => {
@@ -209,10 +220,22 @@ export function createProjectIssueTools(deps: BuiltinToolDeps): BuiltinTool[] {
           typeof args.status === "string" && VALID_STATUSES.has(args.status as IssueStatus)
             ? (args.status as IssueStatus)
             : undefined;
-        const issues = deps.db.listIssues({
+        const priority =
+          typeof args.priority === "string" && VALID_PRIORITIES.has(args.priority as IssuePriority)
+            ? (args.priority as IssuePriority)
+            : undefined;
+        const sort =
+          args.sort === "open_first" ||
+          args.sort === "updated_desc" ||
+          args.sort === "created_desc" ||
+          args.sort === "priority_desc"
+            ? args.sort
+            : undefined;
+        const page = deps.db.listIssuesPage({
           projectId:
             typeof args.projectId === "string" && args.projectId.trim() ? args.projectId.trim() : undefined,
           status,
+          priority,
           assigneeAgentId,
           parentIssueId:
             typeof args.parentIssueId === "string" && args.parentIssueId.trim()
@@ -220,9 +243,25 @@ export function createProjectIssueTools(deps: BuiltinToolDeps): BuiltinTool[] {
               : undefined,
           channelId:
             typeof args.channelId === "string" && args.channelId.trim() ? args.channelId.trim() : undefined,
+          search: typeof args.search === "string" && args.search.trim() ? args.search.trim() : undefined,
+          sort,
           limit: typeof args.limit === "number" ? args.limit : 100,
+          offset: typeof args.offset === "number" ? args.offset : undefined,
+          cursor: typeof args.cursor === "string" && args.cursor.trim() ? args.cursor.trim() : undefined,
         });
-        return JSON.stringify({ count: issues.length, issues }, null, 2);
+        return JSON.stringify(
+          {
+            count: page.issues.length,
+            total: page.total,
+            hasMore: page.hasMore,
+            nextOffset: page.nextOffset,
+            nextCursor: page.nextCursor,
+            stats: page.stats,
+            issues: page.issues,
+          },
+          null,
+          2,
+        );
       },
     },
     {

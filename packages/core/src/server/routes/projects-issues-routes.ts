@@ -2,6 +2,8 @@ import {
   AddIssueCommentInputSchema,
   CreateProjectInputSchema,
   CreateProjectIssueInputSchema,
+  IssuePrioritySchema,
+  IssueSortOrderSchema,
   IssueStatusSchema,
   ProjectStatusSchema,
   UpdateProjectInputSchema,
@@ -52,17 +54,31 @@ export async function handleProjectsIssuesRoutes(ctx: RouteContext): Promise<boo
   if (pathname === "/api/issues" && method === "GET") {
     const rawStatus = url.searchParams.get("status")?.trim();
     const status = rawStatus ? IssueStatusSchema.parse(rawStatus) : undefined;
+    const rawPriority = url.searchParams.get("priority")?.trim();
+    const priority = rawPriority ? IssuePrioritySchema.parse(rawPriority) : undefined;
+    const rawSort = url.searchParams.get("sort")?.trim();
+    const sort = rawSort ? IssueSortOrderSchema.parse(rawSort) : undefined;
     const rawLimit = url.searchParams.get("limit");
     const limit = rawLimit ? Number(rawLimit) : undefined;
-    const issues = orchestrator.listIssues({
+    const rawOffset = url.searchParams.get("offset");
+    const offset = rawOffset ? Number(rawOffset) : undefined;
+    const unassignedParam = url.searchParams.get("unassigned")?.trim().toLowerCase();
+    const unassigned = unassignedParam === "true" || unassignedParam === "1";
+    const page = orchestrator.listIssuesPage({
       projectId: url.searchParams.get("projectId")?.trim() || undefined,
       status,
+      priority,
       assigneeAgentId: url.searchParams.get("assigneeAgentId")?.trim() || undefined,
+      unassigned: unassigned || undefined,
       parentIssueId: url.searchParams.get("parentIssueId")?.trim() || undefined,
       channelId: url.searchParams.get("channelId")?.trim() || undefined,
-      limit: Number.isFinite(limit) ? limit : undefined,
+      search: url.searchParams.get("search")?.trim() || undefined,
+      sort,
+      limit: Number.isFinite(limit) ? limit : 100,
+      offset: Number.isFinite(offset) ? offset : undefined,
+      cursor: url.searchParams.get("cursor")?.trim() || undefined,
     });
-    writeJson(res, 200, { issues });
+    writeJson(res, 200, page);
     return true;
   }
 

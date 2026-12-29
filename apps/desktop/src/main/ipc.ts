@@ -46,6 +46,8 @@ import {
   InitOwnerAccountInputSchema,
   InstallMarketplaceSkillInputSchema,
   IPC_CHANNELS,
+  IssuePrioritySchema,
+  IssueSortOrderSchema,
   IssueStatusSchema,
   LaunchSwarmInputSchema,
   LinkedInConfigInputSchema,
@@ -2216,19 +2218,29 @@ export function registerIpcHandlers(options: RegisterIpcOptions): RegisteredIpcC
     const id = z.string().min(1).parse(rawId);
     return orchestrator.deleteProject(id);
   });
+  const issueListFilterSchema = z
+    .object({
+      projectId: z.string().min(1).optional(),
+      status: IssueStatusSchema.optional(),
+      priority: IssuePrioritySchema.optional(),
+      assigneeAgentId: z.string().min(1).optional(),
+      unassigned: z.boolean().optional(),
+      parentIssueId: z.string().min(1).optional(),
+      channelId: z.string().min(1).optional(),
+      search: z.string().max(200).optional(),
+      sort: IssueSortOrderSchema.optional(),
+      limit: z.number().int().min(1).max(500).optional(),
+      offset: z.number().int().min(0).optional(),
+      cursor: z.string().max(512).optional(),
+    })
+    .optional();
   handleTrusted(IPC_CHANNELS.issuesList, (_ev, rawFilter?: unknown) => {
-    const filter = z
-      .object({
-        projectId: z.string().min(1).optional(),
-        status: IssueStatusSchema.optional(),
-        assigneeAgentId: z.string().min(1).optional(),
-        parentIssueId: z.string().min(1).optional(),
-        channelId: z.string().min(1).optional(),
-        limit: z.number().int().min(1).max(500).optional(),
-      })
-      .optional()
-      .parse(rawFilter);
+    const filter = issueListFilterSchema.parse(rawFilter);
     return orchestrator.listIssues(filter);
+  });
+  handleTrusted(IPC_CHANNELS.issuesListPage, (_ev, rawFilter?: unknown) => {
+    const filter = issueListFilterSchema.parse(rawFilter);
+    return orchestrator.listIssuesPage(filter);
   });
   handleTrusted(IPC_CHANNELS.issuesCreate, (_ev, rawInput: unknown) => {
     const parsed = CreateProjectIssueInputSchema.parse(rawInput);

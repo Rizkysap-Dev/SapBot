@@ -58,6 +58,73 @@ function createSyncState() {
   return { status: "idle", error: null, lastSyncedAt: null, hasLoadedOnce: false };
 }
 
+const KANBAN_PAGE_SIZE = 100;
+const KANBAN_COL_RENDER_STEP = 100;
+
+function createKanbanColLimits() {
+  return {
+    backlog: KANBAN_COL_RENDER_STEP,
+    in_progress: KANBAN_COL_RENDER_STEP,
+    review: KANBAN_COL_RENDER_STEP,
+    blocked: KANBAN_COL_RENDER_STEP,
+    done: KANBAN_COL_RENDER_STEP,
+  };
+}
+
+function computeIssueCompletionPct(doneCount, totalCount) {
+  const total = Math.max(0, Math.trunc(Number(totalCount) || 0));
+  const done = Math.max(0, Math.min(total, Math.trunc(Number(doneCount) || 0)));
+  if (total === 0 || done === 0) return 0;
+  if (done >= total) return 100;
+  return Math.min(99, Math.floor((done / total) * 100));
+}
+
+function deriveIssueStatsFromList(list) {
+  const byStatus = { backlog: 0, in_progress: 0, review: 0, blocked: 0, done: 0 };
+  const arr = Array.isArray(list) ? list : [];
+  for (const item of arr) {
+    const st = item && typeof item.status === "string" && Object.prototype.hasOwnProperty.call(byStatus, item.status)
+      ? item.status
+      : "backlog";
+    byStatus[st] += 1;
+  }
+  const total = arr.length;
+  const done = byStatus.done;
+  return {
+    total,
+    open: Math.max(0, total - done),
+    done,
+    completionPercent: computeIssueCompletionPct(done, total),
+    byStatus,
+  };
+}
+
+function normalizeIssueStats(rawStats, fallbackList) {
+  if (rawStats && typeof rawStats === "object" && typeof rawStats.total === "number" && Number.isFinite(rawStats.total)) {
+    const rawBy = rawStats.byStatus && typeof rawStats.byStatus === "object" ? rawStats.byStatus : {};
+    const byStatus = {
+      backlog: Math.max(0, Math.trunc(Number(rawBy.backlog) || 0)),
+      in_progress: Math.max(0, Math.trunc(Number(rawBy.in_progress) || 0)),
+      review: Math.max(0, Math.trunc(Number(rawBy.review) || 0)),
+      blocked: Math.max(0, Math.trunc(Number(rawBy.blocked) || 0)),
+      done: Math.max(0, Math.trunc(Number(rawBy.done) || 0)),
+    };
+    const total = Math.max(0, Math.trunc(rawStats.total));
+    const done = typeof rawStats.done === "number" && Number.isFinite(rawStats.done)
+      ? Math.max(0, Math.min(total, Math.trunc(rawStats.done)))
+      : Math.min(total, byStatus.done);
+    const open = Math.max(0, total - done);
+    return {
+      total,
+      open,
+      done,
+      completionPercent: computeIssueCompletionPct(done, total),
+      byStatus,
+    };
+  }
+  return deriveIssueStatsFromList(fallbackList);
+}
+
 const state = {
   token: initialSession.token,
   tokenStorage: initialSession.storage,
@@ -125,6 +192,16 @@ const state = {
   projects: [],
   selectedProjectId: "all",
   issues: [],
+  issueStats: null,
+  globalIssueStats: null,
+  kanbanHasMore: false,
+  kanbanNextCursor: null,
+  kanbanNextOffset: null,
+  kanbanLoadingMore: false,
+  kanbanSearch: "",
+  kanbanSort: "priority_desc",
+  kanbanSearchTimer: null,
+  kanbanColRenderLimits: createKanbanColLimits(),
   kanbanDrafts: new Map(),
   kanbanPendingPatchIds: new Set(),
   kanbanCreateBusy: false,
@@ -132,7 +209,9 @@ const state = {
   kanbanLoadSeq: 0,
   confirmDeleteIssueId: null,
   swarms: [],
+  swarmsTotal: null,
   artifacts: [],
+  artifactsTotal: null,
   swarmsSync: createSyncState(),
   swarmsLoadSeq: 0,
   expandedArtifactIds: {},
@@ -841,10 +920,23 @@ function disconnectSession(reason) {
   state.projects = [];
   state.selectedProjectId = "all";
   state.issues = [];
+  state.issueStats = null;
+  state.globalIssueStats = null;
+  state.kanbanHasMore = false;
+  state.kanbanNextCursor = null;
+  state.kanbanNextOffset = null;
+  state.kanbanLoadingMore = false;
+  state.kanbanSearch = "";
+  state.kanbanSort = "priority_desc";
+  clearTimeout(state.kanbanSearchTimer);
+  state.kanbanSearchTimer = null;
+  state.kanbanColRenderLimits = { backlog: 100, in_progress: 100, review: 100, blocked: 100, done: 100 };
   state.confirmDeleteIssueId = null;
   state.kanbanSync = { status: "idle", error: null, lastSyncedAt: null, hasLoadedOnce: false };
   state.swarms = [];
+  state.swarmsTotal = null;
   state.artifacts = [];
+  state.artifactsTotal = null;
   state.swarmsSync = { status: "idle", error: null, lastSyncedAt: null, hasLoadedOnce: false };
   state.notifications = [];
   state.unreadCount = 0;
@@ -1634,9 +1726,14 @@ function renderOverview() {
   const runningCount = state.estopEngaged ? 0 : ovAgents.filter((a) => a.status === "running").length;
   const pendingItems = state.interactions.filter((i) => i.status === "pending");
   const pendingCount = pendingItems.length;
-  const totalIssues = state.issues.length;
-  const doneIssues = state.issues.filter((i) => i.status === "done").length;
-  const openIssues = totalIssues - doneIssues;
+  const overviewIssueStats = state.globalIssueStats
+    ? state.globalIssueStats
+    : ov && ov.issues && typeof ov.issues === "object"
+      ? normalizeIssueStats(ov.issues, state.issues)
+      : deriveIssueStatsFromList(state.issues);
+  const totalIssues = overviewIssueStats.total;
+  const doneIssues = overviewIssueStats.done;
+  const openIssues = overviewIssueStats.open;
 
   const selectedBrief =
     state.briefs.find((b) => b.id === state.selectedBriefId) || state.briefs[0] || null;
@@ -1648,7 +1745,7 @@ function renderOverview() {
   const budgetCap = Number(ov?.budget?.monthlyLimitUsd ?? ov?.budget?.limitUsd ?? 100);
   const spendPct = budgetCap > 0 ? Math.min(100, Math.round((spend30d / budgetCap) * 100)) : 0;
   const spend24h = selectedBrief ? Number(selectedBrief.stats?.spend24hUsd || 0) : null;
-  const issuePct = totalIssues > 0 ? Math.min(100, Math.round((doneIssues / totalIssues) * 100)) : 0;
+  const issuePct = overviewIssueStats.completionPercent;
 
   const generateBriefNow = async () => {
     try {
@@ -3668,6 +3765,14 @@ function buildSyncBanner(id, resourceLabel, sync, onRetry) {
   ]);
 }
 
+const KANBAN_COLUMNS = [
+  { id: "backlog", label: "BACKLOG", dot: "" },
+  { id: "in_progress", label: "IN PROGRESS", dot: "status-dot-accent" },
+  { id: "review", label: "REVIEW", dot: "status-dot-safe" },
+  { id: "blocked", label: "BLOCKED", dot: "status-dot-warn" },
+  { id: "done", label: "DONE", dot: "status-dot-safe" },
+];
+
 function ensureKanbanShell(panel) {
   if (state.kanbanUi && state.kanbanUi.panel === panel && panel.contains(state.kanbanUi.toolbar)) {
     return state.kanbanUi;
@@ -3689,13 +3794,55 @@ function ensureKanbanShell(panel) {
 
   const projFilter = el("select", {
     className: "input input-sm",
+    "aria-label": "Filter by project",
     onChange: (ev) => {
       saveDraft();
       state.selectedProjectId = ev.target.value;
       restoreDraft(state.selectedProjectId);
+      state.kanbanColRenderLimits = createKanbanColLimits();
       renderKanban();
+      if (state.kanbanSync.status !== "stale") {
+        void loadKanban({ preserveLoaded: false });
+      }
     },
   });
+
+  const searchInput = el("input", {
+    type: "search",
+    className: "input input-sm kanban-search-input",
+    placeholder: "Search issues...",
+    "aria-label": "Search issues",
+    value: state.kanbanSearch,
+    onInput: (ev) => {
+      state.kanbanSearch = ev.target.value;
+      state.kanbanColRenderLimits = createKanbanColLimits();
+      clearTimeout(state.kanbanSearchTimer);
+      renderKanban();
+      state.kanbanSearchTimer = setTimeout(() => {
+        void loadKanban({ preserveLoaded: false });
+      }, 180);
+    },
+  });
+
+  const sortSelect = el(
+    "select",
+    {
+      className: "input input-sm kanban-sort-select",
+      "aria-label": "Sort issues",
+      onChange: (ev) => {
+        state.kanbanSort = ev.target.value || "priority_desc";
+        state.kanbanColRenderLimits = createKanbanColLimits();
+        void loadKanban({ preserveLoaded: false });
+      },
+    },
+    [
+      el("option", { value: "priority_desc", text: "Sort: Priority" }),
+      el("option", { value: "open_first", text: "Sort: Open first" }),
+      el("option", { value: "updated_desc", text: "Sort: Updated" }),
+      el("option", { value: "created_desc", text: "Sort: Newest" }),
+    ],
+  );
+  sortSelect.value = state.kanbanSort;
 
   const titleInput = el("input", {
     type: "text",
@@ -3751,7 +3898,10 @@ function ensureKanbanShell(panel) {
             prioritySel.value = "medium";
           }
           showToast("Issue created.");
-          await loadKanban();
+          await loadKanban({ preserveLoaded: true });
+          if (state.selectedProjectId !== "all" || String(state.kanbanSearch || "").trim()) {
+            void loadOverviewAndBriefs();
+          }
         } catch (err) {
           saveDraft();
           showToast(err.message);
@@ -3762,9 +3912,11 @@ function ensureKanbanShell(panel) {
       },
     },
     [
-      el("div", { className: "row-gap" }, [
+      el("div", { className: "kanban-controls-row" }, [
         svgIcon("folder", 15, "ico muted"),
         projFilter,
+        searchInput,
+        sortSelect,
       ]),
       el("div", { className: "kanban-create-inline" }, [
         titleInput,
@@ -3775,9 +3927,55 @@ function ensureKanbanShell(panel) {
   );
 
   const bannerSlot = el("div", { id: "kanban-banner-slot" });
-  const gridSlot = el("div", { id: "kanban-grid-slot" });
+  const summaryText = el("span", { id: "kanban-summary-text", className: "tiny mono muted" });
+  const summaryActionSlot = el("div", { className: "row-gap" });
+  const loadMoreBtn = el(
+    "button",
+    {
+      id: "kanban-load-more-btn",
+      type: "button",
+      className: "btn btn-secondary btn-xs",
+      onClick: () => void loadMoreKanbanIssues(),
+    },
+    [el("span", { text: "Load more" })],
+  );
+  const summaryBar = el("div", { id: "kanban-summary-bar", className: "kanban-summary-bar" }, [
+    summaryText,
+    summaryActionSlot,
+  ]);
+
+  const grid = el("div", { className: "kanban-grid" });
+  const cols = {};
+  for (const colDef of KANBAN_COLUMNS) {
+    const countEl = el("span", { className: "pill pill-muted mono tiny", text: "0" });
+    const bodyEl = el("div", { className: "kanban-col-body" });
+    const footEl = el("div", { className: "kanban-col-foot" });
+    const colEl = el("div", { className: "kanban-col", "data-col-status": colDef.id }, [
+      el("div", { className: "kanban-col-head" }, [
+        el("div", { className: "row-gap" }, [
+          el("span", { className: "status-dot " + colDef.dot }),
+          el("span", { className: "eyebrow", text: colDef.label }),
+        ]),
+        countEl,
+      ]),
+      bodyEl,
+      footEl,
+    ]);
+    grid.appendChild(colEl);
+    cols[colDef.id] = {
+      colEl,
+      countEl,
+      bodyEl,
+      footEl,
+      renderedIds: [],
+      lastEmptyText: null,
+      lastHiddenCount: 0,
+    };
+  }
+  const gridSlot = el("div", { id: "kanban-grid-slot" }, [grid]);
   panel.appendChild(toolbar);
   panel.appendChild(bannerSlot);
+  panel.appendChild(summaryBar);
   panel.appendChild(gridSlot);
 
   restoreDraft(state.selectedProjectId);
@@ -3785,22 +3983,193 @@ function ensureKanbanShell(panel) {
     panel,
     toolbar,
     projFilter,
+    searchInput,
+    sortSelect,
     titleInput,
     prioritySel,
     submitBtn,
     bannerSlot,
+    summaryBar,
+    summaryText,
+    summaryActionSlot,
+    loadMoreBtn,
     gridSlot,
+    cols,
+    cardPool: new Map(),
     projectsSig: "",
+    lastHasMoreBtn: false,
   };
   return state.kanbanUi;
+}
+
+function upsertKanbanCard(issue, ui) {
+  const prevStatus = issue.status;
+  const isPatching = state.kanbanPendingPatchIds.has(issue.id);
+  const confirmingDel = state.confirmDeleteIssueId === issue.id;
+  const prio = String(issue.priority || "medium").toLowerCase();
+  const prioTone =
+    prio === "urgent"
+      ? "prio-urgent"
+      : prio === "high"
+        ? "prio-high"
+        : prio === "low"
+          ? "prio-low"
+          : "prio-medium";
+  const assigneeLabel = issue.assigneeName || issue.agentName || issue.title || "Agent";
+
+  const existing = ui.cardPool.get(issue.id);
+  if (existing) {
+    existing.issueRef.current = issue;
+    if (existing.title !== issue.title) {
+      existing.titleEl.textContent = issue.title;
+      existing.title = issue.title;
+    }
+    if (existing.status !== prevStatus) {
+      existing.sel.value = prevStatus;
+      for (const opt of existing.options) {
+        opt.selected = opt.value === prevStatus;
+      }
+      existing.status = prevStatus;
+    }
+    if (existing.disabled !== isPatching) {
+      existing.sel.disabled = isPatching;
+      existing.disabled = isPatching;
+    }
+    if (existing.confirmingDel !== confirmingDel) {
+      existing.delBtn.className = confirmingDel ? "btn btn-danger btn-xs" : "btn btn-ghost btn-xs";
+      existing.delBtn.setAttribute("title", confirmingDel ? "Confirm delete" : "Delete issue");
+      existing.delBtn.replaceChildren(
+        svgIcon("trash", 12),
+        ...(confirmingDel ? [el("span", { text: "Confirm" })] : []),
+      );
+      existing.confirmingDel = confirmingDel;
+    }
+    if (existing.prio !== prio) {
+      existing.prioTag.className = "prio-tag " + prioTone;
+      existing.prioTag.replaceChildren(prioritySignalIcon(prio, 13), el("span", { text: prio }));
+      existing.prio = prio;
+    }
+    if (existing.assigneeLabel !== assigneeLabel) {
+      existing.avatarSlot.replaceChildren(agentRoleAvatar(assigneeLabel, 22));
+      existing.assigneeLabel = assigneeLabel;
+    }
+    return existing.card;
+  }
+
+  const issueRef = { current: issue };
+  const options = [];
+  const sel = el("select", {
+    className: "kanban-status-select",
+    disabled: isPatching,
+    onChange: async (ev) => {
+      const curr = issueRef.current;
+      const oldStatus = curr.status;
+      const nextStatus = ev.target.value;
+      if (nextStatus === oldStatus || state.kanbanPendingPatchIds.has(curr.id)) {
+        sel.value = oldStatus;
+        return;
+      }
+      state.kanbanPendingPatchIds.add(curr.id);
+      sel.disabled = true;
+      try {
+        await api("PATCH", "/api/issues/" + encodeURIComponent(curr.id), { status: nextStatus });
+        curr.status = nextStatus;
+        await loadKanban({ preserveLoaded: true });
+        if (state.selectedProjectId !== "all" || String(state.kanbanSearch || "").trim()) {
+          void loadOverviewAndBriefs();
+        }
+      } catch (err) {
+        sel.value = oldStatus;
+        showToast(err.message);
+        renderKanban();
+      } finally {
+        state.kanbanPendingPatchIds.delete(curr.id);
+        sel.disabled = false;
+      }
+    },
+  });
+  for (const opt of KANBAN_COLUMNS) {
+    const o = el("option", { value: opt.id, text: opt.label.toLowerCase().replace("_", " ") });
+    if (opt.id === prevStatus) o.selected = true;
+    options.push(o);
+    sel.appendChild(o);
+  }
+  sel.value = prevStatus;
+
+  const delBtn = el(
+    "button",
+    {
+      type: "button",
+      className: confirmingDel ? "btn btn-danger btn-xs" : "btn btn-ghost btn-xs",
+      title: confirmingDel ? "Confirm delete" : "Delete issue",
+      onClick: async () => {
+        const curr = issueRef.current;
+        if (state.confirmDeleteIssueId !== curr.id) {
+          state.confirmDeleteIssueId = curr.id;
+          renderKanban();
+          return;
+        }
+        try {
+          await api("DELETE", "/api/issues/" + encodeURIComponent(curr.id));
+          state.confirmDeleteIssueId = null;
+          showToast("Issue deleted.");
+          await loadKanban({ preserveLoaded: true });
+          if (state.selectedProjectId !== "all" || String(state.kanbanSearch || "").trim()) {
+            void loadOverviewAndBriefs();
+          }
+        } catch (err) {
+          showToast(err.message);
+        }
+      },
+    },
+    [svgIcon("trash", 12), confirmingDel ? el("span", { text: "Confirm" }) : null],
+  );
+
+  const titleEl = el("div", { className: "fw-600", text: issue.title });
+  const prioTag = el("span", { className: "prio-tag " + prioTone }, [
+    prioritySignalIcon(prio, 13),
+    el("span", { text: prio }),
+  ]);
+  const avatarSlot = el("span", {}, [agentRoleAvatar(assigneeLabel, 22)]);
+  const card = el("div", { className: "issue-card" }, [
+    el("div", { className: "issue-card-top" }, [titleEl, delBtn]),
+    el("div", { className: "issue-card-foot" }, [
+      prioTag,
+      el("div", { className: "row-gap" }, [sel, avatarSlot]),
+    ]),
+  ]);
+
+  ui.cardPool.set(issue.id, {
+    card,
+    issueRef,
+    titleEl,
+    title: issue.title,
+    sel,
+    options,
+    status: prevStatus,
+    disabled: isPatching,
+    delBtn,
+    confirmingDel,
+    prioTag,
+    prio,
+    avatarSlot,
+    assigneeLabel,
+  });
+  return card;
 }
 
 function renderKanban() {
   const panel = $("panel-kanban");
   const ui = ensureKanbanShell(panel);
 
+  const globalTotal = state.globalIssueStats
+    ? state.globalIssueStats.total
+    : state.overview?.issues && typeof state.overview.issues.total === "number"
+      ? state.overview.issues.total
+      : state.issues.length;
+
   const nextSig =
-    String(state.issues.length) +
+    String(globalTotal) +
     "|" +
     state.selectedProjectId +
     "|" +
@@ -3808,7 +4177,7 @@ function renderKanban() {
   if (ui.projectsSig !== nextSig) {
     ui.projectsSig = nextSig;
     const frag = document.createDocumentFragment();
-    frag.appendChild(el("option", { value: "all", text: "All Projects (" + state.issues.length + ")" }));
+    frag.appendChild(el("option", { value: "all", text: "All Projects (" + globalTotal + ")" }));
     let hasSelected = state.selectedProjectId === "all";
     for (const p of state.projects) {
       if (p.id === state.selectedProjectId) hasSelected = true;
@@ -3821,125 +4190,149 @@ function renderKanban() {
     ui.projFilter.value = state.selectedProjectId;
   }
 
-  const banner = buildSyncBanner("kanban-sync-banner", "tasks", state.kanbanSync, loadKanban);
+  if (ui.sortSelect.value !== state.kanbanSort) {
+    ui.sortSelect.value = state.kanbanSort;
+  }
+
+  const banner = buildSyncBanner("kanban-sync-banner", "tasks", state.kanbanSync, () =>
+    loadKanban({ preserveLoaded: true }),
+  );
   if (banner) ui.bannerSlot.replaceChildren(banner);
   else ui.bannerSlot.replaceChildren();
 
-  const visibleIssues =
-    state.selectedProjectId === "all"
-      ? state.issues
-      : state.issues.filter((i) => i.projectId === state.selectedProjectId);
+  const searchLower = String(state.kanbanSearch || "").trim().toLowerCase();
+  const visibleIssues = [];
+  const buckets = { backlog: [], in_progress: [], review: [], blocked: [], done: [] };
+  const liveIds = new Set();
+  for (const issue of state.issues) {
+    liveIds.add(issue.id);
+    if (state.selectedProjectId !== "all" && issue.projectId !== state.selectedProjectId) continue;
+    if (searchLower) {
+      const hay = (String(issue.title || "") + " " + String(issue.description || "")).toLowerCase();
+      if (!hay.includes(searchLower)) continue;
+    }
+    visibleIssues.push(issue);
+    const colKey = Object.prototype.hasOwnProperty.call(buckets, issue.status) ? issue.status : "backlog";
+    buckets[colKey].push(issue);
+  }
 
-  const columns = [
-    { id: "backlog", label: "BACKLOG", dot: "" },
-    { id: "in_progress", label: "IN PROGRESS", dot: "status-dot-accent" },
-    { id: "review", label: "REVIEW", dot: "status-dot-safe" },
-    { id: "blocked", label: "BLOCKED", dot: "status-dot-warn" },
-    { id: "done", label: "DONE", dot: "status-dot-safe" },
-  ];
-  const grid = el("div", { className: "kanban-grid" });
+  // Prune removed issues from card pool so memory stays bounded across refreshes/project switches
+  if (ui.cardPool.size > liveIds.size) {
+    for (const id of ui.cardPool.keys()) {
+      if (!liveIds.has(id)) ui.cardPool.delete(id);
+    }
+  }
+
+  const scopedStats = state.issueStats && state.kanbanSync.status !== "stale"
+    ? state.issueStats
+    : deriveIssueStatsFromList(visibleIssues);
+  const loadedCount = visibleIssues.length;
+  const totalCount = Math.max(loadedCount, scopedStats.total);
+  const remainingServer = Math.max(0, totalCount - loadedCount);
+
+  ui.summaryText.textContent =
+    "Showing " +
+    loadedCount +
+    " of " +
+    totalCount +
+    " tasks · " +
+    scopedStats.open +
+    " open · " +
+    scopedStats.completionPercent +
+    "% done";
+
+  if (state.kanbanHasMore) {
+    ui.loadMoreBtn.disabled = state.kanbanLoadingMore;
+    const btnText = state.kanbanLoadingMore
+      ? "Loading..."
+      : remainingServer > 0
+        ? "Load more (" + remainingServer + " remaining)"
+        : "Load more";
+    ui.loadMoreBtn.textContent = btnText;
+    if (!ui.lastHasMoreBtn) {
+      ui.summaryActionSlot.replaceChildren(ui.loadMoreBtn);
+      ui.lastHasMoreBtn = true;
+    }
+  } else if (ui.lastHasMoreBtn) {
+    ui.summaryActionSlot.replaceChildren();
+    ui.lastHasMoreBtn = false;
+  }
+
   const emptyColText =
     state.kanbanSync.status === "failed"
       ? "Unavailable (retry above)"
       : state.kanbanSync.status === "empty"
         ? "No issues (confirmed empty)"
         : "No issues";
-  for (const colDef of columns) {
-    const colIssues = visibleIssues.filter((i) => i.status === colDef.id);
-    const col = el("div", { className: "kanban-col" }, [
-      el("div", { className: "kanban-col-head" }, [
-        el("div", { className: "row-gap" }, [
-          el("span", { className: "status-dot " + colDef.dot }),
-          el("span", { className: "eyebrow", text: colDef.label }),
-        ]),
-        el("span", { className: "pill pill-muted mono tiny", text: String(colIssues.length) }),
-      ]),
-    ]);
-    if (colIssues.length === 0) {
-      col.appendChild(el("div", { className: "tiny tertiary", text: emptyColText }));
+
+  for (const colDef of KANBAN_COLUMNS) {
+    const colUi = ui.cols[colDef.id];
+    const colIssues = buckets[colDef.id];
+    const serverColTotal =
+      state.issueStats && state.kanbanSync.status !== "stale"
+        ? Number(scopedStats.byStatus[colDef.id] ?? colIssues.length)
+        : colIssues.length;
+    const badgeText =
+      state.kanbanHasMore && serverColTotal > colIssues.length
+        ? colIssues.length + "/" + serverColTotal
+        : String(Math.max(colIssues.length, serverColTotal));
+    if (colUi.countEl.textContent !== badgeText) {
+      colUi.countEl.textContent = badgeText;
     }
-    for (const issue of colIssues) {
-      const prevStatus = issue.status;
-      const isPatching = state.kanbanPendingPatchIds.has(issue.id);
-      const sel = el("select", {
-        className: "kanban-status-select",
-        disabled: isPatching,
-        onChange: async (ev) => {
-          const nextStatus = ev.target.value;
-          if (nextStatus === prevStatus || state.kanbanPendingPatchIds.has(issue.id)) {
-            sel.value = prevStatus;
-            return;
-          }
-          state.kanbanPendingPatchIds.add(issue.id);
-          sel.disabled = true;
-          try {
-            await api("PATCH", "/api/issues/" + encodeURIComponent(issue.id), { status: nextStatus });
-            issue.status = nextStatus;
-            await loadKanban();
-          } catch (err) {
-            sel.value = prevStatus;
-            showToast(err.message);
-            renderKanban();
-          } finally {
-            state.kanbanPendingPatchIds.delete(issue.id);
-            sel.disabled = false;
-          }
-        },
-      });
-      for (const opt of columns) {
-        const o = el("option", { value: opt.id, text: opt.label.toLowerCase().replace("_", " ") });
-        if (opt.id === prevStatus) o.selected = true;
-        sel.appendChild(o);
+
+    const colCap = state.kanbanColRenderLimits[colDef.id] || KANBAN_COL_RENDER_STEP;
+    const shown = colIssues.length > colCap ? colIssues.slice(0, colCap) : colIssues;
+    const nextIds = shown.map((item) => item.id);
+    const hiddenLoaded = Math.max(0, colIssues.length - shown.length);
+
+    if (nextIds.length === 0) {
+      if (colUi.renderedIds.length > 0 || colUi.lastEmptyText !== emptyColText) {
+        colUi.bodyEl.replaceChildren(el("div", { className: "tiny tertiary", text: emptyColText }));
+        colUi.renderedIds = [];
+        colUi.lastEmptyText = emptyColText;
       }
-      sel.value = prevStatus;
-      const confirmingDel = state.confirmDeleteIssueId === issue.id;
-      const prio = String(issue.priority || "medium").toLowerCase();
-      const prioTone = prio === "urgent" ? "prio-urgent" : prio === "high" ? "prio-high" : prio === "low" ? "prio-low" : "prio-medium";
-      col.appendChild(
-        el("div", { className: "issue-card" }, [
-          el("div", { className: "issue-card-top" }, [
-            el("div", { className: "fw-600", text: issue.title }),
-            el(
-              "button",
-              {
-                type: "button",
-                className: confirmingDel ? "btn btn-danger btn-xs" : "btn btn-ghost btn-xs",
-                title: confirmingDel ? "Confirm delete" : "Delete issue",
-                onClick: async () => {
-                  if (!confirmingDel) {
-                    state.confirmDeleteIssueId = issue.id;
-                    renderKanban();
-                    return;
-                  }
-                  try {
-                    await api("DELETE", "/api/issues/" + encodeURIComponent(issue.id));
-                    state.confirmDeleteIssueId = null;
-                    showToast("Issue deleted.");
-                    await loadKanban();
-                  } catch (err) {
-                    showToast(err.message);
-                  }
-                },
-              },
-              [svgIcon("trash", 12), confirmingDel ? el("span", { text: "Confirm" }) : null],
-            ),
-          ]),
-          el("div", { className: "issue-card-foot" }, [
-            el("span", { className: "prio-tag " + prioTone }, [
-              prioritySignalIcon(prio, 13),
-              el("span", { text: prio }),
-            ]),
-            el("div", { className: "row-gap" }, [
-              sel,
-              agentRoleAvatar(issue.assigneeName || issue.agentName || issue.title || "Agent", 22),
-            ]),
-          ]),
-        ]),
-      );
+    } else {
+      const cards = shown.map((issue) => upsertKanbanCard(issue, ui));
+      let sameOrder = colUi.renderedIds.length === nextIds.length && colUi.lastEmptyText === null;
+      if (sameOrder) {
+        for (let i = 0; i < nextIds.length; i += 1) {
+          if (colUi.renderedIds[i] !== nextIds[i]) {
+            sameOrder = false;
+            break;
+          }
+        }
+      }
+      if (!sameOrder) {
+        colUi.bodyEl.replaceChildren(...cards);
+        colUi.renderedIds = nextIds;
+        colUi.lastEmptyText = null;
+      }
     }
-    grid.appendChild(col);
+
+    if (hiddenLoaded > 0) {
+      if (colUi.lastHiddenCount !== hiddenLoaded) {
+        colUi.footEl.replaceChildren(
+          el(
+            "button",
+            {
+              type: "button",
+              className: "btn btn-secondary btn-xs kanban-col-more-btn",
+              onClick: () => {
+                state.kanbanColRenderLimits[colDef.id] =
+                  (state.kanbanColRenderLimits[colDef.id] || KANBAN_COL_RENDER_STEP) + KANBAN_COL_RENDER_STEP;
+                renderKanban();
+              },
+            },
+            [el("span", { text: "Show more (+" + hiddenLoaded + " loaded)" })],
+          ),
+        );
+        colUi.lastHiddenCount = hiddenLoaded;
+      }
+    } else if (colUi.lastHiddenCount !== 0) {
+      colUi.footEl.replaceChildren();
+      colUi.lastHiddenCount = 0;
+    }
   }
-  ui.gridSlot.replaceChildren(grid);
 }
 
 function renderSwarmsAndArtifacts() {
@@ -3948,11 +4341,15 @@ function renderSwarmsAndArtifacts() {
   const swarmsBanner = buildSyncBanner("swarms-sync-banner", "swarms & artifacts", state.swarmsSync, loadSwarmsAndArtifacts);
   if (swarmsBanner) panel.appendChild(swarmsBanner);
 
+  const swarmCountLabel =
+    typeof state.swarmsTotal === "number" && state.swarmsTotal > state.swarms.length
+      ? state.swarms.length + " of " + state.swarmsTotal
+      : String(state.swarms.length);
   const swarmCol = el("div", { className: "card stack-sm" }, [
     el("div", { className: "row-between" }, [
       el("div", { className: "row-gap" }, [
         svgIcon("swarms", 16),
-        el("strong", { text: "Swarm Sessions (" + state.swarms.length + ")" }),
+        el("strong", { text: "Swarm Sessions (" + swarmCountLabel + ")" }),
       ]),
       el("span", { className: "tiny mono muted", text: "Multi-agent runs" }),
     ]),
@@ -3979,11 +4376,15 @@ function renderSwarmsAndArtifacts() {
     }
   }
 
+  const artCountLabel =
+    typeof state.artifactsTotal === "number" && state.artifactsTotal > state.artifacts.length
+      ? state.artifacts.length + " of " + state.artifactsTotal
+      : String(state.artifacts.length);
   const artCol = el("div", { className: "card stack-sm" }, [
     el("div", { className: "row-between" }, [
       el("div", { className: "row-gap" }, [
         svgIcon("code", 16),
-        el("strong", { text: "Canvas Artifacts (" + state.artifacts.length + ")" }),
+        el("strong", { text: "Canvas Artifacts (" + artCountLabel + ")" }),
       ]),
       el("span", { className: "tiny mono muted", text: "Auto-synced" }),
     ]),
@@ -4267,6 +4668,9 @@ async function loadOverviewAndBriefs() {
   ]);
   const overview = ovRes && ovRes.overview ? ovRes.overview : ovRes;
   state.overview = overview;
+  if (overview && overview.issues && typeof overview.issues === "object") {
+    state.globalIssueStats = normalizeIssueStats(overview.issues, state.issues);
+  }
   state.readiness = rdRes && rdRes.readiness ? rdRes.readiness : rdRes;
   state.briefs = briefRes.briefs || [];
   if (briefRes.config) state.briefConfig = briefRes.config;
@@ -4321,11 +4725,54 @@ async function loadAgentsAndChannels() {
   return { ok: !firstError, error: firstError };
 }
 
-async function loadKanban() {
+function buildIssuesApiUrl(opts = {}) {
+  const qs = new URLSearchParams();
+  if (state.selectedProjectId && state.selectedProjectId !== "all") {
+    qs.set("projectId", state.selectedProjectId);
+  }
+  const search = String(state.kanbanSearch || "").trim();
+  if (search) qs.set("search", search);
+  if (state.kanbanSort && state.kanbanSort !== "priority_desc") {
+    qs.set("sort", state.kanbanSort);
+  }
+  const limit = Math.max(1, Math.min(500, Math.floor(opts.limit || KANBAN_PAGE_SIZE)));
+  qs.set("limit", String(limit));
+  if (opts.cursor) {
+    qs.set("cursor", String(opts.cursor));
+  } else if (typeof opts.offset === "number" && opts.offset > 0) {
+    qs.set("offset", String(Math.floor(opts.offset)));
+  }
+  return "/api/issues?" + qs.toString();
+}
+
+function dedupeIssuesById(list) {
+  const seen = new Set();
+  const out = [];
+  for (const item of list) {
+    if (!item || typeof item !== "object" || !item.id || seen.has(item.id)) continue;
+    seen.add(item.id);
+    out.push(item);
+  }
+  return out;
+}
+
+async function loadKanban(opts = {}) {
   const seq = ++state.kanbanLoadSeq;
+  state.kanbanLoadingMore = false;
+  const preserveLoaded = opts && opts.preserveLoaded === true;
+  if (!preserveLoaded) {
+    state.kanbanColRenderLimits = createKanbanColLimits();
+  }
+  const targetLimit =
+    preserveLoaded && state.issues.length > KANBAN_PAGE_SIZE
+      ? Math.min(500, state.issues.length)
+      : KANBAN_PAGE_SIZE;
+  const isUnfilteredScope =
+    state.selectedProjectId === "all" && !String(state.kanbanSearch || "").trim();
+
   const [projRes, issRes] = await Promise.allSettled([
     api("GET", "/api/projects"),
-    api("GET", "/api/issues?limit=200"),
+    api("GET", buildIssuesApiUrl({ limit: targetLimit })),
   ]);
   if (seq !== state.kanbanLoadSeq) return { ok: true };
   let firstError = null;
@@ -4335,7 +4782,24 @@ async function loadKanban() {
     firstError = projRes.reason?.message || "Failed to load projects.";
   }
   if (issRes.status === "fulfilled") {
-    state.issues = Array.isArray(issRes.value?.issues) ? issRes.value.issues : [];
+    const rawList = Array.isArray(issRes.value?.issues) ? issRes.value.issues : [];
+    state.issues = dedupeIssuesById(rawList);
+    const stats = normalizeIssueStats(issRes.value?.stats, state.issues);
+    state.issueStats = stats;
+    if (isUnfilteredScope) {
+      state.globalIssueStats = stats;
+    }
+    state.kanbanHasMore = Boolean(issRes.value?.hasMore);
+    state.kanbanNextCursor =
+      typeof issRes.value?.nextCursor === "string" && issRes.value.nextCursor
+        ? issRes.value.nextCursor
+        : null;
+    state.kanbanNextOffset =
+      typeof issRes.value?.nextOffset === "number" && Number.isFinite(issRes.value.nextOffset)
+        ? issRes.value.nextOffset
+        : state.kanbanHasMore
+          ? state.issues.length
+          : null;
   } else {
     firstError = issRes.reason?.message || "Failed to load issues.";
   }
@@ -4347,15 +4811,76 @@ async function loadKanban() {
       hasLoadedOnce: state.kanbanSync.hasLoadedOnce,
     };
   } else {
+    const totalCount = state.issueStats ? state.issueStats.total : state.issues.length;
     state.kanbanSync = {
-      status: state.issues.length === 0 ? "empty" : "complete",
+      status: totalCount === 0 && state.issues.length === 0 ? "empty" : "complete",
       error: null,
       lastSyncedAt: new Date().toISOString(),
       hasLoadedOnce: true,
     };
   }
   renderKanban();
+  if (state.activeNav === "overview") renderOverview();
   return { ok: !firstError, error: firstError };
+}
+
+async function loadMoreKanbanIssues() {
+  if (state.kanbanLoadingMore || !state.kanbanHasMore) return { ok: true };
+  const seq = state.kanbanLoadSeq;
+  const scopeSig = state.selectedProjectId + "|" + state.kanbanSearch + "|" + state.kanbanSort;
+  const isUnfilteredScope =
+    state.selectedProjectId === "all" && !String(state.kanbanSearch || "").trim();
+  state.kanbanLoadingMore = true;
+  renderKanban();
+  try {
+    const url = buildIssuesApiUrl({
+      limit: KANBAN_PAGE_SIZE,
+      cursor: state.kanbanNextCursor || undefined,
+      offset: state.kanbanNextCursor ? undefined : (state.kanbanNextOffset ?? state.issues.length),
+    });
+    const res = await api("GET", url);
+    if (
+      seq !== state.kanbanLoadSeq ||
+      scopeSig !== state.selectedProjectId + "|" + state.kanbanSearch + "|" + state.kanbanSort
+    ) {
+      return { ok: true };
+    }
+    const nextPage = Array.isArray(res?.issues) ? res.issues : [];
+    state.issues = dedupeIssuesById([...state.issues, ...nextPage]);
+    const stats = normalizeIssueStats(res?.stats, state.issues);
+    state.issueStats = stats;
+    if (isUnfilteredScope) {
+      state.globalIssueStats = stats;
+    }
+    state.kanbanHasMore = Boolean(res?.hasMore) && nextPage.length > 0;
+    state.kanbanNextCursor =
+      typeof res?.nextCursor === "string" && res.nextCursor ? res.nextCursor : null;
+    state.kanbanNextOffset =
+      typeof res?.nextOffset === "number" && Number.isFinite(res.nextOffset)
+        ? res.nextOffset
+        : state.kanbanHasMore
+          ? state.issues.length
+          : null;
+    // Expand column render windows so newly fetched page items are immediately reachable
+    const nextVisibleFloor = Math.max(KANBAN_COL_RENDER_STEP, state.issues.length);
+    for (const colDef of KANBAN_COLUMNS) {
+      if ((state.kanbanColRenderLimits[colDef.id] || KANBAN_COL_RENDER_STEP) < nextVisibleFloor) {
+        state.kanbanColRenderLimits[colDef.id] = nextVisibleFloor;
+      }
+    }
+    return { ok: true };
+  } catch (err) {
+    if (seq === state.kanbanLoadSeq) {
+      showToast(err.message || "Failed to load more issues.");
+    }
+    return { ok: false, error: err.message || "Failed to load more issues." };
+  } finally {
+    if (seq === state.kanbanLoadSeq) {
+      state.kanbanLoadingMore = false;
+      renderKanban();
+      if (state.activeNav === "overview") renderOverview();
+    }
+  }
 }
 
 async function loadSwarmsAndArtifacts() {
@@ -4368,11 +4893,19 @@ async function loadSwarmsAndArtifacts() {
   let firstError = null;
   if (swRes.status === "fulfilled") {
     state.swarms = Array.isArray(swRes.value?.swarms) ? swRes.value.swarms : [];
+    state.swarmsTotal =
+      typeof swRes.value?.total === "number" && Number.isFinite(swRes.value.total)
+        ? swRes.value.total
+        : state.swarms.length;
   } else {
     firstError = swRes.reason?.message || "Failed to load swarms.";
   }
   if (artRes.status === "fulfilled") {
     state.artifacts = Array.isArray(artRes.value?.artifacts) ? artRes.value.artifacts : [];
+    state.artifactsTotal =
+      typeof artRes.value?.total === "number" && Number.isFinite(artRes.value.total)
+        ? artRes.value.total
+        : state.artifacts.length;
   } else if (!firstError) {
     firstError = artRes.reason?.message || "Failed to load artifacts.";
   }
@@ -5459,7 +5992,7 @@ async function refreshAll() {
   const results = await Promise.all([
     loadOverviewAndBriefs(),
     loadAgentsAndChannels(),
-    loadKanban(),
+    loadKanban({ preserveLoaded: true }),
     loadSwarmsAndArtifacts(),
     loadInbox(),
     loadInteractions(),
@@ -5529,6 +6062,7 @@ function switchNav(navId) {
     if (panelEl) panelEl.classList.toggle("hidden", id !== navId);
   }
   renderApprovalsStrip();
+  if (navId === "overview") renderOverview();
   if (navId === "channels") markVisibleChannelRead();
 }
 

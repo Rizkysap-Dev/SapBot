@@ -207,6 +207,13 @@ export class SwarmAndByoaStore {
     return rows.map(mapSwarmSession);
   }
 
+  countSwarmSessions(): number {
+    const row = this.#db.prepare("SELECT COUNT(*) AS cnt FROM swarm_sessions").get() as
+      | { cnt?: number }
+      | undefined;
+    return Math.max(0, Number(row?.cnt ?? 0));
+  }
+
   getSwarmDetail(swarmId: string): SwarmSessionDetail | null {
     const row = this.#db.prepare("SELECT * FROM swarm_sessions WHERE id = ?").get(swarmId) as unknown as
       | SwarmSessionRow

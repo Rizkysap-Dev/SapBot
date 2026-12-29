@@ -1,11 +1,15 @@
-import type {
-  Agent,
-  Artifact,
-  IssuePriority,
-  IssueStatus,
-  Project,
-  ProjectIssue,
-  ProjectIssueComment,
+import {
+  type Agent,
+  type Artifact,
+  computeIssueCompletionPercent,
+  type IssuePriority,
+  type IssueSortOrder,
+  type IssueStatus,
+  type IssueStatusCounts,
+  type IssueSummaryStats,
+  type Project,
+  type ProjectIssue,
+  type ProjectIssueComment,
 } from "@sapbot/contracts";
 import {
   FileText,
@@ -56,6 +60,43 @@ const PRIORITY_BADGE: Record<IssuePriority, string> = {
   low: "border-zinc-500/30 bg-zinc-500/10 text-zinc-400",
 };
 
+const DESKTOP_KANBAN_PAGE_SIZE = 100;
+
+function deriveDesktopIssueStats(list: readonly ProjectIssue[]): IssueSummaryStats {
+  const byStatus: IssueStatusCounts = { backlog: 0, in_progress: 0, review: 0, blocked: 0, done: 0 };
+  for (const issue of list) {
+    byStatus[issue.status] += 1;
+  }
+  const total = list.length;
+  const done = byStatus.done;
+  return {
+    total,
+    open: Math.max(0, total - done),
+    done,
+    completionPercent: computeIssueCompletionPercent(done, total),
+    byStatus,
+  };
+}
+
+function mergeIssuesById(
+  existing: readonly ProjectIssue[],
+  incoming: readonly ProjectIssue[],
+): ProjectIssue[] {
+  const seen = new Set<string>();
+  const merged: ProjectIssue[] = [];
+  for (const item of existing) {
+    if (seen.has(item.id)) continue;
+    seen.add(item.id);
+    merged.push(item);
+  }
+  for (const item of incoming) {
+    if (seen.has(item.id)) continue;
+    seen.add(item.id);
+    merged.push(item);
+  }
+  return merged;
+}
+
 export function ProjectKanbanBoard({
   agents,
   onOpenAgentChat,
@@ -66,11 +107,19 @@ export function ProjectKanbanBoard({
   const { t } = useI18n();
   const [projects, setProjects] = useState<Project[]>([]);
   const [issues, setIssues] = useState<ProjectIssue[]>([]);
+  const [issueStats, setIssueStats] = useState<IssueSummaryStats | null>(null);
+  const [hasMoreIssues, setHasMoreIssues] = useState(false);
+  const [nextCursor, setNextCursor] = useState<string | null>(null);
+  const [nextOffset, setNextOffset] = useState<number | null>(null);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [loading, setLoading] = useState(true);
   const [viewMode, setViewMode] = useState<"kanban" | "list">("kanban");
   const [selectedProjectId, setSelectedProjectId] = useState<string>("all");
   const [filterAgentId, setFilterAgentId] = useState<string>("all");
   const [filterPriority, setFilterPriority] = useState<string>("all");
+  const [searchQuery, setSearchQuery] = useState<string>("");
+  const [sortOrder, setSortOrder] = useState<IssueSortOrder>("priority_desc");
+  const loadSeqRef = useRef(0);
 
   // Quick Create Project
   const [newProjectOpen, setNewProjectOpen] = useState(false);
@@ -103,23 +152,96 @@ export function ProjectKanbanBoard({
 
   const agentById = useMemo(() => new Map(agents.map((a) => [a.id, a])), [agents]);
 
+  const buildFilter = useCallback(
+    (overrides?: { cursor?: string; offset?: number; limit?: number }) => ({
+      ...(selectedProjectId !== "all" ? { projectId: selectedProjectId } : {}),
+      ...(filterAgentId === "unassigned"
+        ? { unassigned: true }
+        : filterAgentId !== "all"
+          ? { assigneeAgentId: filterAgentId }
+          : {}),
+      ...(filterPriority !== "all" ? { priority: filterPriority as IssuePriority } : {}),
+      ...(searchQuery.trim() ? { search: searchQuery.trim() } : {}),
+      sort: sortOrder,
+      limit: overrides?.limit ?? DESKTOP_KANBAN_PAGE_SIZE,
+      ...(overrides?.cursor ? { cursor: overrides.cursor } : {}),
+      ...(overrides?.offset !== undefined && overrides.offset > 0 ? { offset: overrides.offset } : {}),
+    }),
+    [selectedProjectId, filterAgentId, filterPriority, searchQuery, sortOrder],
+  );
+
   const loadData = useCallback(async () => {
+    const seq = ++loadSeqRef.current;
     setLoading(true);
+    setLoadingMore(false);
     try {
-      const [projList, issueList] = await Promise.all([
+      const filter = buildFilter();
+      const [projList, page] = await Promise.all([
         window.sapbot.listProjects(),
-        window.sapbot.listIssues({ limit: 300 }),
+        typeof window.sapbot.listIssuesPage === "function"
+          ? window.sapbot.listIssuesPage(filter)
+          : window.sapbot.listIssues(filter).then((list) => {
+              const stats = deriveDesktopIssueStats(list);
+              return {
+                issues: list,
+                total: stats.total,
+                loaded: list.length,
+                offset: 0,
+                limit: filter.limit,
+                hasMore: false,
+                nextOffset: null,
+                nextCursor: null,
+                stats,
+              };
+            }),
       ]);
+      if (seq !== loadSeqRef.current) return;
       setProjects(projList);
-      setIssues(issueList);
+      setIssues(page.issues);
+      setIssueStats(page.stats);
+      setHasMoreIssues(page.hasMore);
+      setNextCursor(page.nextCursor);
+      setNextOffset(page.nextOffset);
     } catch (err) {
+      if (seq !== loadSeqRef.current) return;
       onFlashRef.current(
         err instanceof Error ? err.message : t("Failed to load board.", "Gagal memuat papan tugas."),
       );
     } finally {
-      setLoading(false);
+      if (seq === loadSeqRef.current) {
+        setLoading(false);
+      }
     }
-  }, [t]);
+  }, [buildFilter, t]);
+
+  const handleLoadMore = useCallback(async () => {
+    if (loadingMore || !hasMoreIssues || typeof window.sapbot.listIssuesPage !== "function") return;
+    const seq = loadSeqRef.current;
+    setLoadingMore(true);
+    try {
+      const page = await window.sapbot.listIssuesPage(
+        buildFilter({
+          cursor: nextCursor ?? undefined,
+          offset: nextCursor ? undefined : (nextOffset ?? issues.length),
+        }),
+      );
+      if (seq !== loadSeqRef.current) return;
+      setIssues((prev) => mergeIssuesById(prev, page.issues));
+      setIssueStats(page.stats);
+      setHasMoreIssues(page.hasMore && page.issues.length > 0);
+      setNextCursor(page.nextCursor);
+      setNextOffset(page.nextOffset);
+    } catch (err) {
+      if (seq !== loadSeqRef.current) return;
+      onFlashRef.current(
+        err instanceof Error ? err.message : t("Failed to load more issues.", "Gagal memuat tiket lainnya."),
+      );
+    } finally {
+      if (seq === loadSeqRef.current) {
+        setLoadingMore(false);
+      }
+    }
+  }, [buildFilter, hasMoreIssues, issues.length, loadingMore, nextCursor, nextOffset, t]);
 
   useEffect(() => {
     void loadData();
@@ -174,6 +296,7 @@ export function ProjectKanbanBoard({
   }, [activeIssueId, activeIssue?.projectId, activeIssue?.assigneeAgentId]);
 
   const filteredIssues = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
     return issues.filter((issue) => {
       if (selectedProjectId !== "all" && issue.projectId !== selectedProjectId) return false;
       if (filterAgentId === "unassigned" && issue.assigneeAgentId !== null) return false;
@@ -185,9 +308,15 @@ export function ProjectKanbanBoard({
         return false;
       }
       if (filterPriority !== "all" && issue.priority !== filterPriority) return false;
+      if (q && !`${issue.title} ${issue.description}`.toLowerCase().includes(q)) return false;
       return true;
     });
-  }, [issues, selectedProjectId, filterAgentId, filterPriority]);
+  }, [issues, selectedProjectId, filterAgentId, filterPriority, searchQuery]);
+
+  const effectiveStats = useMemo(
+    () => issueStats ?? deriveDesktopIssueStats(filteredIssues),
+    [issueStats, filteredIssues],
+  );
 
   const handleCreateProject = async (e: React.FormEvent): Promise<void> => {
     e.preventDefault();
@@ -233,6 +362,7 @@ export function ProjectKanbanBoard({
       setNewIssueAssignee("");
       setNewIssueOpen(false);
       onFlash(t("Issue added to board.", "Tiket ditambahkan ke papan."));
+      void loadData();
     } catch (err) {
       onFlash(err instanceof Error ? err.message : String(err));
     }
@@ -256,6 +386,7 @@ export function ProjectKanbanBoard({
         return false;
       }
       setIssues((prev) => prev.map((i) => (i.id === updated.id ? updated : i)));
+      void loadData();
       return true;
     } catch (err) {
       onFlash(err instanceof Error ? err.message : String(err));
@@ -348,6 +479,7 @@ export function ProjectKanbanBoard({
       setConfirmDeleteIssueId(null);
       if (activeIssueId === id) setActiveIssueId(null);
       onFlash(t("Issue deleted.", "Tiket dihapus."));
+      void loadData();
     } catch (err) {
       onFlash(err instanceof Error ? err.message : String(err));
     }
@@ -405,6 +537,27 @@ export function ProjectKanbanBoard({
             <option value="high">High</option>
             <option value="medium">Medium</option>
             <option value="low">Low</option>
+          </select>
+
+          <input
+            type="search"
+            aria-label={t("Search issues", "Cari tiket")}
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder={t("Search issues...", "Cari tiket...")}
+            className="k3-input w-40 px-2.5 py-1.5 text-xs"
+          />
+
+          <select
+            aria-label={t("Sort issues", "Urutkan tiket")}
+            value={sortOrder}
+            onChange={(e) => setSortOrder(e.target.value as IssueSortOrder)}
+            className="k3-input px-2.5 py-1.5 text-xs"
+          >
+            <option value="priority_desc">{t("Sort: Priority", "Urut: Prioritas")}</option>
+            <option value="open_first">{t("Sort: Open first", "Urut: Terbuka dulu")}</option>
+            <option value="updated_desc">{t("Sort: Updated", "Urut: Terbaru diubah")}</option>
+            <option value="created_desc">{t("Sort: Newest", "Urut: Terbaru dibuat")}</option>
           </select>
         </div>
 
@@ -595,11 +748,41 @@ export function ProjectKanbanBoard({
         </form>
       )}
 
+      {/* Accurate dataset summary & pagination bar */}
+      <div className="k3-pane flex flex-wrap items-center justify-between gap-2 rounded-xl px-3 py-2 text-[11px] text-[var(--k3-text-secondary)]">
+        <span className="font-mono">
+          {t(
+            `Showing ${filteredIssues.length} of ${Math.max(filteredIssues.length, effectiveStats.total)} tasks · ${effectiveStats.open} open · ${effectiveStats.completionPercent}% done`,
+            `Menampilkan ${filteredIssues.length} dari ${Math.max(filteredIssues.length, effectiveStats.total)} tugas · ${effectiveStats.open} terbuka · ${effectiveStats.completionPercent}% selesai`,
+          )}
+        </span>
+        {hasMoreIssues && (
+          <button
+            type="button"
+            disabled={loadingMore}
+            onClick={() => void handleLoadMore()}
+            className="k3-cta-secondary px-2.5 py-1 text-[11px] disabled:opacity-50"
+          >
+            {loadingMore
+              ? t("Loading...", "Memuat...")
+              : t(
+                  `Load more (${Math.max(0, effectiveStats.total - filteredIssues.length)} remaining)`,
+                  `Muat lagi (${Math.max(0, effectiveStats.total - filteredIssues.length)} tersisa)`,
+                )}
+          </button>
+        )}
+      </div>
+
       {/* Board / List */}
       {viewMode === "kanban" ? (
         <div className="grid grid-cols-1 gap-3 md:grid-cols-3 xl:grid-cols-5">
           {COLUMNS.map((col) => {
             const colIssues = filteredIssues.filter((i) => i.status === col.status);
+            const serverColTotal = effectiveStats.byStatus[col.status];
+            const colCountLabel =
+              hasMoreIssues && serverColTotal > colIssues.length
+                ? `${colIssues.length}/${serverColTotal}`
+                : String(Math.max(colIssues.length, serverColTotal));
             const isDropTarget = dragOverStatus === col.status;
             return (
               <section
@@ -635,7 +818,7 @@ export function ProjectKanbanBoard({
                     {t(col.labelEn, col.labelId)}
                   </span>
                   <span className="rounded-full bg-[var(--k3-surface-2)] px-2 py-0.5 font-mono text-[10px] text-[var(--k3-text-secondary)]">
-                    {colIssues.length}
+                    {colCountLabel}
                   </span>
                 </div>
                 <div className="flex-1 space-y-2 overflow-y-auto">
