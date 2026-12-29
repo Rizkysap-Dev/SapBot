@@ -1052,7 +1052,11 @@ export class PlaywrightBrowserManager {
     }
   }
 
-  async executeAction(input: BrowserActionInput, agentId?: string): Promise<Record<string, unknown>> {
+  async executeAction(
+    input: BrowserActionInput,
+    agentId?: string,
+    signal?: AbortSignal,
+  ): Promise<Record<string, unknown>> {
     const existingTargetTab = input.tabId
       ? this.#tabs.get(input.tabId)
       : input.action !== "new_tab" && input.action !== "open" && this.#activeTabId
@@ -1062,7 +1066,7 @@ export class PlaywrightBrowserManager {
       (existingTargetTab && !existingTargetTab.page.isClosed() ? existingTargetTab.profileId : undefined) ??
       input.profileId ??
       "default";
-    return this.#withProfileLock(lockProfile, () => this.#executeActionUnlocked(input, agentId));
+    return this.#withProfileLock(lockProfile, () => this.#executeActionUnlocked(input, agentId, signal));
   }
 
   private async closeProfileSessions(profileId: string): Promise<void> {
@@ -1121,9 +1125,10 @@ export class PlaywrightBrowserManager {
   async #executeActionUnlocked(
     input: BrowserActionInput,
     agentId?: string,
+    signal?: AbortSignal,
   ): Promise<Record<string, unknown>> {
     const scopedProfileId = agentId && input.profileId?.trim() ? cleanProfileId(input.profileId) : undefined;
-    const result = await this.#executeActionBody(input, agentId, scopedProfileId);
+    const result = await this.#executeActionBody(input, agentId, scopedProfileId, signal);
     return this.finalizeActionResult(result, scopedProfileId);
   }
 
@@ -1131,6 +1136,7 @@ export class PlaywrightBrowserManager {
     input: BrowserActionInput,
     agentId: string | undefined,
     scopedProfileId: string | undefined,
+    signal?: AbortSignal,
   ): Promise<Record<string, unknown>> {
     try {
       if (input.action === "close") {
@@ -1786,8 +1792,13 @@ export class PlaywrightBrowserManager {
           const runRes = await runSandboxedBrowserScript(
             input.script,
             async (step) =>
-              this.#executeActionUnlocked({ ...step, tabId: tab.id, profileId: tab.profileId }, agentId),
+              this.#executeActionUnlocked(
+                { ...step, tabId: tab.id, profileId: tab.profileId },
+                agentId,
+                signal,
+              ),
             tabKey,
+            { signal },
           );
           const state = await this.emitState(tab);
           return {

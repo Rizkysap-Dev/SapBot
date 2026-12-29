@@ -251,6 +251,15 @@ export function findSupersededMemoryCandidate(
   return null;
 }
 
+export interface MemoryEmbeddingUpsertRecord {
+  memoryId: string;
+  provider: string;
+  model: string;
+  dimensions: number;
+  vector: number[];
+  contentSha256: string;
+}
+
 export interface HybridMemoryStoreAdapter {
   searchMemoriesFts(
     agentId: string,
@@ -275,14 +284,9 @@ export interface HybridMemoryStoreAdapter {
     },
   ): MemoryItem[];
   getMemoryEmbeddings(memoryIds: readonly string[]): Map<string, StoredMemoryEmbedding>;
-  upsertMemoryEmbedding(record: {
-    memoryId: string;
-    provider: string;
-    model: string;
-    dimensions: number;
-    vector: number[];
-    contentSha256: string;
-  }): void;
+  upsertMemoryEmbedding(record: MemoryEmbeddingUpsertRecord): void;
+  upsertMemoryEmbeddingsBatch?(records: readonly MemoryEmbeddingUpsertRecord[]): void;
+  withTransaction?<T>(fn: () => T): T;
 }
 
 /**
@@ -424,6 +428,7 @@ export async function searchMemoriesHybrid(
       : computeLocalSemanticVector(rawQuery, LOCAL_EMBEDDING_DIMS);
 
   const vectorScored: Array<{ id: string; sim: number }> = [];
+  const pendingBackfills: MemoryEmbeddingUpsertRecord[] = [];
   for (const mem of memoryById.values()) {
     const compositeText = `${mem.content}${mem.tags.length > 0 ? ` [${mem.tags.join(", ")}]` : ""}`;
     const contentHash = sha256Text(compositeText);
@@ -431,7 +436,7 @@ export async function searchMemoriesHybrid(
 
     if (!stored || stored.contentSha256 !== contentHash) {
       const localVec = computeLocalSemanticVector(compositeText, LOCAL_EMBEDDING_DIMS);
-      store.upsertMemoryEmbedding({
+      pendingBackfills.push({
         memoryId: mem.id,
         provider: LOCAL_EMBEDDING_PROVIDER,
         model: LOCAL_EMBEDDING_MODEL,
@@ -472,6 +477,22 @@ export async function searchMemoriesHybrid(
     const minSim = usingLocalVector ? 0.14 : 0.14;
     if (sim >= minSim && (!usingLocalVector || hasLocalSemanticEvidence(rawQuery, compositeText))) {
       vectorScored.push({ id: mem.id, sim });
+    }
+  }
+
+  if (pendingBackfills.length > 0) {
+    if (store.upsertMemoryEmbeddingsBatch) {
+      store.upsertMemoryEmbeddingsBatch(pendingBackfills);
+    } else if (store.withTransaction) {
+      store.withTransaction(() => {
+        for (const record of pendingBackfills) {
+          store.upsertMemoryEmbedding(record);
+        }
+      });
+    } else {
+      for (const record of pendingBackfills) {
+        store.upsertMemoryEmbedding(record);
+      }
     }
   }
 

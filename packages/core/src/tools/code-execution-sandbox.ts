@@ -111,8 +111,12 @@ export async function runSandboxedCodeExecution(
   options?: {
     timeoutMs?: number;
     maxToolCalls?: number;
+    signal?: AbortSignal;
   },
 ): Promise<CodeExecutionResult> {
+  if (options?.signal?.aborted) {
+    return { ok: false, logs: [], toolCallCount: 0, error: "execute_code aborted." };
+  }
   const code = rawCode.trim();
   if (!code) {
     return { ok: false, logs: [], toolCallCount: 0, error: "code is required for execute_code." };
@@ -129,11 +133,15 @@ export async function runSandboxedCodeExecution(
   let totalLogChars = 0;
   let toolCallCount = 0;
 
+  const signal = options?.signal;
   const QuickJS = await getQuickJsModule();
+  if (signal?.aborted) {
+    return { ok: false, logs: [], toolCallCount: 0, error: "execute_code aborted." };
+  }
   const runtime = QuickJS.newRuntime();
   runtime.setMemoryLimit(DEFAULT_MEMORY_LIMIT_BYTES);
   runtime.setMaxStackSize(DEFAULT_STACK_SIZE_BYTES);
-  runtime.setInterruptHandler(() => Date.now() > deadline);
+  runtime.setInterruptHandler(() => Date.now() > deadline || Boolean(signal?.aborted));
 
   const vm = runtime.newContext();
   const asyncLifetime = new QuickJsAsyncLifetime(vm);
@@ -156,6 +164,13 @@ export async function runSandboxedCodeExecution(
         toolArgsRaw && typeof toolArgsRaw === "object" && !Array.isArray(toolArgsRaw)
           ? (toolArgsRaw as Record<string, unknown>)
           : {};
+
+      if (signal?.aborted) {
+        const err = vm.newError("execute_code aborted.");
+        deferred.reject(err);
+        err.dispose();
+        return deferred.handle;
+      }
 
       toolCallCount += 1;
       if (toolCallCount > maxToolCalls) {
@@ -218,6 +233,7 @@ export async function runSandboxedCodeExecution(
 
     let settled: Awaited<ReturnType<typeof vm.resolvePromise>>;
     let timeoutTimer: ReturnType<typeof setTimeout> | undefined;
+    let onAbort: (() => void) | undefined;
     try {
       const timeoutPromise = new Promise<never>((_resolve, reject) => {
         timeoutTimer = setTimeout(() => {
@@ -225,10 +241,27 @@ export async function runSandboxedCodeExecution(
         }, timeoutMs);
         timeoutTimer.unref();
       });
-      const resolution = vm.resolvePromise(promiseHandle);
+      const racers: Array<Promise<Awaited<ReturnType<typeof vm.resolvePromise>>>> = [
+        vm.resolvePromise(promiseHandle),
+        timeoutPromise,
+      ];
+      if (signal) {
+        racers.push(
+          new Promise<never>((_resolve, reject) => {
+            const abortErr = () =>
+              reject(signal.reason instanceof Error ? signal.reason : new Error("execute_code aborted."));
+            if (signal.aborted) {
+              abortErr();
+              return;
+            }
+            onAbort = abortErr;
+            signal.addEventListener("abort", abortErr, { once: true });
+          }),
+        );
+      }
       promiseHandle.dispose();
       runtime.executePendingJobs().dispose();
-      settled = await Promise.race([resolution, timeoutPromise]);
+      settled = await Promise.race(racers);
     } catch (err) {
       return {
         ok: false,
@@ -239,6 +272,9 @@ export async function runSandboxedCodeExecution(
     } finally {
       clearInterval(pumpInterval);
       clearTimeout(timeoutTimer);
+      if (onAbort) {
+        signal?.removeEventListener("abort", onAbort);
+      }
     }
 
     if (settled.error) {

@@ -678,7 +678,7 @@ export class SapBotToolEngine {
             }
             return await this.executeTool(nestedName, nestedArgs, ctx);
           },
-          { timeoutMs, maxToolCalls },
+          { timeoutMs, maxToolCalls, signal: ctx.signal },
         );
         return JSON.stringify(result, null, 2);
       },

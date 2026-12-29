@@ -85,10 +85,9 @@ const SKIP_DIR_NAMES = new Set([
   "__pycache__",
   ".venv",
   "venv",
-  "Data",
-  "Agents",
-  "Skills",
 ]);
+
+const SHARED_INTERNAL_SKIP_DIR_NAMES = new Set(["Data", "Agents", "Skills"]);
 
 const SECRET_FILENAME_PATTERN =
   /^(?:\.env(?:\..+)?|\.vault-key|id_rsa.*|id_ed25519.*|.*\.(?:pem|key|p12|pfx|jks))$/i;
@@ -639,7 +638,13 @@ export async function discoverFilesInRoot(params: {
       if (entry.isSymbolicLink()) continue;
       const name = String(entry.name);
       if (entry.isDirectory()) {
-        if (SKIP_DIR_NAMES.has(name) || name.startsWith(".")) continue;
+        if (
+          SKIP_DIR_NAMES.has(name) ||
+          (sourceKind === "shared" && SHARED_INTERNAL_SKIP_DIR_NAMES.has(name)) ||
+          name.startsWith(".")
+        ) {
+          continue;
+        }
         await walk(path.join(dir, name));
         continue;
       }
@@ -714,12 +719,62 @@ interface ReindexParams {
   embeddingConfig?: EmbeddingProviderConfig;
   maxFilesPerScan?: number;
 }
-const reindexInFlight = new WeakMap<SapBotDatabase, Promise<KnowledgeRagIndexResult>>();
+interface ReindexInFlightState {
+  promise: Promise<KnowledgeRagIndexResult>;
+  force: boolean;
+  queuedForced?: {
+    params: ReindexParams;
+    promise: Promise<KnowledgeRagIndexResult>;
+  };
+}
+const reindexInFlight = new WeakMap<SapBotDatabase, ReindexInFlightState>();
 export function reindexKnowledgeBase(params: ReindexParams): Promise<KnowledgeRagIndexResult> {
   const running = reindexInFlight.get(params.db);
-  if (running) return running;
-  const work = indexDocuments(params).finally(() => reindexInFlight.delete(params.db));
-  reindexInFlight.set(params.db, work);
+  if (running) {
+    if (params.force && !running.force) {
+      if (running.queuedForced) {
+        running.queuedForced.params = params;
+        return running.queuedForced.promise;
+      }
+      const queuedEntry: NonNullable<ReindexInFlightState["queuedForced"]> = {
+        params,
+        promise: Promise.resolve() as unknown as Promise<KnowledgeRagIndexResult>,
+      };
+      const nextPromise = running.promise
+        .then(
+          () => undefined,
+          () => undefined,
+        )
+        .then(() => {
+          const nextState: ReindexInFlightState = {
+            promise: nextPromise,
+            force: true,
+          };
+          reindexInFlight.set(params.db, nextState);
+          return indexDocuments({ ...queuedEntry.params, force: true }).finally(() => {
+            if (reindexInFlight.get(params.db) === nextState) {
+              reindexInFlight.delete(params.db);
+            }
+          });
+        });
+      queuedEntry.promise = nextPromise;
+      running.queuedForced = queuedEntry;
+      return nextPromise;
+    }
+    return running.queuedForced ? running.queuedForced.promise : running.promise;
+  }
+
+  const state: ReindexInFlightState = {
+    promise: Promise.resolve() as unknown as Promise<KnowledgeRagIndexResult>,
+    force: Boolean(params.force),
+  };
+  const work = indexDocuments(params).finally(() => {
+    if (reindexInFlight.get(params.db) === state && !state.queuedForced) {
+      reindexInFlight.delete(params.db);
+    }
+  });
+  state.promise = work;
+  reindexInFlight.set(params.db, state);
   return work;
 }
 
@@ -817,6 +872,21 @@ async function indexDocuments(params: ReindexParams): Promise<KnowledgeRagIndexR
         file.ext === ".pdf" ? await extractTextFromPdfFile(file.absPath, buf) : buf.toString("utf8");
       const textChunks = chunkDocumentText(extractedText, file.ext);
       if (textChunks.length === 0) {
+        // Clear any stale chunks and record the empty/unreadable content hash so
+        // subsequent incremental reindex runs do not repeatedly re-extract the same file.
+        db.knowledgeRag.upsertDocumentWithChunks(
+          {
+            sourceKind: file.sourceKind,
+            filePath: file.absPath,
+            relativePath: file.relativePath,
+            title: file.title,
+            fileExt: file.ext,
+            contentSha256: hash,
+            byteSize: file.byteSize,
+            mtimeIso: file.mtimeIso,
+          },
+          [],
+        );
         unchangedFiles += 1;
         continue;
       }
@@ -907,7 +977,8 @@ async function indexDocuments(params: ReindexParams): Promise<KnowledgeRagIndexR
         (doc.sourceKind === "obsidian" &&
           config.obsidianVaultPath &&
           !isWithinDir(doc.filePath, config.obsidianVaultPath));
-      if (!sourceRevoked && (await exists(doc.filePath))) {
+      const diskStat = sourceRevoked ? null : await fileStat(doc.filePath).catch(() => null);
+      if (!sourceRevoked && diskStat?.isFile() && diskStat.size > 0) {
         continue;
       }
     }
@@ -1219,6 +1290,8 @@ export async function searchKnowledgeBaseWithDiagnostics(params: {
     missingDocumentCount: number;
     filteredOutStaleHitCount: number;
     indexedPaths: Set<string>;
+    docs: ReturnType<SapBotDatabase["knowledgeRag"]["listDocuments"]>;
+    freshnessCache: Map<string, "fresh" | "changed" | "missing">;
   }> => {
     const docs = params.db.knowledgeRag.listDocuments(params.sourceKind);
     const docById = new Map(docs.map((d) => [d.id, d]));
@@ -1375,11 +1448,12 @@ export async function searchKnowledgeBaseWithDiagnostics(params: {
       missingDocumentCount,
       filteredOutStaleHitCount,
       indexedPaths,
+      docs,
+      freshnessCache,
     };
   };
 
   const pass = await runQueryPass(autoIndex && !reindexedThisCall);
-  const docsInScope = params.db.knowledgeRag.listDocuments(params.sourceKind);
   const discoveredFiles = await discoverScopedKnowledgeFiles({
     db: params.db,
     workspaceManager: params.workspaceManager,
@@ -1387,11 +1461,7 @@ export async function searchKnowledgeBaseWithDiagnostics(params: {
   });
   const unindexedFiles = discoveredFiles.filter((file) => !pass.indexedPaths.has(file.absPath));
   const unindexedFileCount = unindexedFiles.length;
-  const missingDocs = [];
-  for (const doc of docsInScope) {
-    const state = await isIndexedDocumentFreshOnDisk(doc, doc.filePath);
-    if (state === "missing") missingDocs.push(doc);
-  }
+  const missingDocs = pass.docs.filter((doc) => pass.freshnessCache.get(doc.id) === "missing");
   const movedDocumentCount = await countMovedDocuments({
     missingDocs,
     unindexedFiles,

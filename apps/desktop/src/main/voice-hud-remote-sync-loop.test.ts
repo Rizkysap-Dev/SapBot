@@ -59,7 +59,7 @@ describe("Voice HUD remote settings sync loop prevention", () => {
           JSON.stringify({
             settings: {
               ...baseSettings,
-              displayName: settingsVersion === 0 ? "Rizky" : "Rizky Updated",
+              displayName: settingsVersion === 0 ? "Owner" : "Owner Updated",
             },
           }),
         );

@@ -926,10 +926,13 @@ export class EmbeddedBrowserManager {
     lookupVaultSecret?: (
       id: string,
     ) => Promise<ResolvedBrowserVaultEntry | null> | ResolvedBrowserVaultEntry | null,
+    signal?: AbortSignal,
   ): Promise<Record<string, unknown>> {
     const resolvedTab = input.tabId ? this.tabs.get(input.tabId) : this.getTargetTab();
     const lockProfile = input.profileId?.trim() || resolvedTab?.profileId || "default";
-    return this.withProfileLock(lockProfile, () => this.executeActionUnlocked(input, lookupVaultSecret));
+    return this.withProfileLock(lockProfile, () =>
+      this.executeActionUnlocked(input, lookupVaultSecret, signal),
+    );
   }
 
   private async executeActionUnlocked(
@@ -937,6 +940,7 @@ export class EmbeddedBrowserManager {
     lookupVaultSecret?: (
       id: string,
     ) => Promise<ResolvedBrowserVaultEntry | null> | ResolvedBrowserVaultEntry | null,
+    signal?: AbortSignal,
   ): Promise<Record<string, unknown>> {
     const requestedTab = this.getTargetTab(input.tabId);
     if (requestedTab?.takeoverActive && !PASSIVE_ACTIONS.has(input.action)) {
@@ -1497,8 +1501,10 @@ export class EmbeddedBrowserManager {
             this.executeActionUnlocked(
               { ...step, tabId: tab.id, profileId: tab.profileId },
               lookupVaultSecret,
+              signal,
             ),
           tabKey,
+          { signal },
         );
         return {
           ...this.getState(),

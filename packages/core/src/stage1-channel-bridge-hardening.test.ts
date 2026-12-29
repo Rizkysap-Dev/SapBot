@@ -193,7 +193,7 @@ describe("Stage 1: Channel membership sync and Bridge-to-Channel hardening", () 
 
     const reply = await ingress.handleIncomingBridgeMessage({
       bridge,
-      senderName: "Rizky",
+      senderName: "Owner",
       chatId: "chat-100",
       text: "Log this receipt",
       attachments: [

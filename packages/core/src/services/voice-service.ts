@@ -1595,7 +1595,7 @@ export class VoiceService {
       if (!modelPath) return null;
       const isWakeProbe = input.purpose === "wake";
       const effectiveLocalLang =
-        language && language !== "auto" ? language : isWakeProbe ? settings.language || "id" : "auto";
+        language && language !== "auto" ? language : isWakeProbe ? settings.language || "en" : "auto";
       const localPrompt = input.prompt?.trim()
         ? input.prompt.trim()
         : isWakeProbe
@@ -1915,7 +1915,7 @@ export class VoiceService {
     const langHint =
       language && language !== "auto"
         ? ` Transcribe accurately in language code "${language}".`
-        : " Transcribe accurately in Indonesian, English, or mixed Indonesian-English as spoken.";
+        : " Automatically detect the spoken language(s) and transcribe accurately verbatim as spoken.";
     const vocabHint = vocabularyPrompt ? ` Known vocabulary & names: ${vocabularyPrompt}` : "";
     const errors: string[] = [];
 

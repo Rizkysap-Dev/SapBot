@@ -485,7 +485,11 @@ export class SapBotOrchestrator {
   private lastMaintenanceCleanupAt = 0;
   private routineTimer: ReturnType<typeof setInterval> | null = null;
   private browserActionHandler:
-    | ((input: BrowserActionInput, agentId?: string) => Promise<Record<string, unknown>>)
+    | ((
+        input: BrowserActionInput,
+        agentId?: string,
+        signal?: AbortSignal,
+      ) => Promise<Record<string, unknown>>)
     | null = null;
   private browserControlHandlers: BrowserControlHandlers | null = null;
   private disposed = false;
@@ -1121,7 +1125,13 @@ export class SapBotOrchestrator {
   }
 
   setBrowserActionHandler(
-    handler: ((input: BrowserActionInput, agentId?: string) => Promise<Record<string, unknown>>) | null,
+    handler:
+      | ((
+          input: BrowserActionInput,
+          agentId?: string,
+          signal?: AbortSignal,
+        ) => Promise<Record<string, unknown>>)
+      | null,
   ): void {
     this.browserActionHandler = handler;
   }
@@ -2417,7 +2427,7 @@ export class SapBotOrchestrator {
     return result;
   }
 
-  // ---- Subagent Git Worktrees UI & Operations (Wave 17B) ----
+  // ---- Subagent Git Worktrees UI & Operations ----
 
   async listAgentWorktrees(agentId: string): Promise<SubagentWorktreeSummary[]> {
     const agent = this.db.getAgent(agentId);
@@ -3546,7 +3556,7 @@ export class SapBotOrchestrator {
     return this.routineWorkflows.resolveWorkflowApproval(runId, input);
   }
 
-  // ---- Event-Driven Heartbeats & Anti-Stall Watchdog (Wave 16B) ----
+  // ---- Event-Driven Heartbeats & Anti-Stall Watchdog ----
 
   listEventTriggers(eventType?: HeartbeatEventType): EventTrigger[] {
     return this.heartbeats.listTriggers(eventType);
@@ -3650,7 +3660,7 @@ export class SapBotOrchestrator {
     }
   }
 
-  // ---- Proactive Daily Brief / Chief-of-Staff (Wave 23A) ----
+  // ---- Proactive Daily Brief / Chief-of-Staff ----
 
   getDailyBriefConfig(): DailyBriefConfig {
     return this.db.dailyBriefs.getConfig();
@@ -3684,7 +3694,7 @@ export class SapBotOrchestrator {
     return this.dailyBriefService.checkScheduledBrief(now);
   }
 
-  // ---- Wave 24B: Sub-Second Realtime Voice Sessions & Barge-In ----
+  // ---- Sub-Second Realtime Voice Sessions & Barge-In ----
 
   startRealtimeVoiceSession(input: StartRealtimeVoiceSessionInput): RealtimeVoiceSession {
     return this.realtimeVoice.startSession(input);
@@ -3706,7 +3716,7 @@ export class SapBotOrchestrator {
     return this.realtimeVoice.closeSession(sessionId);
   }
 
-  // ---- Wave 24C: A2A Protocol & ~/.sapbot/plugins User Plugin Loader ----
+  // ---- A2A Protocol & ~/.sapbot/plugins User Plugin Loader ----
 
   handleA2AJsonRpc(raw: unknown, context?: { baseUrl?: string }): Promise<JsonRpcResponse> {
     return this.a2a.handleJsonRpc(raw, context);
@@ -4510,7 +4520,7 @@ export class SapBotOrchestrator {
     return released;
   }
 
-  // ---- Projects & Issue Kanban Board (Wave 16A) ----
+  // ---- Projects & Issue Kanban Board ----
 
   listProjects(status?: ProjectStatus): Project[] {
     return this.db.listProjects(status);
@@ -4667,7 +4677,7 @@ export class SapBotOrchestrator {
     return comment;
   }
 
-  // ---- Persistent Canvas Artifacts, Versioning & Inline Comments (Wave 17A) ----
+  // ---- Persistent Canvas Artifacts, Versioning & Inline Comments ----
 
   listArtifacts(filter?: {
     agentId?: string;
@@ -5157,7 +5167,7 @@ export class SapBotOrchestrator {
     return this.agentDataDb.deleteTable(tableName, null);
   }
 
-  // ---- Composer Prompt Templates (Phase 2) ----
+  // ---- Composer Prompt Templates ----
 
   listPromptTemplates(): PromptTemplate[] {
     return this.db.listPromptTemplates();
@@ -5175,7 +5185,7 @@ export class SapBotOrchestrator {
     return this.db.deletePromptTemplate(id);
   }
 
-  // ---- Phase 5: Remote Desktop, Mac Node Relay & Global Routines ----
+  // ---- Remote Desktop, Mac Node Relay & Global Routines ----
 
   getMacNodeStatus(): MacNodeStatus {
     return this.macNodeHub.getStatus();

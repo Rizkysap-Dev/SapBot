@@ -118,7 +118,11 @@ export interface BuiltinToolDeps {
   webSearchEnv?: Record<string, string | undefined>;
   hostMode?: "local" | "vps";
   getBrowserHandler: () =>
-    | ((input: BrowserActionInput, agentId?: string) => Promise<Record<string, unknown>>)
+    | ((
+        input: BrowserActionInput,
+        agentId?: string,
+        signal?: AbortSignal,
+      ) => Promise<Record<string, unknown>>)
     | undefined;
   createAgent: (input: CreateAgentInput) => Agent;
   updateAgent: (input: UpdateAgentInput) => Agent | null;

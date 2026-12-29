@@ -11,7 +11,7 @@ describe("TurnRunner — Tool-Call to Text-Delta Boundary Spacing", () => {
   });
 
   it("does not alter normal continuous streaming deltas without a tool-call boundary", () => {
-    assert.equal(resolveTextDeltaAfterToolBoundary("Halo,", " Rizky", false), " Rizky");
+    assert.equal(resolveTextDeltaAfterToolBoundary("Hello,", " Owner", false), " Owner");
     assert.equal(resolveTextDeltaAfterToolBoundary("SapBot.", "Konfirmasi", false), "Konfirmasi");
   });
 

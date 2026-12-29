@@ -481,7 +481,7 @@ const localApi: SapBotDesktopApi = {
   listIssueComments: (issueId) => ipcRenderer.invoke(IPC_CHANNELS.issuesListComments, issueId),
   addIssueComment: (input) => ipcRenderer.invoke(IPC_CHANNELS.issuesAddComment, input),
 
-  // Wave 17A: Persistent Canvas Artifacts, Versioning & Inline Comments
+  // Persistent Canvas Artifacts, Versioning & Inline Comments
   listArtifacts: (filter) => ipcRenderer.invoke(IPC_CHANNELS.artifactsList, filter),
   getArtifact: (id) => ipcRenderer.invoke(IPC_CHANNELS.artifactsGet, id),
   createArtifact: (input) => ipcRenderer.invoke(IPC_CHANNELS.artifactsCreate, input),

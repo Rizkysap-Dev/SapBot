@@ -484,7 +484,7 @@ export async function handleChannelsWorkflowsRoutes(ctx: RouteContext): Promise<
     return true;
   }
 
-  // ---- Event-Driven Heartbeats & Anti-Stall Watchdog (Wave 16B) ----
+  // ---- Event-Driven Heartbeats & Anti-Stall Watchdog ----
 
   if (pathname === "/api/heartbeats/triggers" && method === "GET") {
     const rawType = url.searchParams.get("eventType");

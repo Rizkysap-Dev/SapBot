@@ -329,7 +329,7 @@ printf "MOCK_DOCKER_ARGS=%s\\n" "$*"
       permissionMode: "workspace-only",
     });
 
-    const p1 = extractUserProfileUpdates("Nama saya Rizky dan saya lebih suka pakai bun.");
+    const p1 = extractUserProfileUpdates("Nama saya Owner dan saya lebih suka pakai bun.");
     assert.ok(p1);
     db.upsertTaggedSingletonMemory(agent.id, "user-profile", p1, ["user-preference"]);
 
@@ -342,7 +342,7 @@ printf "MOCK_DOCKER_ARGS=%s\\n" "$*"
 
     const profileRows = db.listMemories(agent.id).filter((m) => m.tags.includes("user-profile"));
     assert.equal(profileRows.length, 1);
-    assert.ok(profileRows[0]?.content.includes("Rizky"));
+    assert.ok(profileRows[0]?.content.includes("Owner"));
     assert.ok(profileRows[0]?.content.includes("TypeScript strict mode"));
 
     // Verify SQLite FTS5 trigger updated index on singleton UPDATE

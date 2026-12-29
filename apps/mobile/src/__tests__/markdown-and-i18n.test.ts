@@ -71,6 +71,10 @@ describe("Mobile i18n dictionary, persistence, and translator", () => {
 
     expect(tId("Hello {name}", "Halo {name}", { name: "Adi" })).toBe("Halo Adi");
     expect(tEn("Hello {name}", "Halo {name}", { name: "Adi" })).toBe("Hello Adi");
+    expect(tEn("settingsBotShapeRound")).toBe("Round*");
+    expect(tId("settingsBotShapeRound")).toBe("Bulat*");
+    expect(tEn("settingsBotShapeCloud")).toBe("Cloud");
+    expect(tId("settingsBotShapeCloud")).toBe("Awan");
     expect(interpolate("Count: {{n}}, missing: {other}", { n: 7 })).toBe("Count: 7, missing: {other}");
   });
 

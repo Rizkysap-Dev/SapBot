@@ -809,7 +809,7 @@ export const KnowledgeArchitectureSummarySchema = z.object({
 });
 export type KnowledgeArchitectureSummary = z.infer<typeof KnowledgeArchitectureSummarySchema>;
 
-// ---- Wave 18B: Document & Knowledge Base RAG Indexing ----
+// ---- Document & Knowledge Base RAG Indexing ----
 
 export const KnowledgeSourceKindSchema = z.enum(["obsidian", "shared", "workspace"]);
 export type KnowledgeSourceKind = z.infer<typeof KnowledgeSourceKindSchema>;
@@ -2325,7 +2325,7 @@ export const PersonalSettingsSchema = z.object({
       (val) => (val === "id" || val === "en" ? val : typeof val === "string" ? "en" : val),
       z.enum(["id", "en"]),
     )
-    .default("id"),
+    .default("en"),
   interfaceSize: z.enum(["80", "90", "100", "110", "120"]).default("100"),
   interfaceFont: z.enum(["Inter", "System UI", "SF Pro Display", "Plus Jakarta Sans"]).default("Inter"),
   codeFont: z.enum(["JetBrains Mono", "SF Mono", "Fira Code", "Menlo"]).default("JetBrains Mono"),
@@ -2374,7 +2374,7 @@ export const PersonalSettingsSchema = z.object({
   liveVoiceMode: z.boolean().default(false),
   liveVoiceChoice: z.string().default("automatic"),
 
-  // Voice Assistant ("Hai Sap")
+  // Voice Assistant
   voiceAssistantEnabled: z.boolean().default(true),
   voiceShortcut: z.string().default("Alt+Space"),
   spotlightShortcut: z.string().default("CommandOrControl+Shift+Space"),
@@ -2382,7 +2382,7 @@ export const PersonalSettingsSchema = z.object({
   voiceWakeWordEnabled: z.boolean().default(false),
   voiceWakePhrases: z
     .array(z.string().trim().min(1).max(60))
-    .default(["hai sap", "hey sap", "halo sap", "hi sap"]),
+    .default(["hey sap", "hi sap", "hai sap", "halo sap"]),
   voiceCoordinatorAgentId: z.string().nullable().default(null),
   voiceOverrideProviderId: AnyProviderIdSchema.nullable().default(null),
   voiceOverrideModel: z.string().nullable().default(null),
@@ -2676,7 +2676,7 @@ export const SystemMetricsSchema = z.object({
 });
 export type SystemMetrics = z.infer<typeof SystemMetricsSchema>;
 
-// ---- 8. Phase 1 Additions: Multi-Account Pool, Interactive Prompts, Usage & Agent Data Tables ----
+// ---- Multi-Account Pool, Interactive Prompts, Usage & Agent Data Tables ----
 
 export const UsageLimitWindowKindSchema = z.enum(["session", "weekly", "monthly", "other"]);
 export type UsageLimitWindowKind = z.infer<typeof UsageLimitWindowKindSchema>;
@@ -3132,7 +3132,7 @@ export const AgentDataQueryResultSchema = z.object({
 });
 export type AgentDataQueryResult = z.infer<typeof AgentDataQueryResultSchema>;
 
-// ---- 10. Composer Prompt Templates (Phase 2) ----
+// ---- Composer Prompt Templates ----
 
 export const PromptTemplateSchema = z.object({
   id: z.string().min(1),
@@ -3179,7 +3179,7 @@ export const UpdatePromptTemplateInputSchema = z.object({
 });
 export type UpdatePromptTemplateInput = z.infer<typeof UpdatePromptTemplateInputSchema>;
 
-// ---- 11. Routine Flows, Agent Waits, Enterprise Connectors & Browser Multi-Tab/Proxy (Phase 3) ----
+// ---- Routine Flows, Agent Waits, Enterprise Connectors & Browser Multi-Tab/Proxy ----
 
 export const RoutineFlowLinkSchema = z.object({
   id: z.string().min(1),
@@ -3572,7 +3572,7 @@ export const BrowserViewerInputSchema = z.discriminatedUnion("type", [
 ]);
 export type BrowserViewerInput = z.infer<typeof BrowserViewerInputSchema>;
 
-// ---- 12. Phase 4: Voice STT/TTS, Hosted Sites HTTP Server, Updates, Bundle Transfer & Mac Automation ----
+// ---- Voice STT/TTS, Hosted Sites HTTP Server, Updates, Bundle Transfer & Mac Automation ----
 
 export const VoiceTranscribeInputSchema = z.object({
   audioBase64: z.string().min(1),
@@ -4411,7 +4411,7 @@ export const ResolveGovernanceDraftInputSchema = z.object({
 });
 export type ResolveGovernanceDraftInput = z.infer<typeof ResolveGovernanceDraftInputSchema>;
 
-// ---- Wave 3B: Skill Studio & Revision Ledger ----
+// ---- Skill Studio & Revision Ledger ----
 
 export const SkillSecurityFindingSummarySchema = z.object({
   id: z.string(),
@@ -4514,7 +4514,7 @@ export const TestSkillStudioResultSchema = z.object({
 });
 export type TestSkillStudioResult = z.infer<typeof TestSkillStudioResultSchema>;
 
-// ---- Wave 17C: Record-to-Skill (Deterministic Browser Skills + Auto-Repair) ----
+// ---- Record-to-Skill (Deterministic Browser Skills + Auto-Repair) ----
 
 export const RecordedSkillParameterSchema = z.object({
   key: z.string().trim().min(1).max(64),
@@ -4624,7 +4624,7 @@ export const ApplyRecordedSkillRepairInputSchema = z.object({
 });
 export type ApplyRecordedSkillRepairInput = z.infer<typeof ApplyRecordedSkillRepairInputSchema>;
 
-// ---- Wave 18C: Notification Center Inbox, DND, Escalation & Mobile Push ----
+// ---- Notification Center Inbox, DND, Escalation & Mobile Push ----
 
 export const NotificationCategorySchema = z.enum([
   "approval",
@@ -4700,7 +4700,7 @@ export const NotificationInboxSummarySchema = z.object({
 });
 export type NotificationInboxSummary = z.infer<typeof NotificationInboxSummarySchema>;
 
-// ---- Wave 19A: Swarm Mode, Full MCP Protocol, Plugin Hooks & BYOA (AG-UI) ----
+// ---- Swarm Mode, Full MCP Protocol, Plugin Hooks & BYOA (AG-UI) ----
 
 export const SwarmStatusSchema = z.enum(["running", "completed", "cancelled", "failed"]);
 export type SwarmStatus = z.infer<typeof SwarmStatusSchema>;
@@ -4852,7 +4852,7 @@ export const InvokeExternalAgentResultSchema = z.object({
 });
 export type InvokeExternalAgentResult = z.infer<typeof InvokeExternalAgentResultSchema>;
 
-// ---- Wave 3C: Atomic Task Leases & Multi-Agent Coordination ----
+// ---- Atomic Task Leases & Multi-Agent Coordination ----
 
 export const TaskLeaseStatusSchema = z.enum(["claimed", "completed", "failed", "released"]);
 export type TaskLeaseStatus = z.infer<typeof TaskLeaseStatusSchema>;
@@ -4885,7 +4885,7 @@ export const ClaimTaskLeaseResultSchema = z.object({
 });
 export type ClaimTaskLeaseResult = z.infer<typeof ClaimTaskLeaseResultSchema>;
 
-// ---- Wave 5A: Auto Shadow Checkpoints & Undo Turn ----
+// ---- Auto Shadow Checkpoints & Undo Turn ----
 
 export const CheckpointFileStatusSchema = z.enum(["added", "modified", "deleted"]);
 export type CheckpointFileStatus = z.infer<typeof CheckpointFileStatusSchema>;
@@ -4918,7 +4918,7 @@ export const RestoreCheckpointResultSchema = z.object({
 });
 export type RestoreCheckpointResult = z.infer<typeof RestoreCheckpointResultSchema>;
 
-// ---- Wave 5B: Unified Command Center, Memory Graph & WAL Side Reader ----
+// ---- Unified Command Center, Memory Graph & WAL Side Reader ----
 
 export const CommandCenterAgentCardSchema = z.object({
   id: z.string().min(1),
@@ -5067,7 +5067,7 @@ export const MemoryGraphResultSchema = z.object({
 export type MemoryGraphResult = z.infer<typeof MemoryGraphResultSchema>;
 
 // ============================================================================
-// Wave 16A — Projects & Issue Kanban Board (Structured Work Coordination)
+// Projects & Issue Kanban Board (Structured Work Coordination)
 // ============================================================================
 
 export const ProjectStatusSchema = z.enum(["active", "paused", "completed", "archived"]);
@@ -5237,7 +5237,7 @@ export const AddIssueCommentInputSchema = z.object({
 export type AddIssueCommentInput = z.infer<typeof AddIssueCommentInputSchema>;
 
 // ============================================================================
-// Wave 16B — Event-Driven Heartbeats & Anti-Stall Watchdog
+// Event-Driven Heartbeats & Anti-Stall Watchdog
 // ============================================================================
 
 export const HeartbeatEventTypeSchema = z.enum([
@@ -5341,7 +5341,7 @@ export const WatchdogSweepResultSchema = z.object({
 export type WatchdogSweepResult = z.infer<typeof WatchdogSweepResultSchema>;
 
 // ============================================================================
-// Wave 17A — Persistent Artifacts / Canvas Panel, Versioning & Inline Comments
+// Persistent Artifacts / Canvas Panel, Versioning & Inline Comments
 // ============================================================================
 
 export const ArtifactKindSchema = z.enum(["markdown", "code", "html", "mermaid", "json", "plan", "diff"]);
@@ -5452,7 +5452,7 @@ export const ResolveArtifactCommentInputSchema = z.object({
 export type ResolveArtifactCommentInput = z.infer<typeof ResolveArtifactCommentInputSchema>;
 
 // ============================================================================
-// Wave 17B — Visual Diff Viewer (Checkpoints & Tools) + Subagent Git Worktrees
+// Visual Diff Viewer (Checkpoints & Tools) + Subagent Git Worktrees
 // ============================================================================
 
 export const CheckpointDiffResultSchema = z.object({
@@ -5493,7 +5493,7 @@ export const SubagentWorktreeMergeResultSchema = z.object({
 export type SubagentWorktreeMergeResult = z.infer<typeof SubagentWorktreeMergeResultSchema>;
 
 // ============================================================================
-// Wave 19B — Multi-Host Cockpit & Desktop Eval Suite + Prompt/Model Comparison
+// Multi-Host Cockpit & Desktop Eval Suite + Prompt/Model Comparison
 // ============================================================================
 
 export const MultiHostOverviewSnapshotSchema = z.object({
@@ -5570,7 +5570,7 @@ export const PromptModelComparisonResultSchema = z.object({
 export type PromptModelComparisonResult = z.infer<typeof PromptModelComparisonResultSchema>;
 
 // ============================================================================
-// Wave 23A — Proactive Daily Brief / Chief-of-Staff Engine
+// Proactive Daily Brief / Chief-of-Staff Engine
 // ============================================================================
 
 export const DailyBriefKindSchema = z.enum(["morning", "evening", "manual"]);

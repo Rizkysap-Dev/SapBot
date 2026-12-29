@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { assertSafeProviderEndpointUrl } from "../tools/network-security.js";
 
 export const LOCAL_EMBEDDING_PROVIDER = "local";
 export const LOCAL_EMBEDDING_MODEL = "sapbot-hash-semantic-v1";
@@ -333,18 +334,21 @@ export async function generateEmbeddingVector(
   const timeoutMs = Math.max(1000, Math.min(15_000, config.timeoutMs ?? 6000));
   const doFetch = config.fetchImpl ?? fetch;
 
+  const resolveDns = !config.fetchImpl;
   const tryOpenAi = async (): Promise<EmbeddingVectorResult | null> => {
     const apiKey = config.openaiApiKey?.trim();
     if (!apiKey) return null;
     const base = (config.openaiBaseUrl?.trim() || "https://api.openai.com/v1").replace(/\/+$/, "");
+    const safeUrl = await assertSafeProviderEndpointUrl(`${base}/embeddings`, { resolveDns });
     const model = "text-embedding-3-small";
-    const res = await doFetch(`${base}/embeddings`, {
+    const res = await doFetch(safeUrl.toString(), {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
         Authorization: `Bearer ${apiKey}`,
       },
       body: JSON.stringify({ model, input: trimmed.slice(0, 8000) }),
+      redirect: "manual",
       signal: AbortSignal.timeout(timeoutMs),
     });
     if (!res.ok) return null;
@@ -380,10 +384,12 @@ export async function generateEmbeddingVector(
     if (!base) return null;
     const model = config.ollamaModel?.trim() || "nomic-embed-text";
     const cleanBase = base.replace(/\/+$/, "");
-    const res = await doFetch(`${cleanBase}/api/embeddings`, {
+    const safeUrl = await assertSafeProviderEndpointUrl(`${cleanBase}/api/embeddings`, { resolveDns });
+    const res = await doFetch(safeUrl.toString(), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ model, prompt: trimmed.slice(0, 8000) }),
+      redirect: "manual",
       signal: AbortSignal.timeout(timeoutMs),
     });
     if (!res.ok) return null;

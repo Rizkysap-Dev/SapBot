@@ -74,8 +74,12 @@ export async function runSandboxedBrowserScript(
   options?: {
     timeoutMs?: number;
     memoryLimitBytes?: number;
+    signal?: AbortSignal;
   },
 ): Promise<BrowserScriptRunResult> {
+  if (options?.signal?.aborted) {
+    return { ok: false, logs: [], stepCount: 0, error: "Browser run_script aborted." };
+  }
   const script = rawScript.trim();
   if (!script) {
     return { ok: false, logs: [], stepCount: 0, error: "script is required for run_script." };
@@ -92,11 +96,15 @@ export async function runSandboxedBrowserScript(
   let logTotalChars = 0;
   let stepCount = 0;
 
+  const signal = options?.signal;
   const QuickJS = await getQuickJsWasmModule();
+  if (signal?.aborted) {
+    return { ok: false, logs: [], stepCount: 0, error: "Browser run_script aborted." };
+  }
   const runtime = QuickJS.newRuntime();
   runtime.setMemoryLimit(memoryLimitBytes);
   runtime.setMaxStackSize(DEFAULT_STACK_SIZE_BYTES);
-  runtime.setInterruptHandler(() => Date.now() > deadline);
+  runtime.setInterruptHandler(() => Date.now() > deadline || Boolean(signal?.aborted));
 
   const vm = runtime.newContext();
   const asyncLifetime = new QuickJsAsyncLifetime(vm);
@@ -119,6 +127,13 @@ export async function runSandboxedBrowserScript(
 
       if (stepCount > MAX_STEPS_PER_SCRIPT) {
         const errHandle = vm.newError(`Exceeded maximum ${MAX_STEPS_PER_SCRIPT} browser script steps.`);
+        deferred.reject(errHandle);
+        errHandle.dispose();
+        return deferred.handle;
+      }
+
+      if (signal?.aborted) {
+        const errHandle = vm.newError("Browser run_script aborted.");
         deferred.reject(errHandle);
         errHandle.dispose();
         return deferred.handle;
@@ -205,6 +220,7 @@ export async function runSandboxedBrowserScript(
 
     let settled: Awaited<ReturnType<typeof vm.resolvePromise>>;
     let timeoutTimer: ReturnType<typeof setTimeout> | undefined;
+    let onAbort: (() => void) | undefined;
     try {
       const timeoutPromise = new Promise<never>((_resolve, reject) => {
         timeoutTimer = setTimeout(() => {
@@ -212,10 +228,29 @@ export async function runSandboxedBrowserScript(
         }, timeoutMs);
         timeoutTimer.unref();
       });
-      const resolution = vm.resolvePromise(promiseHandle);
+      const racers: Array<Promise<Awaited<ReturnType<typeof vm.resolvePromise>>>> = [
+        vm.resolvePromise(promiseHandle),
+        timeoutPromise,
+      ];
+      if (signal) {
+        racers.push(
+          new Promise<never>((_resolve, reject) => {
+            const abortErr = () =>
+              reject(
+                signal.reason instanceof Error ? signal.reason : new Error("Browser run_script aborted."),
+              );
+            if (signal.aborted) {
+              abortErr();
+              return;
+            }
+            onAbort = abortErr;
+            signal.addEventListener("abort", abortErr, { once: true });
+          }),
+        );
+      }
       promiseHandle.dispose();
       runtime.executePendingJobs().dispose();
-      settled = await Promise.race([resolution, timeoutPromise]);
+      settled = await Promise.race(racers);
     } catch (err) {
       return {
         ok: false,
@@ -229,6 +264,9 @@ export async function runSandboxedBrowserScript(
     } finally {
       clearInterval(pumpInterval);
       clearTimeout(timeoutTimer);
+      if (onAbort) {
+        signal?.removeEventListener("abort", onAbort);
+      }
     }
 
     if (settled.error) {

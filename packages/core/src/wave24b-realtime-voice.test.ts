@@ -71,8 +71,8 @@ describe("Wave 24B — Sub-Second Realtime Voice Session, VAD Barge-In & Shared 
     assert.equal(abortCtrl.signal.aborted, true);
 
     // Incremental sentence chunker produces first speakable sentence immediately
-    const chunked = splitIncrementalSpeechSentences("Hello Rizky! I just checked the deployment status and ");
-    assert.deepEqual(chunked.readySentences, ["Hello Rizky!"]);
+    const chunked = splitIncrementalSpeechSentences("Hello Owner! I just checked the deployment status and ");
+    assert.deepEqual(chunked.readySentences, ["Hello Owner!"]);
     assert.equal(chunked.remainder, "I just checked the deployment status and ");
   });
 

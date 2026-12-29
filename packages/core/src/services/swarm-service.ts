@@ -7,11 +7,13 @@ import {
 } from "../tools/subagent-worktree.js";
 
 const DEFAULT_SWARM_WORKER_TIMEOUT_MS = 10 * 60_000;
+const DEFAULT_SWARM_SYNTHESIS_TIMEOUT_MS = 3 * 60_000;
 
 export interface SwarmServiceDeps {
   db: SapBotDatabase;
   isEstopEngaged?: () => boolean;
   workerTimeoutMs?: number;
+  synthesisTimeoutMs?: number;
   runQuickPrompt: (
     agentId: string,
     prompt: string,
@@ -281,8 +283,13 @@ export class SwarmService {
         "Synthesize one crisp executive summary for the Owner highlighting completed results, any branches/worktrees ready to merge, and explicitly listing every failed worker item.",
         "</swarm_synthesis>",
       ].join("\n\n");
+      const synthesisTimeoutMs = Math.max(
+        50,
+        this.#deps.synthesisTimeoutMs ?? DEFAULT_SWARM_SYNTHESIS_TIMEOUT_MS,
+      );
+      const synthSignal = AbortSignal.any([signal, AbortSignal.timeout(synthesisTimeoutMs)]);
       const synth = await this.#deps.runQuickPrompt(detail.coordinatorAgentId, synthPrompt, [], {
-        signal,
+        signal: synthSignal,
         nonInteractive: true,
       });
       if (synth.trim()) {
@@ -308,6 +315,9 @@ export class SwarmService {
    * Re-runs only failed workers in a Swarm session without repeating workers that already succeeded.
    */
   async retryFailedWorkers(swarmId: string): Promise<SwarmSessionDetail | null> {
+    if (this.#deps.isEstopEngaged?.()) {
+      throw new Error("Emergency Stop (ESTOP) is active. Release ESTOP before retrying Swarm workers.");
+    }
     const existing = this.#deps.db.swarms.getSwarmDetail(swarmId);
     if (!existing) return null;
     if (this.#activeControllers.has(swarmId)) return existing;

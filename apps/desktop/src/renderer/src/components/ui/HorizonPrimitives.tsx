@@ -11,7 +11,7 @@ const STATUS_DOT_COLOR: Record<K3StatusTone, string> = {
   muted: "bg-[var(--k3-text-tertiary)]",
 };
 
-/** Compact 7px status dot aligned with Horizon Matte K3 semantics. */
+/** Compact 7px status dot aligned with Horizon Matte semantics. */
 export function K3StatusDot({
   tone = "muted",
   pulse = false,
@@ -38,7 +38,7 @@ const BAR_ACTIVE_COLOR: Record<K3StatusTone, string> = {
   muted: "bg-[var(--k3-text-secondary)]",
 };
 
-/** Equalizer segmented tick meter matching SapBot.pen K3 quota/budget bars. */
+/** Equalizer segmented tick meter for quota and budget bars. */
 export function K3EqualizerBar({
   percent,
   totalTicks = 16,
@@ -109,7 +109,7 @@ export function K3MetricStrip({
   );
 }
 
-/** Crisp Linear-style segmented switcher backed by Horizon Matte K3 tokens. */
+/** Crisp segmented switcher backed by Horizon Matte tokens. */
 export function K3SegmentControl<T extends string>({
   value,
   onChange,

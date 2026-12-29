@@ -904,7 +904,7 @@ export const ChatComposer = forwardRef<ChatComposerHandle, ChatComposerProps>(fu
           </div>
         )}
 
-        {/* K2 · 07B Inline In-Place 3D Spectral Voice Dictation Morph (Zero Stacked Cards) */}
+        {/* Inline In-Place 3D Spectral Voice Dictation Morph (Zero Stacked Cards) */}
         {dictating || transcribing ? (
           <motion.div
             key="composer-spectral-morph"
