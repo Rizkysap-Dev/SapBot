@@ -10,6 +10,29 @@ const REFRESH_SAFETY_MARGIN_MS = 60 * 1000;
 const OAUTH_HTTP_TIMEOUT_MS = 12_000;
 const OAUTH_VAULT_PREFIX = "mcp_oauth:";
 
+/** Choose MCP OAuth scopes without requesting unadvertised values or dumping oversized scope lists. */
+export function selectMcpOAuthScopes(
+  scopesSupported: readonly string[],
+  configuredScope?: string | null,
+): string | undefined {
+  const advertised = scopesSupported.map((scope) => scope.trim()).filter(Boolean);
+  if (advertised.length > 0 && advertised.length <= 8) {
+    return advertised.join(" ");
+  }
+  if (advertised.length > 8) {
+    const selected: string[] = [];
+    if (advertised.includes("offline_access")) selected.push("offline_access");
+    for (const scope of (configuredScope ?? "").split(/\s+/)) {
+      const trimmed = scope.trim();
+      if (trimmed && advertised.includes(trimmed) && !selected.includes(trimmed)) {
+        selected.push(trimmed);
+      }
+    }
+    return selected.length > 0 ? selected.join(" ") : undefined;
+  }
+  return undefined;
+}
+
 export interface StoredMcpOAuthRecord {
   serverId: string;
   resourceUrl: string;
@@ -476,12 +499,7 @@ export class McpOAuthManager {
     const createdAtMs = Date.now();
     const createdAt = new Date(createdAtMs).toISOString();
     const expiresAt = new Date(createdAtMs + FLOW_TTL_MS).toISOString();
-    const requestedScopes = new Set<string>();
-    for (const scopeName of metadata.scopesSupported) {
-      if (scopeName.trim()) requestedScopes.add(scopeName.trim());
-    }
-    requestedScopes.add("offline_access");
-    const scope = requestedScopes.size > 0 ? Array.from(requestedScopes).join(" ") : undefined;
+    const scope = selectMcpOAuthScopes(metadata.scopesSupported, existing?.scope);
 
     const authUrlObj = new URL(metadata.authorizationEndpoint);
     authUrlObj.searchParams.set("response_type", "code");

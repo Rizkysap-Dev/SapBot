@@ -3,6 +3,9 @@ import { mkdtempSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, it } from "node:test";
+import { selectMcpOAuthScopes } from "./mcp/mcp-oauth.js";
+import { SapBotOrchestrator } from "./runtime/orchestrator.js";
+import { HostBridgeServer } from "./server/host-bridge-server.js";
 import { ConnectorsManager } from "./services/connectors-manager.js";
 import {
   ExternalOAuthConnectorManager,
@@ -10,6 +13,7 @@ import {
 } from "./services/external-oauth-connector.js";
 import { GOOGLE_WORKSPACE_OAUTH_SPEC } from "./services/google-workspace-connector.js";
 import { SapBotDatabase } from "./storage/database.js";
+import { WorkspaceManager } from "./workspace/workspace-manager.js";
 
 const tempDirs: string[] = [];
 
@@ -30,6 +34,8 @@ describe("Connector OAuth refresh and multi-account auth", () => {
   it("does not persist a gh CLI token as a static PAT and stays disconnected after logout", async () => {
     const root = makeTempDir();
     const db = new SapBotDatabase(path.join(root, "sapbot.db"));
+    const previousGhConfigDir = process.env.GH_CONFIG_DIR;
+    process.env.GH_CONFIG_DIR = path.join(root, "gh-config");
     try {
       const connectors = new ConnectorsManager(db);
       db.saveConnectorConfig("github", { authMethod: "gh_cli", optedOut: false });
@@ -45,6 +51,8 @@ describe("Connector OAuth refresh and multi-account auth", () => {
       assert.equal(status.authState === "connected", false);
       assert.equal(status.patConfigured, false);
     } finally {
+      if (previousGhConfigDir === undefined) delete process.env.GH_CONFIG_DIR;
+      else process.env.GH_CONFIG_DIR = previousGhConfigDir;
       db.close();
     }
   });
@@ -188,6 +196,115 @@ describe("Connector OAuth refresh and multi-account auth", () => {
       assert.equal(connectors.getComposioStatus().authState, "connected");
     } finally {
       globalThis.fetch = originalFetch;
+      db.close();
+    }
+  });
+
+  it("selects MCP OAuth scopes without forcing unadvertised offline_access or oversized lists", () => {
+    assert.equal(selectMcpOAuthScopes(["openid", "profile"]), "openid profile");
+    assert.equal(selectMcpOAuthScopes(["openid", "offline_access"]), "openid offline_access");
+    const many = ["a", "b", "c", "d", "e", "f", "g", "h", "i"];
+    assert.equal(selectMcpOAuthScopes(many), undefined);
+    assert.equal(selectMcpOAuthScopes([...many, "offline_access"]), "offline_access");
+    assert.equal(selectMcpOAuthScopes([...many, "offline_access"], "i custom"), "offline_access i");
+  });
+
+  it("treats Composio execute parameter errors separately and records HTTP 401", async () => {
+    const root = makeTempDir();
+    const db = new SapBotDatabase(path.join(root, "sapbot.db"));
+    const originalFetch = globalThis.fetch;
+    try {
+      const connectors = new ConnectorsManager(db);
+      db.saveConnectorConfig("composio", { apiKey: "composio-test-key", accountLabel: "Demo" });
+      globalThis.fetch = (async () => new Response("bad request", { status: 422 })) as typeof fetch;
+      const rejected = await connectors.executeComposioAction("MISSING_ACTION", {});
+      assert.equal(rejected.ok, false);
+      assert.match(rejected.error ?? "", /parameters were rejected/);
+      assert.equal(connectors.getComposioStatus().authState, "connected");
+
+      globalThis.fetch = (async () => new Response("unauthorized", { status: 401 })) as typeof fetch;
+      const expired = await connectors.executeComposioAction("GITHUB_GET", {});
+      assert.equal(expired.ok, false);
+      assert.equal(connectors.getComposioStatus().authState, "expired");
+    } finally {
+      globalThis.fetch = originalFetch;
+      db.close();
+    }
+  });
+
+  it("throws when Bitwarden or Proton Pass CLIs are unavailable instead of returning an empty list", async () => {
+    const root = makeTempDir();
+    const db = new SapBotDatabase(path.join(root, "sapbot.db"));
+    const previousPath = process.env.PATH;
+    process.env.PATH = root;
+    try {
+      const connectors = new ConnectorsManager(db);
+      await assert.rejects(() => connectors.listBitwardenLogins(), /not an empty result|not installed/i);
+      await assert.rejects(() => connectors.listProtonPassLogins(), /not an empty result|not installed/i);
+    } finally {
+      process.env.PATH = previousPath;
+      db.close();
+    }
+  });
+
+  it("keeps local Desktop OAuth redirects on the registered loopback ports", async () => {
+    const root = makeTempDir();
+    const db = new SapBotDatabase(path.join(root, "sapbot.db"));
+    const orchestrator = new SapBotOrchestrator({
+      db,
+      workspaceManager: new WorkspaceManager(path.join(root, "workspaces")),
+      routinePollMs: 0,
+      mode: "local",
+    });
+    const bridge = new HostBridgeServer({
+      orchestrator,
+      host: "127.0.0.1",
+      port: 0,
+      mode: "local",
+    });
+    try {
+      const info = await bridge.start();
+      const baseUrl = `http://127.0.0.1:${info.port}`;
+      await fetch(`${baseUrl}/api/admin/pin`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${info.token}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ pin: "123456" }),
+      });
+      await orchestrator.configureGoogleWorkspace({
+        clientId: "google-client-id",
+        clientSecret: "google-secret",
+      });
+      await orchestrator.configureLinkedIn({ clientId: "li-client-id", clientSecret: "li-secret" });
+      const headers = {
+        Authorization: `Bearer ${info.token}`,
+        "X-SapBot-Admin-Pin": "123456",
+        "Content-Type": "application/json",
+      };
+      const googleRes = await fetch(`${baseUrl}/api/connectors/google/oauth/start`, {
+        method: "POST",
+        headers,
+        body: "{}",
+      });
+      const linkedInRes = await fetch(`${baseUrl}/api/connectors/linkedin/oauth/start`, {
+        method: "POST",
+        headers,
+        body: "{}",
+      });
+      assert.equal(googleRes.status, 200);
+      assert.equal(linkedInRes.status, 200);
+      const googleJson = (await googleRes.json()) as { authUrl?: string };
+      const linkedInJson = (await linkedInRes.json()) as { authUrl?: string };
+      assert.equal(
+        new URL(googleJson.authUrl ?? "").searchParams.get("redirect_uri"),
+        "http://127.0.0.1:43820/oauth/callback",
+      );
+      assert.equal(
+        new URL(linkedInJson.authUrl ?? "").searchParams.get("redirect_uri"),
+        "http://127.0.0.1:43821/oauth/callback",
+      );
+    } finally {
+      await bridge.stop();
+      orchestrator.dispose();
       db.close();
     }
   });

@@ -19,6 +19,18 @@ import { decodeRouteParam, readJsonBody, writeJson } from "../http-helpers.js";
 import type { RouteContext } from "./route-context.js";
 
 const ToggleEnabledBodySchema = z.object({ enabled: z.boolean() });
+
+function resolveConnectorOAuthFallbackRedirect(
+  ctx: RouteContext,
+  explicitRedirectUri?: string,
+): string | undefined {
+  if (explicitRedirectUri?.trim()) return undefined;
+  const publicBase = ctx.publicUrl?.trim().replace(/\/+$/, "");
+  if (publicBase && (ctx.mode === "vps" || publicBase.startsWith("https://"))) {
+    return `${publicBase}/api/connectors/oauth/callback`;
+  }
+  return undefined;
+}
 const TestBridgeBodySchema = z.object({ text: z.string().max(4000).optional() });
 
 /** Handle connectors, MCP servers, messaging bridges, Mac automation, and Mac Node routes. */
@@ -570,14 +582,7 @@ export async function handleConnectorsMacNodeRoutes(ctx: RouteContext): Promise<
     }
     const raw = await readJsonBody(req).catch(() => ({}));
     const body = StartConnectorOAuthInputSchema.parse(raw ?? {});
-    const publicBase = ctx.publicUrl?.trim().replace(/\/+$/, "");
-    const requestHost = typeof req.headers.host === "string" ? req.headers.host.trim() : "";
-    const fallbackRedirectUri =
-      !body.redirectUri && publicBase && (ctx.mode === "vps" || publicBase.startsWith("https://"))
-        ? `${publicBase}/api/connectors/oauth/callback`
-        : !body.redirectUri && requestHost
-          ? `http://${requestHost}/api/connectors/oauth/callback`
-          : undefined;
+    const fallbackRedirectUri = resolveConnectorOAuthFallbackRedirect(ctx, body.redirectUri);
     writeJson(
       res,
       200,
@@ -614,14 +619,7 @@ export async function handleConnectorsMacNodeRoutes(ctx: RouteContext): Promise<
     }
     const raw = await readJsonBody(req).catch(() => ({}));
     const body = StartConnectorOAuthInputSchema.parse(raw ?? {});
-    const publicBase = ctx.publicUrl?.trim().replace(/\/+$/, "");
-    const requestHost = typeof req.headers.host === "string" ? req.headers.host.trim() : "";
-    const fallbackRedirectUri =
-      !body.redirectUri && publicBase && (ctx.mode === "vps" || publicBase.startsWith("https://"))
-        ? `${publicBase}/api/connectors/oauth/callback`
-        : !body.redirectUri && requestHost
-          ? `http://${requestHost}/api/connectors/oauth/callback`
-          : undefined;
+    const fallbackRedirectUri = resolveConnectorOAuthFallbackRedirect(ctx, body.redirectUri);
     writeJson(
       res,
       200,

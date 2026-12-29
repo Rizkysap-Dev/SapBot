@@ -1,5 +1,6 @@
 import { type ChildProcess, execFile, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import path from "node:path";
 import { promisify } from "node:util";
 import type {
   AppleAppQueryResult,
@@ -47,6 +48,23 @@ interface GitHubStoredConfig extends Record<string, unknown> {
   name?: string;
   authMethod?: "pat" | "oauth_device" | "gh_cli";
   optedOut?: boolean;
+}
+
+function isAutomatedTestRun(): boolean {
+  if (process.env.NODE_ENV === "test" || process.env.SAPBOT_DISABLE_HOST_GH_LOGOUT === "1") return true;
+  return process.argv.some(
+    (arg) =>
+      arg === "test" || arg.endsWith(".test.ts") || arg.endsWith(".test.js") || arg.endsWith(".test.tsx"),
+  );
+}
+
+function isManagedGhConfigDir(): boolean {
+  const ghConfigDir = process.env.GH_CONFIG_DIR?.trim();
+  const dataDir = process.env.SAPBOT_DATA_DIR?.trim();
+  if (!ghConfigDir || !dataDir) return false;
+  const resolvedGh = path.resolve(ghConfigDir);
+  const resolvedData = path.resolve(dataDir);
+  return resolvedGh === resolvedData || resolvedGh.startsWith(`${resolvedData}${path.sep}`);
 }
 
 function parseExpiresInSeconds(value: unknown): number | undefined {
@@ -335,7 +353,9 @@ export class ConnectorsManager {
   async disconnectGitHub(): Promise<GitHubConnectorStatus> {
     this.db.deleteConnectorConfig("github");
     this.db.saveConnectorConfig("github", { optedOut: true });
-    await runCliCommand("gh", ["auth", "logout", "--hostname", "github.com"]);
+    if (!isAutomatedTestRun() && isManagedGhConfigDir()) {
+      await runCliCommand("gh", ["auth", "logout", "--hostname", "github.com"]);
+    }
     this.invalidateProbes();
     return this.getGitHubStatus();
   }
@@ -1847,7 +1867,11 @@ export class ConnectorsManager {
     const stored = this.db.getConnectorConfig<BitwardenStoredConfig>("bitwarden");
     const extraEnv = stored?.sessionKey ? { BW_SESSION: stored.sessionKey } : undefined;
     const res = await runCliCommand("bw", ["list", "items"], extraEnv);
-    if (!res.ok || !res.stdout) return [];
+    if (!res.ok || !res.stdout) {
+      throw new Error(
+        res.stderr || "Bitwarden CLI is locked, expired, or unavailable. This is not an empty result.",
+      );
+    }
     try {
       const items = JSON.parse(res.stdout) as Array<{
         id?: string;
@@ -1865,8 +1889,10 @@ export class ConnectorsManager {
           domain: item.login?.uris?.[0]?.uri ?? "",
           hasSecret: true,
         }));
-    } catch {
-      return [];
+    } catch (err) {
+      throw new Error(
+        err instanceof Error ? err.message : "Bitwarden CLI returned an unreadable login list.",
+      );
     }
   }
 
@@ -2020,7 +2046,11 @@ export class ConnectorsManager {
 
   async listProtonPassLogins(): Promise<ConnectorVaultEntry[]> {
     const res = await runCliCommand("pass-cli", ["item", "list", "--output", "json"]);
-    if (!res.ok || !res.stdout) return [];
+    if (!res.ok || !res.stdout) {
+      throw new Error(
+        res.stderr || "Proton Pass CLI is locked, expired, or unavailable. This is not an empty result.",
+      );
+    }
     try {
       const items = JSON.parse(res.stdout) as Array<{
         shareId?: string;
@@ -2029,7 +2059,9 @@ export class ConnectorsManager {
         content?: { title?: string; itemEmail?: string; itemUsername?: string; urls?: string[] };
         title?: string;
       }>;
-      if (!Array.isArray(items)) return [];
+      if (!Array.isArray(items)) {
+        throw new Error("Proton Pass CLI returned an unreadable login list.");
+      }
       return items.map((item) => {
         const sharePart = item.shareId ? `${item.shareId}:` : "";
         const itemId = item.itemId ?? item.id ?? "";
@@ -2042,8 +2074,10 @@ export class ConnectorsManager {
           hasSecret: true,
         };
       });
-    } catch {
-      return [];
+    } catch (err) {
+      throw new Error(
+        err instanceof Error ? err.message : "Proton Pass CLI returned an unreadable login list.",
+      );
     }
   }
 
@@ -2441,6 +2475,27 @@ export class ConnectorsManager {
     const payloadObj =
       payload && typeof payload === "object" ? (payload as { message?: string; error?: string }) : null;
     const detail = payloadObj?.message || payloadObj?.error;
+    if (!res.ok && (res.status === 400 || res.status === 404 || res.status === 422)) {
+      return {
+        ok: false,
+        data: payload,
+        error:
+          `Composio action failed: request parameters were rejected (HTTP ${res.status}). This is not an empty result.` +
+          (detail ? ` ${detail}` : ""),
+      };
+    }
+    if (
+      !res.ok &&
+      (res.status === 401 || classifyConnectorHttpStatus(res.status, res.headers) === "expired")
+    ) {
+      const storedComposio = this.db.getConnectorConfig<{ apiKey?: string; lastAuthError?: string }>(
+        "composio",
+      );
+      this.db.saveConnectorConfig("composio", {
+        ...(storedComposio ?? {}),
+        lastAuthError: `HTTP ${res.status}`,
+      });
+    }
     return {
       ok: res.ok,
       data: payload,
