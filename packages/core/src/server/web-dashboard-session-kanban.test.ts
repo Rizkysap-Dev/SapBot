@@ -137,6 +137,8 @@ interface SandboxApp {
   loadKanban: () => Promise<{ ok: boolean; error: string | null }>;
   loadInbox: () => Promise<{ ok: boolean; error: string | null }>;
   loadSwarmsAndArtifacts: () => Promise<{ ok: boolean; error: string | null }>;
+  loadAgentsAndChannels: () => Promise<{ ok: boolean; error: string | null }>;
+  loadOverviewAndBriefs: () => Promise<{ ok: boolean; error: string | null }>;
   refreshAll: () => Promise<{ ok: boolean; errors: string[] }>;
   renderKanban: () => void;
   getNode: (id: string) => FakeNode;
@@ -267,6 +269,8 @@ function mountWebConsole(options: {
         loadKanban,
         loadInbox,
         loadSwarmsAndArtifacts,
+        loadAgentsAndChannels,
+        loadOverviewAndBriefs,
         refreshAll,
         renderKanban,
       };
@@ -293,6 +297,34 @@ function okJson(data: unknown, status = 200): Response {
     status,
     headers: { "content-type": "application/json" },
   });
+}
+
+function defaultConsoleJson(url: string): Response | null {
+  if (url.includes("/api/command-center/overview")) {
+    return okJson({
+      overview: {
+        agents: [],
+        budget: { spentUsd: 0, monthlyLimitUsd: 100 },
+        issues: {
+          total: 0,
+          open: 0,
+          done: 0,
+          completionPercent: 0,
+          byStatus: { backlog: 0, in_progress: 0, review: 0, blocked: 0, done: 0 },
+        },
+        estop: { engaged: false },
+      },
+    });
+  }
+  if (url.includes("/api/briefs")) return okJson({ briefs: [], config: null });
+  if (url.endsWith("/api/estop")) return okJson({ engaged: false });
+  if (url.includes("/api/readiness")) {
+    return okJson({
+      readiness: { counts: { ready: 0, needsConfig: 0, unverified: 0 }, hostCapabilities: [] },
+    });
+  }
+  if (url.endsWith("/api/interactions")) return okJson({ interactions: [] });
+  return null;
 }
 
 describe("Hosted Web Console session storage persistence and Kanban sync resilience", () => {
@@ -421,7 +453,7 @@ describe("Hosted Web Console session storage persistence and Kanban sync resilie
       if (url.endsWith("/api/channels")) return okJson({ channels: [] });
       if (url.endsWith("/api/swarms")) return okJson({ swarms: [] });
       if (url.includes("/api/artifacts")) return okJson({ artifacts: [] });
-      return okJson({});
+      return defaultConsoleJson(url) ?? okJson({});
     };
 
     const app = mountWebConsole({
@@ -482,6 +514,114 @@ describe("Hosted Web Console session storage persistence and Kanban sync resilie
     assert.equal(inboxRes.ok, false);
     assert.equal((app.state.inboxSync as { status: string }).status, "stale");
     assert.equal((app.state.notifications as unknown[]).length, 1);
+  });
+
+  it("rejects HTTP 200 payloads with the wrong shape, keeps the last valid snapshot, and never toasts Refreshed", async () => {
+    let issuesPayload: unknown = {
+      issues: [{ id: "A", title: "TASK-A", projectId: "1", status: "backlog", priority: "high" }],
+    };
+    let inboxPayload: unknown = { items: [{ id: "n1", title: "Alert 1", body: "Hello" }], unreadCount: 1 };
+    let agentsPayload: unknown = { agents: [{ id: "ag-1", name: "Planner", status: "idle" }] };
+    let overviewPayload: unknown = {
+      overview: {
+        agents: [],
+        budget: { spentUsd: 0, monthlyLimitUsd: 100 },
+        issues: {
+          total: 1,
+          open: 1,
+          done: 0,
+          completionPercent: 0,
+          byStatus: { backlog: 1, in_progress: 0, review: 0, blocked: 0, done: 0 },
+        },
+        estop: { engaged: false },
+      },
+    };
+
+    const fetchStub = async (url: string) => {
+      if (url.endsWith("/api/info")) return okJson({ hostName: "SapBot", mode: "local", version: "0.12.0" });
+      if (url.endsWith("/api/projects")) return okJson({ projects: [{ id: "1", name: "Alpha" }] });
+      if (url.includes("/api/issues")) return okJson(issuesPayload);
+      if (url.includes("/api/notifications")) return okJson(inboxPayload);
+      if (url.endsWith("/api/agents")) return okJson(agentsPayload);
+      if (url.includes("/api/command-center/overview")) return okJson(overviewPayload);
+      if (url.endsWith("/api/channels")) return okJson({ channels: [] });
+      if (url.endsWith("/api/swarms")) return okJson({ swarms: [] });
+      if (url.includes("/api/artifacts")) return okJson({ artifacts: [] });
+      return defaultConsoleJson(url) ?? okJson({});
+    };
+
+    const app = mountWebConsole({
+      localStorage: createFakeStorage(),
+      sessionStorage: createFakeStorage(),
+      fetchImpl: fetchStub,
+      enableOverview: true,
+    });
+    await app.boot();
+    await app.enterConsole("tok-schema", false);
+
+    const panel = app.getNode("panel-kanban");
+    assert.ok(panel.allText().includes("TASK-A"));
+    assert.equal((app.state.kanbanSync as { status: string }).status, "complete");
+
+    issuesPayload = {};
+    app.toasts.length = 0;
+    await app.getNode("refresh-btn").fire("click");
+    await new Promise((r) => setTimeout(r, 15));
+    assert.ok(panel.allText().includes("TASK-A"));
+    assert.equal((app.state.kanbanSync as { status: string }).status, "invalid");
+    assert.ok(panel.allText().includes("Invalid tasks response"));
+    assert.ok(panel.allText().includes("Retry"));
+    assert.equal(app.toasts.includes("Refreshed."), false);
+    assert.ok(app.toasts.some((t) => t.includes("Refresh failed")));
+
+    issuesPayload = { issues: {} };
+    await app.loadKanban();
+    assert.ok(panel.allText().includes("TASK-A"));
+    assert.equal((app.state.issues as unknown[]).length, 1);
+    assert.equal((app.state.kanbanSync as { status: string }).status, "invalid");
+
+    const overviewBefore = app.state.overview;
+    overviewPayload = {};
+    const overviewRes = await app.loadOverviewAndBriefs();
+    assert.equal(overviewRes.ok, false);
+    assert.equal(app.state.overview, overviewBefore);
+    assert.equal((app.state.overviewSync as { status: string }).status, "invalid");
+
+    inboxPayload = { items: {} };
+    const inboxRes = await app.loadInbox();
+    assert.equal(inboxRes.ok, false);
+    assert.equal((app.state.inboxSync as { status: string }).status, "invalid");
+    assert.equal((app.state.notifications as unknown[]).length, 1);
+
+    agentsPayload = {};
+    const agentsRes = await app.loadAgentsAndChannels();
+    assert.equal(agentsRes.ok, false);
+    assert.equal((app.state.agents as unknown[]).length, 1);
+    assert.equal((app.state.agentsSync as { status: string }).status, "invalid");
+
+    issuesPayload = { issues: [] };
+    inboxPayload = { items: [], unreadCount: 0 };
+    agentsPayload = { agents: [] };
+    overviewPayload = {
+      overview: {
+        agents: [],
+        budget: { spentUsd: 0, monthlyLimitUsd: 100 },
+        issues: {
+          total: 0,
+          open: 0,
+          done: 0,
+          completionPercent: 0,
+          byStatus: { backlog: 0, in_progress: 0, review: 0, blocked: 0, done: 0 },
+        },
+        estop: { engaged: false },
+      },
+    };
+    app.toasts.length = 0;
+    await app.getNode("refresh-btn").fire("click");
+    await new Promise((r) => setTimeout(r, 15));
+    assert.equal(panel.allText().includes("TASK-A"), false);
+    assert.equal((app.state.kanbanSync as { status: string }).status, "empty");
+    assert.ok(app.toasts.includes("Refreshed."));
   });
 
   it("reverts failed PATCH, guards double-clicks/races, and preserves per-project drafts across refresh and project switches", async () => {
@@ -706,7 +846,7 @@ describe("Hosted Web Console session storage persistence and Kanban sync resilie
       if (url.endsWith("/api/swarms")) return okJson({ swarms: [], total: 0, hasMore: false });
       if (url.includes("/api/artifacts")) return okJson({ artifacts: [], total: 0, hasMore: false });
       if (url.includes("/api/notifications")) return okJson({ items: [], unreadCount: 0 });
-      return okJson({});
+      return defaultConsoleJson(url) ?? okJson({});
     };
 
     const app = mountWebConsole({

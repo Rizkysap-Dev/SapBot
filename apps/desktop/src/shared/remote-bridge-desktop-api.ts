@@ -32,7 +32,6 @@ import {
   type ConfigImportBatchSummary,
   type ConnectorOAuthFlowStatus,
   type ConnectorVaultEntry,
-  computeIssueCompletionPercent,
   type DailyBriefConfig,
   type DailyBriefRecord,
   type DesktopServerProfile,
@@ -52,8 +51,6 @@ import {
   type InitOwnerAccountInput,
   type InteractionRequest,
   type InvokeExternalAgentResult,
-  type IssueListPage,
-  type IssueStatusCounts,
   type KnowledgeArchitectureSummary,
   type KnowledgeRagIndexResult,
   type KnowledgeRagStatus,
@@ -102,6 +99,7 @@ import {
   type ProviderConnectionTestResult,
   type ProviderCredentialSummary,
   type PushDeviceToken,
+  parseIssueListPage,
   type QueueItem,
   type ReadinessDiagnosticsSummary,
   type RemoteDesktopFrame,
@@ -116,6 +114,7 @@ import {
   type RoutineImpactPreview,
   type RoutineItem,
   type RunRecordedBrowserSkillResult,
+  requireJsonArrayField,
   type SaveRecordedBrowserSkillResult,
   type ServerSettings,
   type SharedKvItem,
@@ -2255,8 +2254,11 @@ export function createRemoteBridgeDesktopApi(transport: RemoteBridgeTransport): 
     releaseTaskLease: async (leaseId) =>
       (await req<{ lease: TaskLease | null }>("POST", `/api/task-leases/${enc(leaseId)}/release`, {})).lease,
     listProjects: async (status) =>
-      (await req<{ projects: Project[] }>("GET", `/api/projects${status ? `?status=${enc(status)}` : ""}`))
-        .projects,
+      requireJsonArrayField<Project>(
+        await req<{ projects: Project[] }>("GET", `/api/projects${status ? `?status=${enc(status)}` : ""}`),
+        "projects",
+        "projects",
+      ),
     createProject: async (input) => (await req<{ project: Project }>("POST", "/api/projects", input)).project,
     updateProject: async (input) => {
       const { id, ...patch } = input;
@@ -2279,7 +2281,10 @@ export function createRemoteBridgeDesktopApi(transport: RemoteBridgeTransport): 
       if (filter?.offset) qs.set("offset", String(filter.offset));
       if (filter?.cursor) qs.set("cursor", filter.cursor);
       const query = qs.toString();
-      return (await req<{ issues: ProjectIssue[] }>("GET", `/api/issues${query ? `?${query}` : ""}`)).issues;
+      return parseIssueListPage(await req("GET", `/api/issues${query ? `?${query}` : ""}`), {
+        limit: filter?.limit,
+        offset: filter?.offset,
+      }).issues;
     },
     listIssuesPage: async (filter) => {
       const qs = new URLSearchParams();
@@ -2296,47 +2301,10 @@ export function createRemoteBridgeDesktopApi(transport: RemoteBridgeTransport): 
       if (filter?.offset) qs.set("offset", String(filter.offset));
       if (filter?.cursor) qs.set("cursor", filter.cursor);
       const query = qs.toString();
-      const res = await req<Partial<IssueListPage> & { issues: ProjectIssue[] }>(
-        "GET",
-        `/api/issues${query ? `?${query}` : ""}`,
-      );
-      const issues = Array.isArray(res.issues) ? res.issues : [];
-      if (res.stats && typeof res.total === "number") {
-        return {
-          issues,
-          total: res.total,
-          loaded: typeof res.loaded === "number" ? res.loaded : issues.length,
-          offset: typeof res.offset === "number" ? res.offset : (filter?.offset ?? 0),
-          limit: typeof res.limit === "number" ? res.limit : (filter?.limit ?? 100),
-          hasMore: Boolean(res.hasMore),
-          nextOffset: typeof res.nextOffset === "number" ? res.nextOffset : null,
-          nextCursor: typeof res.nextCursor === "string" ? res.nextCursor : null,
-          stats: res.stats,
-        };
-      }
-      const byStatus: IssueStatusCounts = { backlog: 0, in_progress: 0, review: 0, blocked: 0, done: 0 };
-      for (const item of issues) {
-        if (item.status in byStatus) byStatus[item.status] += 1;
-      }
-      const done = byStatus.done;
-      const total = issues.length;
-      return {
-        issues,
-        total,
-        loaded: total,
-        offset: filter?.offset ?? 0,
+      return parseIssueListPage(await req("GET", `/api/issues${query ? `?${query}` : ""}`), {
         limit: filter?.limit ?? 100,
-        hasMore: false,
-        nextOffset: null,
-        nextCursor: null,
-        stats: {
-          total,
-          open: Math.max(0, total - done),
-          done,
-          completionPercent: computeIssueCompletionPercent(done, total),
-          byStatus,
-        },
-      };
+        offset: filter?.offset ?? 0,
+      });
     },
     createIssue: async (input) => (await req<{ issue: ProjectIssue }>("POST", "/api/issues", input)).issue,
     updateIssue: async (input) => {
