@@ -934,7 +934,7 @@ export class VoiceService {
         const apiKey =
           process.env.ELEVENLABS_API_KEY?.trim() ||
           this.#db.getProviderCredential("elevenlabs")?.apiKey ||
-          this.#db.getVaultSecretByQuery("elevenlabs", "api-key");
+          this.#db.getHostVaultSecretByQuery("elevenlabs", "api-key");
         if (apiKey) {
           const elevenRes = await this.#speakElevenLabs(
             clean,
@@ -1234,7 +1234,7 @@ export class VoiceService {
       const apiKey =
         process.env.ELEVENLABS_API_KEY?.trim() ||
         this.#db.getProviderCredential("elevenlabs")?.apiKey ||
-        this.#db.getVaultSecretByQuery("elevenlabs", "api-key");
+        this.#db.getHostVaultSecretByQuery("elevenlabs", "api-key");
       if (apiKey) {
         try {
           const voiceId = this.#resolveElevenLabsVoiceId(primaryVoice);
@@ -1446,7 +1446,7 @@ export class VoiceService {
       openAiPicked.apiKey ||
       openAiCred?.apiKey ||
       process.env.OPENAI_API_KEY?.trim() ||
-      this.#db.getVaultSecretByQuery("openai", "api-key");
+      this.#db.getHostVaultSecretByQuery("openai", "api-key");
     if (openAiKey) {
       try {
         const rawBaseUrl = (
@@ -1539,12 +1539,12 @@ export class VoiceService {
     const groqKey =
       process.env.GROQ_API_KEY?.trim() ||
       this.#db.getProviderCredential("groq")?.apiKey ||
-      this.#db.getVaultSecretByQuery("groq", "api-key") ||
+      this.#db.getHostVaultSecretByQuery("groq", "api-key") ||
       null;
     const elevenKey =
       process.env.ELEVENLABS_API_KEY?.trim() ||
       this.#db.getProviderCredential("elevenlabs")?.apiKey ||
-      this.#db.getVaultSecretByQuery("elevenlabs", "api-key") ||
+      this.#db.getHostVaultSecretByQuery("elevenlabs", "api-key") ||
       null;
     const openaiAcct = this.#db.pickAvailableAccount("openai");
     const openaiCred = this.#db.getProviderCredential("openai");
@@ -1552,7 +1552,7 @@ export class VoiceService {
       openaiAcct.apiKey ||
       openaiCred?.apiKey ||
       process.env.OPENAI_API_KEY?.trim() ||
-      this.#db.getVaultSecretByQuery("openai", "api-key") ||
+      this.#db.getHostVaultSecretByQuery("openai", "api-key") ||
       null;
     const geminiAcct = this.#db.pickAvailableAccount("gemini");
     const geminiKey =
@@ -1561,8 +1561,8 @@ export class VoiceService {
       this.#db.getProviderCredential("google")?.apiKey ||
       process.env.GEMINI_API_KEY?.trim() ||
       process.env.GOOGLE_API_KEY?.trim() ||
-      this.#db.getVaultSecretByQuery("gemini", "api-key") ||
-      this.#db.getVaultSecretByQuery("google", "api-key") ||
+      this.#db.getHostVaultSecretByQuery("gemini", "api-key") ||
+      this.#db.getHostVaultSecretByQuery("google", "api-key") ||
       null;
 
     const resolveOpenAiAudioEndpoint = async (rawBaseUrl?: string | null): Promise<string> => {

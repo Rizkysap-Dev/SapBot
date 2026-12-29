@@ -558,7 +558,7 @@ export function applyBridgeCorsHeaders(
     res.setHeader("Access-Control-Allow-Methods", "GET, POST, PATCH, PUT, DELETE, OPTIONS");
     res.setHeader(
       "Access-Control-Allow-Headers",
-      "Authorization, Content-Type, X-SapBot-Admin-Pin, X-SapBot-Backup-Passphrase",
+      "Authorization, Content-Type, X-SapBot-Admin-Pin, X-SapBot-Backup-Passphrase, X-SapBot-Passkey-Proof",
     );
   }
 }
@@ -611,28 +611,65 @@ export function isHttpsRequest(req: IncomingMessage, trustProxy: boolean, public
   return Boolean(publicUrl?.startsWith("https://"));
 }
 
+function normalizeIpLiteral(raw: string): string | null {
+  let ip = raw.trim().toLowerCase().split("%")[0] ?? "";
+  if (ip.startsWith("::ffff:")) ip = ip.slice(7);
+  if (!ip) return null;
+  if (ip === "::1") return ip;
+  if (/^(\d{1,3}\.){3}\d{1,3}$/.test(ip)) {
+    const parts = ip.split(".").map((part) => Number(part));
+    if (parts.every((part) => Number.isInteger(part) && part >= 0 && part <= 255)) return ip;
+    return null;
+  }
+  if (ip.includes(":") && /^[0-9a-f:]+$/.test(ip)) return ip;
+  return null;
+}
+
+function isCloudflareProxyTrusted(): boolean {
+  return process.env.SAPBOT_CLOUDFLARED === "1" || process.env.SAPBOT_TRUST_CLOUDFLARE_PROXY === "1";
+}
+
+function resolveForwardedClientIp(rawXff: string): string | null {
+  const parts = rawXff
+    .split(",")
+    .map((part) => normalizeIpLiteral(part))
+    .filter((part): part is string => Boolean(part));
+  let lanClient: string | null = null;
+  for (let i = parts.length - 1; i >= 0; i -= 1) {
+    const candidate = parts[i];
+    if (!candidate) continue;
+    if (!isPrivateOrLoopbackIp(candidate)) return candidate;
+    if (!isLoopbackIp(candidate) && !lanClient) lanClient = candidate;
+  }
+  return lanClient;
+}
+
 /** Resolve the effective client IP address, honoring proxy headers only when trustProxy is enabled on a private peer. */
 export function getClientIp(req: IncomingMessage, trustProxy: boolean): string {
   const remote = req.socket.remoteAddress || "unknown";
   if (trustProxy && isPrivateOrLoopbackIp(remote)) {
-    const xRealIp = typeof req.headers["x-real-ip"] === "string" ? req.headers["x-real-ip"].trim() : "";
     const xff = req.headers["x-forwarded-for"];
-    const rawXff = typeof xff === "string" ? xff : Array.isArray(xff) ? (xff[xff.length - 1] ?? "") : "";
-    const parts = rawXff
-      .split(",")
-      .map((part) => part.trim())
-      .filter(Boolean);
-    const rightmostXff = parts[parts.length - 1] ?? "";
-    if (xRealIp && rightmostXff) {
-      const realIsPrivate = isPrivateOrLoopbackIp(xRealIp);
-      const xffIsPrivate = isPrivateOrLoopbackIp(rightmostXff);
-      // Never allow a private/spoofed X-Real-IP to mask a public rightmost XFF client IP (or vice versa)
-      if (realIsPrivate !== xffIsPrivate) {
-        return realIsPrivate ? rightmostXff : xRealIp;
+    const rawXff = typeof xff === "string" ? xff : Array.isArray(xff) ? xff.join(",") : "";
+    const forwarded = resolveForwardedClientIp(rawXff);
+
+    if (isCloudflareProxyTrusted()) {
+      const cfConnectingIp =
+        typeof req.headers["cf-connecting-ip"] === "string"
+          ? normalizeIpLiteral(req.headers["cf-connecting-ip"])
+          : null;
+      if (cfConnectingIp) {
+        if (isPrivateOrLoopbackIp(cfConnectingIp) && forwarded && !isPrivateOrLoopbackIp(forwarded)) {
+          return forwarded;
+        }
+        return cfConnectingIp;
       }
-      return xRealIp;
     }
-    if (rightmostXff) return rightmostXff;
+
+    if (forwarded) return forwarded;
+
+    const xRealIp =
+      typeof req.headers["x-real-ip"] === "string" ? normalizeIpLiteral(req.headers["x-real-ip"]) : null;
+    if (xRealIp && !isPrivateOrLoopbackIp(xRealIp)) return xRealIp;
     if (xRealIp) return xRealIp;
   }
   return remote;

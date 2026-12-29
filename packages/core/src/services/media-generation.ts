@@ -168,7 +168,7 @@ function resolveImageApiKey(
 
   if (vaultId && deps.db) {
     const resolved = deps.db.getVaultSecret(vaultId);
-    if (resolved?.secret && (!deps.agentId || isVaultItemAllowedForAgent(resolved.item, deps.agentId))) {
+    if (resolved?.secret && isVaultItemAllowedForAgent(resolved.item, deps.agentId)) {
       const hay = `${resolved.item.label} ${resolved.item.domain}`.toLowerCase();
       if (isExplicit || hay.includes(provider) || (provider === "gemini" && hay.includes("google"))) {
         registerRuntimeSecretValues([resolved.secret]);
@@ -186,7 +186,7 @@ function resolveImageApiKey(
           : ["flux", "together", "media-image", "image"];
     const matched = deps.db.listVaultItems().find((item) => {
       if (item.itemType !== "api-key") return false;
-      if (deps.agentId && !isVaultItemAllowedForAgent(item, deps.agentId)) return false;
+      if (!isVaultItemAllowedForAgent(item, deps.agentId)) return false;
       const hay = `${item.label} ${item.domain} ${item.notes}`.toLowerCase();
       return keywords.some((kw) => hay.includes(kw));
     });
@@ -239,7 +239,7 @@ function resolveVoiceApiKey(
 
   if (vaultId && deps.db) {
     const resolved = deps.db.getVaultSecret(vaultId);
-    if (resolved?.secret && (!deps.agentId || isVaultItemAllowedForAgent(resolved.item, deps.agentId))) {
+    if (resolved?.secret && isVaultItemAllowedForAgent(resolved.item, deps.agentId)) {
       const hay = `${resolved.item.label} ${resolved.item.domain}`.toLowerCase();
       if (isExplicit || hay.includes(provider)) {
         registerRuntimeSecretValues([resolved.secret]);
@@ -251,7 +251,7 @@ function resolveVoiceApiKey(
   if (deps.db) {
     const matched = deps.db.listVaultItems().find((item) => {
       if (item.itemType !== "api-key") return false;
-      if (deps.agentId && !isVaultItemAllowedForAgent(item, deps.agentId)) return false;
+      if (!isVaultItemAllowedForAgent(item, deps.agentId)) return false;
       const hay = `${item.label} ${item.domain} ${item.notes}`.toLowerCase();
       return hay.includes(provider);
     });

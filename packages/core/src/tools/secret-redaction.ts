@@ -81,6 +81,11 @@ const REDACTION_PATTERNS: Array<{
     pattern: /(Authorization\s*:\s*(?:Bearer|Basic|Token)\s+)[^\s"'`<>]{6,512}/gi,
     replace: "$1[REDACTED]",
   },
+  // Sensitive request headers
+  {
+    pattern: /((?:Proxy-Authorization|X-Api-Key|X-Goog-Api-Key|X-Auth-Token)\s*:\s*)[^\s"'`<>]{4,512}/gi,
+    replace: "$1[REDACTED]",
+  },
   // Cookie / Set-Cookie header values
   {
     pattern: /((?:Set-)?Cookie\s*:\s*)[^\r\n]{1,4096}/gi,
@@ -100,13 +105,19 @@ const REDACTION_PATTERNS: Array<{
   // Env-style key assignments with common secret prefixes
   {
     pattern:
-      /\b((?:[A-Z0-9_]{0,64}(?:API_KEY|SECRET_KEY|ACCESS_TOKEN|REFRESH_TOKEN|AUTH_TOKEN|PRIVATE_KEY|PASSWORD|CLIENT_SECRET|BOT_TOKEN))\s*[:=]\s*["']?)[^\s"'`\r\n]{6,512}(["']?)/g,
+      /\b((?:[A-Z0-9_]{0,64}(?:API_KEY|SECRET_KEY|ACCESS_TOKEN|REFRESH_TOKEN|AUTH_TOKEN|PRIVATE_KEY|PASSWORD|CLIENT_SECRET|BOT_TOKEN))\s*[:=]\s*["']?)[^\s"'`\r\n]{6,512}(["']?)/gi,
+    replace: "$1[REDACTED]$2",
+  },
+  // Quoted JSON secret keys
+  {
+    pattern:
+      /("(?:api[_-]?key|apikey|access[_-]?token|refresh[_-]?token|secret|password|client[_-]?secret|bot[_-]?token|auth[_-]?token)"\s*:\s*")[^"]{4,512}(")/gi,
     replace: "$1[REDACTED]$2",
   },
   // Well-known provider/platform key prefixes
   {
     pattern:
-      /\b(?:sk-ant-[A-Za-z0-9_-]{12,256}|sk-proj-[A-Za-z0-9_-]{12,256}|sk-[A-Za-z0-9_-]{20,256}|ntn_[A-Za-z0-9]{16,128}|gh[pous]_[A-Za-z0-9_]{16,128}|github_pat_[A-Za-z0-9_]{20,160}|xox[bpas]-[A-Za-z0-9-]{12,160}|AIza[0-9A-Za-z_-]{20,80}|(?:AKIA|ASIA)[0-9A-Z]{16}|whsec_[A-Za-z0-9+/=_-]{12,128})\b/g,
+      /\b(?:sk-ant-[A-Za-z0-9_-]{12,256}|sk-proj-[A-Za-z0-9_-]{12,256}|sk-[A-Za-z0-9_-]{20,256}|ntn_[A-Za-z0-9]{16,128}|gh[pous]_[A-Za-z0-9_]{16,128}|github_pat_[A-Za-z0-9_]{20,160}|xox[bpas]-[A-Za-z0-9-]{12,160}|AIza[0-9A-Za-z_-]{20,80}|(?:AKIA|ASIA)[0-9A-Z]{16}|whsec_[A-Za-z0-9+/=_-]{12,128}|gsk_[A-Za-z0-9]{16,128}|xai-[A-Za-z0-9_-]{16,128}|hf_[A-Za-z0-9]{16,128}|glpat-[A-Za-z0-9_-]{16,128}|\d{8,12}:[A-Za-z0-9_-]{30,64})\b/g,
     replace: "[REDACTED]",
   },
 ];

@@ -215,11 +215,9 @@ function isOriginAllowedForRpId(origin: string, rpId: string, expectedOrigin?: s
   }
   if (expectedOrigin) {
     try {
-      if (new URL(expectedOrigin).origin === parsed.origin) {
-        return true;
-      }
+      return new URL(expectedOrigin).origin === parsed.origin;
     } catch {
-      // Fall through
+      return false;
     }
   }
   const host = parsed.hostname.toLowerCase();

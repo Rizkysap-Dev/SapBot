@@ -450,7 +450,7 @@ describe("Unified MCP OAuth 2.1 & Connector Auth", () => {
         name: "GitHub MCP Connector",
         transport: "http",
         command: null,
-        args: [],
+        args: ["github-mcp-server"],
         env: {},
         url: `http://127.0.0.1:${addr.port}/mcp`,
         headers: {},

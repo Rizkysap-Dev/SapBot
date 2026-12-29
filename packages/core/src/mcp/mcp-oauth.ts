@@ -2,6 +2,7 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import net from "node:net";
 import type { CompleteMcpOAuthInput, McpOAuthFlowState, McpServer } from "@sapbot/contracts";
 import type { SapBotDatabase } from "../storage/database.js";
+import { registerRuntimeSecretValues } from "../tools/secret-redaction.js";
 import { safeHttpMcpRequest, validateHttpMcpUrl } from "./mcp-manager.js";
 
 const FLOW_TTL_MS = 15 * 60 * 1000;
@@ -682,6 +683,7 @@ export class McpOAuthManager {
     const isNearExpiry = !Number.isNaN(expiresMs) && expiresMs - Date.now() <= REFRESH_SAFETY_MARGIN_MS;
 
     if (!options?.forceRefresh && !isNearExpiry) {
+      registerRuntimeSecretValues([record.accessToken, record.refreshToken, record.clientSecret]);
       return record.accessToken;
     }
 
@@ -741,6 +743,7 @@ export class McpOAuthManager {
         };
         this.db.saveConnectorConfig(oauthVaultKey(serverId), updated as unknown as Record<string, unknown>);
         this.onTokenChanged?.(serverId);
+        registerRuntimeSecretValues([freshToken, updated.refreshToken, updated.clientSecret]);
         return freshToken;
       } catch {
         return isNearExpiry ? null : record.accessToken;
@@ -780,10 +783,19 @@ export class McpOAuthManager {
         v.trim().length > 0,
     );
     const hasExplicitTokenEnv = Object.entries(server.env ?? {}).some(([, v]) => v.trim().length > 0);
+    let githubHost = "";
+    try {
+      githubHost = server.url ? new URL(server.url).hostname.toLowerCase() : "";
+    } catch {
+      githubHost = "";
+    }
     const isGitHubConnectorOnly =
-      (server.url?.toLowerCase().includes("api.githubcopilot.com") ?? false) ||
-      server.args.some((arg) => arg.includes("server-github")) ||
-      server.name.toLowerCase().includes("github mcp connector");
+      githubHost === "api.githubcopilot.com" ||
+      server.args.some(
+        (arg) => arg.includes("@modelcontextprotocol/server-github") || arg.includes("github-mcp-server"),
+      ) ||
+      (server.command ?? "").includes("@modelcontextprotocol/server-github") ||
+      (server.command ?? "").includes("github-mcp-server");
 
     if (hasExplicitTokenHeader || hasExplicitTokenEnv) {
       return {

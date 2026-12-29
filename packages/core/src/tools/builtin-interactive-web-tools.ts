@@ -17,7 +17,13 @@ import type { BuiltinTool, BuiltinToolDeps, ToolExecutionContext } from "./built
 import { stripUnsafeInvisibleUnicode } from "./external-content-guard";
 import { safePublicFetch } from "./network-security";
 import { recordAndEmitPermissionBlocked } from "./permission-blocked.js";
-import { isBlockedVaultEnvKey, isVaultItemAllowedForAgent } from "./tool-security";
+import { registerRuntimeSecretValues } from "./secret-redaction.js";
+import {
+  isBlockedVaultEnvKey,
+  isVaultItemAllowedForAgent,
+  isWithinDir,
+  resolveAuthorizedPath,
+} from "./tool-security";
 
 function resolveChannelBrowserPolicy(
   deps: BuiltinToolDeps,
@@ -415,6 +421,7 @@ export function createInteractiveAndWebTools(deps: BuiltinToolDeps): BuiltinTool
         if (res.cancelled || !res.secretValue) {
           return JSON.stringify({ saved: false, cancelled: true });
         }
+        registerRuntimeSecretValues([res.secretValue]);
         deps.db.createVaultItem({
           label: `${secretType}:${keyName}`,
           itemType: secretType,
@@ -501,10 +508,12 @@ export function createInteractiveAndWebTools(deps: BuiltinToolDeps): BuiltinTool
         if (envVar && isBlockedVaultEnvKey(envVar)) {
           throw new Error(`Disallowed environment variable name: "${envVar}".`);
         }
+        const secretValue = String(args.value ?? "");
+        registerRuntimeSecretValues([secretValue]);
         const item = deps.db.createVaultItem({
           label: `api-key:${keyName}`,
           username: envVar,
-          secret: String(args.value ?? ""),
+          secret: secretValue,
           domain: "api-key",
           allowedAgentIds: [ctx.agent.id],
           notes: [envVar ? `ENV=${envVar}` : "", args.notes ? String(args.notes) : ""]
@@ -883,6 +892,15 @@ export function createInteractiveAndWebTools(deps: BuiltinToolDeps): BuiltinTool
         if (!handler) throw new Error("Embedded browser handler is not active.");
         const skillPath = String(args.skillPath ?? "").trim();
         if (!skillPath) throw new Error("skillPath is required.");
+        const authorizedSkillPath = resolveAuthorizedPath(
+          ctx.agent,
+          deps.workspaceManager.sharedRoot,
+          skillPath,
+          args.autoApplyRepair ? "write" : "read",
+        );
+        if (!isWithinDir(authorizedSkillPath, ctx.agent.workspacePath)) {
+          throw new Error("Recorded browser skills can only be used from this agent's workspace.");
+        }
         const requestedProfileId =
           typeof args.profileId === "string" && args.profileId.trim() ? args.profileId.trim() : undefined;
         const { effectiveProfileId } = resolveChannelBrowserPolicy(deps, ctx, requestedProfileId);
@@ -895,7 +913,7 @@ export function createInteractiveAndWebTools(deps: BuiltinToolDeps): BuiltinTool
         const res = await withBrowserProfileLock(effectiveProfileId, () =>
           runRecordedBrowserSkill({
             input: {
-              skillPath,
+              skillPath: authorizedSkillPath,
               agentId: ctx.agent.id,
               ...(typeof args.tabId === "string" && args.tabId.trim() ? { tabId: args.tabId.trim() } : {}),
               ...(effectiveProfileId ? { profileId: effectiveProfileId } : {}),
@@ -909,7 +927,7 @@ export function createInteractiveAndWebTools(deps: BuiltinToolDeps): BuiltinTool
             },
             workspaceManager: deps.workspaceManager,
             agentWorkspaceById: (agentId) => deps.db.getAgent(agentId)?.workspacePath ?? null,
-            allAgentWorkspaces: deps.db.listAgents().map((a) => a.workspacePath),
+            allAgentWorkspaces: [ctx.agent.workspacePath],
             executeBrowserAction: (actionInput, agentId) => handler(actionInput, agentId ?? ctx.agent.id),
           }),
         );
@@ -944,11 +962,20 @@ export function createInteractiveAndWebTools(deps: BuiltinToolDeps): BuiltinTool
         },
         required: ["skillPath", "patches"],
       },
-      execute: async (args) => {
+      execute: async (args, ctx) => {
         const skillPath = String(args.skillPath ?? "").trim();
         const rawPatches = Array.isArray(args.patches) ? args.patches : [];
         if (!skillPath || rawPatches.length === 0) {
           throw new Error("skillPath and at least one repair patch are required.");
+        }
+        const authorizedSkillPath = resolveAuthorizedPath(
+          ctx.agent,
+          deps.workspaceManager.sharedRoot,
+          skillPath,
+          "write",
+        );
+        if (!isWithinDir(authorizedSkillPath, ctx.agent.workspacePath)) {
+          throw new Error("Recorded browser skills can only be patched inside this agent's workspace.");
         }
         const patches = rawPatches.map((p) => {
           const item = (p && typeof p === "object" ? p : {}) as Record<string, unknown>;
@@ -969,13 +996,13 @@ export function createInteractiveAndWebTools(deps: BuiltinToolDeps): BuiltinTool
         });
         const detail = applyRecordedSkillRepairPatch({
           input: {
-            skillPath,
+            skillPath: authorizedSkillPath,
             patches,
             ...(typeof args.note === "string" && args.note.trim() ? { note: args.note.trim() } : {}),
           },
           workspaceManager: deps.workspaceManager,
           agentWorkspaceById: (agentId) => deps.db.getAgent(agentId)?.workspacePath ?? null,
-          allAgentWorkspaces: deps.db.listAgents().map((a) => a.workspacePath),
+          allAgentWorkspaces: [ctx.agent.workspacePath],
         });
         return JSON.stringify(
           {

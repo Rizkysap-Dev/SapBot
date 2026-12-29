@@ -23,6 +23,7 @@ import {
   type ResolvedPublicAddress,
   stripIpBrackets,
 } from "../tools/network-security.js";
+import { registerRuntimeSecretValues } from "../tools/secret-redaction.js";
 import { inspectShellCommand } from "../tools/shell-guardrails.js";
 import { isBlockedVaultEnvKey, stripInternalProcessEnv } from "../tools/tool-security.js";
 
@@ -120,6 +121,23 @@ export interface HttpMcpRequestOptions {
 
 const DEFAULT_MAX_MCP_REDIRECTS = 3;
 
+function stripCrossOriginMcpAuthHeaders(headers: Record<string, string>): Record<string, string> {
+  const next: Record<string, string> = {};
+  for (const [key, value] of Object.entries(headers)) {
+    const lower = key.toLowerCase();
+    if (
+      lower === "authorization" ||
+      lower === "proxy-authorization" ||
+      lower === "cookie" ||
+      lower.includes("api-key")
+    ) {
+      continue;
+    }
+    next[key] = value;
+  }
+  return next;
+}
+
 export async function safeHttpMcpRequest(
   rawUrl: string | null | undefined,
   options: HttpMcpRequestOptions,
@@ -129,9 +147,11 @@ export async function safeHttpMcpRequest(
   let currentBody = options.body;
   const maxRedirects = Math.max(0, Math.min(5, options.maxRedirects ?? DEFAULT_MAX_MCP_REDIRECTS));
 
+  let currentHeaders = { ...(options.headers ?? {}) };
   for (let hop = 0; hop <= maxRedirects; hop += 1) {
     const res = await executeSingleSafeHttpMcpRequest(currentUrl, {
       ...options,
+      headers: currentHeaders,
       method: currentMethod,
       body: currentBody,
     });
@@ -142,7 +162,11 @@ export async function safeHttpMcpRequest(
         throw new Error(`HTTP MCP unexpected redirect (${res.status})`);
       }
       const nextUrl = new URL(location, currentUrl).toString();
+      const previousOrigin = new URL(currentUrl).origin;
       currentUrl = validateHttpMcpUrl(nextUrl);
+      if (new URL(currentUrl).origin !== previousOrigin) {
+        currentHeaders = stripCrossOriginMcpAuthHeaders(currentHeaders);
+      }
       if (res.status === 303 || ((res.status === 301 || res.status === 302) && currentMethod === "POST")) {
         currentMethod = "GET";
         currentBody = undefined;
@@ -959,8 +983,23 @@ export class McpManager {
     forceRefreshOAuth = false,
   ): Promise<Record<string, string>> {
     const headers: Record<string, string> = { ...server.headers };
+    if (this.connectorEnvResolver) {
+      const overrides = await this.connectorEnvResolver.resolveServerAuthOverrides(server);
+      if (overrides?.headers) {
+        for (const [key, val] of Object.entries(overrides.headers)) {
+          if (val.trim().length > 0) {
+            const existingKey = Object.keys(headers).find((k) => k.toLowerCase() === key.toLowerCase());
+            if (!existingKey) {
+              headers[key] = val;
+            } else if (!headers[existingKey]?.trim() || /(?:^|\s)vault:/i.test(headers[existingKey] ?? "")) {
+              headers[existingKey] = val;
+            }
+          }
+        }
+      }
+    }
     const hasExplicitAuth = Object.entries(headers).some(
-      ([k, v]) => k.toLowerCase() === "authorization" && v.trim().length > 0,
+      ([k, v]) => k.toLowerCase() === "authorization" && v.trim().length > 0 && !/(?:^|\s)vault:/i.test(v),
     );
     if (!hasExplicitAuth) {
       if (this.oauthTokenResolver) {
@@ -968,24 +1007,14 @@ export class McpManager {
           .getAccessToken(server.id, { forceRefresh: forceRefreshOAuth })
           .catch(() => null);
         if (oauthToken) {
+          registerRuntimeSecretValues([oauthToken]);
           headers.Authorization = `Bearer ${oauthToken}`;
-          return headers;
         }
       }
-      if (this.connectorEnvResolver) {
-        const overrides = await this.connectorEnvResolver
-          .resolveServerAuthOverrides(server)
-          .catch(() => null);
-        if (overrides?.headers) {
-          for (const [key, val] of Object.entries(overrides.headers)) {
-            if (val.trim().length > 0) {
-              const existingKey = Object.keys(headers).find((k) => k.toLowerCase() === key.toLowerCase());
-              if (!existingKey || !headers[existingKey]?.trim()) {
-                headers[key] = val;
-              }
-            }
-          }
-        }
+    }
+    for (const [key, val] of Object.entries(headers)) {
+      if (/(?:^|\s)vault:/i.test(val)) {
+        throw new Error(`MCP header "${key}" still contains an unresolved vault reference.`);
       }
     }
     return headers;
@@ -1508,13 +1537,18 @@ export class McpManager {
     const timeoutMs = request.method === "tools/call" ? 60_000 : 45_000;
     const rawEnv: Record<string, string> = { ...server.env };
     if (this.connectorEnvResolver) {
-      const overrides = await this.connectorEnvResolver.resolveServerAuthOverrides(server).catch(() => null);
+      const overrides = await this.connectorEnvResolver.resolveServerAuthOverrides(server);
       if (overrides?.env) {
         for (const [key, val] of Object.entries(overrides.env)) {
-          if (val.trim().length > 0 && !rawEnv[key]?.trim()) {
+          if (val.trim().length > 0 && (!rawEnv[key]?.trim() || /(?:^|\s)vault:/i.test(rawEnv[key] ?? ""))) {
             rawEnv[key] = val;
           }
         }
+      }
+    }
+    for (const [key, val] of Object.entries(rawEnv)) {
+      if (/(?:^|\s)vault:/i.test(val)) {
+        throw new Error(`MCP environment variable "${key}" still contains an unresolved vault reference.`);
       }
     }
     const filteredEnv = Object.fromEntries(

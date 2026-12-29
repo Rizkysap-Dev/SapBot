@@ -63,7 +63,7 @@ function consoleClient(request: (url: string, options: RequestInit) => Promise<R
  showToast=(text)=>errors.push(text);
  const svgIcon=()=>{};
  renderChannelMessagesOnly=renderChatMessagesOnly=renderChat=()=>{};
- return {state,errors,selectAgent,disconnectSession,renderMemoryCorrectionDrawer,handleWsEvent,sendChatText,selectChannel,renderChannels,revoke:revokeDevice};
+ return {state,errors,selectAgent,disconnectSession,renderMemoryCorrectionDrawer,handleWsEvent,sendChatText,selectChannel,renderChannels,revoke:revokeDevice,set requestAdminUnlockModal(fn){requestAdminUnlockModal=fn;}};
  `,
   );
   return {
@@ -141,7 +141,7 @@ it("routes chat and device operations through the local host and finalizes only 
     assert.deepEqual(app.state.streamingByThread[thread.id], { other: "still running" });
     const pin = String(Math.floor(Math.random() * 800000 + 100000));
     bridge.setAdminPin(pin);
-    app.state.adminPin = pin;
+    app.requestAdminUnlockModal = async () => ({ pin });
     const user = db.createAuthUser({ username: "fixture", password: crypto.randomUUID() });
     const owner = db.createAuthDeviceSession({ userId: user.id, deviceName: "Owner", status: "active" });
     const target = db.createAuthDeviceSession({ userId: user.id, deviceName: "Tablet", status: "active" });

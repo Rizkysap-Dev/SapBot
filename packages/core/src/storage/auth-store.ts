@@ -2,8 +2,11 @@ import { createHash, randomBytes, randomUUID, scrypt, scryptSync, timingSafeEqua
 import type { DatabaseSync } from "node:sqlite";
 import { promisify } from "node:util";
 import type { AuthDeviceSession, AuthDeviceStatus } from "@sapbot/contracts";
+import { TaskPool } from "../runtime/resource-guards.js";
 import { type AuthDeviceRow, mapAuthDeviceRow, nowIso } from "./row-mappers.js";
 import type { VaultStore } from "./vault-store.js";
+
+const authScryptPool = new TaskPool(1);
 
 const scryptAsync = promisify(scrypt) as (
   password: string,
@@ -183,7 +186,7 @@ export class AuthStore {
       .prepare("SELECT id, username, password_hash FROM auth_users WHERE username = ?")
       .get(normalizedUsername) as { id: string; username: string; password_hash: string } | undefined;
     if (!row) return null;
-    if (!(await verifyAuthPasswordHashAsync(password, row.password_hash))) {
+    if (!(await authScryptPool.run(() => verifyAuthPasswordHashAsync(password, row.password_hash)))) {
       return null;
     }
     return { id: row.id, username: row.username };
@@ -205,7 +208,7 @@ export class AuthStore {
     }>;
     if (rows.length === 0) return false;
     for (const row of rows) {
-      if (await verifyAuthPasswordHashAsync(password, row.password_hash)) {
+      if (await authScryptPool.run(() => verifyAuthPasswordHashAsync(password, row.password_hash))) {
         return true;
       }
     }

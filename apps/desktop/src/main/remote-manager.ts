@@ -2239,17 +2239,18 @@ export class DesktopRemoteManager {
     if (!token) {
       throw new Error("No authentication token stored for this server.");
     }
-    const storedPin = decryptSecret(profile.adminPinEnc, profile.adminPinPlain);
-    const sessionPin = this.#sessionAdminPins.get(profile.id) ?? "";
     const isSiteProxyPath = targetPath.startsWith("/api/sites/");
+    const isAdminLockPath = targetPath === "/api/admin/lock";
     const explicitPin = input.adminPin?.trim() || "";
-    const effectivePin = explicitPin || (isSiteProxyPath ? "" : sessionPin || storedPin || "");
+    if (isAdminLockPath) {
+      this.#sessionAdminPins.delete(profile.id);
+    }
     const headers: Record<string, string> = {
       Authorization: `Bearer ${token}`,
       Accept: "application/json",
     };
-    if (effectivePin) {
-      headers["X-SapBot-Admin-Pin"] = effectivePin;
+    if (explicitPin && !isSiteProxyPath && !isAdminLockPath) {
+      headers["X-SapBot-Admin-Pin"] = explicitPin;
     }
 
     let requestBody: BodyInit | undefined;
@@ -2321,8 +2322,8 @@ export class DesktopRemoteManager {
       }
       throw new Error(errMsg);
     }
-    if (explicitPin && !isSiteProxyPath) {
-      this.#sessionAdminPins.set(profile.id, explicitPin);
+    if (isAdminLockPath) {
+      this.#sessionAdminPins.delete(profile.id);
     }
     if (res.data && typeof res.data === "object") {
       const payload = res.data as Record<string, unknown>;
@@ -2522,8 +2523,7 @@ export class DesktopRemoteManager {
     if (!token) {
       throw new Error("Target VPS profile has no active session token.");
     }
-    const storedPin = decryptSecret(profile.adminPinEnc, profile.adminPinPlain);
-    const effectivePin = input?.adminPin?.trim() || this.#sessionAdminPins.get(profile.id) || storedPin;
+    const effectivePin = input?.adminPin?.trim() || "";
 
     const route = await this.#resolveWorkingRoute(profile);
     if (!route.descriptor) {
@@ -2655,14 +2655,9 @@ export class DesktopRemoteManager {
       }
       const baseUrl = assertAllowedRemoteEndpoint(route.url);
       this.#activeUrl = baseUrl;
-      const storedPin = decryptSecret(profile.adminPinEnc, profile.adminPinPlain);
-      const effectivePin = this.#sessionAdminPins.get(profile.id) || storedPin;
       const headers: Record<string, string> = {
         Authorization: `Bearer ${token}`,
       };
-      if (effectivePin) {
-        headers["X-SapBot-Admin-Pin"] = effectivePin;
-      }
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 90_000);
       try {
@@ -2748,8 +2743,7 @@ export class DesktopRemoteManager {
       return;
     }
 
-    const storedPin = decryptSecret(profile.adminPinEnc, profile.adminPinPlain);
-    const effectivePin = params.adminPin?.trim() || this.#sessionAdminPins.get(profile.id) || storedPin || "";
+    const effectivePin = params.adminPin?.trim() || "";
     let baseUrl: string;
     try {
       baseUrl = assertAllowedRemoteEndpoint(this.#activeUrl ?? profile.url);

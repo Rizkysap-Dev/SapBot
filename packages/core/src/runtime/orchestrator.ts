@@ -377,6 +377,7 @@ import type { DelegateToAgentInput, DelegateToAgentResult, DelegationTrace } fro
 import { ShadowCheckpointManager } from "../tools/checkpoint-manager.js";
 import { InteractionManager } from "../tools/interaction-manager.js";
 import { McpBridgeServer } from "../tools/mcp-bridge-server.js";
+import { registerRuntimeSecretValues } from "../tools/secret-redaction.js";
 import {
   discardSubagentWorktree,
   getSubagentWorktreeDiff,
@@ -588,11 +589,22 @@ export class SapBotOrchestrator {
           const bearerPrefix = /^Bearer\s+vault:(.+)$/i.exec(trimmed);
           if (bearerPrefix?.[1]) {
             const secret = this.db.getVaultSecret(bearerPrefix[1].trim());
-            return secret?.secret ? `Bearer ${secret.secret}` : null;
+            if (!secret?.secret) {
+              throw new Error(
+                `Vault secret "${bearerPrefix[1].trim()}" was not found for MCP authentication.`,
+              );
+            }
+            registerRuntimeSecretValues([secret.secret]);
+            return `Bearer ${secret.secret}`;
           }
-          if (trimmed.startsWith("vault:")) {
-            const secret = this.db.getVaultSecret(trimmed.slice("vault:".length).trim());
-            return secret?.secret ?? null;
+          if (trimmed.toLowerCase().startsWith("vault:")) {
+            const vaultId = trimmed.slice("vault:".length).trim();
+            const secret = this.db.getVaultSecret(vaultId);
+            if (!secret?.secret) {
+              throw new Error(`Vault secret "${vaultId}" was not found for MCP authentication.`);
+            }
+            registerRuntimeSecretValues([secret.secret]);
+            return secret.secret;
           }
           return null;
         };
@@ -610,15 +622,23 @@ export class SapBotOrchestrator {
           }
         }
 
-        const lowerUrl = (server.url ?? "").toLowerCase();
-        const lowerName = server.name.toLowerCase();
-        const isGitHubMcp =
-          lowerUrl.includes("api.githubcopilot.com") ||
-          server.args.some((arg) => arg.includes("server-github")) ||
-          lowerName.includes("github");
-        if (isGitHubMcp) {
+        let githubHost = "";
+        try {
+          githubHost = server.url ? new URL(server.url).hostname.toLowerCase() : "";
+        } catch {
+          githubHost = "";
+        }
+        const isOfficialGitHubMcp =
+          githubHost === "api.githubcopilot.com" ||
+          server.args.some(
+            (arg) => arg.includes("@modelcontextprotocol/server-github") || arg.includes("github-mcp-server"),
+          ) ||
+          (server.command ?? "").includes("@modelcontextprotocol/server-github") ||
+          (server.command ?? "").includes("github-mcp-server");
+        if (isOfficialGitHubMcp) {
           const ghToken = await this.connectors.getEffectiveGitHubToken();
           if (ghToken) {
+            registerRuntimeSecretValues([ghToken]);
             if (!resolvedHeaders.Authorization) {
               resolvedHeaders.Authorization = `Bearer ${ghToken}`;
             }

@@ -438,6 +438,11 @@ export class VaultStore {
       snapshotDb.close();
     }
 
+    try {
+      chmodSync(resolvedDest, 0o600);
+    } catch {
+      // Best-effort on filesystems without POSIX chmod
+    }
     const destKeyPath = `${resolvedDest}.vault-key`;
     const cleanPassphrase = options?.passphrase?.trim();
     const keyPayload = cleanPassphrase
@@ -668,13 +673,28 @@ export class VaultStore {
   }
 
   getVaultSecretByQuery(query: string, itemType?: VaultItem["itemType"], agentId?: string): string | null {
+    if (!agentId) return null;
     const q = query.trim().toLowerCase();
     if (!q) return null;
     const candidates = this.listVaultItems().filter(
       (v) =>
         (!itemType || v.itemType === itemType) &&
-        (!agentId || v.allowedAgentIds.length === 0 || v.allowedAgentIds.includes(agentId)),
+        (v.allowedAgentIds.length === 0 || v.allowedAgentIds.includes(agentId)),
     );
+    const exactMatch = candidates.find((v) => v.domain.toLowerCase() === q || v.label.toLowerCase() === q);
+    const matched =
+      exactMatch ??
+      (q.length >= 3
+        ? candidates.find((v) => v.domain.toLowerCase().includes(q) || v.label.toLowerCase().includes(q))
+        : undefined);
+    if (!matched) return null;
+    return this.getVaultSecret(matched.id)?.secret ?? null;
+  }
+
+  getHostVaultSecretByQuery(query: string, itemType?: VaultItem["itemType"]): string | null {
+    const q = query.trim().toLowerCase();
+    if (!q) return null;
+    const candidates = this.listVaultItems().filter((v) => !itemType || v.itemType === itemType);
     const exactMatch = candidates.find((v) => v.domain.toLowerCase() === q || v.label.toLowerCase() === q);
     const matched =
       exactMatch ??

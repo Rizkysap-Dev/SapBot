@@ -4,6 +4,15 @@ All notable changes to **SapBot** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Security
+- Passkey registration without an Admin PIN now requires a master host session or a rate-limited owner password. Critical Passkey unlock requires user verification, a matching device challenge, and configured Admin PIN.
+- Desktop and Hosted Web Console no longer keep sending a cached Admin PIN on every request after unlock. Locking the admin session clears the in-memory PIN.
+- Client IP detection walks private proxy hops so public visitors are not collapsed onto loopback. Cloudflare `CF-Connecting-IP` is honored only when `SAPBOT_CLOUDFLARED=1` or `SAPBOT_TRUST_CLOUDFLARE_PROXY=1`, and a private or loopback Cloudflare header cannot override a public `X-Forwarded-For` address.
+- MCP vault references are resolved before authentication, unofficial GitHub-named servers no longer receive the GitHub token automatically, and cross-origin MCP redirects strip authorization headers.
+- File listing, search, recorded browser skills, vault lookups, secret redaction, Gemini embedding requests, login hashing, and portable snapshots received additional fail-closed protections.
+
 ## [0.12.0] - 2026-12-29
 
 ### Added & Improved

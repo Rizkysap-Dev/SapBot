@@ -1061,7 +1061,7 @@ export function isBlockedVaultEnvKey(key: string): boolean {
 }
 
 export function isVaultItemAllowedForAgent(item: { allowedAgentIds?: string[] }, agentId?: string): boolean {
-  if (!agentId) return true;
+  if (!agentId) return false;
   if (!item.allowedAgentIds || item.allowedAgentIds.length === 0) return true;
   return item.allowedAgentIds.includes(agentId);
 }

@@ -721,9 +721,7 @@ const remoteControlApi: SapBotRemoteControlApi = {
       path: "/api/admin/unlock",
       body: { pin: clean, ...(ttlMinutes !== undefined ? { ttlMinutes } : {}) },
     })) as AdminUnlockStatus;
-    if (res?.unlocked) {
-      preloadSessionAdminPin = clean;
-    }
+    preloadSessionAdminPin = null;
     return res;
   },
   lockAdminSession: async (all = false) => {
@@ -737,7 +735,7 @@ const remoteControlApi: SapBotRemoteControlApi = {
   exportBundleFile: () => ipcRenderer.invoke(IPC_CHANNELS.remoteExportBundleFile),
   importBundleFile: () => ipcRenderer.invoke(IPC_CHANNELS.remoteImportBundleFile),
   pullFullBackupToLocal: async (input) => {
-    const initialPin = input?.adminPin?.trim() || preloadSessionAdminPin || undefined;
+    const initialPin = input?.adminPin?.trim() || undefined;
     try {
       const res = await ipcRenderer.invoke(IPC_CHANNELS.remotePullFullBackupToLocal, {
         ...(input ?? {}),
@@ -766,7 +764,7 @@ const remoteControlApi: SapBotRemoteControlApi = {
         throw err;
       }
       const cleanPin = result.pin.trim();
-      preloadSessionAdminPin = cleanPin;
+      preloadSessionAdminPin = null;
       if (result.saveToProfile && targetProfile?.id) {
         await remoteControlApi.updateProfile({ id: targetProfile.id, adminPin: cleanPin }).catch(() => {});
       }
@@ -886,7 +884,7 @@ const remoteApi: SapBotDesktopApi = createRemoteBridgeDesktopApi({
     preloadSessionAdminPin = pin?.trim() || null;
   },
   request: <T = unknown>(method: string, path: string, body?: unknown, adminPin?: string) => {
-    const effectivePin = adminPin?.trim() || preloadSessionAdminPin || undefined;
+    const effectivePin = adminPin?.trim() || undefined;
     return remoteControlApi.httpRequest({
       method,
       path,
@@ -914,7 +912,7 @@ const remoteApi: SapBotDesktopApi = createRemoteBridgeDesktopApi({
     });
     if (!result?.pin?.trim()) return null;
     const cleanPin = result.pin.trim();
-    preloadSessionAdminPin = cleanPin;
+    preloadSessionAdminPin = null;
     await remoteControlApi.unlockAdminSession?.(cleanPin).catch(() => {});
     if (result.saveToProfile && state?.activeProfile?.id) {
       await remoteControlApi

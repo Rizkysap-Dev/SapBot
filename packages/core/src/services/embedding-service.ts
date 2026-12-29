@@ -358,10 +358,10 @@ export async function generateEmbeddingVector(
     const apiKey = config.geminiApiKey?.trim();
     if (!apiKey) return null;
     const model = "text-embedding-004";
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:embedContent?key=${encodeURIComponent(apiKey)}`;
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:embedContent`;
     const res = await doFetch(url, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
       body: JSON.stringify({
         model: `models/${model}`,
         content: { parts: [{ text: trimmed.slice(0, 8000) }] },
