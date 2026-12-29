@@ -368,22 +368,34 @@ export class AccountPoolStore {
           activate: true,
         });
       } else if (existingAccounts.length > 0) {
+        const apiKeyAccount = existingAccounts.find((a) => a.authType === "api-key");
         const primary = existingAccounts.find((a) => a.isActive) ?? existingAccounts[0];
-        if (primary) {
-          const encryptedKey = apiKey ? this.#vault.encryptSecret(apiKey) : null;
-          const nextAuthType =
-            primary.authType === "subscription"
-              ? "subscription"
-              : apiKey
-                ? "api-key"
-                : baseUrl
-                  ? "custom-endpoint"
-                  : "local";
+        if (apiKey) {
+          if (apiKeyAccount) {
+            this.#db
+              .prepare(
+                "UPDATE provider_accounts SET encrypted_api_key = ?, base_url = ?, default_model = ? WHERE id = ?",
+              )
+              .run(this.#vault.encryptSecret(apiKey), baseUrl, defaultModel, apiKeyAccount.id);
+          } else {
+            this.createProviderAccount({
+              providerId: input.providerId,
+              label: "API Key",
+              authType: "api-key",
+              apiKey,
+              baseUrl: baseUrl ?? undefined,
+              defaultModel: defaultModel ?? undefined,
+              priority: 0,
+              activate: primary?.authType !== "subscription",
+            });
+          }
+        } else if (primary && primary.authType !== "subscription") {
+          const nextAuthType = baseUrl ? "custom-endpoint" : "local";
           this.#db
             .prepare(
-              "UPDATE provider_accounts SET auth_type = ?, encrypted_api_key = ?, base_url = ?, default_model = ? WHERE id = ?",
+              "UPDATE provider_accounts SET auth_type = ?, base_url = ?, default_model = ? WHERE id = ?",
             )
-            .run(nextAuthType, encryptedKey, baseUrl, defaultModel, primary.id);
+            .run(nextAuthType, baseUrl, defaultModel, primary.id);
         }
       }
 
@@ -693,6 +705,11 @@ export class AccountPoolStore {
       this.#db
         .prepare("UPDATE provider_credentials SET api_key = NULL, updated_at = ? WHERE provider_id = ?")
         .run(nowIso(), providerId);
+      this.#db
+        .prepare(
+          "UPDATE provider_accounts SET encrypted_api_key = NULL WHERE provider_id = ? AND encrypted_api_key IS NOT NULL",
+        )
+        .run(providerId);
       this.#db
         .prepare(
           "DELETE FROM provider_account_sessions WHERE account_id IN (SELECT id FROM provider_accounts WHERE provider_id = ? AND auth_type = 'api-key')",

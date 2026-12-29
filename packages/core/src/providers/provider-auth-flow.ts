@@ -1505,17 +1505,14 @@ export class ProviderAuthFlowManager {
                 { cwd: os.homedir(), mcpServers: [] },
                 12_000,
               )) as Record<string, unknown> | undefined;
-              sessionVerified = true;
-              if (typeof sessionRes?.sessionId === "string" && sessionRes.sessionId) {
+              sessionVerified = typeof sessionRes?.sessionId === "string" && Boolean(sessionRes.sessionId);
+              if (sessionVerified && typeof sessionRes?.sessionId === "string") {
                 void callRpc("session/delete", { sessionId: sessionRes.sessionId }).catch(() => {});
               }
             } catch (sessErr) {
               if (isAcpAuthFailureError(sessErr)) {
                 sessionAuthFailure =
                   sessErr instanceof Error ? sessErr.message : "ACP session rejected authentication.";
-              } else {
-                // Some ACP runtimes authenticate cleanly even when temp cwd session/new returns non-auth error
-                sessionVerified = true;
               }
             }
 

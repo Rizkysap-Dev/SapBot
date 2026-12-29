@@ -21,6 +21,7 @@ import {
   type WsServerEvent,
 } from "@sapbot/contracts";
 import { z } from "zod";
+import { clearConfirmedProviderAuth } from "../providers/auth-confirmation-store.js";
 import type { ProviderDriver, TurnHistoryEntry } from "../providers/driver.js";
 
 /**
@@ -2221,11 +2222,24 @@ export class TurnRunner {
             /(rate.?limit|\b429\b|quota|too many requests|overloaded|capacity|resource_exhausted)/i.test(
               turnError,
             );
-          if (pickedAccount.accountId && isRateLimit) {
+          const isAuthFailure =
+            /(\b401\b|invalid_grant|login required|unauthenticated|unauthorized|sign[\s-]?in required)/i.test(
+              turnError,
+            );
+          if (pickedAccount.accountId && (isRateLimit || isAuthFailure)) {
             recordIntermediateAttemptUsage();
-            const cooldownSeconds = parseQuotaResetSeconds(turnError, 120);
-            this.deps.db.markProviderAccountRateLimited(pickedAccount.accountId, cooldownSeconds, turnError);
-            const rotateNotice = `\n[Account Pool Rotation → rate limit on ${pickedAccount.label ?? pickedAccount.accountId} (${cooldownSeconds}s cooldown)]\n`;
+            if (isAuthFailure) {
+              this.deps.db.markProviderAccountRateLimited(pickedAccount.accountId, 30, turnError);
+              clearConfirmedProviderAuth(candidate.providerId, pickedAccount.profileDir ?? null);
+            } else {
+              const cooldownSeconds = parseQuotaResetSeconds(turnError, 120);
+              this.deps.db.markProviderAccountRateLimited(
+                pickedAccount.accountId,
+                cooldownSeconds,
+                turnError,
+              );
+            }
+            const rotateNotice = `\n[Account Pool Rotation → ${isAuthFailure ? "auth failure" : "rate limit"} on ${pickedAccount.label ?? pickedAccount.accountId}]\n`;
             reasoningContent += rotateNotice;
             this.deps.emit({
               type: "message.delta",
@@ -2946,10 +2960,19 @@ export class TurnRunner {
             /(rate.?limit|\b429\b|quota|too many requests|overloaded|capacity|resource_exhausted)/i.test(
               errText,
             );
-          if (pickedAccount.accountId && isRateLimit) {
+          const isAuthFailure =
+            /(\b401\b|invalid_grant|login required|unauthenticated|unauthorized|sign[\s-]?in required)/i.test(
+              errText,
+            );
+          if (pickedAccount.accountId && (isRateLimit || isAuthFailure)) {
             recordQuickPartialUsage();
-            const cooldownSeconds = parseQuotaResetSeconds(errText, 120);
-            this.deps.db.markProviderAccountRateLimited(pickedAccount.accountId, cooldownSeconds, errText);
+            if (isAuthFailure) {
+              this.deps.db.markProviderAccountRateLimited(pickedAccount.accountId, 30, errText);
+              clearConfirmedProviderAuth(candidate.providerId, pickedAccount.profileDir ?? null);
+            } else {
+              const cooldownSeconds = parseQuotaResetSeconds(errText, 120);
+              this.deps.db.markProviderAccountRateLimited(pickedAccount.accountId, cooldownSeconds, errText);
+            }
             if (quickHasSideEffects) {
               break outer;
             }

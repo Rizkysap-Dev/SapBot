@@ -6,6 +6,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Fixed
+- GitHub browser login through `gh` now keeps the CLI session instead of freezing an 8-hour token as a static PAT. Disconnect logs out the CLI session and stays disconnected.
+- GitHub device-flow tokens store refresh metadata, honor `slow_down` polling, and CLI list failures now surface classified errors instead of empty results.
+- Google Workspace, LinkedIn, and MCP OAuth refresh now survive disconnect races, persist terminal auth failures, and clear stale account identity on reconnect.
+- Provider API keys are stored on a separate account row from subscription logins, and auth failures rotate the account pool.
+- 1Password status polling no longer triggers interactive unlock prompts, and Composio parameter errors are no longer reported as provider outages.
+
 ### Security
 - Passkey registration without an Admin PIN now requires a master host session or a rate-limited owner password. Critical Passkey unlock requires user verification, a matching device challenge, and configured Admin PIN.
 - Desktop and Hosted Web Console no longer keep sending a cached Admin PIN on every request after unlock. Locking the admin session clears the in-memory PIN.

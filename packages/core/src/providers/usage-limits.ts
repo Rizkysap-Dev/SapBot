@@ -888,7 +888,10 @@ async function probeClaudeUsageLimits(profileDir?: string | null): Promise<Accou
         checkedAt,
         windows: [],
         unavailableReason: "probeFailed",
-        unavailableMessage: `Claude usage endpoint returned HTTP ${res.status}.`,
+        unavailableMessage:
+          res.status === 401
+            ? "Claude usage endpoint rejected the stored OAuth token (HTTP 401)."
+            : `Claude usage endpoint returned HTTP ${res.status}.`,
       };
     }
     const json: unknown = await res.json();

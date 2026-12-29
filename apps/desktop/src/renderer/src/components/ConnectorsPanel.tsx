@@ -242,7 +242,7 @@ export function ConnectorsPanel({
               </span>
             )}
           </div>
-          {ghStatus?.patConfigured ? (
+          {isGitHubConnectorConnected(ghStatus) || ghStatus?.patConfigured ? (
             <button
               type="button"
               onClick={async () => {
@@ -250,19 +250,19 @@ export function ConnectorsPanel({
                 try {
                   await window.sapbot.disconnectGitHubConnector();
                   await loadAll();
-                  onNotify?.(t("GitHub PAT removed.", "PAT GitHub dihapus."));
+                  onNotify?.(t("GitHub disconnected.", "GitHub diputus."));
                 } catch (err) {
                   setErrorMsg(
                     err instanceof Error
                       ? err.message
-                      : t("Failed to disconnect GitHub PAT.", "Gagal memutuskan PAT GitHub."),
+                      : t("Failed to disconnect GitHub.", "Gagal memutuskan GitHub."),
                   );
                 }
               }}
               className="k3-cta-danger inline-flex items-center gap-1 px-2.5 py-1 text-[11px]"
             >
               <Unlink className="h-3 w-3" />
-              {t("Disconnect PAT", "Putuskan PAT")}
+              {t("Disconnect", "Putuskan")}
             </button>
           ) : null}
         </div>

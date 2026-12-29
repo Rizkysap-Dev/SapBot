@@ -146,9 +146,10 @@ export async function handleConnectorsMacNodeRoutes(ctx: RouteContext): Promise<
       // Optional JSON body
     }
     const parsed = StartMcpOAuthInputSchema.parse({ ...rawBody, serverId: id });
+    const publicBase = ctx.publicUrl?.trim().replace(/\/+$/, "");
     const fallbackRedirectUri =
-      !parsed.redirectUri && ctx.mode === "vps" && ctx.publicUrl
-        ? `${ctx.publicUrl.replace(/\/+$/, "")}/api/mcp/oauth/callback`
+      !parsed.redirectUri && publicBase && (ctx.mode === "vps" || publicBase.startsWith("https://"))
+        ? `${publicBase}/api/mcp/oauth/callback`
         : undefined;
     const flow = await orchestrator.startMcpOAuth({
       ...parsed,
@@ -569,10 +570,14 @@ export async function handleConnectorsMacNodeRoutes(ctx: RouteContext): Promise<
     }
     const raw = await readJsonBody(req).catch(() => ({}));
     const body = StartConnectorOAuthInputSchema.parse(raw ?? {});
+    const publicBase = ctx.publicUrl?.trim().replace(/\/+$/, "");
+    const requestHost = typeof req.headers.host === "string" ? req.headers.host.trim() : "";
     const fallbackRedirectUri =
-      !body.redirectUri && ctx.mode === "vps" && ctx.publicUrl
-        ? `${ctx.publicUrl.replace(/\/+$/, "")}/api/connectors/oauth/callback`
-        : undefined;
+      !body.redirectUri && publicBase && (ctx.mode === "vps" || publicBase.startsWith("https://"))
+        ? `${publicBase}/api/connectors/oauth/callback`
+        : !body.redirectUri && requestHost
+          ? `http://${requestHost}/api/connectors/oauth/callback`
+          : undefined;
     writeJson(
       res,
       200,
@@ -609,10 +614,14 @@ export async function handleConnectorsMacNodeRoutes(ctx: RouteContext): Promise<
     }
     const raw = await readJsonBody(req).catch(() => ({}));
     const body = StartConnectorOAuthInputSchema.parse(raw ?? {});
+    const publicBase = ctx.publicUrl?.trim().replace(/\/+$/, "");
+    const requestHost = typeof req.headers.host === "string" ? req.headers.host.trim() : "";
     const fallbackRedirectUri =
-      !body.redirectUri && ctx.mode === "vps" && ctx.publicUrl
-        ? `${ctx.publicUrl.replace(/\/+$/, "")}/api/connectors/oauth/callback`
-        : undefined;
+      !body.redirectUri && publicBase && (ctx.mode === "vps" || publicBase.startsWith("https://"))
+        ? `${publicBase}/api/connectors/oauth/callback`
+        : !body.redirectUri && requestHost
+          ? `http://${requestHost}/api/connectors/oauth/callback`
+          : undefined;
     writeJson(
       res,
       200,
