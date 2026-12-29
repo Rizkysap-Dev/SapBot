@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, it } from "node:test";
@@ -532,6 +532,8 @@ describe("Context retrieval, pagination, search diagnostics, and active-memory i
       });
       assert.equal(legitEmpty.hits.length, 0);
       assert.equal(legitEmpty.diagnostics.status, "empty");
+      assert.equal(legitEmpty.localScanHits.length, 0);
+      assert.equal(legitEmpty.diagnostics.localScanHitCount, 0);
 
       // 4. Modify INDEX.md on disk (adding line-30 marker), search with autoIndex=false
       const updatedBody = [
@@ -552,10 +554,13 @@ describe("Context retrieval, pagination, search diagnostics, and active-memory i
       assert.equal(staleToolRes.isError, false);
       const staleParsed = JSON.parse(staleToolRes.content) as {
         hitCount: number;
+        localScanHits: Array<{ excerpt: string }>;
         diagnostics: {
           status: string;
           staleDocumentCount: number;
           reindexed: boolean;
+          localScanPerformed: boolean;
+          localScanHitCount: number;
           hint?: string;
         };
       };
@@ -563,7 +568,11 @@ describe("Context retrieval, pagination, search diagnostics, and active-memory i
       assert.equal(staleParsed.diagnostics.status, "stale_index");
       assert.equal(staleParsed.diagnostics.staleDocumentCount, 1);
       assert.equal(staleParsed.diagnostics.reindexed, false);
+      assert.equal(staleParsed.diagnostics.localScanPerformed, true);
+      assert.ok(staleParsed.diagnostics.localScanHitCount >= 1);
+      assert.ok(staleParsed.localScanHits.some((hit) => hit.excerpt.includes("SAPBRAIN-CEK-2712")));
       assert.ok(staleParsed.diagnostics.hint?.includes("autoIndex=false"));
+      assert.ok(staleParsed.diagnostics.hint?.includes("Do not conclude"));
 
       // Searching old term on drifted file reports filteredOutStaleHitCount > 0 without mutating index
       const filteredOld = await searchKnowledgeBaseWithDiagnostics({
@@ -589,6 +598,23 @@ describe("Context retrieval, pagination, search diagnostics, and active-memory i
       assert.equal(refreshed.diagnostics.status, "ok");
       assert.equal(refreshed.diagnostics.reindexed, true);
       assert.equal(refreshed.hits[0]?.relativePath, "Obsidian/INDEX.md");
+
+      // 6. Rename on disk is reported as a possible move without mutating the index
+      const movedFile = path.join(vaultDir, "MOVED.md");
+      renameSync(indexFile, movedFile);
+      const moved = await searchKnowledgeBaseWithDiagnostics({
+        db,
+        workspaceManager: ws,
+        query: "SAPBRAIN-CEK-2712",
+        sourceKind: "obsidian",
+        autoIndex: false,
+      });
+      assert.equal(moved.diagnostics.status, "stale_index");
+      assert.ok(moved.diagnostics.missingDocumentCount >= 1);
+      assert.ok(moved.diagnostics.unindexedFileCount >= 1);
+      assert.ok(moved.diagnostics.movedDocumentCount >= 1);
+      assert.equal(moved.diagnostics.reindexed, false);
+      assert.ok(moved.localScanHits.some((hit) => hit.relativePath.includes("MOVED.md")));
     } finally {
       orchestrator.dispose();
       db.close();

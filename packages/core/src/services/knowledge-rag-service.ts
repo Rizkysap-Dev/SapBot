@@ -976,24 +976,44 @@ export interface KnowledgeSearchDiagnostics {
   staleDocumentCount: number;
   missingDocumentCount: number;
   unindexedFileCount: number;
+  movedDocumentCount: number;
   filteredOutStaleHitCount: number;
+  localScanPerformed: boolean;
+  localScanHitCount: number;
+  embeddingProvider: string;
+  remoteEmbeddingConfigured: boolean;
   status: "ok" | "empty" | "stale_index" | "unindexed_sources" | "unconfigured";
   hint?: string;
 }
 
+export interface KnowledgeLocalScanHit {
+  sourceKind: KnowledgeSourceKind;
+  filePath: string;
+  relativePath: string;
+  title: string;
+  lineStart: number;
+  lineEnd: number;
+  excerpt: string;
+  citation: string;
+}
+
 export interface KnowledgeSearchWithDiagnosticsResult {
   hits: KnowledgeSearchHit[];
+  localScanHits: KnowledgeLocalScanHit[];
   diagnostics: KnowledgeSearchDiagnostics;
 }
 
-async function countUnindexedFilesInScope(params: {
+const MAX_LOCAL_SCAN_FILES = 200;
+const MAX_LOCAL_SCAN_BYTES = 256 * 1024;
+const MAX_MOVE_HASH_FILES = 50;
+
+async function discoverScopedKnowledgeFiles(params: {
   db: SapBotDatabase;
   workspaceManager: WorkspaceManager;
   sourceKind?: KnowledgeSourceKind;
-  indexedPaths: ReadonlySet<string>;
-}): Promise<number> {
+}): Promise<DiscoveredFile[]> {
   const config = params.db.getKnowledgeSyncConfig();
-  const discoveredPaths = new Set<string>();
+  const files: DiscoveredFile[] = [];
 
   if (
     (!params.sourceKind || params.sourceKind === "obsidian") &&
@@ -1006,9 +1026,7 @@ async function countUnindexedFilesInScope(params: {
       sharedRoot: params.workspaceManager.sharedRoot,
       maxFiles: MAX_FILES_PER_SCAN,
     });
-    for (const file of obsRes.files) {
-      discoveredPaths.add(file.absPath);
-    }
+    files.push(...obsRes.files);
   }
 
   if (!params.sourceKind || params.sourceKind === "shared") {
@@ -1022,18 +1040,91 @@ async function countUnindexedFilesInScope(params: {
       sharedRoot: params.workspaceManager.sharedRoot,
       maxFiles: MAX_FILES_PER_SCAN,
     });
-    for (const file of sharedRes.files) {
-      discoveredPaths.add(file.absPath);
-    }
+    files.push(...sharedRes.files);
   }
 
-  let unindexed = 0;
-  for (const absPath of discoveredPaths) {
-    if (!params.indexedPaths.has(absPath)) {
-      unindexed += 1;
+  return files;
+}
+
+function queryTokens(query: string): string[] {
+  return query
+    .toLowerCase()
+    .split(/[^\p{L}\p{N}_-]+/u)
+    .map((token) => token.trim())
+    .filter((token) => token.length >= 2);
+}
+
+async function scanAllowedFilesForQuery(params: {
+  files: readonly DiscoveredFile[];
+  query: string;
+  limit: number;
+}): Promise<KnowledgeLocalScanHit[]> {
+  const tokens = queryTokens(params.query);
+  const needle = params.query.trim().toLowerCase();
+  if (!needle) return [];
+  const hits: KnowledgeLocalScanHit[] = [];
+  let scanned = 0;
+  for (const file of params.files) {
+    if (scanned >= MAX_LOCAL_SCAN_FILES || hits.length >= params.limit) break;
+    if (!INDEXABLE_TEXT_EXTS.has(file.ext)) continue;
+    scanned += 1;
+    try {
+      const buf = await readFile(file.absPath);
+      const text = buf.subarray(0, MAX_LOCAL_SCAN_BYTES).toString("utf8");
+      const lower = text.toLowerCase();
+      const matched =
+        lower.includes(needle) || (tokens.length > 0 && tokens.every((token) => lower.includes(token)));
+      if (!matched) continue;
+      const lines = text.split(/\r?\n/);
+      let lineStart = 1;
+      for (let i = 0; i < lines.length; i += 1) {
+        const line = lines[i]?.toLowerCase() ?? "";
+        if (line.includes(needle) || tokens.some((token) => line.includes(token))) {
+          lineStart = i + 1;
+          break;
+        }
+      }
+      const excerpt = (lines[lineStart - 1] ?? text).slice(0, 700);
+      hits.push({
+        sourceKind: file.sourceKind,
+        filePath: file.absPath,
+        relativePath: file.relativePath,
+        title: file.title,
+        lineStart,
+        lineEnd: lineStart,
+        excerpt,
+        citation: `[${file.relativePath}:L${lineStart}-L${lineStart}]`,
+      });
+    } catch {
+      // Skip unreadable files during the read-only fallback scan.
     }
   }
-  return unindexed;
+  return hits;
+}
+
+async function countMovedDocuments(params: {
+  missingDocs: ReadonlyArray<{ contentSha256: string }>;
+  unindexedFiles: readonly DiscoveredFile[];
+}): Promise<number> {
+  if (params.missingDocs.length === 0 || params.unindexedFiles.length === 0) return 0;
+  const missingHashes = new Set(params.missingDocs.map((doc) => doc.contentSha256).filter(Boolean));
+  if (missingHashes.size === 0) return 0;
+  let moved = 0;
+  let hashed = 0;
+  for (const file of params.unindexedFiles) {
+    if (hashed >= MAX_MOVE_HASH_FILES) break;
+    hashed += 1;
+    try {
+      const hash = sha256Buffer(await readFile(file.absPath));
+      if (missingHashes.has(hash)) {
+        moved += 1;
+        missingHashes.delete(hash);
+      }
+    } catch {
+      // Ignore unreadable candidates.
+    }
+  }
+  return moved;
 }
 
 /**
@@ -1087,14 +1178,19 @@ export async function searchKnowledgeBaseWithDiagnostics(params: {
       staleDocumentCount: 0,
       missingDocumentCount: 0,
       unindexedFileCount: 0,
+      movedDocumentCount: 0,
       filteredOutStaleHitCount: 0,
+      localScanPerformed: false,
+      localScanHitCount: 0,
+      embeddingProvider: params.embeddingConfig?.preferredProvider ?? LOCAL_EMBEDDING_PROVIDER,
+      remoteEmbeddingConfigured: hasRemoteEmbeddingProvider(params.embeddingConfig),
       status: "empty",
       ...overrides,
     };
   };
 
   if (!query) {
-    return { hits: [], diagnostics: buildEmptyDiagnostics() };
+    return { hits: [], localScanHits: [], diagnostics: buildEmptyDiagnostics() };
   }
 
   let reindexedThisCall = false;
@@ -1283,11 +1379,22 @@ export async function searchKnowledgeBaseWithDiagnostics(params: {
   };
 
   const pass = await runQueryPass(autoIndex && !reindexedThisCall);
-  const unindexedFileCount = await countUnindexedFilesInScope({
+  const docsInScope = params.db.knowledgeRag.listDocuments(params.sourceKind);
+  const discoveredFiles = await discoverScopedKnowledgeFiles({
     db: params.db,
     workspaceManager: params.workspaceManager,
     sourceKind: params.sourceKind,
-    indexedPaths: pass.indexedPaths,
+  });
+  const unindexedFiles = discoveredFiles.filter((file) => !pass.indexedPaths.has(file.absPath));
+  const unindexedFileCount = unindexedFiles.length;
+  const missingDocs = [];
+  for (const doc of docsInScope) {
+    const state = await isIndexedDocumentFreshOnDisk(doc, doc.filePath);
+    if (state === "missing") missingDocs.push(doc);
+  }
+  const movedDocumentCount = await countMovedDocuments({
+    missingDocs,
+    unindexedFiles,
   });
 
   let status: KnowledgeSearchDiagnostics["status"];
@@ -1301,7 +1408,7 @@ export async function searchKnowledgeBaseWithDiagnostics(params: {
   } else if (pass.hits.length > 0) {
     status = "ok";
     if (pass.staleDocumentCount > 0 || pass.missingDocumentCount > 0 || unindexedFileCount > 0) {
-      hint = `Some files in scope are out of sync with the index (${pass.staleDocumentCount} modified, ${pass.missingDocumentCount} missing, ${unindexedFileCount} unindexed). Re-run with autoIndex=true or reindex after verifying embedding settings.`;
+      hint = `Some files in scope are out of sync with the index (${pass.staleDocumentCount} modified, ${pass.missingDocumentCount} missing, ${unindexedFileCount} unindexed, ${movedDocumentCount} possibly moved). Re-run with autoIndex=true or reindex after verifying embedding settings.`;
     }
   } else if (
     pass.staleDocumentCount > 0 ||
@@ -1309,7 +1416,7 @@ export async function searchKnowledgeBaseWithDiagnostics(params: {
     pass.filteredOutStaleHitCount > 0
   ) {
     status = "stale_index";
-    hint = `Index drift detected (${pass.staleDocumentCount} modified, ${pass.missingDocumentCount} missing, ${pass.filteredOutStaleHitCount} matched hit(s) filtered out) while autoIndex=${String(autoIndex)}. Re-run with autoIndex=true or reindex after verifying embedding settings.`;
+    hint = `Index drift detected (${pass.staleDocumentCount} modified, ${pass.missingDocumentCount} missing, ${movedDocumentCount} possibly moved, ${pass.filteredOutStaleHitCount} matched hit(s) filtered out) while autoIndex=${String(autoIndex)}. Re-run with autoIndex=true or reindex after verifying embedding settings.`;
   } else if (unindexedFileCount > 0) {
     status = "unindexed_sources";
     hint = `Found ${unindexedFileCount} indexable file(s) on disk not yet in the index while autoIndex=${String(autoIndex)}. Re-run with autoIndex=true or reindex after verifying embedding settings.`;
@@ -1317,14 +1424,36 @@ export async function searchKnowledgeBaseWithDiagnostics(params: {
     status = "empty";
   }
 
+  let localScanHits: KnowledgeLocalScanHit[] = [];
+  const shouldScanDisk =
+    !autoIndex &&
+    status !== "unconfigured" &&
+    (status === "stale_index" || status === "unindexed_sources" || pass.hits.length === 0);
+  if (shouldScanDisk) {
+    localScanHits = await scanAllowedFilesForQuery({
+      files: discoveredFiles,
+      query,
+      limit,
+    });
+    if (localScanHits.length > 0 && pass.hits.length === 0) {
+      hint = `${hint ? `${hint} ` : ""}Read-only local scan found ${localScanHits.length} on-disk match(es). The term exists in allowed documents, but the index is not current. Do not conclude the documents lack this content.`;
+    } else if (localScanHits.length === 0 && (status === "stale_index" || status === "unindexed_sources")) {
+      hint = `${hint ? `${hint} ` : ""}Read-only local scan found no on-disk matches for this query.`;
+    }
+  }
+
   return {
     hits: pass.hits,
+    localScanHits,
     diagnostics: buildEmptyDiagnostics({
       reindexed: reindexedThisCall,
       staleDocumentCount: pass.staleDocumentCount,
       missingDocumentCount: pass.missingDocumentCount,
       unindexedFileCount,
+      movedDocumentCount,
       filteredOutStaleHitCount: pass.filteredOutStaleHitCount,
+      localScanPerformed: shouldScanDisk,
+      localScanHitCount: localScanHits.length,
       status,
       ...(hint ? { hint } : {}),
     }),
