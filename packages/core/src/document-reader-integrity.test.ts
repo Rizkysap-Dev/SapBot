@@ -118,13 +118,13 @@ function buildPptx(slides: Array<{ fileNum: number; text: string }>, manifestOrd
   ]);
 }
 
-describe("SB-019 to SB-024: Document reader integrity across XLSX, PPTX, PDF, and UTF-16 pagination", () => {
-  it("SB-019 & SB-021: preserves leading/middle empty cell coordinates, real sheet names, and uncached formulas without executing them", () => {
+describe("Document reader integrity across XLSX, PPTX, PDF, and UTF-16 pagination", () => {
+  it("preserves leading/middle empty cell coordinates, real sheet names, and uncached formulas without executing them", () => {
     const xlsx = buildXlsx([
       {
-        name: "Pendapatan",
+        name: "Revenue",
         sheetXml: `<?xml version="1.0"?><worksheet><sheetData>
-          <row r="1"><c r="A1" t="inlineStr"><is><t>Item</t></is></c><c r="B1" t="inlineStr"><is><t>Januari</t></is></c><c r="C1" t="inlineStr"><is><t>Februari</t></is></c></row>
+          <row r="1"><c r="A1" t="inlineStr"><is><t>Item</t></is></c><c r="B1" t="inlineStr"><is><t>January</t></is></c><c r="C1" t="inlineStr"><is><t>February</t></is></c></row>
           <row r="2"><c r="A2" t="inlineStr"><is><t>A</t></is></c><c r="C2" t="n"><v>300</v></c></row>
           <row r="3"><c r="A3" t="inlineStr"><is><t>B</t></is></c><c r="B3" t="n"><v>500</v></c></row>
           <row r="4"><c r="B4" t="inlineStr"><is><t>LeadingGap</t></is></c></row>
@@ -132,7 +132,7 @@ describe("SB-019 to SB-024: Document reader integrity across XLSX, PPTX, PDF, an
         </sheetData></worksheet>`,
       },
       {
-        name: "Biaya",
+        name: "Expenses",
         sheetXml: `<?xml version="1.0"?><worksheet><sheetData>
           <row r="1"><c r="A1" t="inlineStr"><is><t>TEST</t></is></c></row>
         </sheetData></worksheet>`,
@@ -141,23 +141,23 @@ describe("SB-019 to SB-024: Document reader integrity across XLSX, PPTX, PDF, an
 
     const res = extractXlsxDocument(xlsx);
     const lines = res.text.split("\n");
-    assert.equal(lines[0], "## Pendapatan");
-    assert.equal(lines[1], "Item\tJanuari\tFebruari");
+    assert.equal(lines[0], "## Revenue");
+    assert.equal(lines[1], "Item\tJanuary\tFebruary");
     assert.equal(lines[2], "A\t\t300");
     assert.equal(lines[3], "B\t500");
     assert.equal(lines[4], "\tLeadingGap");
     assert.equal(lines[5], "10\t\t[formula: =A5+1 (no cached value)]\t20");
-    assert.ok(res.text.includes("## Biaya\nTEST"));
+    assert.ok(res.text.includes("## Expenses\nTEST"));
 
     assert.equal(res.formulas.length, 2);
     assert.deepEqual(res.formulas[0], {
-      sheet: "Pendapatan",
+      sheet: "Revenue",
       cell: "C5",
       formula: "=A5+1",
       cachedValueAvailable: false,
     });
     assert.deepEqual(res.formulas[1], {
-      sheet: "Pendapatan",
+      sheet: "Revenue",
       cell: "D5",
       formula: "=A5*2",
       cachedValueAvailable: true,
@@ -167,7 +167,7 @@ describe("SB-019 to SB-024: Document reader integrity across XLSX, PPTX, PDF, an
     assert.equal(extractTextFromXlsxBuffer(xlsx), res.text);
   });
 
-  it("SB-020: distinguishes exact boundary vs overflow for 12/13 sheets, 250/251 rows, and 60/61 slides with continuation offsets", () => {
+  it("distinguishes exact boundary vs overflow for 12/13 sheets, 250/251 rows, and 60/61 slides with continuation offsets", () => {
     const sheets12 = buildXlsx(
       Array.from({ length: 12 }, (_, i) => ({
         name: `Tab${i + 1}`,
@@ -234,10 +234,10 @@ describe("SB-019 to SB-024: Document reader integrity across XLSX, PPTX, PDF, an
     assert.ok(deck61Cont.text.includes("PAGE-61"));
   });
 
-  it("SB-022: decodes plain, FlateDecode (no trailing newline), chained ASCII85+FlateDecode, and warns on unreadable PDFs in pure-TS mode", async () => {
-    const dir = makeTempDir("sapbot-pdf-sb022-");
-    const page1 = Buffer.from("BT /F1 12 Tf (SAPQA-FIRST-29) Tj ET", "latin1");
-    const page2 = Buffer.from("BT /F1 12 Tf (SAPQA-LAST-29) Tj ET", "latin1");
+  it("decodes plain, FlateDecode (no trailing newline), chained ASCII85+FlateDecode, and warns on unreadable PDFs in pure-TS mode", async () => {
+    const dir = makeTempDir("sapbot-pdf-extract-");
+    const page1 = Buffer.from("BT /F1 12 Tf (DOC-MARKER-FIRST) Tj ET", "latin1");
+    const page2 = Buffer.from("BT /F1 12 Tf (DOC-MARKER-LAST) Tj ET", "latin1");
 
     const plainPdf = Buffer.from(
       `%PDF-1.3\n1 0 obj\n<< /Length ${page1.length} >>\nstream\n${page1.toString("latin1")}\nendstream\nendobj\n2 0 obj\n<< /Length ${page2.length} >>\nstream\n${page2.toString("latin1")}\nendstream\nendobj\n%%EOF`,
@@ -279,8 +279,8 @@ describe("SB-019 to SB-024: Document reader integrity across XLSX, PPTX, PDF, an
       writeFileSync(p, buf);
       const res = await extractPdfDetailed(p, buf, { disablePdftotext: true });
       assert.equal(res.status, "complete", `Expected ${name} to extract completely`);
-      assert.ok(res.text.includes("SAPQA-FIRST-29"), `Expected marker 1 in ${name}`);
-      assert.ok(res.text.includes("SAPQA-LAST-29"), `Expected marker 2 in ${name}`);
+      assert.ok(res.text.includes("DOC-MARKER-FIRST"), `Expected marker 1 in ${name}`);
+      assert.ok(res.text.includes("DOC-MARKER-LAST"), `Expected marker 2 in ${name}`);
     }
 
     const unreadablePath = path.join(dir, "scanned.pdf");
@@ -292,7 +292,7 @@ describe("SB-019 to SB-024: Document reader integrity across XLSX, PPTX, PDF, an
     assert.ok(unreadable.unsupportedFilters.includes("DCTDecode"));
   });
 
-  it("SB-023: follows PPTX presentation.xml manifest slide order (including reordered ns0/ns1 prefixes)", () => {
+  it("follows PPTX presentation.xml manifest slide order (including reordered ns0/ns1 prefixes)", () => {
     const slides = Array.from({ length: 12 }, (_, i) => ({ fileNum: i + 1, text: `NAME-${i + 1}` }));
     const reordered = buildPptx(slides, [12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1]);
     const seq = buildPptx(slides, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
@@ -332,7 +332,7 @@ describe("SB-019 to SB-024: Document reader integrity across XLSX, PPTX, PDF, an
     ]);
   });
 
-  it("SB-024 & read_document integration: never splits UTF-16 surrogate pairs across pages and preserves legacy consumer fields", async () => {
+  it("read_document integration: never splits UTF-16 surrogate pairs across pages and preserves legacy consumer fields", async () => {
     const text = `${"A".repeat(499)}😀B`;
     const p1 = sliceUtf16Safe(text, 0, 500);
     assert.equal(p1.slice.length, 499);
@@ -346,7 +346,7 @@ describe("SB-019 to SB-024: Document reader integrity across XLSX, PPTX, PDF, an
     assert.equal(p1.slice + p2.slice, text);
 
     // End-to-end read_document tool test for unicode.txt + 13-sheet XLSX continuation
-    const root = makeTempDir("sapbot-read-doc-sb024-");
+    const root = makeTempDir("sapbot-read-doc-unicode-");
     const db = new SapBotDatabase(path.join(root, "sapbot.db"));
     const ws = new WorkspaceManager(path.join(root, "ws"));
     try {

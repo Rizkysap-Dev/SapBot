@@ -97,7 +97,7 @@ function isLowSurrogate(codeUnit: number): boolean {
 
 /**
  * Slices a string by UTF-16 offset/length without ever splitting a UTF-16 surrogate pair
- * (e.g., emojis or astral Unicode symbols) across pagination boundaries (SB-024).
+ * (e.g., emojis or astral Unicode symbols) across pagination boundaries.
  */
 export function sliceUtf16Safe(text: string, rawOffset: number, rawMaxChars: number): Utf16SafeSliceResult {
   let start = Math.min(text.length, Math.max(0, Math.trunc(rawOffset) || 0));
@@ -222,7 +222,7 @@ export function extractXlsxDocument(buf: Buffer, options: XlsxExtractionOptions 
     }
   }
 
-  // Resolve real worksheet names and tab order from xl/workbook.xml + xl/_rels/workbook.xml.rels (SB-021)
+  // Resolve real worksheet names and tab order from xl/workbook.xml + xl/_rels/workbook.xml.rels
   const relsMap = parseOpenXmlRelationships(files.get("xl/_rels/workbook.xml.rels")?.toString("utf8"), "xl");
   const workbookXml = files.get("xl/workbook.xml")?.toString("utf8");
   const orderedSheets: Array<{ name: string; entryPath: string; buf: Buffer }> = [];
@@ -431,7 +431,7 @@ export function extractPptxDocument(buf: Buffer, options: PptxExtractionOptions 
     maxTotalBytes: 30 * 1024 * 1024,
   });
 
-  // Follow true slide manifest order in ppt/presentation.xml + ppt/_rels/presentation.xml.rels (SB-023)
+  // Follow true slide manifest order in ppt/presentation.xml + ppt/_rels/presentation.xml.rels
   const relsMap = parseOpenXmlRelationships(
     files.get("ppt/_rels/presentation.xml.rels")?.toString("utf8"),
     "ppt",
