@@ -783,9 +783,40 @@ export async function startSapBotServer(
       prewarmTimer = null;
     }
     await bridge.stop();
-    await browserManager.close();
-    await orchestrator.disposeAsync();
-    db.close();
+    const shutdownTimeoutMs = 8_000;
+    const withTimeout = async (label: string, task: Promise<unknown>) => {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        await Promise.race([
+          task,
+          new Promise((_, reject) => {
+            timer = setTimeout(
+              () => reject(new Error(`${label} timed out after ${shutdownTimeoutMs}ms`)),
+              shutdownTimeoutMs,
+            );
+          }),
+        ]);
+      } finally {
+        if (timer) clearTimeout(timer);
+      }
+    };
+    try {
+      await withTimeout("browserManager.close", browserManager.close());
+    } catch (err) {
+      console.error("[SapBotServer] Browser shutdown error:", err);
+    }
+    try {
+      orchestrator.realtimeVoice.closeAllSessions();
+    } catch (err) {
+      console.error("[SapBotServer] Realtime voice shutdown error:", err);
+    }
+    try {
+      await withTimeout("orchestrator.disposeAsync", orchestrator.disposeAsync());
+    } catch (err) {
+      console.error("[SapBotServer] Orchestrator shutdown error:", err);
+    } finally {
+      db.close();
+    }
   };
 
   return {

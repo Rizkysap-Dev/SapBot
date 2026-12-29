@@ -850,7 +850,9 @@ export class SapBotOrchestrator {
       sendMessage: (input, sendOptions) => this.sendMessage(input, sendOptions),
       sendChannelMessage: (input, channelOptions) => this.sendChannelMessage(input, channelOptions),
       onHeartbeatEvent: (eventType, payload) => {
-        void this.heartbeats.emitEvent(eventType, payload);
+        void this.heartbeats.emitEvent(eventType, payload).catch((err) => {
+          console.error("[SapBot] Heartbeat event dispatch failed:", err);
+        });
       },
     });
 
@@ -868,7 +870,8 @@ export class SapBotOrchestrator {
         this.abortAgent(agentId);
       },
       markWorkflowRunInterrupted: (runId, reason) => {
-        const existing = this.db.listWorkflowRuns().find((r) => r.id === runId);
+        this.routineWorkflows.abortWorkflowRun(runId);
+        const existing = this.db.getWorkflowRun(runId);
         if (existing?.status !== "running") return;
         const patchedSteps = existing.stepResults.map((s) =>
           s.status === "running"
@@ -1009,11 +1012,19 @@ export class SapBotOrchestrator {
     if (pollMs > 0) {
       void this.turnRunner.pruneTempAttachments();
       this.routineTimer = setInterval(() => {
-        void this.routineWorkflows.tickRoutines();
-        void this.heartbeats.runWatchdogSweep();
+        void this.routineWorkflows.tickRoutines().catch((err) => {
+          console.error("[SapBot] Routine tick failed:", err);
+        });
+        void this.heartbeats.runWatchdogSweep().catch((err) => {
+          console.error("[SapBot] Watchdog sweep failed:", err);
+        });
         void this.checkApprovalEscalations().catch(() => {});
         void this.dailyBriefService.checkScheduledBrief().catch(() => {});
-        this.#runPeriodicMaintenance();
+        try {
+          this.#runPeriodicMaintenance();
+        } catch (err) {
+          console.error("[SapBot] Periodic maintenance failed:", err);
+        }
       }, pollMs);
       this.routineTimer.unref();
       this.bridgeManager.start(6_000);
@@ -1050,6 +1061,16 @@ export class SapBotOrchestrator {
       this.skillCurator.curateAllWorkspaces({ now: new Date(now) });
     } catch {
       // Non-blocking periodic skill curation
+    }
+    try {
+      this.db.pruneCompletedTransientRows();
+    } catch {
+      // Non-blocking periodic pruning
+    }
+    try {
+      this.db.checkpointWal();
+    } catch {
+      // Non-blocking WAL checkpoint
     }
   }
 
@@ -1240,6 +1261,7 @@ export class SapBotOrchestrator {
   #beginDispose(): void {
     this.disposed = true;
     this.voiceService.dispose();
+    this.realtimeVoice.closeAllSessions();
     this.remoteDesktop.closeAllSessions();
     this.computerUse.dispose();
     this.bridgeManager.stop();
@@ -4563,29 +4585,8 @@ export class SapBotOrchestrator {
     const issue = this.db.createIssue(input);
     this.emit({ type: "issue.updated", issue });
     if (issue.assigneeAgentId) {
-      void this.heartbeats.emitEvent("issue.assigned", {
-        sourceId: issue.id,
-        summary: `Issue "${issue.title}" assigned to agent ${issue.assigneeAgentId}`,
-        payload: {
-          issueId: issue.id,
-          projectId: issue.projectId,
-          title: issue.title,
-          status: issue.status,
-          priority: issue.priority,
-          assigneeAgentId: issue.assigneeAgentId,
-        },
-      });
-    }
-    return issue;
-  }
-
-  updateIssue(input: UpdateProjectIssueInput): ProjectIssue | null {
-    const previous = this.db.getIssue(input.id);
-    const issue = this.db.updateIssue(input);
-    if (issue) {
-      this.emit({ type: "issue.updated", issue });
-      if (issue.assigneeAgentId && issue.assigneeAgentId !== previous?.assigneeAgentId) {
-        void this.heartbeats.emitEvent("issue.assigned", {
+      void this.heartbeats
+        .emitEvent("issue.assigned", {
           sourceId: issue.id,
           summary: `Issue "${issue.title}" assigned to agent ${issue.assigneeAgentId}`,
           payload: {
@@ -4596,21 +4597,54 @@ export class SapBotOrchestrator {
             priority: issue.priority,
             assigneeAgentId: issue.assigneeAgentId,
           },
+        })
+        .catch((err) => {
+          console.error("[SapBot] Heartbeat event dispatch failed:", err);
         });
+    }
+    return issue;
+  }
+
+  updateIssue(input: UpdateProjectIssueInput): ProjectIssue | null {
+    const previous = this.db.getIssue(input.id);
+    const issue = this.db.updateIssue(input);
+    if (issue) {
+      this.emit({ type: "issue.updated", issue });
+      if (issue.assigneeAgentId && issue.assigneeAgentId !== previous?.assigneeAgentId) {
+        void this.heartbeats
+          .emitEvent("issue.assigned", {
+            sourceId: issue.id,
+            summary: `Issue "${issue.title}" assigned to agent ${issue.assigneeAgentId}`,
+            payload: {
+              issueId: issue.id,
+              projectId: issue.projectId,
+              title: issue.title,
+              status: issue.status,
+              priority: issue.priority,
+              assigneeAgentId: issue.assigneeAgentId,
+            },
+          })
+          .catch((err) => {
+            console.error("[SapBot] Heartbeat event dispatch failed:", err);
+          });
       }
       if (previous && issue.status !== previous.status) {
-        void this.heartbeats.emitEvent("issue.status_changed", {
-          sourceId: issue.id,
-          summary: `Issue "${issue.title}" moved ${previous.status} → ${issue.status}`,
-          payload: {
-            issueId: issue.id,
-            projectId: issue.projectId,
-            title: issue.title,
-            previousStatus: previous.status,
-            status: issue.status,
-            assigneeAgentId: issue.assigneeAgentId,
-          },
-        });
+        void this.heartbeats
+          .emitEvent("issue.status_changed", {
+            sourceId: issue.id,
+            summary: `Issue "${issue.title}" moved ${previous.status} → ${issue.status}`,
+            payload: {
+              issueId: issue.id,
+              projectId: issue.projectId,
+              title: issue.title,
+              previousStatus: previous.status,
+              status: issue.status,
+              assigneeAgentId: issue.assigneeAgentId,
+            },
+          })
+          .catch((err) => {
+            console.error("[SapBot] Heartbeat event dispatch failed:", err);
+          });
       }
     }
     return issue;

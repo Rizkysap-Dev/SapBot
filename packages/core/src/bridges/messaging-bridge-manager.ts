@@ -304,11 +304,15 @@ export class MessagingBridgeManager {
     void pruneStaleBridgeMediaTempFiles().catch(() => {});
     if (!this.pollTimer) {
       this.pollTimer = setInterval(() => {
-        void this.tickLiveBridges();
+        void this.tickLiveBridges().catch((err) => {
+          console.error("[SapBot] Messaging bridge tick failed:", err);
+        });
       }, pollIntervalMs);
       this.pollTimer.unref();
     }
-    void this.syncLiveConnections();
+    void this.syncLiveConnections().catch((err) => {
+      console.error("[SapBot] Messaging bridge sync failed:", err);
+    });
   }
 
   stop(): void {
@@ -374,6 +378,8 @@ export class MessagingBridgeManager {
     this.polling = true;
     try {
       await this.pollTelegramBridges();
+    } catch (err) {
+      console.error("[SapBot] Telegram poll failed:", err);
     } finally {
       this.polling = false;
     }

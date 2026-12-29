@@ -142,7 +142,15 @@ cleanup() {
     rm -rf "$WORK_DIR"
   fi
   if [ -n "$CONTAINER_STAGE" ] && command -v docker >/dev/null 2>&1; then
-    docker exec "$CONTAINER_NAME" rm -rf "$CONTAINER_STAGE" >/dev/null 2>&1 || true
+    if docker ps --format '{{.Names}}' | grep -qx "$CONTAINER_NAME"; then
+      docker exec "$CONTAINER_NAME" rm -rf "$CONTAINER_STAGE" >/dev/null 2>&1 || true
+    else
+      CONTAINER_IMAGE="$(docker inspect -f '{{.Config.Image}}' "$CONTAINER_NAME" 2>/dev/null || true)"
+      if [ -n "$CONTAINER_IMAGE" ]; then
+        docker run --rm --volumes-from "$CONTAINER_NAME" -u 0 --entrypoint sh "$CONTAINER_IMAGE" -c \
+          "rm -rf '${CONTAINER_STAGE}'" >/dev/null 2>&1 || true
+      fi
+    fi
   fi
 }
 trap cleanup EXIT
@@ -182,8 +190,12 @@ VAULT_KEY_FILE="${DB_FILE}.vault-key"
 WORKSPACE_TAR="${BASE_PREFIX}.workspace.tar.gz"
 CLI_HOME_TAR="${BASE_PREFIX}.cli-home.tar.gz"
 BROWSER_PROFILES_TAR="${BASE_PREFIX}.browser-profiles.tar.gz"
+PROVIDER_ACCOUNTS_TAR="${BASE_PREFIX}.provider-accounts.tar.gz"
+PROVIDER_AUTH_TAR="${BASE_PREFIX}.provider-auth-confirmed.tar.gz"
+GH_CONFIG_TAR="${BASE_PREFIX}.gh-config.tar.gz"
+PLUGINS_TAR="${BASE_PREFIX}.plugins.tar.gz"
 
-for t_arch in "$WORKSPACE_TAR" "$CLI_HOME_TAR" "$BROWSER_PROFILES_TAR"; do
+for t_arch in "$WORKSPACE_TAR" "$CLI_HOME_TAR" "$BROWSER_PROFILES_TAR" "$PROVIDER_ACCOUNTS_TAR" "$PROVIDER_AUTH_TAR" "$GH_CONFIG_TAR" "$PLUGINS_TAR"; do
   if [ -f "$t_arch" ]; then
     assert_safe_tar "$t_arch"
   fi
@@ -214,13 +226,19 @@ if [ "$USE_DOCKER" = "1" ]; then
   WAS_RUNNING="0"
   if docker ps --format '{{.Names}}' | grep -qx "$CONTAINER_NAME"; then
     WAS_RUNNING="1"
-  else
-    docker start "$CONTAINER_NAME" >/dev/null
+    echo "Stopping ${CONTAINER_NAME} before offline import..."
+    docker stop "$CONTAINER_NAME" >/dev/null
   fi
 
-  CONTAINER_DATA_DIR="$(docker exec "$CONTAINER_NAME" sh -c 'printf %s "${SAPBOT_DATA_DIR:-/data/sapbot}"' 2>/dev/null || printf '/data/sapbot')"
+  CONTAINER_IMAGE="$(docker inspect -f '{{.Config.Image}}' "$CONTAINER_NAME")"
+  CONTAINER_DATA_DIR="$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$CONTAINER_NAME" | awk -F= '/^SAPBOT_DATA_DIR=/{print substr($0,16); exit}')"
+  if [ -z "$CONTAINER_DATA_DIR" ]; then
+    CONTAINER_DATA_DIR="/data/sapbot"
+  fi
   CONTAINER_STAGE="${CONTAINER_DATA_DIR}/.tmp-restore-$(date -u +%Y%m%d%H%M%S)"
-  docker exec "$CONTAINER_NAME" mkdir -p "$CONTAINER_STAGE"
+
+  docker run --rm --volumes-from "$CONTAINER_NAME" -u 0 --entrypoint sh "$CONTAINER_IMAGE" -c \
+    "mkdir -p '${CONTAINER_STAGE}' && chown -R 10001:10001 '${CONTAINER_STAGE}'"
 
   docker cp "$DB_FILE" "${CONTAINER_NAME}:${CONTAINER_STAGE}/$(basename "$DB_FILE")"
   if [ -f "$VAULT_KEY_FILE" ]; then
@@ -235,36 +253,68 @@ if [ "$USE_DOCKER" = "1" ]; then
   if [ "$RESTORE_BROWSER_PROFILES" = "1" ] && [ -f "$BROWSER_PROFILES_TAR" ]; then
     docker cp "$BROWSER_PROFILES_TAR" "${CONTAINER_NAME}:${CONTAINER_STAGE}/$(basename "$BROWSER_PROFILES_TAR")"
   fi
+  for extra_tar in "$PROVIDER_ACCOUNTS_TAR" "$PROVIDER_AUTH_TAR" "$GH_CONFIG_TAR" "$PLUGINS_TAR"; do
+    if [ -f "$extra_tar" ]; then
+      docker cp "$extra_tar" "${CONTAINER_NAME}:${CONTAINER_STAGE}/$(basename "$extra_tar")"
+    fi
+  done
+
+  docker run --rm --volumes-from "$CONTAINER_NAME" -u 0 --entrypoint sh "$CONTAINER_IMAGE" -c \
+    "chown -R 10001:10001 '${CONTAINER_STAGE}' && chmod 600 '${CONTAINER_STAGE}'/* 2>/dev/null || true"
 
   if [ -n "$PASSPHRASE" ]; then
-    SAPBOT_BACKUP_PASSPHRASE="$PASSPHRASE" \
-      docker exec -e SAPBOT_BACKUP_PASSPHRASE "$CONTAINER_NAME" \
+    docker run --rm --volumes-from "$CONTAINER_NAME" -u 10001:10001 \
+      -e SAPBOT_DATA_DIR="$CONTAINER_DATA_DIR" \
+      -e SAPBOT_BACKUP_PASSPHRASE="$PASSPHRASE" \
+      "$CONTAINER_IMAGE" \
       node apps/server/dist/index.mjs --import-backup "${CONTAINER_STAGE}/$(basename "$DB_FILE")"
   else
-    docker exec "$CONTAINER_NAME" \
+    docker run --rm --volumes-from "$CONTAINER_NAME" -u 10001:10001 \
+      -e SAPBOT_DATA_DIR="$CONTAINER_DATA_DIR" \
+      "$CONTAINER_IMAGE" \
       node apps/server/dist/index.mjs --import-backup "${CONTAINER_STAGE}/$(basename "$DB_FILE")"
   fi
 
+  restore_docker_archive() {
+    local archive_name="$1"
+    local dest_rel="$2"
+    docker run --rm --volumes-from "$CONTAINER_NAME" -u 10001:10001 --entrypoint sh "$CONTAINER_IMAGE" -c \
+      "rm -rf '${CONTAINER_DATA_DIR}/${dest_rel}' && mkdir -p '${CONTAINER_DATA_DIR}' && tar -xzf '${CONTAINER_STAGE}/${archive_name}' -C '${CONTAINER_DATA_DIR}'"
+  }
+
   if [ "$RESTORE_CLI_AUTH" = "1" ] && [ -f "$CLI_HOME_TAR" ]; then
-    docker exec "$CONTAINER_NAME" sh -c \
-      "rm -rf '${CONTAINER_DATA_DIR}/.cli-home' && tar -xzf '${CONTAINER_STAGE}/$(basename "$CLI_HOME_TAR")' -C '${CONTAINER_DATA_DIR}'"
+    restore_docker_archive "$(basename "$CLI_HOME_TAR")" ".cli-home"
     echo "Restored .cli-home OAuth/CLI credentials."
   fi
 
   if [ "$RESTORE_BROWSER_PROFILES" = "1" ] && [ -f "$BROWSER_PROFILES_TAR" ]; then
-    docker exec "$CONTAINER_NAME" sh -c \
-      "rm -rf '${CONTAINER_DATA_DIR}/browser-profiles' && tar -xzf '${CONTAINER_STAGE}/$(basename "$BROWSER_PROFILES_TAR")' -C '${CONTAINER_DATA_DIR}'"
+    restore_docker_archive "$(basename "$BROWSER_PROFILES_TAR")" "browser-profiles"
     echo "Restored browser-profiles."
   fi
+  if [ -f "$PROVIDER_ACCOUNTS_TAR" ]; then
+    restore_docker_archive "$(basename "$PROVIDER_ACCOUNTS_TAR")" "provider-accounts"
+    echo "Restored provider-accounts."
+  fi
+  if [ -f "$PROVIDER_AUTH_TAR" ]; then
+    restore_docker_archive "$(basename "$PROVIDER_AUTH_TAR")" "provider-auth-confirmed"
+    echo "Restored provider-auth-confirmed."
+  fi
+  if [ -f "$GH_CONFIG_TAR" ]; then
+    docker run --rm --volumes-from "$CONTAINER_NAME" -u 10001:10001 --entrypoint sh "$CONTAINER_IMAGE" -c \
+      "mkdir -p '${CONTAINER_DATA_DIR}/.config' && rm -rf '${CONTAINER_DATA_DIR}/.config/gh' && tar -xzf '${CONTAINER_STAGE}/$(basename "$GH_CONFIG_TAR")' -C '${CONTAINER_DATA_DIR}'"
+    echo "Restored GitHub CLI config."
+  fi
+  if [ -f "$PLUGINS_TAR" ]; then
+    restore_docker_archive "$(basename "$PLUGINS_TAR")" "plugins"
+    echo "Restored plugins."
+  fi
 
-  # Ensure UID/GID 10001:10001 ownership and tight vault-key permissions inside container
-  docker exec -u 0 "$CONTAINER_NAME" sh -c \
-    "chown -R 10001:10001 '${CONTAINER_DATA_DIR}' && chmod 600 '${CONTAINER_DATA_DIR}/.vault-key' '${CONTAINER_DATA_DIR}/sapbot.db.vault-key' 2>/dev/null || true"
-  docker exec "$CONTAINER_NAME" rm -rf "$CONTAINER_STAGE" >/dev/null 2>&1 || true
+  docker run --rm --volumes-from "$CONTAINER_NAME" -u 0 --entrypoint sh "$CONTAINER_IMAGE" -c \
+    "chown -R 10001:10001 '${CONTAINER_DATA_DIR}' && chmod 600 '${CONTAINER_DATA_DIR}/.vault-key' '${CONTAINER_DATA_DIR}/sapbot.db.vault-key' 2>/dev/null || true && rm -rf '${CONTAINER_STAGE}'"
   CONTAINER_STAGE=""
 
-  echo "Restarting ${CONTAINER_NAME} to load restored state..."
-  docker restart "$CONTAINER_NAME" >/dev/null
+  echo "Starting ${CONTAINER_NAME} to load restored state..."
+  docker start "$CONTAINER_NAME" >/dev/null
 
   for _ in $(seq 1 20); do
     if docker exec "$CONTAINER_NAME" node -e "fetch('http://127.0.0.1:' + (process.env.SAPBOT_BRIDGE_PORT || 4820) + '/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))" >/dev/null 2>&1; then
@@ -273,7 +323,7 @@ if [ "$USE_DOCKER" = "1" ]; then
     fi
     sleep 1
   done
-  echo "Warning: ${CONTAINER_NAME} restarted, but /health did not respond within 20s. Check 'docker logs ${CONTAINER_NAME}'." >&2
+  echo "Warning: ${CONTAINER_NAME} started, but /health did not respond within 20s. Check 'docker logs ${CONTAINER_NAME}'." >&2
   exit 1
 else
   TARGET_DATA_DIR="${DATA_DIR:-${SAPBOT_DATA_DIR:-$HOME/.sapbot-server}}"
@@ -297,6 +347,27 @@ else
     rm -rf "${TARGET_DATA_DIR}/browser-profiles"
     tar -xzf "$BROWSER_PROFILES_TAR" -C "$TARGET_DATA_DIR"
     echo "Restored browser-profiles into ${TARGET_DATA_DIR}/browser-profiles"
+  fi
+  if [ -f "$PROVIDER_ACCOUNTS_TAR" ]; then
+    rm -rf "${TARGET_DATA_DIR}/provider-accounts"
+    tar -xzf "$PROVIDER_ACCOUNTS_TAR" -C "$TARGET_DATA_DIR"
+    echo "Restored provider-accounts into ${TARGET_DATA_DIR}/provider-accounts"
+  fi
+  if [ -f "$PROVIDER_AUTH_TAR" ]; then
+    rm -rf "${TARGET_DATA_DIR}/provider-auth-confirmed"
+    tar -xzf "$PROVIDER_AUTH_TAR" -C "$TARGET_DATA_DIR"
+    echo "Restored provider-auth-confirmed into ${TARGET_DATA_DIR}/provider-auth-confirmed"
+  fi
+  if [ -f "$GH_CONFIG_TAR" ]; then
+    mkdir -p "${TARGET_DATA_DIR}/.config"
+    rm -rf "${TARGET_DATA_DIR}/.config/gh"
+    tar -xzf "$GH_CONFIG_TAR" -C "$TARGET_DATA_DIR"
+    echo "Restored GitHub CLI config into ${TARGET_DATA_DIR}/.config/gh"
+  fi
+  if [ -f "$PLUGINS_TAR" ]; then
+    rm -rf "${TARGET_DATA_DIR}/plugins"
+    tar -xzf "$PLUGINS_TAR" -C "$TARGET_DATA_DIR"
+    echo "Restored plugins into ${TARGET_DATA_DIR}/plugins"
   fi
 
   chmod 600 "${TARGET_DATA_DIR}/.vault-key" "${TARGET_DATA_DIR}/sapbot.db.vault-key" 2>/dev/null || true

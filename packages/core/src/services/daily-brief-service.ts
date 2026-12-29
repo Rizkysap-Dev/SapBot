@@ -168,6 +168,13 @@ export class DailyBriefService {
     return this.#deps.db.dailyBriefs.getConfig();
   }
 
+  #resolveBriefTimezone(timezone: string): string {
+    const configured = timezone.trim();
+    if (configured && configured !== "local") return configured;
+    const serverTimezone = this.#deps.db.getServerSettings().timezone?.trim();
+    return serverTimezone || "local";
+  }
+
   generateBrief(input: BriefInput = {}): Promise<DailyBriefRecord> {
     return this.#buildBrief(input, false);
   }
@@ -226,7 +233,7 @@ export class DailyBriefService {
     const kind: DailyBriefKind = input?.kind ?? "manual";
     const lang = input?.language ?? config.language ?? "id";
     const isId = lang === "id";
-    const localParts = resolveLocalDateParts(now, config.timezone);
+    const localParts = resolveLocalDateParts(now, this.#resolveBriefTimezone(config.timezone));
 
     const agents = this.#deps.db.listAgents();
     const pendingInteractions = config.includePendingApprovals
@@ -700,7 +707,7 @@ export class DailyBriefService {
       if (!config.enabled && !config.eveningEnabled) {
         return null;
       }
-      const local = resolveLocalDateParts(now, config.timezone);
+      const local = resolveLocalDateParts(now, this.#resolveBriefTimezone(config.timezone));
 
       const processSlot = async (
         slot: "morning" | "evening",
