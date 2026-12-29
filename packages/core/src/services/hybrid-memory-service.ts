@@ -100,20 +100,60 @@ export function isMemoryActive(
   return true;
 }
 
-const FACT_SEPARATOR_PATTERNS: readonly RegExp[] = [
+export interface ExtractedDeclarativeFact {
+  subject: string;
+  value: string;
+  purpose: string | null;
+  relation: "attribute" | "tool_usage";
+  additive: boolean;
+}
+
+const ATTRIBUTE_SEPARATOR_PATTERNS: readonly RegExp[] = [
   /^([a-z0-9\p{L}\s_-]{3,48}?)\s*(?::|=|->|→)\s*(.+)$/iu,
-  /^([a-z0-9\p{L}\s_-]{3,48}?)\s+(?:is|are|was|uses?|adalah|yaitu|menggunakan|pakai)\s+(.+)$/iu,
+  /^([a-z0-9\p{L}\s_-]{3,48}?)\s+(?:is|are|was|adalah|yaitu)\s+(.+)$/iu,
 ];
 
+const TOOL_USAGE_PATTERN = /^([a-z0-9\p{L}\s_-]{2,48}?)\s+(?:uses?|pakai|memakai|menggunakan)\s+(.+)$/iu;
+
+const ADDITIVE_MARKER_REGEX =
+  /(?:^|\s)(?:juga|also|too|as\s+well|in\s+addition|selain\s+itu|ditambah|plus)(?:$|\s|[.!?,;])/i;
+
+const PURPOSE_CLAUSE_REGEX = /^(.+?)\s+(?:untuk|for|buat)\s+(.+)$/i;
+
+function normalizeFactToken(raw: string): string {
+  return raw
+    .toLowerCase()
+    .replace(/[.!?]+$/, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function splitValueAndPurpose(rawValue: string): { value: string; purpose: string | null } {
+  const cleaned = normalizeFactToken(rawValue);
+  const purposeMatch = cleaned.match(PURPOSE_CLAUSE_REGEX);
+  if (purposeMatch?.[1] && purposeMatch?.[2]) {
+    const val = normalizeFactToken(purposeMatch[1]);
+    const purpose = normalizeFactToken(purposeMatch[2]);
+    if (val.length >= 1 && purpose.length >= 2) {
+      return { value: val, purpose };
+    }
+  }
+  return { value: cleaned, purpose: null };
+}
+
 /**
- * Extracts a normalized `(subject, value)` pair from declarative fact sentences
- * (e.g. `"Default port is 8080"` → `{ subject: "default port", value: "8080" }`)
- * to enable automatic contradiction detection and supersession.
+ * Extracts a normalized declarative fact (`subject`, `value`, optional `purpose`,
+ * `relation`, and `additive` flag) from declarative fact sentences
+ * (e.g. `"Default port is 8080"` → `{ subject: "default port", value: "8080", relation: "attribute" }`)
+ * to enable high-precision contradiction detection without falsely superseding
+ * coexisting multi-tool or distinct-purpose preferences (SB-033).
  */
-export function extractDeclarativeFact(content: string): { subject: string; value: string } | null {
+export function extractDeclarativeFact(content: string): ExtractedDeclarativeFact | null {
   const firstLine = content.trim().split(/\r?\n/)[0]?.trim() ?? "";
   if (firstLine.length < 6 || firstLine.length > 260) return null;
-  for (const pattern of FACT_SEPARATOR_PATTERNS) {
+  const additive = ADDITIVE_MARKER_REGEX.test(firstLine);
+
+  for (const pattern of ATTRIBUTE_SEPARATOR_PATTERNS) {
     const m = firstLine.match(pattern);
     if (!m?.[1] || !m?.[2]) continue;
     const subject = m[1]
@@ -121,16 +161,62 @@ export function extractDeclarativeFact(content: string): { subject: string; valu
       .replace(/^(?:the|a|an|our|my|the\s+user'?s?)\s+/i, "")
       .replace(/\s+/g, " ")
       .trim();
-    const value = m[2]
-      .toLowerCase()
-      .replace(/[.!?]+$/, "")
-      .replace(/\s+/g, " ")
-      .trim();
+    const { value, purpose } = splitValueAndPurpose(m[2]);
     if (subject.length >= 3 && value.length >= 1) {
-      return { subject, value };
+      return { subject, value, purpose, relation: "attribute", additive };
     }
   }
+
+  const toolMatch = firstLine.match(TOOL_USAGE_PATTERN);
+  if (toolMatch?.[1] && toolMatch?.[2]) {
+    const subject = toolMatch[1]
+      .toLowerCase()
+      .replace(/^(?:the|a|an|our|my|the\s+user'?s?)\s+/i, "")
+      .replace(/\s+/g, " ")
+      .trim();
+    const { value, purpose } = splitValueAndPurpose(toolMatch[2]);
+    if (subject.length >= 2 && value.length >= 1) {
+      return { subject, value, purpose, relation: "tool_usage", additive };
+    }
+  }
+
   return null;
+}
+
+/**
+ * Determines whether a newly recorded declarative fact genuinely contradicts an
+ * existing active fact (and should supersede it) rather than coexisting alongside it.
+ *
+ * Rules (SB-033):
+ * - Additive phrasing ("juga", "also", "too", "as well") never auto-supersedes.
+ * - Different subjects or identical normalized values never supersede.
+ * - Distinct purpose qualifiers (e.g. "untuk catatan" vs "untuk rencana") coexist.
+ * - Ambiguous multi-tool usage statements without a matching explicit purpose
+ *   (e.g. "Saya menggunakan GitHub" vs "Saya menggunakan Notion") coexist instead
+ *   of silently overwriting each other.
+ */
+export function doDeclarativeFactsConflict(
+  existingFact: ExtractedDeclarativeFact,
+  newFact: ExtractedDeclarativeFact,
+): boolean {
+  if (newFact.additive) return false;
+  if (existingFact.subject !== newFact.subject) return false;
+  if (existingFact.value === newFact.value && existingFact.purpose === newFact.purpose) return false;
+
+  // Purpose qualifiers must match exactly; differing purposes or one-sided qualifiers coexist.
+  if ((existingFact.purpose ?? null) !== (newFact.purpose ?? null)) {
+    return false;
+  }
+
+  // Tool-usage statements ("uses", "pakai", "menggunakan") are inherently multi-valued unless
+  // both statements target the exact same explicit single purpose (e.g. both "untuk catatan").
+  if (existingFact.relation === "tool_usage" || newFact.relation === "tool_usage") {
+    if (!existingFact.purpose || !newFact.purpose) {
+      return false;
+    }
+  }
+
+  return existingFact.value !== newFact.value;
 }
 
 /**
@@ -148,7 +234,7 @@ export function findSupersededMemoryCandidate(
   },
 ): MemoryItem | null {
   const newFact = extractDeclarativeFact(newContent);
-  if (!newFact) return null;
+  if (!newFact || newFact.additive) return null;
 
   for (const existing of candidates) {
     if (!isMemoryActive(existing, options.nowMs)) continue;
@@ -158,7 +244,7 @@ export function findSupersededMemoryCandidate(
 
     const oldFact = extractDeclarativeFact(existing.content);
     if (!oldFact) continue;
-    if (oldFact.subject === newFact.subject && oldFact.value !== newFact.value) {
+    if (doDeclarativeFactsConflict(oldFact, newFact)) {
       return existing;
     }
   }

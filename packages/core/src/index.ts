@@ -182,6 +182,8 @@ export {
 } from "./services/heartbeat-watchdog-service.js";
 export { HostedSitesManager } from "./services/hosted-sites.js";
 export {
+  doDeclarativeFactsConflict,
+  type ExtractedDeclarativeFact,
   ensureMemoryEmbedding,
   extractDeclarativeFact,
   findSupersededMemoryCandidate,

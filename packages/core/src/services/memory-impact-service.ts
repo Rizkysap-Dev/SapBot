@@ -9,6 +9,7 @@ import type {
 } from "@sapbot/contracts";
 import type { SapBotDatabase } from "../storage/database.js";
 import {
+  doDeclarativeFactsConflict,
   extractDeclarativeFact,
   findSupersededMemoryCandidate,
   isMemoryActive,
@@ -68,9 +69,15 @@ export function previewMemoryCorrectionImpact(
     for (const mem of activeScoped) {
       if (affectedMemories.some((a) => a.id === mem.id)) continue;
       const existingFact = extractDeclarativeFact(mem.content);
-      if (
-        existingFact &&
+      if (!existingFact) continue;
+      const isRephrasedDuplicate =
         existingFact.subject === fact.subject &&
+        existingFact.relation === fact.relation &&
+        existingFact.purpose === fact.purpose &&
+        existingFact.value === fact.value &&
+        !fact.additive;
+      if (
+        (doDeclarativeFactsConflict(existingFact, fact) || isRephrasedDuplicate) &&
         mem.content.trim().toLowerCase() !== params.newContent.trim().toLowerCase()
       ) {
         affectedMemories.push(mem);
