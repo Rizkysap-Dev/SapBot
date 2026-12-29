@@ -148,10 +148,14 @@ export {
 } from "./services/computer-use.js";
 export { ConnectorsManager } from "./services/connectors-manager.js";
 export {
+  computeNextDailyBriefSchedule,
   DailyBriefService,
   type DailyBriefServiceDeps,
   type LocalDateTimeParts,
+  type NextDailyBriefRunPreview,
   resolveLocalDateParts,
+  resolveLocalDatePartsDetailed,
+  type TimezoneWallClockParts,
 } from "./services/daily-brief-service.js";
 export {
   computeLocalSemanticVector,
@@ -450,6 +454,8 @@ export {
   executeWorkflowGraph,
   generateRoutinesIcsCalendar,
   sortWorkflowNodesTopologically,
+  validateWorkflowConditionExpression,
+  type WorkflowConditionSemantics,
 } from "./services/workflow-runner.js";
 export { AuditStore, backfillAuditLogsFromServerSettings } from "./storage/audit-store.js";
 export {

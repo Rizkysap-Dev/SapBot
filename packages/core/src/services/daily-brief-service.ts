@@ -1,13 +1,17 @@
-import type {
-  DailyBriefConfig,
-  DailyBriefKind,
-  DailyBriefRecord,
-  DailyBriefSection,
-  DailyBriefSectionStatus,
-  DailyBriefStats,
-  GenerateDailyBriefInput,
-  InteractionRequest,
-  WsServerEvent,
+import {
+  computeNextDailyBriefSchedule,
+  type DailyBriefConfig,
+  type DailyBriefKind,
+  type DailyBriefRecord,
+  type DailyBriefSection,
+  type DailyBriefSectionStatus,
+  type DailyBriefStats,
+  type GenerateDailyBriefInput,
+  type InteractionRequest,
+  type NextDailyBriefRunPreview,
+  resolveTimezoneWallClockParts,
+  type TimezoneWallClockParts,
+  type WsServerEvent,
 } from "@sapbot/contracts";
 import type { MessagingBridgeManager } from "../bridges/messaging-bridge-manager.js";
 import type { BriefIssue } from "../storage/daily-brief-store.js";
@@ -21,53 +25,27 @@ export interface LocalDateTimeParts {
   minutesOfDay: number;
 }
 
+export { computeNextDailyBriefSchedule, type NextDailyBriefRunPreview, type TimezoneWallClockParts };
+
+/**
+ * Resolves YYYY-MM-DD, hour (0-23), minute (0-59), and validation metadata in the
+ * configured IANA timezone (reporting explicitly when a legacy invalid timezone falls back).
+ */
+export function resolveLocalDatePartsDetailed(now: Date, timezone: string): TimezoneWallClockParts {
+  return resolveTimezoneWallClockParts(now, timezone);
+}
+
 /**
  * Resolves YYYY-MM-DD, hour (0-23), and minute (0-59) in the configured IANA timezone
  * (falling back gracefully to host local time when `timezone` is `"local"` or invalid).
  */
 export function resolveLocalDateParts(now: Date, timezone: string): LocalDateTimeParts {
-  const tz = timezone.trim();
-  if (tz && tz.toLowerCase() !== "local") {
-    try {
-      const formatter = new Intl.DateTimeFormat("en-CA", {
-        timeZone: tz,
-        year: "numeric",
-        month: "2-digit",
-        day: "2-digit",
-        hour: "2-digit",
-        minute: "2-digit",
-        hourCycle: "h23",
-      });
-      const parts = formatter.formatToParts(now);
-      const get = (type: Intl.DateTimeFormatPartTypes) => parts.find((p) => p.type === type)?.value ?? "";
-      const year = get("year");
-      const month = get("month");
-      const day = get("day");
-      const hour = Number.parseInt(get("hour"), 10);
-      const minute = Number.parseInt(get("minute"), 10);
-      if (year && month && day && Number.isFinite(hour) && Number.isFinite(minute)) {
-        const safeHour = hour === 24 ? 0 : hour;
-        return {
-          dateKey: `${year}-${month}-${day}`,
-          hour: safeHour,
-          minute,
-          minutesOfDay: safeHour * 60 + minute,
-        };
-      }
-    } catch {
-      // Invalid timezone string -> fall back to host local time
-    }
-  }
-  const year = String(now.getFullYear());
-  const month = String(now.getMonth() + 1).padStart(2, "0");
-  const day = String(now.getDate()).padStart(2, "0");
-  const hour = now.getHours();
-  const minute = now.getMinutes();
+  const detailed = resolveTimezoneWallClockParts(now, timezone);
   return {
-    dateKey: `${year}-${month}-${day}`,
-    hour,
-    minute,
-    minutesOfDay: hour * 60 + minute,
+    dateKey: detailed.dateKey,
+    hour: detailed.hour,
+    minute: detailed.minute,
+    minutesOfDay: detailed.minutesOfDay,
   };
 }
 

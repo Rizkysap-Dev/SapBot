@@ -9,6 +9,8 @@ import {
   DailyBriefSectionSchema,
   type DailyBriefStats,
   DailyBriefStatsSchema,
+  detectSystemTimezone,
+  isValidDailyBriefTimezone,
   type ProjectIssue,
   type UpdateDailyBriefConfigInput,
   UpdateDailyBriefConfigInputSchema,
@@ -124,11 +126,74 @@ export class DailyBriefStore {
       .all(JSON.stringify(ids)) as unknown as BriefIssue[];
   }
 
+  getTimezoneDiagnostics(): {
+    configuredTimezone: string;
+    effectiveTimezone: string;
+    valid: boolean;
+    warning: string | null;
+  } {
+    const raw = this.#getSetting(DAILY_BRIEF_CONFIG_SETTING_KEY);
+    if (!raw) {
+      return {
+        configuredTimezone: "local",
+        effectiveTimezone: detectSystemTimezone(),
+        valid: true,
+        warning: null,
+      };
+    }
+    try {
+      const parsed = JSON.parse(raw) as { timezone?: unknown };
+      const tz = typeof parsed?.timezone === "string" ? parsed.timezone.trim() : "local";
+      if (!tz || tz.toLowerCase() === "local") {
+        return {
+          configuredTimezone: "local",
+          effectiveTimezone: detectSystemTimezone(),
+          valid: true,
+          warning: null,
+        };
+      }
+      if (isValidDailyBriefTimezone(tz)) {
+        return {
+          configuredTimezone: tz,
+          effectiveTimezone: tz,
+          valid: true,
+          warning: null,
+        };
+      }
+      const fallback = detectSystemTimezone();
+      return {
+        configuredTimezone: tz,
+        effectiveTimezone: fallback,
+        valid: false,
+        warning: `Stored legacy Daily Brief timezone "${tz}" is not a valid IANA timezone; using host local time (${fallback}) until updated.`,
+      };
+    } catch {
+      return {
+        configuredTimezone: "local",
+        effectiveTimezone: detectSystemTimezone(),
+        valid: true,
+        warning: null,
+      };
+    }
+  }
+
   getConfig(): DailyBriefConfig {
     const raw = this.#getSetting(DAILY_BRIEF_CONFIG_SETTING_KEY);
     if (!raw) return DailyBriefConfigSchema.parse({});
     try {
-      return DailyBriefConfigSchema.parse(JSON.parse(raw));
+      const parsedObj = JSON.parse(raw) as Record<string, unknown>;
+      const direct = DailyBriefConfigSchema.safeParse(parsedObj);
+      if (direct.success) return direct.data;
+      // Preserve legacy saved fields if only the stored timezone is invalid IANA (SB-035)
+      if (
+        parsedObj &&
+        typeof parsedObj === "object" &&
+        typeof parsedObj.timezone === "string" &&
+        !isValidDailyBriefTimezone(parsedObj.timezone)
+      ) {
+        return DailyBriefConfigSchema.parse({ ...parsedObj, timezone: "local" });
+      }
+      return DailyBriefConfigSchema.parse({});
     } catch {
       return DailyBriefConfigSchema.parse({});
     }

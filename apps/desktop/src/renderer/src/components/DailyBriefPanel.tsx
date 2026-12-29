@@ -1,7 +1,9 @@
 import {
   buildTimezoneSelectOptions,
+  computeNextDailyBriefSchedule,
   type DailyBriefConfig,
   type DailyBriefRecord,
+  isValidDailyBriefTimezone,
   type MessagingBridge,
 } from "@sapbot/contracts";
 import {
@@ -353,6 +355,33 @@ export function DailyBriefPanel({ onFlash }: DailyBriefPanelProps): React.JSX.El
                   <option value="en">EN</option>
                 </select>
               </div>
+              {(() => {
+                const tzValid = isValidDailyBriefTimezone(config.timezone || "local");
+                const nextRun = computeNextDailyBriefSchedule(config);
+                return (
+                  <div className="space-y-1">
+                    {!tzValid ? (
+                      <div className="rounded-md border border-[#E5484D]/40 bg-[#E5484D]/10 px-2 py-1 text-[10px] text-[#E5484D]">
+                        {t(
+                          `Invalid IANA timezone "${config.timezone}". Select a valid timezone before saving.`,
+                          `Zona waktu IANA tidak valid "${config.timezone}". Pilih zona waktu yang valid sebelum menyimpan.`,
+                        )}
+                      </div>
+                    ) : null}
+                    <div className="font-mono text-[10px] text-[color:var(--k3-text-secondary)]">
+                      {nextRun.slot && nextRun.localDateKey && nextRun.localTime
+                        ? t(
+                            `Next scheduled (${nextRun.slot}): ${nextRun.localDateKey} ${nextRun.localTime} (${nextRun.timezone})`,
+                            `Jadwal berikutnya (${nextRun.slot === "morning" ? "pagi" : "sore"}): ${nextRun.localDateKey} ${nextRun.localTime} (${nextRun.timezone})`,
+                          )
+                        : t(
+                            "Automatic daily schedule is currently disabled.",
+                            "Jadwal otomatis harian sedang nonaktif.",
+                          )}
+                    </div>
+                  </div>
+                );
+              })()}
             </div>
           </div>
 
