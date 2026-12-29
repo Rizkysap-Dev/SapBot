@@ -3,6 +3,7 @@ import {
   evaluateWorkflowCondition,
   isUnsafeRegexPattern,
   type RoutineItem,
+  shouldRetryFailedWorkflowStep,
   validateWorkflowConditionExpression,
   type Workflow,
   type WorkflowConditionSemantics,
@@ -171,6 +172,7 @@ export interface WorkflowDagRunnerHooks {
   previousResults?: WorkflowStepResult[];
   confirmUncertainSideEffects?: boolean;
   rerunUncertainStepIds?: readonly string[];
+  retryFailedStepIds?: readonly string[];
   hasCompletedDelivery?: (deliveryKey: string) => boolean | Promise<boolean>;
   triggerNodeId?: string;
   hibernateOnApproval?: boolean;
@@ -254,13 +256,19 @@ export async function executeWorkflowGraph(
   const previousByStepId = new Map((hooks.previousResults ?? []).map((prev) => [prev.stepId, prev] as const));
   const confirmedUncertainIds = new Set(hooks.rerunUncertainStepIds ?? []);
   const allowAllUncertain = Boolean(hooks.confirmUncertainSideEffects);
+  const shouldRetryFailedStep = (stepId: string): boolean =>
+    shouldRetryFailedWorkflowStep(stepId, hooks.retryFailedStepIds);
 
   const checkUncertainGuard = (prev: WorkflowStepResult | undefined, stepTitle: string): void => {
-    if (prev?.status !== "interrupted") return;
+    if (!prev) return;
+    const retryingFailed = prev.status === "failed" && shouldRetryFailedStep(prev.stepId);
+    if (prev.status !== "interrupted" && !retryingFailed) return;
     if (prev.sideEffectStatus === "none" || prev.sideEffectStatus === "confirmed") return;
     if (!allowAllUncertain && !confirmedUncertainIds.has(prev.stepId)) {
       throw new Error(
-        `Workflow step "${stepTitle}" (${prev.stepId}) was interrupted with uncertain side effects. Explicit owner confirmation is required before re-running it.`,
+        retryingFailed
+          ? `Workflow step "${stepTitle}" (${prev.stepId}) failed with uncertain side effects. Explicit owner confirmation is required before retrying it.`
+          : `Workflow step "${stepTitle}" (${prev.stepId}) was interrupted with uncertain side effects. Explicit owner confirmation is required before re-running it.`,
       );
     }
   };
@@ -268,7 +276,7 @@ export async function executeWorkflowGraph(
   if (workflow.nodes.length === 0) {
     const results: WorkflowStepResult[] = workflow.steps.map((s) => {
       const prev = previousByStepId.get(s.id);
-      if (prev?.status === "completed") {
+      if (prev?.status === "completed" || prev?.status === "failed") {
         return { ...prev };
       }
       return {
@@ -296,6 +304,12 @@ export async function executeWorkflowGraph(
       if (slot.status === "completed") {
         prevOutput = slot.output;
         continue;
+      }
+      if (slot.status === "failed") {
+        if (!shouldRetryFailedStep(step.id)) {
+          hooks.onProgress([...results]);
+          return { status: "failed", results, finalOutput: prevOutput };
+        }
       }
       if (hooks.signal?.aborted) {
         slot.status = "failed";
@@ -388,7 +402,7 @@ export async function executeWorkflowGraph(
 
   const results: WorkflowStepResult[] = orderedNodes.map((n) => {
     const prev = previousByStepId.get(n.id);
-    if (prev?.status === "completed") {
+    if (prev?.status === "completed" || prev?.status === "failed") {
       return { ...prev };
     }
     return {
@@ -474,6 +488,10 @@ export async function executeWorkflowGraph(
     const node = orderedNodes[index];
     const slot = results[index];
     if (!node || !slot) return { kind: "skipped", index };
+
+    if (slot.status === "failed" && !shouldRetryFailedStep(node.id)) {
+      return { kind: "failed", index };
+    }
 
     if (hooks.signal?.aborted) {
       slot.status = "failed";

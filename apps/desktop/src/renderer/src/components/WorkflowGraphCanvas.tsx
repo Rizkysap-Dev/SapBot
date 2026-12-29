@@ -34,7 +34,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useI18n } from "../i18n";
 import { BotAvatar } from "./BotAvatar.js";
 import { ExpandablePromptEditor } from "./ExpandablePromptEditor.js";
-import { K3StatusDot } from "./ui/HorizonPrimitives";
+import { WorkflowRunTimeline } from "./WorkflowRunTimeline.js";
 
 interface WorkflowGraphCanvasProps {
   workflows: Workflow[];
@@ -634,18 +634,28 @@ export function WorkflowGraphCanvas({
     }
   };
 
-  const handleResumeRun = async (run: WorkflowRun, confirmUncertainSideEffects: boolean) => {
+  const handleResumeRun = async (
+    run: WorkflowRun,
+    confirmUncertainSideEffects: boolean,
+    retryFailedStepIds?: string[],
+  ) => {
     setBusy(true);
     try {
       const resumed = await window.sapbot.resumeWorkflowRun(run.id, {
         confirmUncertainSideEffects,
+        ...(retryFailedStepIds && retryFailedStepIds.length > 0 ? { retryFailedStepIds } : {}),
       });
       await onRefresh();
       onNotify?.(
-        t(
-          `Resumed workflow run ${resumed.id.slice(0, 8)} from safe checkpoint`,
-          `Melanjutkan eksekusi alur kerja ${resumed.id.slice(0, 8)} dari titik aman`,
-        ),
+        retryFailedStepIds && retryFailedStepIds.length > 0
+          ? t(
+              `Retrying selected failed steps for workflow run ${resumed.id.slice(0, 8)}`,
+              `Mengulangi langkah gagal terpilih untuk eksekusi alur kerja ${resumed.id.slice(0, 8)}`,
+            )
+          : t(
+              `Resumed workflow run ${resumed.id.slice(0, 8)} from safe checkpoint`,
+              `Melanjutkan eksekusi alur kerja ${resumed.id.slice(0, 8)} dari titik aman`,
+            ),
       );
     } catch (err) {
       onNotify?.(
@@ -1645,130 +1655,18 @@ export function WorkflowGraphCanvas({
         </div>
       </div>
 
-      {/* Latest Run Live Step Trace */}
+      {/* Latest Run Live Step Timeline */}
       {latestRunForSelected ? (
-        <div className="k3-surface p-3.5">
-          <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
-            <span className="flex items-center gap-2 font-semibold text-[var(--k3-text-primary)]">
-              <K3StatusDot
-                tone={
-                  latestRunForSelected.status === "completed"
-                    ? "healthy"
-                    : latestRunForSelected.status === "interrupted" ||
-                        latestRunForSelected.status === "waiting_approval"
-                      ? "warning"
-                      : latestRunForSelected.status === "failed"
-                        ? "danger"
-                        : "info"
-                }
-              />
-              {t("Latest Run Trace", "Jejak Eksekusi Terbaru")} ({latestRunForSelected.id.slice(0, 8)}) ·{" "}
-              {latestRunForSelected.triggeredBy}
-            </span>
-            <div className="flex flex-wrap items-center gap-2">
-              {latestRunForSelected.status === "waiting_approval" ? (
-                <>
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={() => void handleResolveApproval(latestRunForSelected, true)}
-                    className="rounded-[8px] border border-[#2CE58B]/40 bg-[#2CE58B]/15 px-2.5 py-1 text-[11px] font-semibold text-[#2CE58B] hover:bg-[#2CE58B]/25 disabled:opacity-50"
-                  >
-                    {t("Approve & Resume", "Setujui & Lanjutkan")}
-                  </button>
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={() => void handleResolveApproval(latestRunForSelected, false)}
-                    className="rounded-[8px] border border-[#E5484D]/40 bg-[#E5484D]/15 px-2.5 py-1 text-[11px] font-semibold text-[#E5484D] hover:bg-[#E5484D]/25 disabled:opacity-50"
-                  >
-                    {t("Reject", "Tolak")}
-                  </button>
-                </>
-              ) : latestRunForSelected.stepResults.some((s) => s.sideEffectStatus === "pending") ? (
-                <span
-                  role="status"
-                  className="inline-flex items-center rounded-[8px] border border-amber-400/35 bg-amber-500/10 px-2.5 py-1 text-[11px] font-medium text-amber-200"
-                >
-                  {t("Awaiting delivery", "Menunggu pengiriman")}
-                </span>
-              ) : latestRunForSelected.status === "interrupted" ? (
-                (() => {
-                  const hasUncertain = latestRunForSelected.stepResults.some(
-                    (sr) =>
-                      sr.status === "interrupted" &&
-                      sr.sideEffectStatus !== "none" &&
-                      sr.sideEffectStatus !== "confirmed",
-                  );
-                  return (
-                    <>
-                      <button
-                        type="button"
-                        disabled={busy}
-                        onClick={() => void handleResumeRun(latestRunForSelected, false)}
-                        className="rounded-[8px] border border-[#2CE58B]/40 bg-[#2CE58B]/15 px-2.5 py-1 text-[11px] font-semibold text-[#2CE58B] hover:bg-[#2CE58B]/25 disabled:opacity-50"
-                      >
-                        {t("Resume from Safe Point", "Lanjutkan dari Titik Aman")}
-                      </button>
-                      {hasUncertain ? (
-                        <button
-                          type="button"
-                          disabled={busy}
-                          onClick={() => void handleResumeRun(latestRunForSelected, true)}
-                          className="rounded-[8px] border border-[#FF9829]/40 bg-[#FF9829]/15 px-2.5 py-1 text-[11px] font-semibold text-[#FF9829] hover:bg-[#FF9829]/25 disabled:opacity-50"
-                        >
-                          {t("Confirm & Re-run Uncertain Step", "Konfirmasi & Ulangi Langkah Belum Pasti")}
-                        </button>
-                      ) : null}
-                    </>
-                  );
-                })()
-              ) : null}
-              <span
-                className={`rounded px-2 py-0.5 font-mono text-[10px] font-semibold ${
-                  latestRunForSelected.status === "completed"
-                    ? "bg-[#2CE58B]/15 text-[#2CE58B]"
-                    : latestRunForSelected.status === "interrupted" ||
-                        latestRunForSelected.status === "waiting_approval"
-                      ? "bg-[#FF9829]/15 text-[#FF9829]"
-                      : latestRunForSelected.status === "failed"
-                        ? "bg-[#E5484D]/15 text-[#E5484D]"
-                        : "bg-[#5E6AD2]/15 text-[#8A94E8]"
-                }`}
-              >
-                {latestRunForSelected.status}
-              </span>
-            </div>
-          </div>
-          <div className="k3-pane divide-y divide-[var(--k3-border-subtle)] overflow-hidden">
-            {latestRunForSelected.stepResults.map((sr) => (
-              <div key={sr.stepId} className="k3-row-hover px-3 py-2 text-xs">
-                <div className="flex items-center justify-between font-semibold text-[var(--k3-text-primary)]">
-                  <span className="truncate">{sr.stepName}</span>
-                  <span
-                    className={`font-mono text-[10px] ${
-                      sr.status === "completed"
-                        ? "text-[#2CE58B]"
-                        : sr.status === "interrupted"
-                          ? "text-[#FF9829]"
-                          : sr.status === "failed"
-                            ? "text-[#E5484D]"
-                            : "text-[var(--k3-text-secondary)]"
-                    }`}
-                  >
-                    {sr.sideEffectStatus === "pending" ? t("queued", "menunggu") : sr.status}
-                    {sr.status === "interrupted" && sr.sideEffectStatus === "uncertain"
-                      ? ` (${t("uncertain", "belum pasti")})`
-                      : ""}
-                  </span>
-                </div>
-                <p className="mt-1 line-clamp-3 font-mono text-[10px] text-[var(--k3-text-secondary)]">
-                  {sr.output}
-                </p>
-              </div>
-            ))}
-          </div>
-        </div>
+        <WorkflowRunTimeline
+          run={latestRunForSelected}
+          busy={busy}
+          t={t}
+          onResume={(run, confirm) => void handleResumeRun(run, confirm)}
+          onRetryFailedSteps={(run, confirm, retryFailedStepIds) =>
+            void handleResumeRun(run, confirm, retryFailedStepIds)
+          }
+          onResolveApproval={(run, approved) => void handleResolveApproval(run, approved)}
+        />
       ) : null}
     </div>
   );

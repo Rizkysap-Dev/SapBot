@@ -1953,6 +1953,7 @@ export type WorkflowRun = z.infer<typeof WorkflowRunSchema>;
 export const ResumeWorkflowRunInputSchema = z.object({
   confirmUncertainSideEffects: z.boolean().default(false),
   rerunUncertainStepIds: z.array(z.string().min(1)).default([]),
+  retryFailedStepIds: z.array(z.string().min(1)).default([]),
 });
 export type ResumeWorkflowRunInput = z.infer<typeof ResumeWorkflowRunInputSchema>;
 

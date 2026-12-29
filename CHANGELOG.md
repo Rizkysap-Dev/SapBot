@@ -7,6 +7,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [0.12.0] - 2026-12-29
 
 ### Added & Improved
+- **Workflow Recovery Timeline & Selective Retry**:
+  - Desktop and Mobile now show each workflow run as a step timeline with completed, failed, interrupted, and waiting-approval states.
+  - Steps with side effects are tagged as pending, uncertain, or confirmed.
+  - Owners can retry a selected failed step without re-running successful steps. Uncertain side effects still require explicit confirmation.
 - **Unified 2-Secret Security Model & Compact Security UI (`#265`)**:
   - Simplified SapBot authentication and protection across **Core, Desktop, Mobile, and Hosted Web Console** into two clearly bounded secrets: (1) **Owner Account Password** (device sign-in, `POST /api/auth/change-password`, and forgotten PIN reset via `POST /api/admin/pin` with strict rate-limit lockouts and audit logs) and (2) a single **6-Digit Numeric Security PIN (`/^\d{6}$/`) + single Biometric / Passkey toggle** (100% backward-compatible with legacy 4–32 character PINs during verification and rotation, with automatic Mobile App Screen Lock sync via `syncAppLockPinIfEnabled`).
   - Redesigned Security Settings on Mobile, Desktop, and the Hosted Web Console into **1 Compact Security Status Card** paired with a collapsible **Advanced Security** accordion while keeping strict CSP and Mode Turbo intact.
