@@ -29,7 +29,13 @@ type Action =
   | { kind: "toggleRoutine"; routine: RoutineItem; enabled: boolean }
   | { kind: "runWorkflow"; workflow: Workflow; input: string }
   | { kind: "deleteWorkflow"; workflow: Workflow }
-  | { kind: "resumeWorkflow"; workflow: Workflow; run: WorkflowRun; confirm: boolean };
+  | {
+      kind: "resumeWorkflow";
+      workflow: Workflow;
+      run: WorkflowRun;
+      confirm: boolean;
+      retryFailedStepIds?: string[];
+    };
 
 type Kind = Action["kind"];
 type Pending = { controller: AbortController; target: string; matches: (rows: Rows) => boolean };
@@ -73,7 +79,7 @@ function matchTarget(action: Action, links: RoutineFlowLink[]): (rows: Rows) => 
     const run = rows.workflowRuns.find((r) => r.id === action.run.id);
     return (
       run?.workflowId === workflow.id &&
-      run.status === "interrupted" &&
+      (run.status === "interrupted" || run.status === "failed") &&
       !run.stepResults.some((step) => step.sideEffectStatus === "pending") &&
       JSON.stringify(run.stepResults) === JSON.stringify(action.run.stepResults)
     );
@@ -250,7 +256,12 @@ export function useAutomationActions(options: Options) {
               ? await client.runWorkflow(target, action.input, pin, prompt)
               : await client.resumeWorkflowRun(
                   action.run.id,
-                  { confirmUncertainSideEffects: action.confirm },
+                  {
+                    confirmUncertainSideEffects: action.confirm,
+                    ...(action.retryFailedStepIds && action.retryFailedStepIds.length > 0
+                      ? { retryFailedStepIds: action.retryFailedStepIds }
+                      : {}),
+                  },
                   pin,
                   prompt,
                 );
@@ -263,9 +274,13 @@ export function useAutomationActions(options: Options) {
           setStatusMessage(
             action.kind === "runWorkflow"
               ? t("hubWorkflowStartedNotice", { host: hostShortLabel })
-              : isIndonesian
-                ? `Workflow "${action.workflow.name}" dilanjutkan dari titik aman.`
-                : `Workflow "${action.workflow.name}" resumed from safe point.`,
+              : action.retryFailedStepIds && action.retryFailedStepIds.length > 0
+                ? isIndonesian
+                  ? `Workflow "${action.workflow.name}" mengulangi langkah gagal terpilih.`
+                  : `Workflow "${action.workflow.name}" retrying selected failed steps.`
+                : isIndonesian
+                  ? `Workflow "${action.workflow.name}" dilanjutkan dari titik aman.`
+                  : `Workflow "${action.workflow.name}" resumed from safe point.`,
           );
         }
       }
@@ -319,18 +334,27 @@ export function useAutomationActions(options: Options) {
           strings.hubWorkflowRunFailed,
         );
     },
-    resumeWorkflow(run: WorkflowRun, confirm = false) {
+    resumeWorkflow(run: WorkflowRun, confirm = false, retryFailedStepIds?: string[]) {
       const workflow = workflows.find((w) => w.id === run.workflowId);
-      const verb = confirm
-        ? isIndonesian
-          ? "Konfirmasi dan ulangi workflow"
-          : "Confirm and re-run workflow"
-        : isIndonesian
-          ? "Lanjutkan workflow"
-          : "Resume workflow";
+      const retryingFailed = Boolean(retryFailedStepIds && retryFailedStepIds.length > 0);
+      const verb = retryingFailed
+        ? confirm
+          ? isIndonesian
+            ? "Konfirmasi dan ulangi langkah gagal"
+            : "Confirm and retry failed steps"
+          : isIndonesian
+            ? "Ulangi langkah gagal"
+            : "Retry failed steps"
+        : confirm
+          ? isIndonesian
+            ? "Konfirmasi dan ulangi workflow"
+            : "Confirm and re-run workflow"
+          : isIndonesian
+            ? "Lanjutkan workflow"
+            : "Resume workflow";
       if (workflow)
         void perform(
-          { kind: "resumeWorkflow", run, workflow, confirm },
+          { kind: "resumeWorkflow", run, workflow, confirm, retryFailedStepIds },
           `${verb} “${workflow.name}”`,
           isIndonesian ? "Gagal melanjutkan workflow" : "Failed to resume workflow run",
         );

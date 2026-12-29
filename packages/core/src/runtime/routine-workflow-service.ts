@@ -26,7 +26,11 @@ import type {
   WorkflowStepResult,
   WsServerEvent,
 } from "@sapbot/contracts";
-import { resolveEffectiveTurnAgent } from "@sapbot/contracts";
+import {
+  resolveEffectiveTurnAgent,
+  shouldRetryFailedWorkflowStep,
+  workflowStepHasUncertainSideEffects,
+} from "@sapbot/contracts";
 import type { TurnHistoryEntry } from "../providers/driver.js";
 import type { MacNodeTriggerOrigin } from "../services/mac-node-hub.js";
 import { executeWorkflowGraph, generateRoutinesIcsCalendar } from "../services/workflow-runner.js";
@@ -1271,9 +1275,9 @@ export class RoutineWorkflowService {
     }
     if (existingRun.stepResults.some((step) => step.sideEffectStatus === "pending"))
       throw new Error("Waiting for delivery");
-    if (existingRun.status !== "interrupted") {
+    if (existingRun.status !== "interrupted" && existingRun.status !== "failed") {
       throw new Error(
-        `Workflow run "${runId}" cannot be resumed because its status is "${existingRun.status}" (expected "interrupted").`,
+        `Workflow run "${runId}" cannot be resumed because its status is "${existingRun.status}" (expected "interrupted" or "failed").`,
       );
     }
     if (this.activeWorkflowRuns.has(runId)) {
@@ -1288,24 +1292,49 @@ export class RoutineWorkflowService {
 
     const confirmUncertain = Boolean(options?.confirmUncertainSideEffects);
     const rerunUncertainIds = new Set(options?.rerunUncertainStepIds ?? []);
+    const retryFailedStepIds = [...new Set(options?.retryFailedStepIds ?? [])];
     const nodeKindById = new Map(wf.nodes.map((n) => [n.id, n.kind] as const));
+    const failedStepIds = new Set(
+      existingRun.stepResults.filter((step) => step.status === "failed").map((step) => step.stepId),
+    );
 
-    const unconfirmedUncertainSteps = existingRun.stepResults.filter((step) => {
-      if (step.status !== "interrupted") return false;
-      const kind = nodeKindById.get(step.stepId);
-      if (
+    if (retryFailedStepIds.length > 0) {
+      if (existingRun.status !== "failed") {
+        throw new Error(
+          `Workflow run "${runId}" can retry selected failed steps only when its status is "failed".`,
+        );
+      }
+      const unknownRetryIds = retryFailedStepIds.filter((stepId) => !failedStepIds.has(stepId));
+      if (unknownRetryIds.length > 0) {
+        throw new Error(
+          `Cannot retry step(s) that are not failed in this run: ${unknownRetryIds.join(", ")}`,
+        );
+      }
+    }
+
+    const isSafeKind = (stepId: string): boolean => {
+      const kind = nodeKindById.get(stepId);
+      return (
         kind === "trigger" ||
         kind === "prompt" ||
         kind === "condition" ||
         kind === "note" ||
         kind === "approval"
-      ) {
-        return false;
-      }
+      );
+    };
+
+    const unconfirmedUncertainSteps = existingRun.stepResults.filter((step) => {
+      const retryingFailed =
+        step.status === "failed" && shouldRetryFailedWorkflowStep(step.stepId, retryFailedStepIds);
+      if (step.status !== "interrupted" && !retryingFailed) return false;
+      if (isSafeKind(step.stepId)) return false;
       if (step.sideEffectStatus === "none" || step.sideEffectStatus === "confirmed") {
         return false;
       }
       if (step.deliveryKey && this.deps.db.hasDeliveredOutboundByDeliveryKey(step.deliveryKey)) {
+        return false;
+      }
+      if (!workflowStepHasUncertainSideEffects(step) && step.status === "failed") {
         return false;
       }
       return !confirmUncertain && !rerunUncertainIds.has(step.stepId);
@@ -1313,8 +1342,11 @@ export class RoutineWorkflowService {
 
     if (unconfirmedUncertainSteps.length > 0) {
       const names = unconfirmedUncertainSteps.map((s) => `${s.stepName} (${s.stepId})`).join(", ");
+      const failedRetry = unconfirmedUncertainSteps.some((step) => step.status === "failed");
       throw new Error(
-        `Cannot resume workflow run without explicit owner confirmation for interrupted step(s) with uncertain side effects: ${names}`,
+        failedRetry
+          ? `Cannot retry workflow run without explicit owner confirmation for failed step(s) with uncertain side effects: ${names}`
+          : `Cannot resume workflow run without explicit owner confirmation for interrupted step(s) with uncertain side effects: ${names}`,
       );
     }
 
@@ -1335,6 +1367,7 @@ export class RoutineWorkflowService {
       previousResults: existingRun.stepResults,
       confirmUncertainSideEffects: confirmUncertain,
       rerunUncertainStepIds: [...rerunUncertainIds],
+      retryFailedStepIds,
     });
 
     return resumedRun;
@@ -1441,6 +1474,7 @@ export class RoutineWorkflowService {
     previousResults?: WorkflowStepResult[];
     confirmUncertainSideEffects?: boolean;
     rerunUncertainStepIds?: readonly string[];
+    retryFailedStepIds?: readonly string[];
   }): void {
     const {
       wf,
@@ -1452,6 +1486,7 @@ export class RoutineWorkflowService {
       previousResults,
       confirmUncertainSideEffects,
       rerunUncertainStepIds,
+      retryFailedStepIds,
     } = params;
 
     const workflowController = new AbortController();
@@ -1468,6 +1503,7 @@ export class RoutineWorkflowService {
           previousResults,
           confirmUncertainSideEffects,
           rerunUncertainStepIds,
+          retryFailedStepIds,
           hasCompletedDelivery: (deliveryKey) => this.deps.db.hasDeliveredOutboundByDeliveryKey(deliveryKey),
           runAgentPrompt: ({ agentId, prompt, overrideProviderId, overrideModel, signal }) =>
             this.deps.runQuickPrompt(agentId, prompt, [], {

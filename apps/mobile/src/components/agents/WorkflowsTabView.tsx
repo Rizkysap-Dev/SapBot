@@ -1,4 +1,12 @@
-import type { Workflow, WorkflowRun } from "@sapbot/contracts";
+import {
+  listFailedWorkflowSteps,
+  type Workflow,
+  type WorkflowRun,
+  workflowRunCanResume,
+  workflowRunHasPendingDelivery,
+  workflowRunHasUncertainSideEffects,
+  workflowStepHasUncertainSideEffects,
+} from "@sapbot/contracts";
 import { useMemo } from "react";
 import { FlatList, RefreshControl, StyleSheet, Text, TextInput, View } from "react-native";
 import { useI18n } from "../../i18n";
@@ -21,7 +29,7 @@ interface WorkflowsTabViewProps {
   onDeleteWorkflow: (workflow: Workflow) => void;
   onChangeWorkflowInput: (workflowId: string, text: string) => void;
   onRunWorkflow: (workflowId: string) => void;
-  onResumeWorkflowRun?: (run: WorkflowRun, confirmUncertain?: boolean) => void;
+  onResumeWorkflowRun?: (run: WorkflowRun, confirmUncertain?: boolean, retryFailedStepIds?: string[]) => void;
 }
 
 export function WorkflowsTabView({
@@ -205,34 +213,79 @@ export function WorkflowsTabView({
                         {startedStr ? <Text style={styles.runTime}>{startedStr}</Text> : null}
                       </View>
                       {run.stepResults.length > 0 ? (
-                        <View style={styles.stepBadgesRow}>
-                          {run.stepResults.map((sr) => {
+                        <View style={styles.timeline}>
+                          {run.stepResults.map((sr, index) => {
                             const dotColor = getStepStatusColor(sr.status);
-                            const uncertainNote =
+                            const effectLabel =
                               sr.sideEffectStatus === "pending"
                                 ? language === "id"
-                                  ? " • Menunggu pengiriman"
-                                  : " • Awaiting delivery"
-                                : sr.status === "interrupted" && sr.sideEffectStatus === "uncertain"
+                                  ? "Menunggu pengiriman"
+                                  : "Awaiting delivery"
+                                : sr.sideEffectStatus === "uncertain"
                                   ? language === "id"
-                                    ? " · belum pasti"
-                                    : " · uncertain"
-                                  : "";
+                                    ? "Efek samping belum pasti"
+                                    : "Uncertain side effect"
+                                  : sr.sideEffectStatus === "confirmed"
+                                    ? language === "id"
+                                      ? "Efek samping terkonfirmasi"
+                                      : "Side effect confirmed"
+                                    : null;
+                            const canRetryStep =
+                              Boolean(onResumeWorkflowRun) &&
+                              run.status === "failed" &&
+                              workflowRunCanResume(run) &&
+                              sr.status === "failed";
+                            const needsConfirm = workflowStepHasUncertainSideEffects(sr);
                             return (
-                              <View key={`${run.id}-${sr.stepId}`} style={styles.stepBadge}>
-                                <View style={[styles.stepDot, { backgroundColor: dotColor }]} />
-                                <Text style={styles.stepBadgeText} numberOfLines={1}>
-                                  {sr.stepName}
-                                  {uncertainNote}
-                                </Text>
+                              <View key={`${run.id}-${sr.stepId}`} style={styles.timelineRow}>
+                                <View style={styles.timelineRail}>
+                                  <View style={[styles.stepDot, { backgroundColor: dotColor }]} />
+                                  {index < run.stepResults.length - 1 ? (
+                                    <View style={styles.timelineLine} />
+                                  ) : null}
+                                </View>
+                                <View style={styles.timelineBody}>
+                                  <Text style={styles.timelineTitle} numberOfLines={1}>
+                                    {index + 1}. {sr.stepName}
+                                  </Text>
+                                  <Text style={styles.timelineMeta}>
+                                    {sr.sideEffectStatus === "pending"
+                                      ? language === "id"
+                                        ? "menunggu"
+                                        : "queued"
+                                      : sr.status}
+                                    {effectLabel ? ` · ${effectLabel}` : ""}
+                                  </Text>
+                                  {canRetryStep ? (
+                                    <MotionPressable
+                                      haptic={needsConfirm ? "warning" : "light"}
+                                      disabled={resumingRunId === run.id || Boolean(runningWorkflowId)}
+                                      onPress={() => onResumeWorkflowRun?.(run, needsConfirm, [sr.stepId])}
+                                      style={[
+                                        shared.secondaryPillBtn,
+                                        (resumingRunId === run.id || Boolean(runningWorkflowId)) && {
+                                          opacity: 0.45,
+                                        },
+                                      ]}
+                                    >
+                                      <Text style={shared.secondaryPillText}>
+                                        {needsConfirm
+                                          ? language === "id"
+                                            ? "Konfirmasi & Ulangi Langkah Ini"
+                                            : "Confirm & Retry This Step"
+                                          : language === "id"
+                                            ? "Ulangi Langkah Ini"
+                                            : "Retry This Step"}
+                                      </Text>
+                                    </MotionPressable>
+                                  ) : null}
+                                </View>
                               </View>
                             );
                           })}
                         </View>
                       ) : null}
-                      {run.status === "interrupted" &&
-                      !run.stepResults.some((s) => s.sideEffectStatus === "pending") &&
-                      onResumeWorkflowRun ? (
+                      {run.status === "interrupted" && workflowRunCanResume(run) && onResumeWorkflowRun ? (
                         <View style={styles.crudRow}>
                           <MotionPressable
                             haptic="light"
@@ -252,7 +305,7 @@ export function WorkflowsTabView({
                             </Text>
                           </MotionPressable>
                           {run.stepResults.some(
-                            (sr) => sr.status === "interrupted" && sr.sideEffectStatus === "uncertain",
+                            (sr) => sr.status === "interrupted" && workflowStepHasUncertainSideEffects(sr),
                           ) ? (
                             <MotionPressable
                               haptic="warning"
@@ -269,6 +322,43 @@ export function WorkflowsTabView({
                             </MotionPressable>
                           ) : null}
                         </View>
+                      ) : null}
+                      {run.status === "failed" &&
+                      workflowRunCanResume(run) &&
+                      onResumeWorkflowRun &&
+                      listFailedWorkflowSteps(run).length > 0 ? (
+                        <View style={styles.crudRow}>
+                          <MotionPressable
+                            haptic={workflowRunHasUncertainSideEffects(run) ? "warning" : "light"}
+                            disabled={resumingRunId === run.id || Boolean(runningWorkflowId)}
+                            onPress={() =>
+                              onResumeWorkflowRun(
+                                run,
+                                workflowRunHasUncertainSideEffects(run),
+                                listFailedWorkflowSteps(run).map((step) => step.stepId),
+                              )
+                            }
+                            style={[
+                              shared.dangerPillBtn,
+                              (resumingRunId === run.id || Boolean(runningWorkflowId)) && { opacity: 0.45 },
+                            ]}
+                          >
+                            <Text style={[shared.dangerPillText, { color: palette.amber }]}>
+                              {workflowRunHasUncertainSideEffects(run)
+                                ? language === "id"
+                                  ? "Konfirmasi & Ulangi Langkah Gagal"
+                                  : "Confirm & Retry Failed Steps"
+                                : language === "id"
+                                  ? "Ulangi Langkah Gagal"
+                                  : "Retry Failed Steps"}
+                            </Text>
+                          </MotionPressable>
+                        </View>
+                      ) : null}
+                      {workflowRunHasPendingDelivery(run) ? (
+                        <Text style={styles.timelineMeta}>
+                          {language === "id" ? "Menunggu pengiriman" : "Awaiting delivery"}
+                        </Text>
                       ) : null}
                     </View>
                   );
@@ -320,20 +410,18 @@ function createStyles(palette: HorizonPalette) {
     },
     runStatus: { fontSize: 11, fontWeight: "700" },
     runTime: { color: palette.textMuted, fontSize: 10.5 },
-    stepBadgesRow: { flexDirection: "row", flexWrap: "wrap", gap: 5 },
-    stepBadge: {
-      flexDirection: "row",
-      alignItems: "center",
-      gap: 5,
-      borderRadius: 99,
-      borderWidth: 1,
-      borderColor: palette.borderStrong,
-      backgroundColor: palette.surface,
-      paddingHorizontal: 8,
-      paddingVertical: 3,
-      maxWidth: "100%",
+    timeline: { gap: 0, paddingTop: 2 },
+    timelineRow: { flexDirection: "row", alignItems: "stretch", gap: 8 },
+    timelineRail: { width: 12, alignItems: "center" },
+    timelineLine: {
+      width: 1,
+      flex: 1,
+      marginTop: 2,
+      backgroundColor: palette.borderStrong,
     },
-    stepDot: { width: 6, height: 6, borderRadius: 99 },
-    stepBadgeText: { color: palette.textSecondary, fontSize: 10.5, fontWeight: "500", flexShrink: 1 },
+    timelineBody: { flex: 1, gap: 4, paddingBottom: 8 },
+    timelineTitle: { color: palette.text, fontSize: 11, fontWeight: "600" },
+    timelineMeta: { color: palette.textMuted, fontSize: 10.5 },
+    stepDot: { width: 7, height: 7, borderRadius: 99, marginTop: 3 },
   });
 }
