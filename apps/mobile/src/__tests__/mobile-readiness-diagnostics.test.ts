@@ -16,7 +16,7 @@ mock.module("expo-secure-store", () => ({
 
 const { SapBotMobileClient } = await import("../client");
 
-describe("SB-006: Mobile capability readiness diagnostics client and settings card", () => {
+describe("Mobile capability readiness diagnostics client and settings card", () => {
   it("fetches /api/readiness and /api/readiness?refresh=1 via SapBotMobileClient", async () => {
     const origFetch = globalThis.fetch;
     const seenUrls: string[] = [];

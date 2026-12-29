@@ -10,7 +10,7 @@ import { WEB_DASHBOARD_JS } from "./server/web-dashboard.js";
 const tempDirs: string[] = [];
 
 function makeHarness() {
-  const dir = realpathSync(mkdtempSync(path.join(os.tmpdir(), "sapbot-readiness-sb006-")));
+  const dir = realpathSync(mkdtempSync(path.join(os.tmpdir(), "sapbot-readiness-")));
   tempDirs.push(dir);
   const ws = new WorkspaceManager(path.join(dir, "workspaces"));
   const db = new SapBotDatabase(path.join(dir, "sapbot.db"));
@@ -26,7 +26,7 @@ afterEach(() => {
   }
 });
 
-describe("SB-006: Enriched capability readiness diagnostics across Core and Hosted Web Console", () => {
+describe("Enriched capability readiness diagnostics across Core and Hosted Web Console", () => {
   it("reports Computer Use readiness, Web Search config, and cached connector status without live paid calls or leaking secrets", () => {
     const { db, ws } = makeHarness();
     try {
@@ -52,8 +52,8 @@ describe("SB-006: Enriched capability readiness diagnostics across Core and Host
       // Configure GitHub connector with token (token must NEVER appear in readiness details)
       db.saveConnectorConfig("github", {
         token: "ghp_super_secret_never_leak_12345",
-        login: "rizky-test",
-        name: "Rizky",
+        login: "alex-test",
+        name: "Alex",
       });
 
       const summary = buildReadinessDiagnostics({
@@ -108,7 +108,7 @@ describe("SB-006: Enriched capability readiness diagnostics across Core and Host
 
       const ghCap = parsed.hostCapabilities.find((c) => c.id === "connector:github");
       assert.equal(ghCap?.status, "ready");
-      assert.ok(ghCap?.detail.includes("@rizky-test"));
+      assert.ok(ghCap?.detail.includes("@alex-test"));
 
       // Agent with computerUse=true receives a dedicated computer_use blocker
       const agentReport = parsed.agents.find((a) => a.agentId === agent.id);

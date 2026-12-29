@@ -52,7 +52,7 @@ afterEach(() => {
 });
 
 describe("Context retrieval, pagination, search diagnostics, and active-memory isolation", () => {
-  it("SB-002: history_read preserves compact previews, reports truncation metadata, handles 1199/1200/1201 and boundary emojis, supports lossless continuation, and blocks cross-thread access", async () => {
+  it("history_read preserves compact previews, reports truncation metadata, handles 1199/1200/1201 and boundary emojis, supports lossless continuation, and blocks cross-thread access", async () => {
     const { db, orchestrator } = createOrchestratorHarness();
     try {
       const agentA = orchestrator.createAgent({
@@ -247,7 +247,7 @@ describe("Context retrieval, pagination, search diagnostics, and active-memory i
     }
   });
 
-  it("SB-010: tool_search paginates catalogs >50 via cursor and offset without duplicates, filters permissions before counting, and never unlocks tools on blank browse", async () => {
+  it("tool_search paginates catalogs >50 via cursor and offset without duplicates, filters permissions before counting, and never unlocks tools on blank browse", async () => {
     const { db, orchestrator } = createOrchestratorHarness();
     try {
       const agent = orchestrator.createAgent({
@@ -458,7 +458,7 @@ describe("Context retrieval, pagination, search diagnostics, and active-memory i
     }
   });
 
-  it("SB-015: knowledge_search diagnoses unindexed sources, stale/modified files with autoIndex=false without mutating index, and clean empty queries", async () => {
+  it("knowledge_search diagnoses unindexed sources, stale/modified files with autoIndex=false without mutating index, and clean empty queries", async () => {
     const { dir, db, ws, orchestrator } = createOrchestratorHarness();
     try {
       const agent = orchestrator.createAgent({
@@ -595,7 +595,7 @@ describe("Context retrieval, pagination, search diagnostics, and active-memory i
     }
   });
 
-  it("SB-016: github_search_code preserves total_count, incomplete_results, and offers local checkout guidance on empty or incomplete results", async () => {
+  it("github_search_code preserves total_count, incomplete_results, and offers local checkout guidance on empty or incomplete results", async () => {
     const { db, orchestrator } = createOrchestratorHarness();
     const origFetch = globalThis.fetch;
     try {
@@ -695,7 +695,7 @@ describe("Context retrieval, pagination, search diagnostics, and active-memory i
     }
   });
 
-  it("SB-005: excludes superseded and expired decisions from memory_search and all prompt/context-injection builders while preserving audit history", async () => {
+  it("excludes superseded and expired decisions from memory_search and all prompt/context-injection builders while preserving audit history", async () => {
     const { db, ws, orchestrator } = createOrchestratorHarness();
     try {
       const agent = orchestrator.createAgent({

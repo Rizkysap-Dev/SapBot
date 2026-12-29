@@ -30,8 +30,8 @@ afterEach(() => {
   }
 });
 
-describe("SB-003 & SB-004: Owner-gated routine mutation tools and update_profile description", () => {
-  it("SB-003: discovers update_routine/pause_routine/delete_routine, enforces mandatory interactive Owner approval even in turbo mode, and blocks non-interactive/external triggers", async () => {
+describe("Owner-gated routine mutation tools and update_profile description", () => {
+  it("discovers update_routine/pause_routine/delete_routine, enforces mandatory interactive Owner approval even in turbo mode, and blocks non-interactive/external triggers", async () => {
     const { db, orchestrator } = createHarness();
     try {
       const turboAgent = orchestrator.createAgent({
@@ -220,7 +220,7 @@ describe("SB-003 & SB-004: Owner-gated routine mutation tools and update_profile
     }
   });
 
-  it("SB-004: update_profile supports description up to 500 chars while enforcing non-owner blocks and systemPromptLocked Owner approval", async () => {
+  it("update_profile supports description up to 500 chars while enforcing non-owner blocks and systemPromptLocked Owner approval", async () => {
     const { db, ws, orchestrator } = createHarness();
     try {
       const agent = orchestrator.createAgent({
