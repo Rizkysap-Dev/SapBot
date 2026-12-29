@@ -2,6 +2,7 @@ import { createReadStream, statSync } from "node:fs";
 import path from "node:path";
 import {
   ApplyRecordedSkillRepairInputSchema,
+  ConfirmSkillMergeInputSchema,
   CreateAgentInputSchema,
   CreateAgentWaitInputSchema,
   CreateExternalAgentInputSchema,
@@ -1521,6 +1522,28 @@ export async function handleAgentsThreadsRoutes(ctx: RouteContext): Promise<bool
     const includeArchived =
       url.searchParams.get("includeArchived") === "true" || url.searchParams.get("includeArchived") === "1";
     writeJson(res, 200, { skills: orchestrator.listAllSkills({ includeArchived }) });
+    return true;
+  }
+
+  if (pathname === "/api/skills/review" && method === "GET") {
+    writeJson(res, 200, { pairs: orchestrator.listSkillOverlapPairs() });
+    return true;
+  }
+
+  if (pathname === "/api/skills/review/preview" && method === "POST") {
+    const body = z
+      .object({ leftPath: z.string().min(1), rightPath: z.string().min(1) })
+      .parse(await readJsonBody(req));
+    writeJson(res, 200, { preview: orchestrator.previewSkillMerge(body.leftPath, body.rightPath) });
+    return true;
+  }
+
+  if (pathname === "/api/skills/review/merge" && method === "POST") {
+    if (!(await auth.requireAdminPinHttp(req, res, "Archive overlapping skill", { tier: "standard" }))) {
+      return true;
+    }
+    const parsed = ConfirmSkillMergeInputSchema.parse(await readJsonBody(req));
+    writeJson(res, 200, { preview: orchestrator.confirmSkillMerge(parsed) });
     return true;
   }
 

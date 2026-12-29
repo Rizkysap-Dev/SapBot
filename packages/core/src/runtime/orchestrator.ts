@@ -47,6 +47,7 @@ import type {
   ComposioConnectorStatus,
   ComputerUseActionInput,
   ComputerUseResult,
+  ConfirmSkillMergeInput,
   ConnectorOAuthFlowStatus,
   ConnectorVaultEntry,
   CreateAgentInput,
@@ -186,6 +187,8 @@ import type {
   ShareMemoryInput,
   SignInProviderOptions,
   SignInProviderResult,
+  SkillMergePreview,
+  SkillOverlapPair,
   SkillSourcePreviewItem,
   SkillStudioDetail,
   SkillSummary,
@@ -348,6 +351,7 @@ import { RemoteDesktopService } from "../services/remote-desktop.js";
 import type { LinuxCapturePacket } from "../services/remote-desktop-linux-stream.js";
 import { runIsolatedRestoreDrill } from "../services/restore-drill-service.js";
 import { type CurateDirectoryResult, SkillCurator } from "../services/skill-curator.js";
+import { confirmSkillMerge, listSkillOverlapPairs, previewSkillMerge } from "../services/skill-review.js";
 import {
   deleteSkillStudioFile,
   getSkillStudioDetail,
@@ -2854,6 +2858,35 @@ export class SapBotOrchestrator {
   listAllSkills(options?: { includeArchived?: boolean }): SkillSummary[] {
     const agentWorkspaces = this.db.listAgents().map((agent) => agent.workspacePath);
     return this.workspaceManager.listAllSkills(agentWorkspaces, options);
+  }
+
+  listSkillOverlapPairs(): SkillOverlapPair[] {
+    return listSkillOverlapPairs({ db: this.db, workspaceManager: this.workspaceManager });
+  }
+
+  previewSkillMerge(leftPath: string, rightPath: string): SkillMergePreview {
+    return previewSkillMerge({
+      db: this.db,
+      workspaceManager: this.workspaceManager,
+      leftPath,
+      rightPath,
+    });
+  }
+
+  confirmSkillMerge(input: ConfirmSkillMergeInput): SkillMergePreview {
+    const preview = confirmSkillMerge({
+      db: this.db,
+      workspaceManager: this.workspaceManager,
+      input,
+    });
+    this.syncAllAgentSkillFolders();
+    this.db.appendAuditLog({
+      actor: "Owner",
+      category: "tool",
+      action: "Skill Review Archive",
+      detail: `Kept ${preview.keepName}; archived ${preview.archiveName}`,
+    });
+    return preview;
   }
 
   private syncAllAgentSkillFolders(targetAgentId?: string): void {

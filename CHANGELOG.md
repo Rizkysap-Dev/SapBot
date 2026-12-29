@@ -15,6 +15,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   - Readiness diagnostics now list each host capability, builtin tool, MCP server, and skill with `ready`, `needs_config`, `unverified`, or `blocked`.
   - Each row shows last used time when known, impact, and cost (`free`, `paid`, or `unknown`) without calling paid APIs.
   - Desktop and Mobile add a **Ready to use now** filter.
+- **Skill Review Overlap Preview**:
+  - SapBot compares installed skills by name, description, tags, and `SKILL.md` instructions without a paid model.
+  - Overlapping pairs show a keep/archive preview and a short diff.
+  - Archive happens only after owner confirmation. Pinned skills and skills used by enabled routines are not archived.
 - **Unified 2-Secret Security Model & Compact Security UI (`#265`)**:
   - Simplified SapBot authentication and protection across **Core, Desktop, Mobile, and Hosted Web Console** into two clearly bounded secrets: (1) **Owner Account Password** (device sign-in, `POST /api/auth/change-password`, and forgotten PIN reset via `POST /api/admin/pin` with strict rate-limit lockouts and audit logs) and (2) a single **6-Digit Numeric Security PIN (`/^\d{6}$/`) + single Biometric / Passkey toggle** (100% backward-compatible with legacy 4–32 character PINs during verification and rotation, with automatic Mobile App Screen Lock sync via `syncAppLockPinIfEnabled`).
   - Redesigned Security Settings on Mobile, Desktop, and the Hosted Web Console into **1 Compact Security Status Card** paired with a collapsible **Advanced Security** accordion while keeping strict CSP and Mode Turbo intact.

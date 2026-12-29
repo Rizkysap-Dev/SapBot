@@ -395,6 +395,7 @@ export {
   upsertSkillsLockEntry,
   verifySkillsLockEntry,
 } from "./services/skill-package-guard.js";
+export { confirmSkillMerge, listSkillOverlapPairs, previewSkillMerge } from "./services/skill-review.js";
 export {
   deleteSkillStudioFile,
   getSkillStudioDetail,

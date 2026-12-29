@@ -20,6 +20,7 @@ import {
   CompleteConnectorOAuthInputSchema,
   CompleteMcpOAuthInputSchema,
   ComputerUseActionInputSchema,
+  ConfirmSkillMergeInputSchema,
   CreateAgentInputSchema,
   CreateAgentWaitInputSchema,
   CreateArtifactInputSchema,
@@ -1053,6 +1054,15 @@ export function registerIpcHandlers(options: RegisterIpcOptions): RegisteredIpcC
   handleTrusted(IPC_CHANNELS.skillsListAll, (_ev, rawOptions?: unknown) => {
     const options = z.object({ includeArchived: z.boolean().optional() }).optional().parse(rawOptions);
     return orchestrator.listAllSkills(options);
+  });
+  handleTrusted(IPC_CHANNELS.skillsReviewList, () => orchestrator.listSkillOverlapPairs());
+  handleTrusted(IPC_CHANNELS.skillsReviewPreview, (_ev, rawInput: unknown) => {
+    const input = z.object({ leftPath: z.string().min(1), rightPath: z.string().min(1) }).parse(rawInput);
+    return orchestrator.previewSkillMerge(input.leftPath, input.rightPath);
+  });
+  handleTrusted(IPC_CHANNELS.skillsReviewMerge, (_ev, rawInput: unknown) => {
+    const input = ConfirmSkillMergeInputSchema.parse(rawInput);
+    return orchestrator.confirmSkillMerge(input);
   });
 
   handleTrusted(IPC_CHANNELS.memoriesList, (_ev, rawAgentId: unknown) => {
