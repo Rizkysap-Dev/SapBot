@@ -8,6 +8,32 @@ import { splitBridgeMessageChunks } from "./chunking.js";
 
 const MAX_WA_MEDIA_BYTES = 25 * 1024 * 1024;
 const MAX_WA_INBOUND_MEDIA_BYTES = 15 * 1024 * 1024;
+const BAILEYS_VERSION_TIMEOUT_MS = 8_000;
+
+export type WhatsAppDisconnectAction = "reauth" | "conflict" | "restart" | "reconnect";
+
+export function classifyWhatsAppDisconnect(statusCode: number | undefined): WhatsAppDisconnectAction {
+  if (statusCode === 401 || statusCode === 500 || statusCode === 411 || statusCode === 403) {
+    return "reauth";
+  }
+  if (statusCode === 440) return "conflict";
+  if (statusCode === 515) return "restart";
+  return "reconnect";
+}
+
+async function withTimeout<T>(task: Promise<T>, timeoutMs: number, label: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      task,
+      new Promise<T>((_, reject) => {
+        timer = setTimeout(() => reject(new Error(`${label} timed out after ${timeoutMs}ms`)), timeoutMs);
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
 
 export interface WhatsAppInboundAttachment {
   filePath: string;
@@ -114,6 +140,7 @@ export class WhatsAppBaileysSession {
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private reconnectAttempts = 0;
   private startGeneration = 0;
+  private credsSaveChain: Promise<void> = Promise.resolve();
   private readonly perChatQueue = new Map<string, Promise<void>>();
 
   constructor(
@@ -132,11 +159,41 @@ export class WhatsAppBaileysSession {
     }
   }
 
+  private scheduleReconnectAfterStartFailure(): void {
+    if (this.stopped) return;
+    const delayMs = Math.min(60_000, 2_500 * 2 ** Math.min(this.reconnectAttempts, 5));
+    this.reconnectAttempts += 1;
+    this.clearReconnectTimer();
+    this.reconnectTimer = setTimeout(() => {
+      this.reconnectTimer = null;
+      if (!this.stopped) {
+        void this.start().catch((err) => {
+          this.callbacks.onErrorOrClosed(
+            err instanceof Error ? err.message : "WhatsApp reconnect error",
+            "error",
+          );
+          this.scheduleReconnectAfterStartFailure();
+        });
+      }
+    }, delayMs);
+    this.reconnectTimer.unref();
+  }
+
   async start(): Promise<void> {
     this.stopped = false;
     this.clearReconnectTimer();
     const generation = ++this.startGeneration;
 
+    try {
+      await this.startSocket(generation);
+    } catch (err) {
+      if (this.stopped || generation !== this.startGeneration) return;
+      this.callbacks.onErrorOrClosed(err instanceof Error ? err.message : "WhatsApp start failed", "error");
+      this.scheduleReconnectAfterStartFailure();
+    }
+  }
+
+  private async startSocket(generation: number): Promise<void> {
     await mkdir(this.authDir, { recursive: true });
     if (this.stopped || generation !== this.startGeneration) return;
 
@@ -144,10 +201,14 @@ export class WhatsAppBaileysSession {
     const makeWASocket =
       (baileysMod.default as unknown as (opts: Record<string, unknown>) => BaileysSocketLike) ??
       (baileysMod.makeWASocket as unknown as (opts: Record<string, unknown>) => BaileysSocketLike);
-    const { useMultiFileAuthState, fetchLatestBaileysVersion, DisconnectReason } = baileysMod;
+    const { useMultiFileAuthState, fetchLatestBaileysVersion } = baileysMod;
 
     const { state, saveCreds } = await useMultiFileAuthState(this.authDir);
-    const versionInfo = await fetchLatestBaileysVersion().catch(() => ({ version: undefined }));
+    const versionInfo = await withTimeout(
+      fetchLatestBaileysVersion(),
+      BAILEYS_VERSION_TIMEOUT_MS,
+      "WhatsApp version lookup",
+    ).catch(() => ({ version: undefined }));
     if (this.stopped || generation !== this.startGeneration) return;
 
     const sock = makeWASocket({
@@ -168,9 +229,12 @@ export class WhatsAppBaileysSession {
     this.socket = sock;
 
     sock.ev.on("creds.update", () => {
-      void saveCreds().catch((err) => {
-        console.warn("[WhatsApp] Failed saving Signal creds:", err instanceof Error ? err.message : err);
-      });
+      this.credsSaveChain = this.credsSaveChain
+        .catch(() => {})
+        .then(() => saveCreds())
+        .catch((err) => {
+          console.warn("[WhatsApp] Failed saving Signal creds:", err instanceof Error ? err.message : err);
+        });
     });
 
     sock.ev.on("connection.update", (rawUpdate: unknown) => {
@@ -207,10 +271,10 @@ export class WhatsAppBaileysSession {
           this.socket = null;
         }
         const statusCode = update.lastDisconnect?.error?.output?.statusCode;
-        const loggedOut = statusCode === DisconnectReason?.loggedOut;
+        const action = classifyWhatsAppDisconnect(statusCode);
         const msg = update.lastDisconnect?.error?.message ?? null;
 
-        if (loggedOut) {
+        if (action === "reauth") {
           this.stopped = true;
           this.clearReconnectTimer();
           this.reconnectAttempts = 0;
@@ -227,8 +291,21 @@ export class WhatsAppBaileysSession {
           return;
         }
 
+        if (action === "conflict") {
+          this.stopped = true;
+          this.clearReconnectTimer();
+          this.reconnectAttempts = 0;
+          this.callbacks.onErrorOrClosed(
+            "WhatsApp connection was replaced by another session. Reconnect from SapBot to continue.",
+            "error",
+          );
+          this.callbacks.onSessionTerminated?.("stopped");
+          return;
+        }
+
         if (!this.stopped) {
-          const delayMs = Math.min(60_000, 2_500 * 2 ** Math.min(this.reconnectAttempts, 5));
+          const delayMs =
+            action === "restart" ? 500 : Math.min(60_000, 2_500 * 2 ** Math.min(this.reconnectAttempts, 5));
           this.reconnectAttempts += 1;
           this.callbacks.onErrorOrClosed(msg ?? "Reconnecting WhatsApp Web socket...", "idle");
           this.clearReconnectTimer();
@@ -240,6 +317,7 @@ export class WhatsAppBaileysSession {
                   err instanceof Error ? err.message : "WhatsApp reconnect error",
                   "error",
                 );
+                this.scheduleReconnectAfterStartFailure();
               });
             }
           }, delayMs);

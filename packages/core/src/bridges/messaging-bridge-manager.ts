@@ -85,6 +85,16 @@ interface DiscordResumeInfo {
   sessionId: string;
   seq: number;
   resumeGatewayUrl: string;
+  botUserId: string | null;
+}
+
+function extractPrimaryBridgeToken(raw: string | null | undefined): string | null {
+  return (
+    raw
+      ?.split(/[|,\s;]+/)
+      .map((part) => part.trim())
+      .filter(Boolean)[0] ?? null
+  );
 }
 
 const BRIDGE_HTTP_TIMEOUT_MS = 15_000;
@@ -236,6 +246,7 @@ export class MessagingBridgeManager {
   private readonly telegramOffsets = new Map<string, number>();
   private readonly telegramChatQueues = new Map<string, Promise<void>>();
   private readonly telegramBackoff = new Map<string, { failures: number; retryAfter: number }>();
+  private readonly telegramFatalErrors = new Map<string, string>();
   private readonly whatsappSessions = new Map<string, WhatsAppSessionLike>();
   private readonly whatsappQrs = new Map<string, string | null>();
   private readonly whatsappOpLocks = new Map<string, Promise<void>>();
@@ -248,11 +259,13 @@ export class MessagingBridgeManager {
   private readonly discordBackoff = new Map<string, { failures: number; retryAfter: number }>();
   private readonly discordResumeState = new Map<string, DiscordResumeInfo>();
   private readonly discordFatalErrors = new Map<string, string>();
+  private readonly discordGatewayTokens = new Map<string, string>();
   private readonly slackSockets = new Map<string, WebSocket>();
   private readonly slackPingTimers = new Map<string, ReturnType<typeof setInterval>>();
   private readonly slackConnecting = new Set<string>();
   private readonly slackBackoff = new Map<string, { failures: number; retryAfter: number }>();
   private readonly slackFatalErrors = new Map<string, string>();
+  private readonly slackSocketTokens = new Map<string, string>();
   private readonly slackRecentEventKeys = new Set<string>();
   private readonly telegramWebhookCleared = new Map<string, string>();
   private readonly pollingTelegramBridgeIds = new Set<string>();
@@ -330,6 +343,8 @@ export class MessagingBridgeManager {
     this.telegramChatQueues.clear();
     this.telegramUpdateStates.clear();
     this.telegramBackoff.clear();
+    this.telegramOffsets.clear();
+    this.telegramFatalErrors.clear();
     for (const gw of this.discordGateways.values()) {
       if (gw.heartbeatTimer) clearInterval(gw.heartbeatTimer);
       gw.ws.removeAllListeners();
@@ -339,6 +354,7 @@ export class MessagingBridgeManager {
     this.discordBackoff.clear();
     this.discordResumeState.clear();
     this.discordFatalErrors.clear();
+    this.discordGatewayTokens.clear();
     for (const timer of this.slackPingTimers.values()) {
       clearInterval(timer);
     }
@@ -351,6 +367,7 @@ export class MessagingBridgeManager {
     this.slackConnecting.clear();
     this.slackBackoff.clear();
     this.slackFatalErrors.clear();
+    this.slackSocketTokens.clear();
     this.slackRecentEventKeys.clear();
     this.telegramWebhookCleared.clear();
     this.pollingTelegramBridgeIds.clear();
@@ -412,6 +429,7 @@ export class MessagingBridgeManager {
         this.discordGateways.delete(id);
         this.discordBackoff.delete(id);
         this.discordResumeState.delete(id);
+        this.discordGatewayTokens.delete(id);
       }
     }
     for (const id of [...this.discordFatalErrors.keys()]) {
@@ -430,6 +448,7 @@ export class MessagingBridgeManager {
         sock.close();
         this.slackSockets.delete(id);
         this.slackBackoff.delete(id);
+        this.slackSocketTokens.delete(id);
       }
     }
     for (const id of [...this.slackFatalErrors.keys()]) {
@@ -460,6 +479,16 @@ export class MessagingBridgeManager {
           this.discordFatalErrors.delete(bridge.id);
         }
         const retryAfter = this.discordBackoff.get(bridge.id)?.retryAfter ?? 0;
+        const activeGateway = this.discordGateways.get(bridge.id);
+        const activeToken = this.discordGatewayTokens.get(bridge.id);
+        if (activeGateway && activeToken && activeToken !== botToken) {
+          if (activeGateway.heartbeatTimer) clearInterval(activeGateway.heartbeatTimer);
+          activeGateway.ws.removeAllListeners();
+          activeGateway.ws.close();
+          this.discordGateways.delete(bridge.id);
+          this.discordResumeState.delete(bridge.id);
+          this.discordGatewayTokens.delete(bridge.id);
+        }
         if (!this.discordGateways.has(bridge.id) && now >= retryAfter) {
           this.startDiscordGateway(bridge, botToken);
         }
@@ -472,6 +501,19 @@ export class MessagingBridgeManager {
           this.slackFatalErrors.delete(bridge.id);
         }
         const retryAfter = this.slackBackoff.get(bridge.id)?.retryAfter ?? 0;
+        const activeSlack = this.slackSockets.get(bridge.id);
+        const activeSlackToken = this.slackSocketTokens.get(bridge.id);
+        if (activeSlack && appToken && activeSlackToken && activeSlackToken !== appToken) {
+          const pingTimer = this.slackPingTimers.get(bridge.id);
+          if (pingTimer) {
+            clearInterval(pingTimer);
+            this.slackPingTimers.delete(bridge.id);
+          }
+          activeSlack.removeAllListeners();
+          activeSlack.close();
+          this.slackSockets.delete(bridge.id);
+          this.slackSocketTokens.delete(bridge.id);
+        }
         if (
           appToken &&
           !this.slackSockets.has(bridge.id) &&
@@ -642,6 +684,7 @@ export class MessagingBridgeManager {
           this.whatsappSessions.delete(bridgeId);
         }
         this.whatsappQrs.delete(bridgeId);
+        this.whatsappReconnectRetryAfter.set(bridgeId, Date.now() + 10_000);
         this.onBridgeStatus(
           bridgeId,
           "error",
@@ -686,13 +729,16 @@ export class MessagingBridgeManager {
     this.telegramOffsets.delete(bridgeId);
     this.telegramUpdateStates.delete(bridgeId);
     this.telegramBackoff.delete(bridgeId);
+    this.telegramFatalErrors.delete(bridgeId);
     this.telegramWebhookCleared.delete(bridgeId);
     this.pollingTelegramBridgeIds.delete(bridgeId);
     this.discordFatalErrors.delete(bridgeId);
     this.discordBackoff.delete(bridgeId);
     this.discordResumeState.delete(bridgeId);
+    this.discordGatewayTokens.delete(bridgeId);
     this.slackFatalErrors.delete(bridgeId);
     this.slackBackoff.delete(bridgeId);
+    this.slackSocketTokens.delete(bridgeId);
     await this.syncLiveConnections().catch(() => {});
   }
 
@@ -1191,11 +1237,13 @@ export class MessagingBridgeManager {
       ws,
       heartbeatTimer: null,
       seq: resumeInfo?.seq ?? null,
-      botUserId: null,
+      botUserId: resumeInfo?.botUserId ?? null,
       awaitingHeartbeatAck: false,
     };
     this.discordGateways.set(bridge.id, state);
+    this.discordGatewayTokens.set(bridge.id, botToken);
     let intentionalReconnect = false;
+    let opened = false;
 
     ws.on("message", (raw) => {
       try {
@@ -1292,6 +1340,7 @@ export class MessagingBridgeManager {
               sessionId: readyData.session_id,
               seq: state.seq ?? 0,
               resumeGatewayUrl: safeResumeUrl,
+              botUserId: state.botUserId,
             });
           }
           this.onBridgeStatus(
@@ -1302,6 +1351,10 @@ export class MessagingBridgeManager {
           );
         } else if (packet.t === "RESUMED") {
           this.discordBackoff.delete(bridge.id);
+          const resumeInfo = this.discordResumeState.get(bridge.id);
+          if (resumeInfo?.botUserId) {
+            state.botUserId = resumeInfo.botUserId;
+          }
           this.onBridgeStatus(bridge.id, "active", null);
         } else if (packet.t === "INTERACTION_CREATE" && packet.d && typeof packet.d === "object") {
           const ixData = packet.d as {
@@ -1444,6 +1497,9 @@ export class MessagingBridgeManager {
     });
 
     let discordFailureRecorded = false;
+    ws.on("open", () => {
+      opened = true;
+    });
     ws.on("close", (code) => {
       if (state.heartbeatTimer) {
         clearInterval(state.heartbeatTimer);
@@ -1451,6 +1507,7 @@ export class MessagingBridgeManager {
       }
       if (this.discordGateways.get(bridge.id) === state) {
         this.discordGateways.delete(bridge.id);
+        this.discordGatewayTokens.delete(bridge.id);
       }
       if (!this.stopped) {
         if (code === 4014) {
@@ -1471,6 +1528,8 @@ export class MessagingBridgeManager {
             "Discord close 4004: Authentication failed (invalid bot token).",
           );
           return;
+        } else if (code === 4007 || code === 4009 || code === 1000 || !opened) {
+          this.discordResumeState.delete(bridge.id);
         }
       }
       if (!this.stopped && !discordFailureRecorded && !intentionalReconnect) {
@@ -1483,6 +1542,9 @@ export class MessagingBridgeManager {
       if (state.heartbeatTimer) {
         clearInterval(state.heartbeatTimer);
         state.heartbeatTimer = null;
+      }
+      if (!opened) {
+        this.discordResumeState.delete(bridge.id);
       }
       if (!discordFailureRecorded) {
         discordFailureRecorded = true;
@@ -1555,8 +1617,8 @@ export class MessagingBridgeManager {
 
       const ws = new WebSocket(json.url);
       this.slackSockets.set(bridge.id, ws);
+      this.slackSocketTokens.set(bridge.id, appToken);
       this.slackBackoff.delete(bridge.id);
-      this.onBridgeStatus(bridge.id, "active", null, "Slack Socket Mode");
 
       let awaitingPong = false;
       let pongTimeout: ReturnType<typeof setTimeout> | null = null;
@@ -1603,6 +1665,10 @@ export class MessagingBridgeManager {
       pingTimer.unref();
       this.slackPingTimers.set(bridge.id, pingTimer);
 
+      ws.on("open", () => {
+        this.onBridgeStatus(bridge.id, "active", null, "Slack Socket Mode");
+      });
+
       ws.on("pong", () => {
         awaitingPong = false;
         if (pongTimeout) {
@@ -1643,12 +1709,17 @@ export class MessagingBridgeManager {
           if (envelope.envelope_id && ws.readyState === WebSocket.OPEN) {
             ws.send(JSON.stringify({ envelope_id: envelope.envelope_id }));
           }
+          if (envelope.type === "hello") {
+            this.onBridgeStatus(bridge.id, "active", null, "Slack Socket Mode");
+            return;
+          }
           if (envelope.type === "disconnect") {
             slackFailureRecorded = true;
             clearSlackWatchdog();
             this.slackBackoff.delete(bridge.id);
             if (this.slackSockets.get(bridge.id) === ws) {
               this.slackSockets.delete(bridge.id);
+              this.slackSocketTokens.delete(bridge.id);
             }
             ws.close();
             if (!this.stopped) {
@@ -1817,6 +1888,7 @@ export class MessagingBridgeManager {
         clearSlackWatchdog();
         if (this.slackSockets.get(bridge.id) === ws) {
           this.slackSockets.delete(bridge.id);
+          this.slackSocketTokens.delete(bridge.id);
         }
         if (!this.stopped && !slackFailureRecorded) {
           slackFailureRecorded = true;
@@ -1899,13 +1971,20 @@ export class MessagingBridgeManager {
         ) {
           continue;
         }
+        const primaryToken = extractPrimaryBridgeToken(botToken);
+        if (!primaryToken) continue;
+        const fatalToken = this.telegramFatalErrors.get(bridge.id);
+        if (fatalToken !== undefined) {
+          if (fatalToken === primaryToken) continue;
+          this.telegramFatalErrors.delete(bridge.id);
+        }
         const retryAfter = this.telegramBackoff.get(bridge.id)?.retryAfter ?? 0;
         if (now < retryAfter || this.pollingTelegramBridgeIds.has(bridge.id)) {
           continue;
         }
         this.pollingTelegramBridgeIds.add(bridge.id);
         tasks.push(
-          this.pollSingleTelegram(bridge, botToken).finally(() => {
+          this.pollSingleTelegram(bridge, primaryToken).finally(() => {
             this.pollingTelegramBridgeIds.delete(bridge.id);
           }),
         );
@@ -1942,6 +2021,12 @@ export class MessagingBridgeManager {
       if (!res.ok) {
         if (res.status === 409) {
           this.telegramWebhookCleared.delete(bridge.id);
+        }
+        if (res.status === 401 || res.status === 404) {
+          this.telegramFatalErrors.set(bridge.id, botToken);
+          this.telegramBackoff.delete(bridge.id);
+          this.onBridgeStatus(bridge.id, "error", `Telegram HTTP ${res.status}: bot token rejected.`);
+          return;
         }
         this.recordTelegramFailure(bridge.id);
         this.onBridgeStatus(bridge.id, "error", `Telegram HTTP ${res.status}`);
@@ -2145,10 +2230,6 @@ export class MessagingBridgeManager {
                     updateStates.set(updateId, "done");
                   } else {
                     updateStates.set(updateId, "hold");
-                    const cur = this.telegramOffsets.get(bridge.id);
-                    if (cur === undefined || cur > updateId) {
-                      this.telegramOffsets.set(bridge.id, updateId);
-                    }
                   }
                   this.flushTelegramPersistedOffset(bridge.id);
                   this.onBridgeStatus(bridge.id, "error", out.error);
@@ -2158,14 +2239,36 @@ export class MessagingBridgeManager {
               updateStates.set(updateId, "done");
               this.flushTelegramPersistedOffset(bridge.id);
             } catch (err) {
-              updateStates.set(updateId, "failed");
+              const errorText = redactBridgeSecrets(
+                err instanceof Error ? err.message : "Telegram message handling error",
+              );
+              let enqueued = false;
+              if (this.onOutboundRetryEnqueue) {
+                try {
+                  this.onOutboundRetryEnqueue({
+                    bridgeId: bridge.id,
+                    chatId,
+                    content: `SapBot could not process this message. ${errorText}`,
+                    error: errorText,
+                  });
+                  enqueued = true;
+                } catch {
+                  enqueued = false;
+                }
+              }
+              if (!enqueued) {
+                const errorReply = await this.sendOutbound(
+                  bridge,
+                  botToken,
+                  `SapBot could not process this message. ${errorText}`,
+                  chatId,
+                ).catch(() => ({ ok: false, error: errorText }));
+                enqueued = errorReply.ok;
+              }
+              updateStates.set(updateId, enqueued ? "done" : "hold");
               this.flushTelegramPersistedOffset(bridge.id);
               if (!this.stopped) {
-                this.onBridgeStatus(
-                  bridge.id,
-                  "error",
-                  redactBridgeSecrets(err instanceof Error ? err.message : "Telegram message handling error"),
-                );
+                this.onBridgeStatus(bridge.id, "error", errorText);
               }
             }
           })
@@ -2178,10 +2281,13 @@ export class MessagingBridgeManager {
       }
 
       if (highestUpdateId >= offset) {
-        // Advance in-memory poll offset so running turns aren't re-dispatched every poll tick,
-        // while persisted offsetStore advances only as each update actually settles cleanly.
+        // Advance in-memory poll offset so completed updates are not re-fetched.
+        // Persisted offsetStore still waits until each update settles cleanly.
         const nextOffset = highestUpdateId + 1;
-        this.telegramOffsets.set(bridge.id, nextOffset);
+        const currentOffset = this.telegramOffsets.get(bridge.id) ?? offset;
+        if (nextOffset > currentOffset) {
+          this.telegramOffsets.set(bridge.id, nextOffset);
+        }
         this.flushTelegramPersistedOffset(bridge.id);
       }
     } catch (err) {
@@ -2711,6 +2817,13 @@ export class MessagingBridgeManager {
           });
           if (!res.ok) {
             return { ok: false, error: `Slack interactive HTTP ${res.status}` };
+          }
+          const slackPayload = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
+          if (slackPayload.ok === false) {
+            return {
+              ok: false,
+              error: redactBridgeSecrets(`Slack interactive error: ${slackPayload.error ?? "unknown"}`),
+            };
           }
           return { ok: true, error: null };
         }
