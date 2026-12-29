@@ -1,169 +1,26 @@
-import type {
-  Agent,
-  RoutineItem,
-  Workflow,
-  WorkflowEdge,
-  WorkflowNode,
-  WorkflowStepResult,
+import {
+  type Agent,
+  evaluateWorkflowCondition,
+  isUnsafeRegexPattern,
+  type RoutineItem,
+  validateWorkflowConditionExpression,
+  type Workflow,
+  type WorkflowConditionSemantics,
+  type WorkflowEdge,
+  type WorkflowNode,
+  type WorkflowStepResult,
 } from "@sapbot/contracts";
 import { computeNextRunIso } from "../runtime/cron.js";
 import { safePublicFetch } from "../tools/network-security.js";
 
-/**
- * Evaluates a workflow Condition node expression safely without arbitrary code execution.
- * Supports:
- * - `equals:<expected>` (case-insensitive trimmed string match)
- * - `contains:<substring>`
- * - `regex:<pattern>`
- * - `minlen:<number>`
- * - `notempty` / `truthy` (default when empty)
- */
-const MAX_CONDITION_REGEX_LENGTH = 256;
-const MAX_CONDITION_REGEX_INPUT = 8_192;
+export {
+  evaluateWorkflowCondition,
+  isUnsafeRegexPattern,
+  validateWorkflowConditionExpression,
+  type WorkflowConditionSemantics,
+};
+
 const DEFAULT_WORKFLOW_NODE_TIMEOUT_MS = 5 * 60_000;
-
-function readTrailingQuantifier(
-  pattern: string,
-  idx: number,
-): { hasRepetition: boolean; endIdx: number } | null {
-  const ch = pattern[idx];
-  if (ch === "+" || ch === "*") {
-    const endIdx = pattern[idx + 1] === "?" || pattern[idx + 1] === "+" ? idx + 2 : idx + 1;
-    return { hasRepetition: true, endIdx };
-  }
-  if (ch === "?") {
-    const endIdx = pattern[idx + 1] === "?" ? idx + 2 : idx + 1;
-    return { hasRepetition: false, endIdx };
-  }
-  if (ch === "{") {
-    const braceClose = pattern.indexOf("}", idx + 1);
-    if (braceClose > idx + 1) {
-      const inner = pattern.slice(idx + 1, braceClose);
-      if (/^\d+(?:,\d*)?$/.test(inner)) {
-        const [minStr, maxStr] = inner.split(",");
-        const min = Number(minStr);
-        const hasRepetition = maxStr === "" || Number(maxStr ?? min) > 1 || min > 1;
-        const endIdx = pattern[braceClose + 1] === "?" ? braceClose + 2 : braceClose + 1;
-        return { hasRepetition, endIdx };
-      }
-    }
-  }
-  return null;
-}
-
-export function isUnsafeRegexPattern(pattern: string): boolean {
-  if (pattern.length > MAX_CONDITION_REGEX_LENGTH) return true;
-  // Reject backreferences which make regex matching NP-complete in general
-  if (/\\[1-9]|\\k</.test(pattern)) return true;
-
-  const stack: Array<{ hasQuantifier: boolean; hasAlternation: boolean }> = [];
-  let inCharClass = false;
-  let consecutiveWildcards = 0;
-
-  for (let i = 0; i < pattern.length; i += 1) {
-    const ch = pattern[i];
-    if (!ch) continue;
-    if (ch === "\\") {
-      consecutiveWildcards = 0;
-      i += 1;
-      continue;
-    }
-    if (inCharClass) {
-      if (ch === "]") inCharClass = false;
-      continue;
-    }
-    if (ch === "[") {
-      consecutiveWildcards = 0;
-      inCharClass = true;
-      continue;
-    }
-    if (ch === "(") {
-      consecutiveWildcards = 0;
-      stack.push({ hasQuantifier: false, hasAlternation: false });
-      continue;
-    }
-    if (ch === "|") {
-      consecutiveWildcards = 0;
-      const top = stack[stack.length - 1];
-      if (top) top.hasAlternation = true;
-      continue;
-    }
-    if (ch === ")") {
-      consecutiveWildcards = 0;
-      const frame = stack.pop();
-      const quant = readTrailingQuantifier(pattern, i + 1);
-      if (quant) {
-        if (quant.hasRepetition && frame && (frame.hasQuantifier || frame.hasAlternation)) {
-          return true;
-        }
-        const parent = stack[stack.length - 1];
-        if (parent && (quant.hasRepetition || frame?.hasQuantifier)) {
-          parent.hasQuantifier = true;
-        }
-        i = quant.endIdx - 1;
-      } else if (frame?.hasQuantifier) {
-        const parent = stack[stack.length - 1];
-        if (parent) parent.hasQuantifier = true;
-      }
-      continue;
-    }
-    if (ch === ".") {
-      const quant = readTrailingQuantifier(pattern, i + 1);
-      if (quant?.hasRepetition) {
-        consecutiveWildcards += 1;
-        if (consecutiveWildcards >= 2) return true;
-        const parent = stack[stack.length - 1];
-        if (parent) parent.hasQuantifier = true;
-        i = quant.endIdx - 1;
-        continue;
-      }
-    }
-    const quant = readTrailingQuantifier(pattern, i + 1);
-    if (quant) {
-      if (quant.hasRepetition) {
-        const parent = stack[stack.length - 1];
-        if (parent) parent.hasQuantifier = true;
-      }
-      i = quant.endIdx - 1;
-    } else if (ch !== "^" && ch !== "$") {
-      consecutiveWildcards = 0;
-    }
-  }
-
-  return false;
-}
-
-export function evaluateWorkflowCondition(expr: string, input: string): boolean {
-  const trimmed = expr.trim();
-  if (!trimmed || trimmed === "truthy" || trimmed === "notempty") {
-    return input.trim().length > 0 && !/^(false|no|0|none|fail|failed|rejected)$/i.test(input.trim());
-  }
-  const lower = trimmed.toLowerCase();
-  if (lower.startsWith("equals:")) {
-    return input.trim().toLowerCase() === trimmed.slice(7).trim().toLowerCase();
-  }
-  if (lower.startsWith("contains:")) {
-    return input.toLowerCase().includes(trimmed.slice(9).trim().toLowerCase());
-  }
-  if (lower.startsWith("regex:")) {
-    const pattern = trimmed.slice(6).trim();
-    if (!pattern) return false;
-    if (isUnsafeRegexPattern(pattern)) {
-      return input.slice(0, MAX_CONDITION_REGEX_INPUT).toLowerCase().includes(pattern.toLowerCase());
-    }
-    try {
-      const rx = new RegExp(pattern, "i");
-      return rx.test(input.slice(0, MAX_CONDITION_REGEX_INPUT));
-    } catch {
-      return false;
-    }
-  }
-  if (lower.startsWith("minlen:")) {
-    const threshold = Number.parseInt(trimmed.slice(7).trim(), 10);
-    return Number.isFinite(threshold) ? input.trim().length >= threshold : input.trim().length > 0;
-  }
-  return input.toLowerCase().includes(lower);
-}
 
 export function validateWorkflowDag(
   nodes: WorkflowNode[],
@@ -717,7 +574,9 @@ export async function executeWorkflowGraph(
         slot.sideEffectStatus = "confirmed";
         for (const edge of outgoingEdges.get(node.id) ?? []) activeEdges.add(edge.id);
       } else if (node.kind === "condition") {
-        const matched = evaluateWorkflowCondition(node.conditionExpr, prevText);
+        const matched = evaluateWorkflowCondition(node.conditionExpr, prevText, {
+          semantics: node.conditionSemantics ?? "legacy",
+        });
         slot.conditionMatched = matched;
         outputText = prevText;
         slot.sideEffectStatus = "none";

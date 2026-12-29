@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { AnyProviderIdSchema } from "./providers";
-import { detectSystemTimezone } from "./timezones";
+import { detectSystemTimezone, isValidDailyBriefTimezone } from "./timezones";
 
 function stripDefaultsToPatch<T extends z.ZodRawShape>(
   schema: z.ZodObject<T>,
@@ -1812,6 +1812,7 @@ export const WorkflowNodeSchema = z.object({
   model: z.string().nullable().default(null),
   promptTemplate: z.string().max(20_000).default(""),
   conditionExpr: z.string().max(1_000).default(""),
+  conditionSemantics: z.enum(["legacy", "v2"]).optional(),
   outputTargetType: z.enum(["none", "channel", "bridge", "webhook"]).default("none"),
   outputTargetId: z.string().nullable().default(null),
   scheduleCron: z.string().max(120).nullable().default(null),
@@ -5455,7 +5456,15 @@ export const DailyBriefConfigSchema = z.object({
   eveningEnabled: z.boolean().default(false),
   eveningHour: z.number().int().min(0).max(23).default(18),
   eveningMinute: z.number().int().min(0).max(59).default(0),
-  timezone: z.string().trim().max(80).default("local"),
+  timezone: z
+    .string()
+    .trim()
+    .max(80)
+    .refine(isValidDailyBriefTimezone, {
+      message:
+        "Invalid IANA timezone (use 'local' or a valid IANA identifier such as 'UTC', 'America/New_York', 'Europe/London', or 'Asia/Tokyo').",
+    })
+    .default("local"),
   language: z.enum(["en", "id"]).default("id"),
   briefMode: DailyBriefModeSchema.default("full"),
   requireDailyProof: z.boolean().default(false),

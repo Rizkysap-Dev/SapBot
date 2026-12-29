@@ -89,6 +89,189 @@ export function isValidIanaTimezone(tz: string): boolean {
   }
 }
 
+/** Returns true when `tz` is `"local"` or a valid IANA timezone identifier in this runtime. */
+export function isValidDailyBriefTimezone(tz: string): boolean {
+  const trimmed = tz.trim();
+  if (!trimmed) return false;
+  if (trimmed.toLowerCase() === "local") return true;
+  return isValidIanaTimezone(trimmed);
+}
+
+export interface TimezoneWallClockParts {
+  dateKey: string;
+  hour: number;
+  minute: number;
+  minutesOfDay: number;
+  validTimezone: boolean;
+  fallbackUsed: boolean;
+  effectiveTimezone: string;
+  warning: string | null;
+}
+
+/**
+ * Resolves YYYY-MM-DD, hour (0-23), and minute (0-59) in the requested IANA timezone
+ * (or host local time when `"local"`), reporting explicitly if an invalid legacy timezone
+ * caused a fallback to host local time.
+ */
+export function resolveTimezoneWallClockParts(now: Date, timezone: string): TimezoneWallClockParts {
+  const tz = timezone.trim();
+  const wantsLocal = !tz || tz.toLowerCase() === "local";
+  if (!wantsLocal) {
+    try {
+      const formatter = new Intl.DateTimeFormat("en-CA", {
+        timeZone: tz,
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+        hour: "2-digit",
+        minute: "2-digit",
+        hourCycle: "h23",
+      });
+      const parts = formatter.formatToParts(now);
+      const get = (type: Intl.DateTimeFormatPartTypes) => parts.find((p) => p.type === type)?.value ?? "";
+      const year = get("year");
+      const month = get("month");
+      const day = get("day");
+      const hour = Number.parseInt(get("hour"), 10);
+      const minute = Number.parseInt(get("minute"), 10);
+      if (year && month && day && Number.isFinite(hour) && Number.isFinite(minute)) {
+        const safeHour = hour === 24 ? 0 : hour;
+        return {
+          dateKey: `${year}-${month}-${day}`,
+          hour: safeHour,
+          minute,
+          minutesOfDay: safeHour * 60 + minute,
+          validTimezone: true,
+          fallbackUsed: false,
+          effectiveTimezone: tz,
+          warning: null,
+        };
+      }
+    } catch {
+      // Invalid legacy timezone -> fall back to host local time with explicit warning
+    }
+  }
+
+  const year = String(now.getFullYear());
+  const month = String(now.getMonth() + 1).padStart(2, "0");
+  const day = String(now.getDate()).padStart(2, "0");
+  const hour = now.getHours();
+  const minute = now.getMinutes();
+  const invalidLegacy = !wantsLocal;
+  return {
+    dateKey: `${year}-${month}-${day}`,
+    hour,
+    minute,
+    minutesOfDay: hour * 60 + minute,
+    validTimezone: !invalidLegacy,
+    fallbackUsed: invalidLegacy,
+    effectiveTimezone: detectSystemTimezone(),
+    warning: invalidLegacy
+      ? `Invalid IANA timezone "${tz}"; falling back to host local time (${detectSystemTimezone()}). Update Daily Brief timezone to a valid IANA identifier (e.g. UTC, America/New_York, Europe/London, or Asia/Tokyo).`
+      : null,
+  };
+}
+
+export interface NextDailyBriefRunPreview {
+  slot: "morning" | "evening" | null;
+  nextRunAtIso: string | null;
+  localDateKey: string | null;
+  localTime: string | null;
+  timezone: string;
+  validTimezone: boolean;
+  warning: string | null;
+}
+
+/**
+ * Computes the exact next scheduled Daily Brief execution time (handling cross-timezone day
+ * boundaries and DST spring-forward/fall-back transitions accurately) for previewing
+ * schedules before saving.
+ */
+export function computeNextDailyBriefSchedule(
+  config: {
+    enabled: boolean;
+    hour: number;
+    minute: number;
+    eveningEnabled?: boolean;
+    eveningHour?: number;
+    eveningMinute?: number;
+    timezone: string;
+    lastScheduledDateKey?: string | null;
+    lastEveningDateKey?: string | null;
+  },
+  now: Date = new Date(),
+): NextDailyBriefRunPreview {
+  const probe = resolveTimezoneWallClockParts(now, config.timezone);
+  const slots: Array<{
+    slot: "morning" | "evening";
+    targetMinutes: number;
+    lastDeliveredKey: string | null;
+  }> = [];
+  if (config.enabled) {
+    slots.push({
+      slot: "morning",
+      targetMinutes: config.hour * 60 + config.minute,
+      lastDeliveredKey: config.lastScheduledDateKey ?? null,
+    });
+  }
+  if (config.eveningEnabled) {
+    slots.push({
+      slot: "evening",
+      targetMinutes: (config.eveningHour ?? 18) * 60 + (config.eveningMinute ?? 0),
+      lastDeliveredKey: config.lastEveningDateKey ?? null,
+    });
+  }
+  if (slots.length === 0) {
+    return {
+      slot: null,
+      nextRunAtIso: null,
+      localDateKey: null,
+      localTime: null,
+      timezone: probe.effectiveTimezone,
+      validTimezone: probe.validTimezone,
+      warning: probe.warning,
+    };
+  }
+
+  // Scan forward in 1-minute steps up to 48 hours (handles DST skipped/repeated hours accurately)
+  const startMinuteMs = Math.ceil(now.getTime() / 60_000) * 60_000;
+  for (let step = 0; step <= 48 * 60; step += 1) {
+    const candidate = new Date(startMinuteMs + step * 60_000);
+    const local = resolveTimezoneWallClockParts(candidate, config.timezone);
+    for (const s of slots) {
+      if (s.lastDeliveredKey === local.dateKey) continue;
+      if (local.minutesOfDay >= s.targetMinutes) {
+        // Only trigger on the first minute that reaches or crosses targetMinutes for this dateKey
+        const prevMinute = new Date(candidate.getTime() - 60_000);
+        const prevLocal = resolveTimezoneWallClockParts(prevMinute, config.timezone);
+        const crossed =
+          step === 0 || prevLocal.dateKey !== local.dateKey || prevLocal.minutesOfDay < s.targetMinutes;
+        if (crossed) {
+          return {
+            slot: s.slot,
+            nextRunAtIso: candidate.toISOString(),
+            localDateKey: local.dateKey,
+            localTime: `${String(local.hour).padStart(2, "0")}:${String(local.minute).padStart(2, "0")}`,
+            timezone: local.effectiveTimezone,
+            validTimezone: local.validTimezone,
+            warning: local.warning,
+          };
+        }
+      }
+    }
+  }
+
+  return {
+    slot: null,
+    nextRunAtIso: null,
+    localDateKey: null,
+    localTime: null,
+    timezone: probe.effectiveTimezone,
+    validTimezone: probe.validTimezone,
+    warning: probe.warning,
+  };
+}
+
 /** Detects the current runtime's IANA timezone, falling back cleanly to `"UTC"`. */
 export function detectSystemTimezone(): string {
   try {

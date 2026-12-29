@@ -1,14 +1,15 @@
-import type {
-  Agent,
-  Channel,
-  MessagingBridge,
-  ProviderAvailability,
-  WebhookRoute,
-  Workflow,
-  WorkflowEdge,
-  WorkflowNode,
-  WorkflowNodeKind,
-  WorkflowRun,
+import {
+  type Agent,
+  type Channel,
+  type MessagingBridge,
+  type ProviderAvailability,
+  validateWorkflowConditionExpression,
+  type WebhookRoute,
+  type Workflow,
+  type WorkflowEdge,
+  type WorkflowNode,
+  type WorkflowNodeKind,
+  type WorkflowRun,
 } from "@sapbot/contracts";
 import {
   BellRing,
@@ -149,7 +150,8 @@ function makeNode(kind: WorkflowNodeKind, x: number, y: number, defaultAgentId: 
     providerId: null,
     model: null,
     promptTemplate: kind === "prompt" || kind === "agent" || kind === "llm" ? "{{prev}}" : "",
-    conditionExpr: kind === "condition" ? "notEmpty" : "",
+    conditionExpr: kind === "condition" ? "notempty" : "",
+    ...(kind === "condition" ? { conditionSemantics: "v2" as const } : {}),
     outputTargetType: "none",
     outputTargetId: null,
     scheduleCron: null,
@@ -169,7 +171,8 @@ function defaultStarterGraph(defaultAgentId: string | null): {
   agent.promptTemplate = "Analyze this input cleanly:\n{{input}}";
   const cond = makeNode("condition", 500, 120, defaultAgentId);
   cond.title = "Has Findings?";
-  cond.conditionExpr = "notEmpty";
+  cond.conditionExpr = "notempty";
+  cond.conditionSemantics = "v2";
   const out = makeNode("output", 730, 80, defaultAgentId);
   out.title = "Deliver Report";
   return {
@@ -529,6 +532,24 @@ export function WorkflowGraphCanvas({
 
   const handleSave = async (): Promise<Workflow | null> => {
     if (!name.trim() || nodes.length === 0) return null;
+    for (const node of nodes) {
+      if (node.kind === "condition") {
+        const validation = validateWorkflowConditionExpression(
+          node.conditionExpr,
+          node.conditionSemantics ?? "legacy",
+        );
+        if (!validation.valid) {
+          onNotify?.(
+            t(
+              `Invalid condition on "${node.title}": ${validation.error ?? "Check syntax."}`,
+              `Kondisi tidak valid pada "${node.title}": ${validation.error ?? "Periksa sintaks."}`,
+            ),
+          );
+          setSelectedNodeId(node.id);
+          return null;
+        }
+      }
+    }
     setBusy(true);
     try {
       const legacySteps = nodes
@@ -1294,21 +1315,86 @@ export function WorkflowGraphCanvas({
                 </div>
               )}
 
-              {selectedNode.kind === "condition" ? (
-                <div>
-                  <label htmlFor="wf-node-cond" className="k3-eyebrow mb-1 block">
-                    {t("Condition Expression", "Ekspresi Kondisi")}
-                  </label>
-                  <input
-                    id="wf-node-cond"
-                    type="text"
-                    value={selectedNode.conditionExpr}
-                    onChange={(e) => updateSelectedNode({ conditionExpr: e.target.value })}
-                    placeholder="notempty | equals:OK | contains:ERROR | regex:... | minlen:50"
-                    className="k3-input w-full px-2.5 py-1.5 font-mono text-[11px] text-[#FF9829]"
-                  />
-                </div>
-              ) : null}
+              {selectedNode.kind === "condition"
+                ? (() => {
+                    const semantics = selectedNode.conditionSemantics ?? "legacy";
+                    const validation = validateWorkflowConditionExpression(
+                      selectedNode.conditionExpr,
+                      semantics,
+                    );
+                    return (
+                      <div className="space-y-2">
+                        <div className="flex items-center justify-between gap-2">
+                          <label htmlFor="wf-node-cond" className="k3-eyebrow block">
+                            {t("Condition Expression", "Ekspresi Kondisi")}
+                          </label>
+                          {semantics === "legacy" ? (
+                            <button
+                              type="button"
+                              onClick={() => updateSelectedNode({ conditionSemantics: "v2" })}
+                              className="rounded border border-[var(--k3-border-subtle)] bg-[var(--k3-bg-elevated)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--k3-text-primary)] hover:bg-[var(--k3-bg-hover)]"
+                              title={t(
+                                "Upgrade from Legacy v1 (notempty=truthy) to v2 (strict notempty vs bilingual truthy)",
+                                "Tingkatkan dari Legacy v1 (notempty=truthy) ke v2 (notempty ketat vs truthy dwibahasa)",
+                              )}
+                            >
+                              {t("Legacy v1 · Upgrade to v2", "Legacy v1 · Naik ke v2")}
+                            </button>
+                          ) : (
+                            <span className="font-mono text-[10px] text-[var(--k3-text-tertiary)]">v2</span>
+                          )}
+                        </div>
+                        <input
+                          id="wf-node-cond"
+                          type="text"
+                          value={selectedNode.conditionExpr}
+                          onChange={(e) => updateSelectedNode({ conditionExpr: e.target.value })}
+                          placeholder="notempty | truthy | equals:OK | contains:ERROR | regex:... | minlen:50"
+                          className="k3-input w-full px-2.5 py-1.5 font-mono text-[11px] text-[#FF9829]"
+                        />
+                        {!validation.valid && validation.error ? (
+                          <div className="rounded-[6px] border border-[#E5484D]/40 bg-[#E5484D]/10 px-2 py-1 text-[10px] text-[#E5484D]">
+                            {validation.error}
+                          </div>
+                        ) : validation.warning ? (
+                          <div className="rounded-[6px] border border-[#FF9829]/30 bg-[#FF9829]/10 px-2 py-1 text-[10px] text-[var(--k3-text-secondary)]">
+                            {validation.warning}
+                          </div>
+                        ) : (
+                          <div className="text-[10px] text-[var(--k3-text-tertiary)]">
+                            {t(
+                              "notempty = any non-whitespace text; truthy = excludes false/no/0/fail/error/tidak/gagal.",
+                              "notempty = teks apa pun yang terisi; truthy = menolak false/no/0/fail/error/tidak/gagal.",
+                            )}
+                          </div>
+                        )}
+                        <div className="rounded-[6px] border border-[var(--k3-border-subtle)] bg-[var(--k3-bg-elevated)] p-2">
+                          <div className="mb-1 text-[10px] font-medium text-[var(--k3-text-secondary)]">
+                            {t("Sample evaluation preview", "Pratinjau hasil evaluasi")}
+                          </div>
+                          <div className="flex flex-wrap gap-1">
+                            {validation.preview.map((sample) => (
+                              <span
+                                key={sample.input || "__empty__"}
+                                className="inline-flex items-center gap-1 rounded border border-[var(--k3-border-subtle)] bg-[var(--k3-bg-surface)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--k3-text-primary)]"
+                              >
+                                <span>{sample.input ? `"${sample.input}"` : '""'}</span>
+                                <span>→</span>
+                                <span
+                                  className={
+                                    sample.matched ? "font-semibold" : "text-[var(--k3-text-tertiary)]"
+                                  }
+                                >
+                                  {sample.matched ? "YES" : "NO"}
+                                </span>
+                              </span>
+                            ))}
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })()
+                : null}
 
               {selectedNode.kind === "approval" ? (
                 <label className="flex items-center gap-2 rounded-[8px] border border-[var(--k3-border-subtle)] bg-[var(--k3-bg-elevated)] px-2.5 py-2 text-[11px] text-[var(--k3-text-primary)]">
