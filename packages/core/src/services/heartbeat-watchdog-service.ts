@@ -130,6 +130,23 @@ export class HeartbeatWatchdogService {
       now?: Date;
     },
   ): Promise<HeartbeatEvent[]> {
+    try {
+      return await this.#emitEventUnsafe(eventType, input);
+    } catch (err) {
+      console.error("[SapBot] Heartbeat emitEvent failed:", err);
+      return [];
+    }
+  }
+
+  async #emitEventUnsafe(
+    eventType: HeartbeatEventType,
+    input: {
+      sourceId: string;
+      summary: string;
+      payload?: Record<string, unknown>;
+      now?: Date;
+    },
+  ): Promise<HeartbeatEvent[]> {
     if (this.#deps.isDisposed() || this.#deps.isEstopEngaged?.()) return [];
     const now = input.now ?? new Date();
     const nowIso = now.toISOString();
@@ -244,6 +261,27 @@ export class HeartbeatWatchdogService {
       turnStallThresholdMs?: number;
     },
   ): Promise<WatchdogSweepResult> {
+    try {
+      return await this.#runWatchdogSweepUnsafe(now, options);
+    } catch (err) {
+      console.error("[SapBot] Watchdog sweep failed:", err);
+      return {
+        expiredLeases: 0,
+        stalledWorkflowRuns: 0,
+        stalledTurns: 0,
+        alerts: [],
+        sweptAt: now.toISOString(),
+      };
+    }
+  }
+
+  async #runWatchdogSweepUnsafe(
+    now: Date = new Date(),
+    options?: {
+      workflowStallThresholdMs?: number;
+      turnStallThresholdMs?: number;
+    },
+  ): Promise<WatchdogSweepResult> {
     const sweptAt = now.toISOString();
     const nowMs = now.getTime();
     const alerts: WatchdogAlert[] = [];
@@ -280,7 +318,7 @@ export class HeartbeatWatchdogService {
       1_000,
       options?.workflowStallThresholdMs ?? DEFAULT_WORKFLOW_STALL_THRESHOLD_MS,
     );
-    const runs = this.#deps.db.listWorkflowRuns();
+    const runs = this.#deps.db.listRunningWorkflowRuns();
     let stalledWorkflowRuns = 0;
 
     for (const run of runs) {

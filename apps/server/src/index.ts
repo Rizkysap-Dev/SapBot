@@ -106,6 +106,9 @@ async function main(): Promise<void> {
   process.on("SIGTERM", () => {
     void shutdown("SIGTERM");
   });
+  process.on("unhandledRejection", (reason) => {
+    console.error("[SapBotServer] Unhandled promise rejection:", reason);
+  });
 
   const server = await startSapBotServer(config);
   activeServer = server;

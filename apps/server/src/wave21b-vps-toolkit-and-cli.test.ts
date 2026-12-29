@@ -98,7 +98,11 @@ describe("Wave 21B — VPS Fresh-Start Toolkit, Slim Docker + Terminal QR Pairin
     }
 
     assert.ok(entrypoint.includes('IS_ONE_OFF_CLI="1"'));
-    assert.ok(entrypoint.includes("--print-pairing|--export-backup|--import-backup|--help|-h|--version|-v"));
+    assert.ok(
+      entrypoint.includes(
+        "--print-pairing|--export-backup|--import-backup|--drill-backup|--help|-h|--version|-v",
+      ),
+    );
     assert.ok(entrypoint.includes("IS_ONE_OFF_CLI") && entrypoint.includes('!= "1"'));
   });
 

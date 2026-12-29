@@ -108,7 +108,11 @@ cleanup_container_tmp() {
       "${CONTAINER_TMP}.vault-key" \
       "${CONTAINER_TMP}.workspace.tar.gz" \
       "${CONTAINER_TMP}.cli-home.tar.gz" \
-      "${CONTAINER_TMP}.browser-profiles.tar.gz" >/dev/null 2>&1 || true
+      "${CONTAINER_TMP}.browser-profiles.tar.gz" \
+      "${CONTAINER_TMP}.provider-accounts.tar.gz" \
+      "${CONTAINER_TMP}.provider-auth-confirmed.tar.gz" \
+      "${CONTAINER_TMP}.gh-config.tar.gz" \
+      "${CONTAINER_TMP}.plugins.tar.gz" >/dev/null 2>&1 || true
   fi
 }
 trap cleanup_container_tmp EXIT
@@ -169,6 +173,27 @@ if command -v docker >/dev/null 2>&1 && docker ps --format '{{.Names}}' | grep -
     chmod 600 "${BACKUP_DIR}/${BASE_NAME}.browser-profiles.tar.gz" 2>/dev/null || true
   fi
 
+  if docker exec "$CONTAINER_NAME" test -d "${CONTAINER_DATA_DIR}/provider-accounts"; then
+    docker exec "$CONTAINER_NAME" tar -czf "${CONTAINER_TMP}.provider-accounts.tar.gz" -C "$CONTAINER_DATA_DIR" "provider-accounts"
+    docker cp "${CONTAINER_NAME}:${CONTAINER_TMP}.provider-accounts.tar.gz" "${BACKUP_DIR}/${BASE_NAME}.provider-accounts.tar.gz"
+    chmod 600 "${BACKUP_DIR}/${BASE_NAME}.provider-accounts.tar.gz" 2>/dev/null || true
+  fi
+  if docker exec "$CONTAINER_NAME" test -d "${CONTAINER_DATA_DIR}/provider-auth-confirmed"; then
+    docker exec "$CONTAINER_NAME" tar -czf "${CONTAINER_TMP}.provider-auth-confirmed.tar.gz" -C "$CONTAINER_DATA_DIR" "provider-auth-confirmed"
+    docker cp "${CONTAINER_NAME}:${CONTAINER_TMP}.provider-auth-confirmed.tar.gz" "${BACKUP_DIR}/${BASE_NAME}.provider-auth-confirmed.tar.gz"
+    chmod 600 "${BACKUP_DIR}/${BASE_NAME}.provider-auth-confirmed.tar.gz" 2>/dev/null || true
+  fi
+  if docker exec "$CONTAINER_NAME" test -d "${CONTAINER_DATA_DIR}/.config/gh"; then
+    docker exec "$CONTAINER_NAME" tar -czf "${CONTAINER_TMP}.gh-config.tar.gz" -C "$CONTAINER_DATA_DIR" ".config/gh"
+    docker cp "${CONTAINER_NAME}:${CONTAINER_TMP}.gh-config.tar.gz" "${BACKUP_DIR}/${BASE_NAME}.gh-config.tar.gz"
+    chmod 600 "${BACKUP_DIR}/${BASE_NAME}.gh-config.tar.gz" 2>/dev/null || true
+  fi
+  if docker exec "$CONTAINER_NAME" test -d "${CONTAINER_DATA_DIR}/plugins"; then
+    docker exec "$CONTAINER_NAME" tar -czf "${CONTAINER_TMP}.plugins.tar.gz" -C "$CONTAINER_DATA_DIR" "plugins"
+    docker cp "${CONTAINER_NAME}:${CONTAINER_TMP}.plugins.tar.gz" "${BACKUP_DIR}/${BASE_NAME}.plugins.tar.gz"
+    chmod 600 "${BACKUP_DIR}/${BASE_NAME}.plugins.tar.gz" 2>/dev/null || true
+  fi
+
   cleanup_container_tmp
   CONTAINER_TMP=""
 else
@@ -196,6 +221,22 @@ else
       -C "$DATA_DIR" "browser-profiles"
     chmod 600 "${BACKUP_DIR}/${BASE_NAME}.browser-profiles.tar.gz" 2>/dev/null || true
   fi
+  if [ -d "${DATA_DIR}/provider-accounts" ]; then
+    tar -czf "${BACKUP_DIR}/${BASE_NAME}.provider-accounts.tar.gz" -C "$DATA_DIR" "provider-accounts"
+    chmod 600 "${BACKUP_DIR}/${BASE_NAME}.provider-accounts.tar.gz" 2>/dev/null || true
+  fi
+  if [ -d "${DATA_DIR}/provider-auth-confirmed" ]; then
+    tar -czf "${BACKUP_DIR}/${BASE_NAME}.provider-auth-confirmed.tar.gz" -C "$DATA_DIR" "provider-auth-confirmed"
+    chmod 600 "${BACKUP_DIR}/${BASE_NAME}.provider-auth-confirmed.tar.gz" 2>/dev/null || true
+  fi
+  if [ -d "${DATA_DIR}/.config/gh" ]; then
+    tar -czf "${BACKUP_DIR}/${BASE_NAME}.gh-config.tar.gz" -C "$DATA_DIR" ".config/gh"
+    chmod 600 "${BACKUP_DIR}/${BASE_NAME}.gh-config.tar.gz" 2>/dev/null || true
+  fi
+  if [ -d "${DATA_DIR}/plugins" ]; then
+    tar -czf "${BACKUP_DIR}/${BASE_NAME}.plugins.tar.gz" -C "$DATA_DIR" "plugins"
+    chmod 600 "${BACKUP_DIR}/${BASE_NAME}.plugins.tar.gz" 2>/dev/null || true
+  fi
 fi
 
 # Verify non-empty database artifact and build artifact list
@@ -209,7 +250,11 @@ for optional_file in \
   "${OUT_FILE}.vault-key" \
   "${BASE_NAME}.workspace.tar.gz" \
   "${BASE_NAME}.cli-home.tar.gz" \
-  "${BASE_NAME}.browser-profiles.tar.gz"; do
+  "${BASE_NAME}.browser-profiles.tar.gz" \
+  "${BASE_NAME}.provider-accounts.tar.gz" \
+  "${BASE_NAME}.provider-auth-confirmed.tar.gz" \
+  "${BASE_NAME}.gh-config.tar.gz" \
+  "${BASE_NAME}.plugins.tar.gz"; do
   if [ -f "${BACKUP_DIR}/${optional_file}" ]; then
     sha_targets+=("${optional_file}")
   fi
@@ -266,7 +311,11 @@ if [ "$KEEP_COUNT" -gt 0 ]; then
       "${old_backup}.sha256" \
       "${base}.workspace.tar.gz" \
       "${base}.cli-home.tar.gz" \
-      "${base}.browser-profiles.tar.gz"
+      "${base}.browser-profiles.tar.gz" \
+      "${base}.provider-accounts.tar.gz" \
+      "${base}.provider-auth-confirmed.tar.gz" \
+      "${base}.gh-config.tar.gz" \
+      "${base}.plugins.tar.gz"
   done
   (ls -1t "${BACKUP_DIR}"/sapbot-backup-*.bundle.tar.gz.enc 2>/dev/null || true) | tail -n +"$((KEEP_COUNT + 1))" | while IFS= read -r old_enc; do
     rm -f -- "$old_enc" "${old_enc}.sha256"

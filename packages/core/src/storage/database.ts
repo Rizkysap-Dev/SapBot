@@ -342,6 +342,7 @@ export class SapBotDatabase {
     this.#db.exec("PRAGMA synchronous = NORMAL;");
     this.#db.exec("PRAGMA foreign_keys = ON;");
     this.#db.exec("PRAGMA busy_timeout = 5000;");
+    this.#db.exec("PRAGMA journal_size_limit = 67108864;");
 
     this.#db.exec(`
       CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -355,6 +356,13 @@ export class SapBotDatabase {
       version: number;
     }>;
     const applied = new Set(appliedRows.map((row) => row.version));
+    const maxKnownVersion = MIGRATIONS.reduce((max, migration) => Math.max(max, migration.version), 0);
+    const maxAppliedVersion = appliedRows.reduce((max, row) => Math.max(max, row.version), 0);
+    if (maxAppliedVersion > maxKnownVersion) {
+      throw new Error(
+        `Database schema version ${maxAppliedVersion} is newer than this SapBot build supports (${maxKnownVersion}). Upgrade the server image instead of rolling back to an older release.`,
+      );
+    }
 
     for (const migration of MIGRATIONS) {
       if (applied.has(migration.version)) continue;
@@ -604,9 +612,23 @@ export class SapBotDatabase {
     }
   }
 
+  checkpointWal(): void {
+    try {
+      this.#db.exec("PRAGMA wal_checkpoint(PASSIVE);");
+      this.#db.exec("PRAGMA optimize;");
+    } catch {
+      // Best-effort during periodic maintenance.
+    }
+  }
+
   close(): void {
     this.#isClosing = true;
     this.#closeReadPool();
+    try {
+      this.#db.exec("PRAGMA wal_checkpoint(TRUNCATE);");
+    } catch {
+      // Ignore checkpoint failures on already-closed or in-memory databases.
+    }
     try {
       this.#db.close();
     } catch {
@@ -698,6 +720,11 @@ export class SapBotDatabase {
     mailboxDeleted: number;
     waitsDeleted: number;
     auditLogsDeleted: number;
+    heartbeatEventsDeleted: number;
+    watchdogAlertsDeleted: number;
+    clientReceiptsDeleted: number;
+    swarmSessionsDeleted: number;
+    governanceDraftsDeleted: number;
   } {
     const cutoffIso = new Date(Date.now() - Math.max(1, maxAgeDays) * 86_400_000).toISOString();
     const longCutoffIso = new Date(Date.now() - Math.max(30, maxAgeDays) * 86_400_000).toISOString();
@@ -783,6 +810,73 @@ export class SapBotDatabase {
         )
         .run(longCutoffIso, keep);
       const auditLogsDeleted = this.#auditStore.prune(Math.max(90, maxAgeDays), 5000);
+      const heartbeatRes = this.#db
+        .prepare(
+          `DELETE FROM heartbeat_events
+           WHERE created_at < ?
+             AND id NOT IN (
+               SELECT id FROM heartbeat_events
+               ORDER BY created_at DESC
+               LIMIT ?
+             )`,
+        )
+        .run(longCutoffIso, keep);
+      const watchdogRes = this.#db
+        .prepare(
+          `DELETE FROM watchdog_alerts
+           WHERE resolved_at IS NOT NULL
+             AND resolved_at < ?
+             AND id NOT IN (
+               SELECT id FROM watchdog_alerts
+               WHERE resolved_at IS NOT NULL
+               ORDER BY resolved_at DESC
+               LIMIT ?
+             )`,
+        )
+        .run(longCutoffIso, keep);
+      const receiptsRes = this.#db
+        .prepare(
+          `DELETE FROM client_message_receipts
+           WHERE operation_id NOT IN (
+             SELECT operation_id FROM client_message_receipts
+             ORDER BY rowid DESC
+             LIMIT ?
+           )
+           AND (
+             message_id IS NULL
+             OR message_id IN (SELECT id FROM messages WHERE created_at < ?)
+           )`,
+        )
+        .run(keep, longCutoffIso);
+      const swarmRes = this.#db
+        .prepare(
+          `DELETE FROM swarm_sessions
+           WHERE status != 'running'
+             AND COALESCE(completed_at, created_at) < ?
+             AND id NOT IN (
+               SELECT id FROM swarm_sessions
+               WHERE status != 'running'
+               ORDER BY COALESCE(completed_at, created_at) DESC
+               LIMIT ?
+             )`,
+        )
+        .run(longCutoffIso, keep);
+      const draftsRes = this.#db
+        .prepare(
+          `DELETE FROM agent_governance_drafts
+           WHERE (
+             status != 'pending'
+             OR expires_at < ?
+           )
+             AND COALESCE(resolved_at, expires_at, created_at) < ?
+             AND id NOT IN (
+               SELECT id FROM agent_governance_drafts
+               WHERE status != 'pending' OR expires_at < ?
+               ORDER BY COALESCE(resolved_at, expires_at, created_at) DESC
+               LIMIT ?
+             )`,
+        )
+        .run(new Date().toISOString(), longCutoffIso, new Date().toISOString(), keep);
       return {
         queueDeleted: Number(queueRes.changes ?? 0),
         deliveriesDeleted: Number(deliveriesRes.changes ?? 0),
@@ -791,6 +885,11 @@ export class SapBotDatabase {
         mailboxDeleted: Number(mailboxRes.changes ?? 0),
         waitsDeleted: Number(waitsRes.changes ?? 0),
         auditLogsDeleted,
+        heartbeatEventsDeleted: Number(heartbeatRes.changes ?? 0),
+        watchdogAlertsDeleted: Number(watchdogRes.changes ?? 0),
+        clientReceiptsDeleted: Number(receiptsRes.changes ?? 0),
+        swarmSessionsDeleted: Number(swarmRes.changes ?? 0),
+        governanceDraftsDeleted: Number(draftsRes.changes ?? 0),
       };
     });
   }
@@ -925,12 +1024,16 @@ export class SapBotDatabase {
   }
 
   updateServerSettings(patch: Partial<ServerSettings>): ServerSettings {
+    const previous = this.getServerSettings();
     const merged = ServerSettingsSchema.parse({
-      ...this.getServerSettings(),
+      ...previous,
       ...patch,
     });
     const { auditLogs: _omitAuditLogs, ...persisted } = merged;
     this.setSetting("server_settings", JSON.stringify(persisted));
+    if (previous.timezone !== merged.timezone) {
+      this.#automationStore.rescheduleEnabledRoutines();
+    }
     return {
       ...merged,
       auditLogs: this.#auditStore.list({ limit: 200 }).logs,
@@ -3245,6 +3348,10 @@ export class SapBotDatabase {
 
   listWorkflowRuns(workflowId?: string): WorkflowRun[] {
     return this.#automationStore.listWorkflowRuns(workflowId);
+  }
+
+  listRunningWorkflowRuns(): WorkflowRun[] {
+    return this.#automationStore.listRunningWorkflowRuns();
   }
 
   getRunSnapshot(id: string): { wf: Workflow; triggerNodeId?: string } | null {

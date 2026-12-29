@@ -288,6 +288,45 @@ export class VaultStore {
     this.#vaultMasterKey = null;
   }
 
+  #databaseHasEncryptedVaultMaterial(): boolean {
+    try {
+      const check = this.#db.prepare("SELECT value FROM settings WHERE key = ?").get(BACKUP_KEY_CHECK) as
+        | { value?: string }
+        | undefined;
+      if (check?.value) return true;
+    } catch {
+      // Table may not exist during first-boot setup.
+    }
+    try {
+      const sample = this.#db.prepare("SELECT 1 AS present FROM vault_items LIMIT 1").get() as
+        | { present?: number }
+        | undefined;
+      if (sample) return true;
+    } catch {
+      // Table may not exist during first-boot setup.
+    }
+    return false;
+  }
+
+  #refuseReplacementVaultKey(reason: string): never {
+    throw new Error(
+      `${reason} Restore the matching vault key from backup. SapBot will not generate a replacement key that would make existing encrypted data unreadable.`,
+    );
+  }
+
+  #assertCanCreateVaultKey(keyFilePath: string | null): void {
+    if (keyFilePath && existsSync(keyFilePath)) {
+      this.#refuseReplacementVaultKey(
+        `Vault master key file already exists at ${keyFilePath} but could not be used.`,
+      );
+    }
+    if (this.#databaseHasEncryptedVaultMaterial()) {
+      this.#refuseReplacementVaultKey(
+        "Vault master key is missing, but this database already contains encrypted vault data.",
+      );
+    }
+  }
+
   getMasterKey(): Buffer {
     if (this.#vaultMasterKey) {
       return this.#vaultMasterKey;
@@ -329,6 +368,9 @@ export class VaultStore {
           this.#vaultMasterKey = migrated;
           return migrated;
         }
+        this.#refuseReplacementVaultKey(
+          `Vault master key file at ${keyFilePath} is present but corrupt or encrypted.`,
+        );
       }
 
       if (legacyHex && /^[0-9a-fA-F]{64}$/.test(legacyHex)) {
@@ -339,6 +381,7 @@ export class VaultStore {
         return migrated;
       }
 
+      this.#assertCanCreateVaultKey(keyFilePath);
       const generated = randomBytes(32);
       this.#setSetting(VAULT_MASTER_KEY_SEALED_SETTING, this.#vaultKeyProtector.protect(generated));
       this.#vaultMasterKey = generated;
@@ -366,6 +409,9 @@ export class VaultStore {
         this.#vaultMasterKey = key;
         return key;
       }
+      this.#refuseReplacementVaultKey(
+        `Vault master key file at ${keyFilePath} is present but corrupt or encrypted.`,
+      );
     }
 
     if (legacyHex && /^[0-9a-fA-F]{64}$/.test(legacyHex)) {
@@ -379,6 +425,7 @@ export class VaultStore {
       return migrated;
     }
 
+    this.#assertCanCreateVaultKey(keyFilePath);
     const generated = randomBytes(32);
     if (keyFilePath) {
       writeFileSync(keyFilePath, `${generated.toString("hex")}\n`, { encoding: "utf8", mode: 0o600 });

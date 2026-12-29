@@ -7,6 +7,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Fixed
+- Docker VPS images now persist CLI home files, SSH/GnuPG material, and Playwright browsers on the data volume, and the entrypoint fails fast when the data directory is not writable.
+- Vault startup refuses to replace a corrupt or missing master key when encrypted vault data already exists. Docker restore stops the container, repairs staging ownership, then imports offline.
+- Server timers, shutdown, SQLite WAL checkpoints, and transient-row pruning now fail closed and keep running databases from stalling after long uptime.
+- Watchdog recovery aborts stalled workflow controllers, and routine plus Daily Brief schedules follow a changed server timezone.
 - GitHub browser login through `gh` now keeps the CLI session instead of freezing an 8-hour token as a static PAT. Disconnect marks SapBot as opted out without logging out a developer's personal `gh` CLI session.
 - GitHub device-flow tokens store refresh metadata, honor `slow_down` polling, and CLI list failures now surface classified errors instead of empty results.
 - Google Workspace, LinkedIn, and MCP OAuth refresh now survive disconnect races, persist terminal auth failures, and clear stale account identity on reconnect. Local Desktop OAuth keeps the registered loopback redirect ports, and MCP OAuth no longer requests unadvertised or oversized scope lists.

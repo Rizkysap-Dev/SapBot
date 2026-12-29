@@ -155,6 +155,14 @@ export class RoutineWorkflowService {
     return count;
   }
 
+  abortWorkflowRun(runId: string): boolean {
+    const active = this.activeWorkflowRuns.get(runId);
+    if (!active) return false;
+    active.controller.abort();
+    this.activeWorkflowRuns.delete(runId);
+    return true;
+  }
+
   pruneStaleWebhookReplayCache(cutoffMs: number): void {
     for (const [key, ts] of this.webhookReplayCache.entries()) {
       if (ts < cutoffMs) {
@@ -507,6 +515,8 @@ export class RoutineWorkflowService {
             }
           });
       }
+    } catch (err) {
+      console.error("[SapBot] Routine tick failed:", err);
     } finally {
       this.tickingRoutines = false;
     }

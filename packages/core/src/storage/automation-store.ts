@@ -98,6 +98,18 @@ export class AutomationStore {
     return row ? mapRoutineRow(row) : null;
   }
 
+  rescheduleEnabledRoutines(): void {
+    const tz = this.#deps.getTimezone();
+    const rows = this.#db
+      .prepare("SELECT * FROM routines WHERE enabled = 1")
+      .all() as unknown as RoutineRow[];
+    const update = this.#db.prepare("UPDATE routines SET next_run_at = ? WHERE id = ?");
+    for (const row of rows) {
+      const nextRun = computeNextRunIso(row.cron_expression ?? null, row.interval_minutes, new Date(), tz);
+      update.run(nextRun, row.id);
+    }
+  }
+
   listDueRoutines(referenceIso: string): RoutineItem[] {
     const rows = this.#db
       .prepare(
@@ -502,6 +514,13 @@ export class AutomationStore {
       : (this.#db
           .prepare("SELECT * FROM workflow_runs ORDER BY started_at DESC LIMIT 50")
           .all() as unknown as WorkflowRunRow[]);
+    return rows.map(mapWorkflowRunRow);
+  }
+
+  listRunningWorkflowRuns(): WorkflowRun[] {
+    const rows = this.#db
+      .prepare("SELECT * FROM workflow_runs WHERE status = 'running' ORDER BY started_at ASC")
+      .all() as unknown as WorkflowRunRow[];
     return rows.map(mapWorkflowRunRow);
   }
 
