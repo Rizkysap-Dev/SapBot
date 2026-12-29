@@ -216,7 +216,7 @@ function ChannelMessageAttachments({
             aria-label={t(`Preview ${att.name}`, `Pratinjau ${att.name}`)}
             className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 font-mono text-[11px] transition hover:brightness-110 ${
               isUser
-                ? "border-white/20 bg-black/25 text-[color:var(--k3-text-primary)]"
+                ? "border-[var(--k3-border-subtle)] bg-[var(--k3-bg-elevated)] text-[color:var(--k3-text-primary)]"
                 : "k3-surface k3-row-hover text-[color:var(--k3-text-primary)]"
             }`}
           >
@@ -3318,8 +3318,8 @@ export function ChannelWorkspaceView({
                 </div>
               )}
               {loadFailed && messages.length === 0 ? (
-                <div className="mx-auto mt-10 flex max-w-md flex-col items-center gap-3 rounded-2xl border border-rose-500/35 bg-rose-950/25 p-6 text-center text-xs">
-                  <p className="font-semibold text-rose-200">
+                <div className="mx-auto mt-10 flex max-w-md flex-col items-center gap-3 rounded-2xl border border-rose-500/35 bg-rose-500/10 p-6 text-center text-xs">
+                  <p className="font-semibold text-[var(--k3-text-primary)]">
                     {t(
                       "Could not load channel messages right now.",
                       "Belum bisa memuat pesan kanal saat ini.",

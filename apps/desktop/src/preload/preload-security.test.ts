@@ -206,4 +206,202 @@ describe("Desktop IPC origin & preload sandbox parity", () => {
       );
     }
   });
+
+  it("unlocks the remote admin session with the prompted PIN before retrying bundle export/import", async () => {
+    if (!existsSync(PRELOAD_BUNDLE_PATH)) {
+      assert.notEqual(process.env.SAPBOT_REQUIRE_PRELOAD, "1", "Required desktop preload was not built");
+      return;
+    }
+
+    const bundleSource = readFileSync(PRELOAD_BUNDLE_PATH, "utf8");
+
+    const loadPreload = (
+      invokeImpl: (channel: string, ...args: unknown[]) => Promise<unknown>,
+    ): {
+      remote: {
+        setAdminPinPrompter: (
+          handler: (ctx: {
+            profileId: string;
+            profileName: string;
+            method: string;
+            path: string;
+            error: string;
+          }) => Promise<{ pin: string; saveToProfile?: boolean } | null>,
+        ) => () => void;
+        exportBundleFile: () => Promise<{ ok: boolean; filePath: string | null }>;
+        importBundleFile: () => Promise<unknown>;
+      };
+    } => {
+      const exposedState: { api: Record<string, unknown> | null } = { api: null };
+      const mockElectron = {
+        contextBridge: {
+          exposeInMainWorld(_name: string, api: Record<string, unknown>) {
+            exposedState.api = api;
+          },
+        },
+        ipcRenderer: {
+          invoke(channel: string, ...args: unknown[]) {
+            return invokeImpl(channel, ...args);
+          },
+          on() {
+            return mockElectron.ipcRenderer;
+          },
+          removeListener() {
+            return mockElectron.ipcRenderer;
+          },
+        },
+      };
+      const moduleObj: { exports: unknown } = { exports: {} };
+      const context = vm.createContext({
+        module: moduleObj,
+        exports: moduleObj.exports,
+        require: (specifier: string) => {
+          if (specifier === "electron") return mockElectron;
+          throw new Error(`Disallowed preload require("${specifier}")`);
+        },
+        __filename: PRELOAD_BUNDLE_PATH,
+        __dirname: path.dirname(PRELOAD_BUNDLE_PATH),
+        console,
+        Buffer,
+        URL,
+        URLSearchParams,
+        TextEncoder,
+        TextDecoder,
+        AbortController,
+        AbortSignal,
+        setTimeout,
+        clearTimeout,
+        setInterval,
+        clearInterval,
+        fetch: async () => {
+          throw new Error("Unexpected preload startup fetch");
+        },
+        WebSocket: class {},
+      });
+      vm.runInContext(bundleSource, context, { filename: PRELOAD_BUNDLE_PATH, timeout: 3000 });
+      const exposedApi = exposedState.api;
+      assert.ok(exposedApi && typeof exposedApi.remote === "object");
+      return exposedApi as unknown as {
+        remote: {
+          setAdminPinPrompter: (
+            handler: (ctx: {
+              profileId: string;
+              profileName: string;
+              method: string;
+              path: string;
+              error: string;
+            }) => Promise<{ pin: string; saveToProfile?: boolean } | null>,
+          ) => () => void;
+          exportBundleFile: () => Promise<{ ok: boolean; filePath: string | null }>;
+          importBundleFile: () => Promise<unknown>;
+        };
+      };
+    };
+
+    for (const kind of ["export", "import"] as const) {
+      const targetChannel =
+        kind === "export" ? IPC_CHANNELS.remoteExportBundleFile : IPC_CHANNELS.remoteImportBundleFile;
+      const calls: Array<{ channel: string; args: unknown[] }> = [];
+      let bundleAttempts = 0;
+
+      const api = loadPreload(async (channel, ...args) => {
+        calls.push({ channel, args });
+        if (channel === IPC_CHANNELS.remoteConnectionGetState) {
+          return {
+            activeServerId: "srv-1",
+            activeProfile: { id: "srv-1", name: "Prod VPS" },
+            descriptor: { name: "Prod VPS" },
+            profiles: [],
+          };
+        }
+        if (channel === targetChannel) {
+          bundleAttempts += 1;
+          if (bundleAttempts === 1) {
+            throw new Error("Admin PIN required to transfer bundle.");
+          }
+          return kind === "export" ? { ok: true, filePath: "/tmp/out.zip" } : { imported: true };
+        }
+        if (channel === IPC_CHANNELS.remoteHttpRequest) {
+          const req = args[0] as { method?: string; path?: string; body?: { pin?: string } };
+          assert.equal(req.method, "POST");
+          assert.equal(req.path, "/api/admin/unlock");
+          assert.equal(req.body?.pin, "654321");
+          return {
+            unlocked: true,
+            expiresAt: new Date(Date.now() + 60_000).toISOString(),
+            remainingSeconds: 60,
+            comfortLevel: "balanced",
+            ttlMinutes: 30,
+            adminPinConfigured: true,
+          };
+        }
+        return undefined;
+      });
+
+      api.remote.setAdminPinPrompter(async (ctx) => {
+        assert.equal(ctx.profileId, "srv-1");
+        assert.equal(ctx.profileName, "Prod VPS");
+        return { pin: "  654321  " };
+      });
+
+      const res =
+        kind === "export" ? await api.remote.exportBundleFile() : await api.remote.importBundleFile();
+      assert.ok(res);
+      const relevant = calls
+        .map((c) => c.channel)
+        .filter((ch) => ch === targetChannel || ch === IPC_CHANNELS.remoteHttpRequest);
+      assert.deepEqual(relevant, [targetChannel, IPC_CHANNELS.remoteHttpRequest, targetChannel]);
+
+      // Abort without retrying when unlockAdminSession throws an error (e.g., invalid PIN).
+      let failAttempts = 0;
+      const apiReject = loadPreload(async (channel) => {
+        if (channel === IPC_CHANNELS.remoteConnectionGetState) {
+          return { activeServerId: "srv-1", activeProfile: { id: "srv-1", name: "Prod VPS" }, profiles: [] };
+        }
+        if (channel === targetChannel) {
+          failAttempts += 1;
+          throw new Error("Admin PIN required");
+        }
+        if (channel === IPC_CHANNELS.remoteHttpRequest) {
+          throw new Error("Invalid Admin PIN.");
+        }
+        return undefined;
+      });
+      apiReject.remote.setAdminPinPrompter(async () => ({ pin: "000000" }));
+      await assert.rejects(
+        () => (kind === "export" ? apiReject.remote.exportBundleFile() : apiReject.remote.importBundleFile()),
+        /Invalid Admin PIN/,
+      );
+      assert.equal(failAttempts, 1);
+
+      // Abort without retrying when unlockAdminSession resolves with unlocked: false.
+      let lockedAttempts = 0;
+      const apiLocked = loadPreload(async (channel) => {
+        if (channel === IPC_CHANNELS.remoteConnectionGetState) {
+          return { activeServerId: "srv-1", activeProfile: { id: "srv-1", name: "Prod VPS" }, profiles: [] };
+        }
+        if (channel === targetChannel) {
+          lockedAttempts += 1;
+          throw new Error("Admin PIN required");
+        }
+        if (channel === IPC_CHANNELS.remoteHttpRequest) {
+          return {
+            unlocked: false,
+            expiresAt: null,
+            remainingSeconds: 0,
+            comfortLevel: "strict",
+            ttlMinutes: 0,
+            adminPinConfigured: true,
+          };
+        }
+        return undefined;
+      });
+      apiLocked.remote.setAdminPinPrompter(async () => ({ pin: "654321" }));
+      await assert.rejects(
+        () => (kind === "export" ? apiLocked.remote.exportBundleFile() : apiLocked.remote.importBundleFile()),
+        /Failed to unlock admin session/,
+      );
+      assert.equal(lockedAttempts, 1);
+    }
+  });
 });

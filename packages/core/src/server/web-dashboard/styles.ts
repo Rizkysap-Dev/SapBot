@@ -349,7 +349,7 @@ html[data-theme="light"] .role-sky { color: #0369a1; }
 
 /* Auth View V2 (Editorial Calm Centered) */
 .auth-wrap {
-  min-height: 100vh;
+  min-height: 100dvh;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -500,7 +500,7 @@ html[data-theme="light"] .role-sky { color: #0369a1; }
 .console-layout {
   display: flex;
   flex-direction: column;
-  height: 100vh;
+  height: 100dvh;
   overflow: hidden;
   position: relative;
   background-color: var(--k3-bg-sidebar);
@@ -931,7 +931,7 @@ html[data-theme="light"] .alert-estop {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  max-height: calc(100vh - 180px);
+  max-height: calc(100dvh - 180px);
   overflow-y: auto;
   overscroll-behavior: contain;
 }
@@ -959,7 +959,7 @@ html[data-theme="light"] .alert-estop {
   border: 1px solid var(--k3-border-subtle);
   border-radius: var(--radius-pane);
   overflow: hidden;
-  height: calc(100vh - 184px);
+  height: calc(100dvh - 184px);
   box-shadow: var(--k3-specular-top);
 }
 .chat-toolbar {
@@ -1295,15 +1295,20 @@ html[data-theme="light"] .alert-estop {
   .mobile-only { display: inline-flex; }
   .bottom-dock { display: none; }
   .mobile-dock { display: grid; }
-  .topbar { padding: 0 14px; height: 52px; }
+  .topbar { padding: 0 10px; height: 52px; gap: 8px; overflow: hidden; }
   .topbar-page-title { display: none; }
+  .topbar-host { display: none; }
+  .topbar-brand span { display: none; }
+  .topbar-actions { flex-shrink: 0; margin-left: auto; }
+  #ws-badge { display: none; }
+  .estop-combo { flex-shrink: 0; }
   .panel {
     padding: 16px 14px calc(94px + env(safe-area-inset-bottom, 0px));
   }
   .approvals-strip { margin: 10px 14px 0; }
   .split-grid { grid-template-columns: 1fr; }
   .list-col { max-height: 170px; }
-  .chat-shell { height: calc(100vh - 210px); }
+  .chat-shell { height: calc(100dvh - 210px); }
 }
 
 /* Stage 2 — Overview Editorial Layout, Live Inspector, Schedule Drawer, Chat & Channels V2 */

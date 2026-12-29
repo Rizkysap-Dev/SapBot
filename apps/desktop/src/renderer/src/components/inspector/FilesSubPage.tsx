@@ -211,7 +211,7 @@ export function FilesSubPage({
                               setWorktreeBusyBranch(null);
                             }
                           }}
-                          className="inline-flex items-center gap-1 rounded border border-rose-500/50 bg-rose-500/25 px-2 py-0.5 text-[10.5px] font-semibold text-rose-200 hover:bg-rose-500/35 disabled:opacity-50"
+                          className="inline-flex items-center gap-1 rounded border border-rose-500/50 bg-rose-500/15 px-2 py-0.5 text-[10.5px] font-semibold text-[var(--k3-text-primary)] hover:bg-rose-500/25 disabled:opacity-50"
                         >
                           {t("Confirm Discard", "Konfirmasi Buang")}
                         </button>

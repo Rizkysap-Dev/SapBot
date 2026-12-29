@@ -138,6 +138,7 @@ const openedUrls: string[] = [];
 mock.module("react-native", () => ({
   Platform: { OS: "ios" },
   Alert: {},
+  AppState: { addEventListener: () => ({ remove: noop }) },
   Linking: {
     openURL: async (url: string) => {
       openedUrls.push(url);
@@ -541,7 +542,9 @@ const styles = new Proxy(
 ) as unknown as import("../src/styles/settingsStyles").SettingsStyles;
 
 function findButton(fragment: string, index = 0): RecordedPressable {
-  const matches = recorded.pressables.filter((p) => p.label.includes(fragment));
+  const matches = recorded.pressables.filter((p) =>
+    fragment === "Config" ? p.label === "Config" || p.label === "Atur" : p.label.includes(fragment),
+  );
   const found = matches[index];
   if (!found) {
     throw new Error(

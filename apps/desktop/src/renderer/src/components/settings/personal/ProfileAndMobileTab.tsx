@@ -1796,7 +1796,7 @@ export function ServerSecurityAccessSection({
                                 })
                                 .finally(() => setBusyDeviceAction(null));
                             }}
-                            className="rounded-lg border border-emerald-500/40 bg-emerald-950/40 px-2.5 py-1 text-[11px] font-semibold text-emerald-200 hover:bg-emerald-900/50 disabled:opacity-50"
+                            className="rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-1 text-[11px] font-semibold text-[var(--k3-text-primary)] hover:bg-emerald-500/25 disabled:opacity-50"
                           >
                             {isBusy ? "..." : t("Approve", "Setujui")}
                           </button>

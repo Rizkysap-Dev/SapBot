@@ -7,6 +7,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Fixed
+- Hosted Web Console now stages attachments from the host `path`/`name` fields, reconnects WebSocket after heartbeat or sequence gaps, and keeps ESTOP visible on mobile viewports.
+- Desktop Local/Remote switches ignore stale reloads, Remote bundle export/import prompts for the Admin PIN, and Light Mode contrast is restored on ESTOP, error, and attachment surfaces.
+- Mobile OAuth polling survives transient failures, Private LAN HTTP 403 no longer revokes the session, and Skill Review archive requires the session Admin PIN.
 - WhatsApp sessions now serialize credential writes, time out version lookup, and handle logout, conflict, and restart disconnects without corrupting pairing state.
 - Telegram polling no longer rewinds completed offsets, reports handler failures through outbound retry, and stops retrying rejected bot tokens.
 - Discord resume state is cleared on invalid sessions, and Discord plus Slack reconnect automatically after token rotation.

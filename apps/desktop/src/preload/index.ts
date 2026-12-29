@@ -732,8 +732,74 @@ const remoteControlApi: SapBotRemoteControlApi = {
       body: all ? { all: true } : {},
     })) as AdminUnlockStatus;
   },
-  exportBundleFile: () => ipcRenderer.invoke(IPC_CHANNELS.remoteExportBundleFile),
-  importBundleFile: () => ipcRenderer.invoke(IPC_CHANNELS.remoteImportBundleFile),
+  exportBundleFile: async () => {
+    try {
+      return await ipcRenderer.invoke(IPC_CHANNELS.remoteExportBundleFile);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (!/admin pin/i.test(msg) || !adminPinPrompter) throw err;
+      preloadSessionAdminPin = null;
+      const state = await remoteControlApi.getConnectionState().catch(() => null);
+      const profileId = state?.activeProfile?.id ?? (activeServerId !== "local" ? activeServerId : "remote");
+      const profileName = state?.activeProfile?.name ?? state?.descriptor?.name ?? "Remote VPS";
+      const result = await adminPinPrompter({
+        profileId,
+        profileName,
+        method: "GET",
+        path: "/api/bundle/export",
+        error: msg,
+      });
+      if (!result?.pin?.trim()) throw err;
+      const cleanPin = result.pin.trim();
+      if (!remoteControlApi.unlockAdminSession) {
+        throw new Error("Admin session unlock is unavailable.");
+      }
+      const unlockStatus = await remoteControlApi.unlockAdminSession(cleanPin);
+      if (!unlockStatus?.unlocked) {
+        throw new Error("Failed to unlock admin session with the provided Admin PIN.");
+      }
+      if (result.saveToProfile && state?.activeProfile?.id) {
+        await remoteControlApi
+          .updateProfile({ id: state.activeProfile.id, adminPin: cleanPin })
+          .catch(() => {});
+      }
+      return await ipcRenderer.invoke(IPC_CHANNELS.remoteExportBundleFile);
+    }
+  },
+  importBundleFile: async () => {
+    try {
+      return await ipcRenderer.invoke(IPC_CHANNELS.remoteImportBundleFile);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (!/admin pin/i.test(msg) || !adminPinPrompter) throw err;
+      preloadSessionAdminPin = null;
+      const state = await remoteControlApi.getConnectionState().catch(() => null);
+      const profileId = state?.activeProfile?.id ?? (activeServerId !== "local" ? activeServerId : "remote");
+      const profileName = state?.activeProfile?.name ?? state?.descriptor?.name ?? "Remote VPS";
+      const result = await adminPinPrompter({
+        profileId,
+        profileName,
+        method: "POST",
+        path: "/api/bundle/import",
+        error: msg,
+      });
+      if (!result?.pin?.trim()) throw err;
+      const cleanPin = result.pin.trim();
+      if (!remoteControlApi.unlockAdminSession) {
+        throw new Error("Admin session unlock is unavailable.");
+      }
+      const unlockStatus = await remoteControlApi.unlockAdminSession(cleanPin);
+      if (!unlockStatus?.unlocked) {
+        throw new Error("Failed to unlock admin session with the provided Admin PIN.");
+      }
+      if (result.saveToProfile && state?.activeProfile?.id) {
+        await remoteControlApi
+          .updateProfile({ id: state.activeProfile.id, adminPin: cleanPin })
+          .catch(() => {});
+      }
+      return await ipcRenderer.invoke(IPC_CHANNELS.remoteImportBundleFile);
+    }
+  },
   pullFullBackupToLocal: async (input) => {
     const initialPin = input?.adminPin?.trim() || undefined;
     try {

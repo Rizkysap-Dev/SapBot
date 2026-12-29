@@ -1451,7 +1451,7 @@ export function WindowPagesView({
                           </div>
                           {quotaPct !== null && (
                             <div className="mt-1.5">
-                              <div className="flex items-center justify-between text-[10px] text-amber-300">
+                              <div className="flex items-center justify-between text-[10px] text-[var(--k3-warn)]">
                                 <span>
                                   {acc.quotaWindowMinutes && acc.quotaWindowMinutes <= 360
                                     ? t(

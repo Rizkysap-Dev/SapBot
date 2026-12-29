@@ -129,6 +129,10 @@ mock.module("react-native", () => ({
   },
 }));
 
+mock.module("../src/context/HostContext", () => ({
+  useHost: () => ({ sessionAdminPin: "123456" }),
+}));
+
 mock.module("../src/i18n", () => ({
   useI18n: () => ({ language: "en", strings: {}, t: (s: string) => s }),
 }));

@@ -714,12 +714,11 @@ export function HostProvider({ children }: PropsWithChildren) {
       if (!activeClient) return;
       void (async () => {
         // Probe the current connection first. Repeated failures trigger route discovery.
+        activeClient.nudgeWebSocket();
         if (connectionStateRef.current === "connected") {
           await refreshAgents().catch(() => {});
           if (clientRef.current !== activeClient) return;
           await Promise.allSettled([refreshInteractions(), refreshGovernanceDrafts()]);
-          if (clientRef.current !== activeClient) return;
-          activeClient.nudgeWebSocket();
         } else if (!(connectionStateRef.current === "error" && authErrorRef.current)) {
           setWsReconnectKey((k) => k + 1);
         }

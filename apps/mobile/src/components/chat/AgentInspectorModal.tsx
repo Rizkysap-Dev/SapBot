@@ -11,6 +11,7 @@ import type {
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import type { SapBotMobileClient } from "../../client";
+import { useHost } from "../../context/HostContext";
 import { useI18n } from "../../i18n";
 import { useHorizonPalette } from "../../theme";
 import { KeyboardSheetModal } from "../KeyboardSheetModal";
@@ -26,6 +27,7 @@ type InspectorTab = "memories" | "skills" | "permissions" | "models";
 
 export function AgentInspectorModal({ visible, agent, client, onClose }: AgentInspectorModalProps) {
   const palette = useHorizonPalette();
+  const { sessionAdminPin } = useHost();
   const { language } = useI18n();
   const tr = (en: string, id: string) => (language === "id" ? id : en);
 
@@ -614,6 +616,7 @@ export function AgentInspectorModal({ visible, agent, client, onClose }: AgentIn
                 >
                   <Text style={{ color: palette.text, fontSize: 11 }}>
                     {pair.leftName} ↔ {pair.rightName} · {pair.overlapPercent}% overlap
+                    {pair.leftSlug || pair.rightSlug ? ` · ${pair.leftSlug} / ${pair.rightSlug}` : ""}
                   </Text>
                 </Pressable>
               ))}
@@ -625,8 +628,8 @@ export function AgentInspectorModal({ visible, agent, client, onClose }: AgentIn
                   <Text style={{ color: palette.textSecondary, fontSize: 11 }}>
                     {tr("Archive", "Arsipkan")}: {mergePreview.archiveName}
                   </Text>
-                  {mergePreview.diffLines.slice(0, 4).map((line) => (
-                    <Text key={line} style={{ color: palette.textMuted, fontSize: 10 }}>
+                  {mergePreview.diffLines.slice(0, 4).map((line, idx) => (
+                    <Text key={`${idx}-${line}`} style={{ color: palette.textMuted, fontSize: 10 }}>
                       {line}
                     </Text>
                   ))}
@@ -639,11 +642,14 @@ export function AgentInspectorModal({ visible, agent, client, onClose }: AgentIn
                         if (!client) return;
                         setReviewBusy(true);
                         void client
-                          .confirmSkillMerge({
-                            keepPath: mergePreview.keepPath,
-                            archivePath: mergePreview.archivePath,
-                            confirm: true,
-                          })
+                          .confirmSkillMerge(
+                            {
+                              keepPath: mergePreview.keepPath,
+                              archivePath: mergePreview.archivePath,
+                              confirm: true,
+                            },
+                            sessionAdminPin || undefined,
+                          )
                           .then(async () => {
                             setMergePreview(null);
                             await loadData();
