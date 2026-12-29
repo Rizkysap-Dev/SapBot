@@ -62,6 +62,11 @@ export interface WebSearchResultItem {
   score?: number;
 }
 
+export interface WebSearchProviderHealth {
+  provider: ConcreteWebSearchProvider;
+  configured: boolean;
+}
+
 export interface WebSearchResponse {
   query: string;
   providerUsed: ConcreteWebSearchProvider;
@@ -71,6 +76,9 @@ export interface WebSearchResponse {
   fallbackFrom?: string;
   answer?: string;
   results: WebSearchResultItem[];
+  providerHealth: WebSearchProviderHealth[];
+  conclusionAllowed: boolean;
+  hint?: string;
 }
 
 export interface WebSearchFetchResult {
@@ -159,6 +167,8 @@ export interface DeepResearchResponse {
   };
   failedQueries: DeepResearchFailedQuery[];
   queryAttempts: DeepResearchQueryAttemptSummary[];
+  conclusionAllowed: boolean;
+  hint?: string;
 }
 
 const AUTO_PROVIDER_PRIORITY: readonly ConcreteWebSearchProvider[] = [
@@ -1001,11 +1011,20 @@ async function runSingleProviderSearch(
   return await searchWithPerplexity(query, maxResults, apiKey, signal, fetchFn);
 }
 
+function listWebSearchProviderHealth(deps: WebSearchRuntimeDeps): WebSearchProviderHealth[] {
+  return AUTO_PROVIDER_PRIORITY.map((provider) => {
+    if (provider === "duckduckgo") return { provider, configured: true };
+    if (provider === "searxng") return { provider, configured: Boolean(resolveSearxngUrl(deps)) };
+    return { provider, configured: Boolean(resolveSearchProviderApiKey(provider, deps, false)) };
+  });
+}
+
 function toWebSearchResponse(
   raw: RawProviderSearchResult,
   fallbackPolicy: WebSearchFallbackPolicy,
   attempts: WebSearchAttemptRecord[],
-  fallbackFrom?: string,
+  fallbackFrom: string | undefined,
+  deps: WebSearchRuntimeDeps,
 ): WebSearchResponse {
   const hasContent = raw.results.length > 0 || Boolean(raw.answer);
   return {
@@ -1017,6 +1036,13 @@ function toWebSearchResponse(
     ...(fallbackFrom ? { fallbackFrom } : {}),
     ...(raw.answer ? { answer: raw.answer } : {}),
     results: raw.results,
+    providerHealth: listWebSearchProviderHealth(deps),
+    conclusionAllowed: hasContent,
+    ...(!hasContent
+      ? {
+          hint: "Search returned no usable sources. Do not conclude from this search result.",
+        }
+      : {}),
   };
 }
 
@@ -1080,7 +1106,7 @@ export async function executeWebSearch(
           outcome: explicitRes.results.length > 0 || explicitRes.answer ? "ok" : "empty",
           httpStatus: explicitRes.httpStatus,
         });
-        return toWebSearchResponse(explicitRes, fallbackPolicy, attempts);
+        return toWebSearchResponse(explicitRes, fallbackPolicy, attempts, undefined, deps);
       }
     } catch (err) {
       const primaryErr = normalizeProviderError(err, selectedProvider, params.signal, query);
@@ -1129,6 +1155,7 @@ export async function executeWebSearch(
           fallbackPolicy,
           attempts,
           `${selectedProvider} (${primaryErr.message})`,
+          deps,
         );
       } catch (ddgErr) {
         const normalizedDdg = normalizeProviderError(ddgErr, "duckduckgo", params.signal, query);
@@ -1170,7 +1197,7 @@ export async function executeWebSearch(
           outcome: res.results.length > 0 || res.answer ? "ok" : "empty",
           httpStatus: res.httpStatus,
         });
-        return toWebSearchResponse(res, fallbackPolicy, attempts, lastFailure);
+        return toWebSearchResponse(res, fallbackPolicy, attempts, lastFailure, deps);
       }
     } catch (err) {
       const normalized = normalizeProviderError(err, candidate, params.signal, query);
@@ -1632,6 +1659,16 @@ export async function runDeepResearch(
     status = "complete";
   }
 
+  const conclusionAllowed =
+    fetchedSources.some((source) => source.extractionStatus === "extracted") || synthesizedAnswers.length > 0;
+  const challengeFailed = failedQueries.some((item) => item.kind === "challenge");
+  let hint: string | undefined;
+  if (!conclusionAllowed) {
+    hint = challengeFailed
+      ? "Deep Research retrieved no valid sources because a provider returned an anti-bot challenge. SapBot did not bypass the challenge. Do not conclude from this research run."
+      : "Deep Research retrieved no valid sources. Do not conclude from this research run.";
+  }
+
   return {
     topic,
     status,
@@ -1644,5 +1681,7 @@ export async function runDeepResearch(
     sourceSummary,
     failedQueries,
     queryAttempts,
+    conclusionAllowed,
+    ...(hint ? { hint } : {}),
   };
 }

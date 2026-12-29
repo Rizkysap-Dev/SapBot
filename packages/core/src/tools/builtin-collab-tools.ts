@@ -289,6 +289,7 @@ export function createCollabTools(deps: BuiltinToolDeps): BuiltinTool[] {
             query,
             hitCount: result.hits.length,
             hits: result.hits,
+            localScanHits: result.localScanHits,
             diagnostics: result.diagnostics,
           },
           null,

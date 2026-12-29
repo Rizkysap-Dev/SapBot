@@ -612,6 +612,11 @@ export function createInteractiveAndWebTools(deps: BuiltinToolDeps): BuiltinTool
                   provider: err.provider,
                   ...(err.httpStatus !== undefined ? { httpStatus: err.httpStatus } : {}),
                   fallbackBlocked: err.fallbackBlocked,
+                  conclusionAllowed: false,
+                  hint:
+                    err.kind === "challenge"
+                      ? "The search provider returned an anti-bot challenge. SapBot did not bypass the challenge. Do not conclude from this search."
+                      : "Search failed without usable sources. Do not conclude from this search.",
                   error: err.message,
                   attempts: err.attempts,
                 },

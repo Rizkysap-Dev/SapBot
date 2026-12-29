@@ -247,6 +247,10 @@ describe("Web Search & Deep Research reliability, privacy, and extraction qualit
     assert.equal(emptyRes.status, "empty");
     assert.equal(emptyRes.results.length, 0);
     assert.equal(emptyRes.attempts.length, 1);
+    assert.equal(emptyRes.conclusionAllowed, false);
+    assert.ok(emptyRes.providerHealth.some((item) => item.provider === "tavily" && item.configured));
+    assert.ok(emptyRes.providerHealth.some((item) => item.provider === "brave" && item.configured));
+    assert.ok(emptyRes.hint?.includes("Do not conclude"));
     assert.equal(emptyRes.attempts[0]?.outcome, "empty");
 
     // 2. 429 and 503 on Tavily fall back cleanly to Brave in auto mode with structured attempts
@@ -863,5 +867,53 @@ describe("Web Search & Deep Research reliability, privacy, and extraction qualit
       strictFailHarness.agentDataDb.close();
       strictFailHarness.db.close();
     }
+  });
+
+  it("reports DuckDuckGo HTTP 202 as a challenge, never bypasses it, and forbids conclusions without sources", async () => {
+    const seenHosts: string[] = [];
+    await assert.rejects(
+      () =>
+        executeWebSearch(
+          {
+            query: "sapbot challenge",
+            providerOverride: "duckduckgo",
+            fallbackPolicy: "strict",
+            signal: new AbortController().signal,
+          },
+          {
+            env: {},
+            fetchFn: async (rawUrl) => {
+              seenHosts.push(new URL(rawUrl).hostname);
+              return createFixtureFetch("challenge", 202, "text/html")(rawUrl);
+            },
+          },
+        ),
+      (err: unknown) => {
+        assert.ok(err instanceof WebSearchError);
+        assert.equal(err.kind, "challenge");
+        assert.equal(err.httpStatus, 202);
+        return true;
+      },
+    );
+    assert.ok(seenHosts.every((host) => host.includes("duckduckgo")));
+
+    const dossier = await runDeepResearch(
+      {
+        topic: "sapbot challenge",
+        queries: ["sapbot challenge"],
+        providerOverride: "duckduckgo",
+        fallbackPolicy: "strict",
+        signal: new AbortController().signal,
+      },
+      {
+        env: {},
+        fetchFn: async (rawUrl) => createFixtureFetch("challenge", 202, "text/html")(rawUrl),
+      },
+    );
+    assert.equal(dossier.status, "failed");
+    assert.equal(dossier.sources.length, 0);
+    assert.equal(dossier.conclusionAllowed, false);
+    assert.ok(dossier.hint?.includes("Do not conclude"));
+    assert.equal(dossier.failedQueries[0]?.kind, "challenge");
   });
 });

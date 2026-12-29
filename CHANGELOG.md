@@ -19,6 +19,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   - Added semantic contrast tokens across Mobile (`themePalette.ts`: `onAccent`, `accentSurface`, `emeraldSolid`/`onEmerald`, `dangerSolid`/`onDanger`, `amberSolid`/`onAmber`, `skySolid`/`onSky`), Desktop (`--sapbot-on-accent`, Light Mode remappings), and Hosted Web Console (`--k3-on-warn`, `--k3-on-accent`, `--k3-accent-soft`), backed by automated WCAG 2.1 (`>= 4.5:1`) contrast & static regression tests.
 
 ### Fixed & Hardened
+- **Knowledge Freshness Fallback & Web Search Diagnostics**:
+  - When the knowledge index is stale and auto-index is off, SapBot runs a read-only local scan of allowed files so agents can tell "not in the documents" apart from "index not updated".
+  - Missing indexed files whose content hash matches a newly discovered path are reported as possible moves. Paid embeddings are never enabled automatically.
+  - Web search and Deep Research now report provider health, keep anti-bot challenges honest, and set `conclusionAllowed=false` when no valid sources were retrieved.
 - **Connector Auth Status & Inline Reconnect**:
   - GitHub and related connectors now distinguish expired credentials, missing permissions, rate limits, provider outages, and genuine empty results.
   - A stored GitHub token that returns HTTP 401 is reported as expired with a reconnect prompt; SapBot does not silently fall back to the local `gh` CLI account.
