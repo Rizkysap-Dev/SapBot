@@ -196,8 +196,23 @@ const KNOWN_TRACKING_QUERY_PARAMS = new Set([
 const DDG_CHALLENGE_PATTERNS =
   /anomaly-modal|bots\s+use\s+duckduckgo|challenge-form|please\s+complete\s+the\s+following\s+challenge|verify\s+you\s+are\s+human|g-recaptcha|h-captcha|cf-turnstile/i;
 
-const DDG_EMPTY_RESULT_PATTERNS =
-  /\bno\s+(?:more\s+)?results\b|result--no-result|class\s*=\s*["'][^"']*\bno-results\b/i;
+const DDG_EMPTY_RESULT_STRUCTURAL_PATTERNS = /\bresult--no-result\b|class\s*=\s*["'][^"']*\bno-results\b/i;
+
+const DDG_EMPTY_RESULT_VISIBLE_TEXT_PATTERNS = /\bno\s+(?:more\s+)?results\b/i;
+
+function isDuckDuckGoEmptyResultHtml(html: string): boolean {
+  const withoutMetadata = html
+    .replace(/<head[\s\S]*?<\/head>/gi, " ")
+    .replace(/<title[\s\S]*?<\/title>/gi, " ")
+    .replace(/<script[\s\S]*?<\/script>/gi, " ")
+    .replace(/<style[\s\S]*?<\/style>/gi, " ")
+    .replace(/<noscript[\s\S]*?<\/noscript>/gi, " ");
+  if (DDG_EMPTY_RESULT_STRUCTURAL_PATTERNS.test(withoutMetadata)) {
+    return true;
+  }
+  const visibleText = stripHtmlToCleanText(withoutMetadata);
+  return DDG_EMPTY_RESULT_VISIBLE_TEXT_PATTERNS.test(visibleText);
+}
 
 export function stripHtmlToCleanText(html: string): string {
   const cleaned = html
@@ -759,7 +774,9 @@ async function searchWithSearxng(
 
 /**
  * Parses DuckDuckGo HTML results per result block so attribute reordering never drops
- * valid links and missing snippets never shift onto neighboring sources (SB-001 & SB-017).
+ * valid links, missing snippets never shift onto neighboring sources,
+ * nested snippet wrappers are extracted cleanly, and nested ad containers
+ * (`div.result--ad` with child divs) are accurately excluded.
  */
 export function parseDuckDuckGoHtmlResults(html: string, maxResults: number): WebSearchResultItem[] {
   interface MatchedLink {
@@ -769,34 +786,54 @@ export function parseDuckDuckGoHtmlResults(html: string, maxResults: number): We
     innerHtml: string;
   }
 
-  const anchorRegex = /<a\b([^>]*)>([\s\S]*?)<\/a>/gi;
+  // Track open <div> ancestor stack in linear pass so links inside nested <div class="result--ad">
+  // blocks (with arbitrary child wrappers) are reliably excluded.
   const links: MatchedLink[] = [];
-  for (const match of html.matchAll(anchorRegex)) {
-    const attrs = match[1] ?? "";
+  const divAdStack: boolean[] = [];
+  const tokenRegex = /<div\b([^>]*)>|<\/div\s*>|<a\b([^>]*)>([\s\S]*?)<\/a>/gi;
+
+  for (const match of html.matchAll(tokenRegex)) {
+    const full = match[0];
+    if (/^<div\b/i.test(full)) {
+      const divAttrs = match[1] ?? "";
+      if (!/\/\s*>$/.test(full)) {
+        const divClass = extractHtmlAttr(divAttrs, "class");
+        const isAdDiv =
+          hasHtmlClass(divClass, "result--ad") ||
+          hasHtmlClass(divClass, "badge--ad") ||
+          hasHtmlClass(divClass, "result--ad--small");
+        divAdStack.push(isAdDiv);
+      }
+      continue;
+    }
+    if (/^<\/div/i.test(full)) {
+      if (divAdStack.length > 0) divAdStack.pop();
+      continue;
+    }
+
+    const attrs = match[2] ?? "";
     const classAttr = extractHtmlAttr(attrs, "class");
     if (!hasHtmlClass(classAttr, "result__a")) continue;
+    if (divAdStack.some(Boolean)) continue;
+
     const href = extractHtmlAttr(attrs, "href")?.trim() ?? "";
     if (!href) continue;
     const start = match.index ?? 0;
-    // Skip explicit ad result blocks when wrapped in result--ad immediately before the link
-    const lookback = html.slice(Math.max(0, start - 320), start);
-    const lastDivClass = lookback.match(
-      /<div\b[^>]*class\s*=\s*(?:"([^"]*)"|'([^']*)')[^>]*>(?![\s\S]*<div\b)/i,
-    );
-    if (hasHtmlClass(lastDivClass?.[1] ?? lastDivClass?.[2] ?? null, "result--ad")) {
-      continue;
-    }
     links.push({
       start,
-      end: start + match[0].length,
+      end: start + full.length,
       href,
-      innerHtml: match[2] ?? "",
+      innerHtml: match[3] ?? "",
     });
   }
 
   const nextResultContainerRegex =
     /<div\b[^>]*class\s*=\s*(?:"[^"]*\b(?:web-result|results_links|result--no-result|result--ad)\b[^"]*"|'[^']*\b(?:web-result|results_links|result--no-result|result--ad)\b[^']*'|"result(?:\s+[^"]*)?"|'result(?:\s+[^']*)?')/i;
-  const snippetElementRegex = /<(a|div|span|p)\b([^>]*)>([\s\S]*?)<\/\1>/gi;
+  // Match only tags whose opening tag attributes explicitly carry `result__snippet`, so
+  // outer wrapper divs like `<div class="body"><a class="result__snippet">...</a></div>`
+  // never swallow inner snippet elements.
+  const snippetElementRegex =
+    /<(a|div|span|p)\b([^>]*\bclass\s*=\s*(?:"[^"]*\bresult__snippet\b[^"]*"|'[^']*\bresult__snippet\b[^']*')[^>]*)>([\s\S]*?)<\/\1>/gi;
 
   const results: WebSearchResultItem[] = [];
   for (let i = 0; i < links.length && results.length < maxResults; i += 1) {
@@ -878,24 +915,27 @@ async function searchWithDuckDuckGo(
   }
 
   const html = await readCappedResponseText(res, 512 * 1024);
-  if (DDG_CHALLENGE_PATTERNS.test(html)) {
-    throw new WebSearchError({
-      kind: "challenge",
-      provider: "duckduckgo",
-      httpStatus: res.status,
-      message: "DuckDuckGo returned an anti-bot verification challenge page.",
-    });
-  }
-
+  // Parse organic results first so valid pages whose snippets mention captcha tools
+  // (e.g. "How to install h-captcha") are not falsely rejected as anti-bot gates.
   const results = parseDuckDuckGoHtmlResults(html, maxResults);
-  if (results.length === 0 && !DDG_EMPTY_RESULT_PATTERNS.test(html)) {
-    throw new WebSearchError({
-      kind: "markup_changed",
-      provider: "duckduckgo",
-      httpStatus: res.status,
-      message:
-        "DuckDuckGo returned HTTP 200 HTML without parseable results or a known empty-results marker (possible markup/DOM change).",
-    });
+  if (results.length === 0) {
+    if (DDG_CHALLENGE_PATTERNS.test(html)) {
+      throw new WebSearchError({
+        kind: "challenge",
+        provider: "duckduckgo",
+        httpStatus: res.status,
+        message: "DuckDuckGo returned an anti-bot verification challenge page.",
+      });
+    }
+    if (!isDuckDuckGoEmptyResultHtml(html)) {
+      throw new WebSearchError({
+        kind: "markup_changed",
+        provider: "duckduckgo",
+        httpStatus: res.status,
+        message:
+          "DuckDuckGo returned HTTP 200 HTML without parseable results or a known empty-results marker (possible markup/DOM change).",
+      });
+    }
   }
 
   return {
