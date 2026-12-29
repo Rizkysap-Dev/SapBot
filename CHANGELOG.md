@@ -7,6 +7,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Fixed
+- WhatsApp sessions now serialize credential writes, time out version lookup, and handle logout, conflict, and restart disconnects without corrupting pairing state.
+- Telegram polling no longer rewinds completed offsets, reports handler failures through outbound retry, and stops retrying rejected bot tokens.
+- Discord resume state is cleared on invalid sessions, and Discord plus Slack reconnect automatically after token rotation.
+- Slack interactive prompts now honor `ok: false` responses, and Socket Mode is marked active only after the socket opens.
 - Docker VPS images now persist CLI home files, SSH/GnuPG material, and Playwright browsers on the data volume, and the entrypoint fails fast when the data directory is not writable.
 - Vault startup refuses to replace a corrupt or missing master key when encrypted vault data already exists. Docker restore stops the container, repairs staging ownership, then imports offline.
 - Server timers, shutdown, SQLite WAL checkpoints, and transient-row pruning now fail closed and keep running databases from stalling after long uptime.
