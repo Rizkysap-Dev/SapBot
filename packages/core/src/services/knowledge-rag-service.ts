@@ -5,7 +5,7 @@ import { access, stat as fileStat, readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import { setImmediate as yieldToLoop } from "node:timers/promises";
 import { promisify } from "node:util";
-import { inflate } from "node:zlib";
+import { inflate, inflateRaw } from "node:zlib";
 import type {
   KnowledgeRagIndexResult,
   KnowledgeRagStatus,
@@ -116,9 +116,13 @@ interface DiscoveredFile {
 
 function unescapePdfString(raw: string): string {
   return raw
+    .replace(/\\\r?\n/g, "")
+    .replace(/\\([0-7]{1,3})/g, (_m, oct: string) => String.fromCharCode(Number.parseInt(oct, 8) & 0xff))
     .replace(/\\n/g, "\n")
     .replace(/\\r/g, "\r")
     .replace(/\\t/g, "\t")
+    .replace(/\\b/g, "\b")
+    .replace(/\\f/g, "\f")
     .replace(/\\\(/g, "(")
     .replace(/\\\)/g, ")")
     .replace(/\\\\/g, "\\");
@@ -148,14 +152,16 @@ function decodePdfHexString(hexRaw: string): string {
 
 function extractPdfStringsFromStream(streamText: string): string[] {
   const parts: string[] = [];
-  // Extract Tj literal strings: (Hello world) Tj
-  const tjRegex = /\(((?:\\.|[^\\)]){1,500})\)\s*Tj/g;
+  // Extract Tj / ' / " literal strings: (Hello world) Tj, (Hello) ', 0 0 (Hello) "
+  const tjRegex = /\(((?:\\.|[^\\)]){1,500})\)\s*(?:Tj|'|"|\b)/g;
   for (const match of streamText.matchAll(tjRegex)) {
+    const full = match[0];
+    if (!/\)\s*(?:Tj|'|")$/.test(full)) continue;
     const decoded = unescapePdfString(match[1] ?? "").trim();
     if (decoded) parts.push(decoded);
   }
   // Extract Tj hex strings: <48656C6C6F> Tj or <FEFF00480069> Tj
-  const tjHexRegex = /<([0-9A-Fa-f\s]{2,1200})>\s*Tj/g;
+  const tjHexRegex = /<([0-9A-Fa-f\s]{2,1200})>\s*(?:Tj|'|")/g;
   for (const match of streamText.matchAll(tjHexRegex)) {
     const decoded = decodePdfHexString(match[1] ?? "").trim();
     if (decoded) parts.push(decoded);
@@ -183,56 +189,236 @@ function extractPdfStringsFromStream(streamText: string): string[] {
 const pdfPool = new TaskPool(2);
 const execFileAsync = promisify(execFile);
 const inflateAsync = promisify(inflate);
+const inflateRawAsync = promisify(inflateRaw);
 const exists = (file: string) =>
   access(file).then(
     () => true,
     () => false,
   );
 
+const MAX_PDF_STREAMS = 200;
+const MAX_PDF_DECODED_STREAM_BYTES = 4 * 1024 * 1024;
+
+function normalizePdfFilterName(name: string): string {
+  const clean = name.replace(/^\/+/, "").trim();
+  if (clean === "A85") return "ASCII85Decode";
+  if (clean === "AHx") return "ASCIIHexDecode";
+  if (clean === "Fl") return "FlateDecode";
+  return clean;
+}
+
+function parsePdfStreamFilters(precedingChunk: string): string[] {
+  const dictStart = precedingChunk.lastIndexOf("<<");
+  if (dictStart === -1) return [];
+  const dictText = precedingChunk.slice(dictStart);
+  const arrayMatch = dictText.match(/\/Filter\s*\[([\s\S]*?)\]/);
+  if (arrayMatch?.[1]) {
+    return Array.from(arrayMatch[1].matchAll(/\/([A-Za-z0-9]+)/g))
+      .map((m) => normalizePdfFilterName(m[1] ?? ""))
+      .filter(Boolean);
+  }
+  const singleMatch = dictText.match(/\/Filter\s*\/([A-Za-z0-9]+)/);
+  if (singleMatch?.[1]) {
+    return [normalizePdfFilterName(singleMatch[1])];
+  }
+  return [];
+}
+
+function decodePdfAscii85(input: Buffer): Buffer | null {
+  const str = input.toString("latin1");
+  const out: number[] = [];
+  const tuple: number[] = [];
+  for (let i = 0; i < str.length; i += 1) {
+    const ch = str.charCodeAt(i);
+    // Skip whitespace
+    if (ch === 32 || ch === 9 || ch === 10 || ch === 13 || ch === 12 || ch === 0) continue;
+    // End-of-data marker ~>
+    if (ch === 126) {
+      if (str.charCodeAt(i + 1) === 62) break;
+      return null;
+    }
+    // Special 'z' shorthand for four zero bytes
+    if (ch === 122) {
+      if (tuple.length !== 0) return null;
+      out.push(0, 0, 0, 0);
+      continue;
+    }
+    if (ch < 33 || ch > 117) return null;
+    tuple.push(ch - 33);
+    if (tuple.length === 5) {
+      let val = 0;
+      for (const digit of tuple) {
+        val = val * 85 + digit;
+      }
+      if (val > 0xffffffff) return null;
+      out.push((val >>> 24) & 0xff, (val >>> 16) & 0xff, (val >>> 8) & 0xff, val & 0xff);
+      tuple.length = 0;
+    }
+  }
+  if (tuple.length === 1) return null;
+  if (tuple.length > 1) {
+    const count = tuple.length;
+    while (tuple.length < 5) tuple.push(84);
+    let val = 0;
+    for (const digit of tuple) {
+      val = val * 85 + digit;
+    }
+    if (val > 0xffffffff) return null;
+    const bytes = [(val >>> 24) & 0xff, (val >>> 16) & 0xff, (val >>> 8) & 0xff, val & 0xff];
+    for (let k = 0; k < count - 1; k += 1) {
+      out.push(bytes[k] ?? 0);
+    }
+  }
+  return Buffer.from(out);
+}
+
+function decodePdfAsciiHex(input: Buffer): Buffer | null {
+  const str = input.toString("latin1");
+  let hex = "";
+  for (let i = 0; i < str.length; i += 1) {
+    const ch = str[i] ?? "";
+    if (ch === ">") break;
+    if (/\s/.test(ch)) continue;
+    if (!/[0-9a-fA-F]/.test(ch)) return null;
+    hex += ch;
+  }
+  if (hex.length % 2 === 1) hex += "0";
+  return Buffer.from(hex, "hex");
+}
+
+async function decodeFlateBuffer(buf: Buffer): Promise<Buffer | null> {
+  try {
+    return await inflateAsync(buf, { maxOutputLength: MAX_PDF_DECODED_STREAM_BYTES });
+  } catch {
+    try {
+      return await inflateRawAsync(buf, { maxOutputLength: MAX_PDF_DECODED_STREAM_BYTES });
+    } catch {
+      return null;
+    }
+  }
+}
+
+export interface PdfExtractionResult {
+  text: string;
+  method: "pdftotext" | "pure-ts";
+  status: "complete" | "partial" | "empty" | "unreadable";
+  warnings: string[];
+  streamsTotal: number;
+  streamsDecoded: number;
+  streamsTruncated: boolean;
+  unsupportedFilters: string[];
+}
+
+/**
+ * Extracts readable text and structured diagnostics from a PDF file using `pdftotext`
+ * when installed on the host, with a built-in zero-dependency pure-TS PDF filter pipeline
+ * (`ASCII85Decode`, `ASCIIHexDecode`, `FlateDecode`, and chained filters) fallback.
+ */
+export function extractPdfDetailed(
+  filePath: string,
+  rawBuffer?: Buffer,
+  options?: { disablePdftotext?: boolean },
+): Promise<PdfExtractionResult> {
+  return pdfPool.run(() => extractPdfWithDetails(filePath, rawBuffer, options));
+}
+
 /**
  * Extracts readable text from a PDF file using `pdftotext` when installed on the host,
- * with a built-in zero-dependency pure-TS PDF stream & FlateDecode extractor fallback.
+ * with a built-in zero-dependency pure-TS PDF stream & filter-pipeline extractor fallback.
  */
-export function extractTextFromPdfFile(filePath: string, rawBuffer?: Buffer): Promise<string> {
-  return pdfPool.run(() => extractPdf(filePath, rawBuffer));
+export async function extractTextFromPdfFile(filePath: string, rawBuffer?: Buffer): Promise<string> {
+  const result = await extractPdfDetailed(filePath, rawBuffer);
+  return result.text;
 }
-async function extractPdf(filePath: string, rawBuffer?: Buffer): Promise<string> {
-  try {
-    const { stdout: out } = await execFileAsync("pdftotext", ["-layout", filePath, "-"], {
-      timeout: 8_000,
-      maxBuffer: 4 * 1024 * 1024,
-      encoding: "utf8",
-      killSignal: "SIGKILL",
-    });
-    if (out.trim().length > 0) {
-      return out.trim();
+
+async function extractPdfWithDetails(
+  filePath: string,
+  rawBuffer?: Buffer,
+  options?: { disablePdftotext?: boolean },
+): Promise<PdfExtractionResult> {
+  if (!options?.disablePdftotext) {
+    try {
+      const { stdout: out } = await execFileAsync("pdftotext", ["-layout", filePath, "-"], {
+        timeout: 8_000,
+        maxBuffer: MAX_PDF_DECODED_STREAM_BYTES,
+        encoding: "utf8",
+        killSignal: "SIGKILL",
+      });
+      if (out.trim().length > 0) {
+        return {
+          text: out.trim(),
+          method: "pdftotext",
+          status: "complete",
+          warnings: [],
+          streamsTotal: 0,
+          streamsDecoded: 0,
+          streamsTruncated: false,
+          unsupportedFilters: [],
+        };
+      }
+    } catch {
+      // pdftotext unavailable or unreadable — use pure-TS fallback
     }
-  } catch {
-    // pdftotext unavailable or unreadable — use pure-TS fallback
   }
 
   const buf = rawBuffer ?? (await readFile(filePath));
   const latin = buf.toString("latin1");
   const chunks: string[] = [];
+  const warnings: string[] = [];
+  const unsupportedFilters = new Set<string>();
+  const isEncrypted = /\/Encrypt\b/.test(latin);
 
   // 1. Direct uncompressed content streams
   chunks.push(...extractPdfStringsFromStream(latin));
 
-  // 2. FlateDecode compressed streams
-  const streamRegex = /stream\r?\n([\s\S]*?)\r?\nendstream/g;
-  let streamCount = 0;
+  // 2. Filtered & compressed PDF streams (supports optional newline before endstream and chained /Filter arrays)
+  const streamRegex = /stream(?:\r\n|\n)([\s\S]*?)(?:\r?\n)?endstream/g;
+  let streamsTotal = 0;
+  let streamsDecoded = 0;
+  let streamsTruncated = false;
+
   for (const match of latin.matchAll(streamRegex)) {
-    streamCount += 1;
-    if (streamCount > 80) break;
+    streamsTotal += 1;
+    if (streamsTotal > MAX_PDF_STREAMS) {
+      streamsTruncated = true;
+      continue;
+    }
     const body = match[1];
-    if (!body || body.length < 4 || body.length > 512 * 1024) continue;
-    try {
-      const inflated = (
-        await inflateAsync(Buffer.from(body, "latin1"), { maxOutputLength: 4 * 1024 * 1024 })
-      ).toString("latin1");
-      chunks.push(...extractPdfStringsFromStream(inflated));
-    } catch {
-      // Non-deflate or image stream — skip safely
+    if (!body || body.length < 2 || body.length > 512 * 1024) continue;
+
+    const matchIndex = match.index ?? 0;
+    const preceding = latin.slice(Math.max(0, matchIndex - 1024), matchIndex);
+    const filters = parsePdfStreamFilters(preceding);
+    let current: Buffer | null = Buffer.from(body, "latin1");
+
+    if (filters.length > 0) {
+      let supported = true;
+      for (const filter of filters) {
+        if (!current) break;
+        if (filter === "ASCII85Decode") {
+          current = decodePdfAscii85(current);
+        } else if (filter === "ASCIIHexDecode") {
+          current = decodePdfAsciiHex(current);
+        } else if (filter === "FlateDecode") {
+          current = await decodeFlateBuffer(current);
+        } else {
+          unsupportedFilters.add(filter);
+          supported = false;
+          current = null;
+          break;
+        }
+      }
+      if (supported && current) {
+        streamsDecoded += 1;
+        chunks.push(...extractPdfStringsFromStream(current.toString("latin1")));
+      }
+    } else {
+      // Unfiltered or indirect-filter stream: attempt safe zlib inflate if bytes look like zlib
+      const decoded = await decodeFlateBuffer(current);
+      if (decoded) {
+        streamsDecoded += 1;
+        chunks.push(...extractPdfStringsFromStream(decoded.toString("latin1")));
+      }
     }
   }
 
@@ -246,9 +432,51 @@ async function extractPdf(filePath: string, rawBuffer?: Buffer): Promise<string>
       }
       return " ";
     })
-    .join("");
+    .join("")
+    .replace(/[ \t]{2,}/g, " ")
+    .trim();
 
-  return cleaned.replace(/[ \t]{2,}/g, " ").trim();
+  if (streamsTruncated) {
+    warnings.push(
+      `PDF contains ${streamsTotal} streams; pure-TS fallback processed the first ${MAX_PDF_STREAMS} streams. Install pdftotext for full extraction.`,
+    );
+  }
+  if (isEncrypted && !cleaned) {
+    warnings.push("PDF appears to be encrypted (/Encrypt dictionary detected); text could not be extracted.");
+  }
+  if (unsupportedFilters.size > 0 && !cleaned) {
+    warnings.push(
+      `PDF contains unsupported stream filter(s): ${Array.from(unsupportedFilters).join(", ")}. Install pdftotext or use OCR for scanned/image PDFs.`,
+    );
+  }
+  if (!cleaned) {
+    if (warnings.length === 0) {
+      warnings.push(
+        "No extractable text was found in this PDF (it may be scanned/image-only, use custom font encodings without ToUnicode maps, or require pdftotext/OCR).",
+      );
+    }
+    return {
+      text: "",
+      method: "pure-ts",
+      status: buf.length > 0 ? "unreadable" : "empty",
+      warnings,
+      streamsTotal,
+      streamsDecoded,
+      streamsTruncated,
+      unsupportedFilters: Array.from(unsupportedFilters),
+    };
+  }
+
+  return {
+    text: cleaned,
+    method: "pure-ts",
+    status: streamsTruncated ? "partial" : "complete",
+    warnings,
+    streamsTotal,
+    streamsDecoded,
+    streamsTruncated,
+    unsupportedFilters: Array.from(unsupportedFilters),
+  };
 }
 
 export interface TextChunk {

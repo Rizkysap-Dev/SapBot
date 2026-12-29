@@ -221,10 +221,12 @@ export {
 } from "./services/instance-transfer.js";
 export {
   chunkDocumentText,
+  extractPdfDetailed,
   extractTextFromPdfFile,
   getKnowledgeRagStatus,
   type KnowledgeSearchDiagnostics,
   type KnowledgeSearchWithDiagnosticsResult,
+  type PdfExtractionResult,
   reindexKnowledgeBase,
   searchKnowledgeBase,
   searchKnowledgeBaseWithDiagnostics,
@@ -489,10 +491,19 @@ export {
   runSandboxedBrowserScript,
 } from "./tools/browser-script-sandbox.js";
 export {
+  extractPptxDocument,
   extractTextFromDocxBuffer,
   extractTextFromPptxBuffer,
   extractTextFromXlsxBuffer,
+  extractXlsxDocument,
+  type PptxExtractionOptions,
+  type PptxExtractionResult,
   parseRssOrAtomFeed,
+  sliceUtf16Safe,
+  type Utf16SafeSliceResult,
+  type XlsxExtractionOptions,
+  type XlsxExtractionResult,
+  type XlsxFormulaInfo,
 } from "./tools/builtin-document-git-tools.js";
 export { SapBotToolEngine } from "./tools/builtin-tools.js";
 export {
