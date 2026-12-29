@@ -365,7 +365,7 @@ describe("Mobile Settings Category Menu — navigation, search & isolation", () 
     expect(res.detailId.pressables).toContain("Kembali ke Pengaturan");
   });
 
-  it("SB-036: matches cross-order EN/ID queries for Mobile-present panels and excludes Desktop-only features", () => {
+  it("matches cross-order EN/ID queries for Mobile-present panels and excludes Desktop-only features", () => {
     const mobilePresent: ReadonlyArray<{ query: string; expectedCategory: string }> = [
       { query: "readiness", expectedCategory: "meetings_audit" },
       { query: "kesiapan", expectedCategory: "meetings_audit" },

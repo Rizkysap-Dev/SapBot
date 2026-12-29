@@ -12,8 +12,8 @@ async function loadDesktopSearchIndex(): Promise<readonly SettingsSearchRow[]> {
   return mod.SEARCH_INDEX;
 }
 
-describe("SB-036: Desktop Settings order-independent token search & EN/ID visible-panel coverage", () => {
-  it("matches all 22 audit queries across English, Indonesian, and reordered multi-token queries", async () => {
+describe("Desktop Settings order-independent token search & EN/ID visible-panel coverage", () => {
+  it("matches representative English, Indonesian, and reordered multi-token settings queries", async () => {
     const searchIndex = await loadDesktopSearchIndex();
     const expectations: ReadonlyArray<{ query: string; expectedTab: string }> = [
       { query: "readiness", expectedTab: "providers" },

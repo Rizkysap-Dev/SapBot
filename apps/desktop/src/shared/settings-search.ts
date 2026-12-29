@@ -40,7 +40,7 @@ export interface SettingsSearchRow {
 
 /**
  * Order-independent multi-token filter for Desktop Settings search across EN & ID
- * titles, descriptions, and visible-panel keywords (SB-036).
+ * titles, descriptions, and visible-panel keywords.
  */
 export function filterDesktopSettingsSearch(
   query: string,

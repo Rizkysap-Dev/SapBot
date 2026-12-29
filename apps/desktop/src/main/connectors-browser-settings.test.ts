@@ -182,7 +182,7 @@ describe("SB-011 & SB-012: ConnectorsAndBrowserSection async save safety and bil
     assert.match(section, /saveControllerRef\.current\?\.activate\(\)/);
   });
 
-  it("SB-025: reactivates cleanly across React dev StrictMode mount -> cleanup -> remount while ignoring true unmount completions", async () => {
+  it("reactivates cleanly across React dev StrictMode mount -> cleanup -> remount while ignoring true unmount completions", async () => {
     const notifications: string[] = [];
     let calls = 0;
     const ctrl = createScopedServerSaveController("host-local");
