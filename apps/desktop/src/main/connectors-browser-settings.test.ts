@@ -155,7 +155,7 @@ describe("SB-011 & SB-012: ConnectorsAndBrowserSection async save safety and bil
     // SB-012: Extract the EN and ID help paragraphs in Web Search & Deep Research Engine and verify full parity
     const helpStart = section.indexOf("Powers both web_search and parallel deep_research tools.");
     assert.ok(helpStart >= 0, "Expected EN web search help paragraph");
-    const helpBlock = section.slice(helpStart, helpStart + 1400);
+    const helpBlock = section.slice(helpStart, helpStart + 1800);
     const idStart = helpBlock.indexOf("Digunakan oleh tool web_search dan deep_research paralel.");
     assert.ok(idStart > 0, "Expected ID web search help paragraph");
     const enHelp = helpBlock.slice(0, idStart);
@@ -172,10 +172,11 @@ describe("SB-011 & SB-012: ConnectorsAndBrowserSection async save safety and bil
       assert.ok(idHelp.includes(envVar), `ID help missing ${envVar}`);
     }
 
-    // Both EN and ID explain the fallback policy transparently
-    assert.match(enHelp, /fall back/i);
+    // Both EN and ID explain the strict default and fallback policy transparently
+    assert.match(section, /webSearchFallbackPolicy/);
+    assert.match(enHelp, /Strict/i);
     assert.match(enHelp, /DuckDuckGo/i);
-    assert.match(idHelp, /beralih/i);
+    assert.match(idHelp, /Ketat/i);
     assert.match(idHelp, /fallback/i);
     assert.match(idHelp, /DuckDuckGo/i);
   });

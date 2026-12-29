@@ -124,14 +124,13 @@ describe("Web Search & Deep Research reliability, privacy, and extraction qualit
       )(rawUrl);
     };
 
-    // 1. Misconfigured explicit SearXNG under strict must not contact DuckDuckGo
+    // 1. Misconfigured explicit SearXNG defaults to strict (no fallbackPolicy arg needed) and must not contact DuckDuckGo
     await assert.rejects(
       () =>
         executeWebSearch(
           {
             query: "private internal roadmap",
             providerOverride: "searxng",
-            fallbackPolicy: "strict",
             signal: new AbortController().signal,
           },
           { env: {}, fetchFn: trackingFetch },
@@ -260,6 +259,7 @@ describe("Web Search & Deep Research reliability, privacy, and extraction qualit
           signal: new AbortController().signal,
         },
         {
+          serverSettings: { webSearchProvider: "auto", webSearchFallbackPolicy: "strict" },
           env: { TAVILY_API_KEY: "tvly-fixture", BRAVE_API_KEY: "brave-fixture" },
           fetchFn: async (rawUrl) => {
             const host = new URL(rawUrl).hostname;

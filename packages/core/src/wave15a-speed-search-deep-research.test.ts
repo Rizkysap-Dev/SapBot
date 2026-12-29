@@ -344,8 +344,27 @@ describe("Wave 15A — Speed Fixes, Parallel Tools, History Window, Multi-Search
       assert.equal(deniedRes.providerUsed, "duckduckgo");
       assert.equal(deniedRes.results[0]?.url, "https://example.org/ddg");
 
+      // Explicit provider defaults to strict (never leaks query to DuckDuckGo on 429)
+      await assert.rejects(
+        () =>
+          executeWebSearch(
+            { query: "sapbot", providerOverride: "brave", signal: new AbortController().signal },
+            {
+              env: { BRAVE_SEARCH_API_KEY: "brave-test-key" },
+              fetchFn: mockFetch,
+            },
+          ),
+        /strict fallback policy/i,
+      );
+
+      // Opt-in fallbackPolicy: "allow_fallback" falls back cleanly to DuckDuckGo
       const fallbackRes = await executeWebSearch(
-        { query: "sapbot", providerOverride: "brave", signal: new AbortController().signal },
+        {
+          query: "sapbot",
+          providerOverride: "brave",
+          fallbackPolicy: "allow_fallback",
+          signal: new AbortController().signal,
+        },
         {
           env: { BRAVE_SEARCH_API_KEY: "brave-test-key" },
           fetchFn: mockFetch,
