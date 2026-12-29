@@ -39,7 +39,6 @@ import {
   type CreateVaultItemInput,
   type CreateWebhookInput,
   type CreateWorkflowInput,
-  computeIssueCompletionPercent,
   createStreamCursor,
   type DailyBriefConfig,
   type DailyBriefRecord,
@@ -62,7 +61,6 @@ import {
   type IssueListPage,
   type IssuePriority,
   type IssueSortOrder,
-  type IssueStatusCounts,
   isRemoteDesktopBinaryFrame,
   isRemoteDesktopVideoFrame,
   type KnowledgeRagIndexResult,
@@ -107,6 +105,7 @@ import {
   type ProviderCredentialInput,
   type ProviderCredentialSummary,
   type PushDeviceToken,
+  parseIssueListPage,
   type QueueItem,
   type ReadinessDiagnosticsSummary,
   type ReasoningEffort,
@@ -128,6 +127,7 @@ import {
   type RoutineItem,
   type RunRecordedBrowserSkillInput,
   type RunRecordedBrowserSkillResult,
+  requireJsonArrayField,
   type SaveRecordedBrowserSkillInput,
   type SaveRecordedBrowserSkillResult,
   type SecurityComfortLevel,
@@ -2888,7 +2888,7 @@ export class SapBotMobileClient {
 
   async listProjects(): Promise<Project[]> {
     const res = await this.request<{ projects: Project[] }>("/api/projects");
-    return res.projects ?? [];
+    return requireJsonArrayField<Project>(res, "projects", "projects");
   }
 
   async createProject(input: {
@@ -2948,43 +2948,10 @@ export class SapBotMobileClient {
     const res = await this.request<Partial<IssueListPage> & { issues?: ProjectIssue[] }>(
       `/api/issues${query ? `?${query}` : ""}`,
     );
-    const issues = Array.isArray(res.issues) ? res.issues : [];
-    if (res.stats && typeof res.total === "number") {
-      return {
-        issues,
-        total: res.total,
-        loaded: typeof res.loaded === "number" ? res.loaded : issues.length,
-        offset: typeof res.offset === "number" ? res.offset : (filter?.offset ?? 0),
-        limit: typeof res.limit === "number" ? res.limit : (filter?.limit ?? 100),
-        hasMore: Boolean(res.hasMore),
-        nextOffset: typeof res.nextOffset === "number" ? res.nextOffset : null,
-        nextCursor: typeof res.nextCursor === "string" ? res.nextCursor : null,
-        stats: res.stats,
-      };
-    }
-    const byStatus: IssueStatusCounts = { backlog: 0, in_progress: 0, review: 0, blocked: 0, done: 0 };
-    for (const item of issues) {
-      if (item.status in byStatus) byStatus[item.status] += 1;
-    }
-    const total = issues.length;
-    const done = byStatus.done;
-    return {
-      issues,
-      total,
-      loaded: total,
-      offset: filter?.offset ?? 0,
+    return parseIssueListPage(res, {
       limit: filter?.limit ?? 100,
-      hasMore: false,
-      nextOffset: null,
-      nextCursor: null,
-      stats: {
-        total,
-        open: Math.max(0, total - done),
-        done,
-        completionPercent: computeIssueCompletionPercent(done, total),
-        byStatus,
-      },
-    };
+      offset: filter?.offset ?? 0,
+    });
   }
 
   async createIssue(input: {
@@ -3064,7 +3031,7 @@ export class SapBotMobileClient {
     if (filter?.limit !== undefined) params.set("limit", String(filter.limit));
     const qs = params.toString() ? `?${params.toString()}` : "";
     const res = await this.request<{ artifacts: Artifact[] }>(`/api/artifacts${qs}`);
-    return res.artifacts ?? [];
+    return requireJsonArrayField<Artifact>(res, "artifacts", "artifacts");
   }
 
   async createArtifact(input: CreateArtifactInput): Promise<Artifact> {
@@ -3334,7 +3301,7 @@ export class SapBotMobileClient {
   async listSwarmSessions(limit?: number): Promise<SwarmSession[]> {
     const qs = limit !== undefined ? `?limit=${limit}` : "";
     const res = await this.request<{ swarms: SwarmSession[] }>(`/api/swarms${qs}`);
-    return res.swarms;
+    return requireJsonArrayField(res, "swarms", "swarms");
   }
 
   async getSwarmDetail(swarmId: string): Promise<SwarmSessionDetail | null> {

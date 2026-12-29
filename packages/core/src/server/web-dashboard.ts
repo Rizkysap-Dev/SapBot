@@ -125,6 +125,66 @@ function normalizeIssueStats(rawStats, fallbackList) {
   return deriveIssueStatsFromList(fallbackList);
 }
 
+function isJsonRecord(value) {
+  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+
+function invalidResponseError(label) {
+  return Object.assign(new Error("Invalid " + label + " response."), { code: "INVALID_RESPONSE" });
+}
+
+function requireArrayField(payload, field, label) {
+  if (!isJsonRecord(payload) || !Array.isArray(payload[field])) {
+    throw invalidResponseError(label || field);
+  }
+  return payload[field];
+}
+
+function requireObjectField(payload, field, label) {
+  if (!isJsonRecord(payload) || !isJsonRecord(payload[field])) {
+    throw invalidResponseError(label || field);
+  }
+  return payload[field];
+}
+
+function looksLikeOverview(value) {
+  return (
+    isJsonRecord(value) &&
+    (Array.isArray(value.agents) || isJsonRecord(value.issues) || isJsonRecord(value.budget) || isJsonRecord(value.estop))
+  );
+}
+
+function unwrapOverviewPayload(ovRes) {
+  const overview = ovRes && ovRes.overview ? ovRes.overview : ovRes;
+  if (!looksLikeOverview(overview)) {
+    throw invalidResponseError("overview");
+  }
+  return overview;
+}
+
+function isInvalidPayloadError(err) {
+  const message = String((err && err.message) || err || "");
+  return Boolean(
+    (err && err.code === "INVALID_RESPONSE") ||
+      message === "Invalid JSON response." ||
+      (message.indexOf("Invalid ") === 0 && message.indexOf(" response.") !== -1),
+  );
+}
+
+function markSyncFailure(prev, message, invalid) {
+  const hasLoadedOnce = Boolean(prev && prev.hasLoadedOnce);
+  return {
+    status: hasLoadedOnce ? (invalid ? "invalid" : "stale") : "failed",
+    error: message,
+    lastSyncedAt: prev ? prev.lastSyncedAt : null,
+    hasLoadedOnce,
+  };
+}
+
+function kanbanSnapshotTrusted() {
+  return state.kanbanSync.status !== "stale" && state.kanbanSync.status !== "invalid";
+}
+
 const state = {
   token: initialSession.token,
   tokenStorage: initialSession.storage,
@@ -151,6 +211,8 @@ const state = {
   estopEngaged: false,
   estopBusy: false,
   overview: null,
+  overviewSync: createSyncState(),
+  overviewLoadSeq: 0,
   readiness: null,
   readinessLoading: false,
   briefs: [],
@@ -826,6 +888,9 @@ async function api(method, path, body, opts) {
     try {
       data = text ? JSON.parse(text) : {};
     } catch {
+      if (res.ok) {
+        throw Object.assign(new Error("Invalid JSON response."), { code: "INVALID_RESPONSE" });
+      }
       data = { raw: text };
     }
     return { res, data };
@@ -911,6 +976,7 @@ function disconnectSession(reason) {
   state.swarmsLoadSeq++;
   state.inboxLoadSeq++;
   state.agentsLoadSeq++;
+  state.overviewLoadSeq++;
   state.loadedChannelId = null;
   state.chatDrafts?.clear();
   state.channelDrafts?.clear();
@@ -944,6 +1010,8 @@ function disconnectSession(reason) {
   state.agents = [];
   state.channels = [];
   state.agentsSync = { status: "idle", error: null, lastSyncedAt: null, hasLoadedOnce: false };
+  state.overview = null;
+  state.overviewSync = { status: "idle", error: null, lastSyncedAt: null, hasLoadedOnce: false };
   state.kanbanUi = null;
   state.streamingByThread = {};
   state.selectedChannelId = state.selectedAgentId = state.selectedThreadId = null;
@@ -1721,6 +1789,8 @@ function buildScheduleDrawer() {
 function renderOverview() {
   const panel = $("panel-overview");
   panel.textContent = "";
+  const overviewBanner = buildSyncBanner("overview-sync-banner", "overview", state.overviewSync, loadOverviewAndBriefs);
+  if (overviewBanner) panel.appendChild(overviewBanner);
   const ov = state.overview;
   const ovAgents = Array.isArray(ov?.agents) ? ov.agents : state.agents;
   const runningCount = state.estopEngaged ? 0 : ovAgents.filter((a) => a.status === "running").length;
@@ -2186,7 +2256,7 @@ async function sendChatText(content, attachmentPaths = [], onAccepted) {
         threads: state.threads,
       }));
       if (state.selectedAgentId !== agentId || state.selectedThreadId !== resolvedThreadId) return;
-      state.threads = tRes.threads || [];
+      state.threads = Array.isArray(tRes.threads) ? tRes.threads : state.threads;
       renderChat();
     }
     if (state.selectedThreadId) {
@@ -2567,6 +2637,8 @@ function renderChat() {
   const hadFocus = prevInput && document.activeElement === prevInput;
 
   panel.textContent = "";
+  const agentsBanner = buildSyncBanner("agents-sync-banner", "agents & channels", state.agentsSync, loadAgentsAndChannels);
+  if (agentsBanner) panel.appendChild(agentsBanner);
   const onlineCount = state.agents.filter((a) => a.status === "running").length;
   const left = el("div", { className: "list-col" }, [
     el("div", { className: "rail-head" }, [
@@ -3070,7 +3142,7 @@ async function loadChannelPinnedMessages(channelId) {
   try {
     const res = await api("GET", "/api/channels/" + encodeURIComponent(channelId) + "/pinned");
     if (channelId !== state.selectedChannelId) return;
-    state.channelPinnedMessages = res.messages || [];
+    state.channelPinnedMessages = requireArrayField(res, "messages", "pinned messages");
     if (state.activeNav === "channels") renderChannels();
   } catch {}
 }
@@ -3088,7 +3160,7 @@ async function runWebChannelSearch(channelId, query) {
       "/api/channels/" + encodeURIComponent(channelId) + "/messages/search?q=" + encodeURIComponent(query.trim()),
     );
     if (channelId !== state.selectedChannelId || query !== state.channelSearchQuery) return;
-    state.channelSearchHits = res.hits || [];
+    state.channelSearchHits = requireArrayField(res, "hits", "channel search");
     renderChannels();
   } catch (err) {
     showToast(err.message);
@@ -3305,6 +3377,8 @@ function renderChannels() {
   const hadFocus = prevInput && document.activeElement === prevInput;
 
   panel.textContent = "";
+  const channelsBanner = buildSyncBanner("channels-sync-banner", "agents & channels", state.agentsSync, loadAgentsAndChannels);
+  if (channelsBanner) panel.appendChild(channelsBanner);
   const left = el("div", { className: "list-col" }, [
     el("div", { className: "rail-head" }, [
       el("span", { className: "eyebrow", text: "Channels" }),
@@ -3745,12 +3819,14 @@ function renderChannels() {
 }
 
 function buildSyncBanner(id, resourceLabel, sync, onRetry) {
-  if (!sync || (sync.status !== "stale" && sync.status !== "failed")) return null;
-  const isStale = sync.status === "stale";
-  const prefix = isStale
+  if (!sync || (sync.status !== "stale" && sync.status !== "failed" && sync.status !== "invalid")) return null;
+  const isSnapshot = sync.status === "stale" || sync.status === "invalid";
+  const prefix = sync.status === "invalid"
+    ? "Invalid " + resourceLabel + " response (showing last synced snapshot" + (sync.lastSyncedAt ? " · " + sync.lastSyncedAt.slice(11, 19) + "Z" : "") + "): "
+    : isSnapshot
     ? "Stale " + resourceLabel + " (showing last synced snapshot" + (sync.lastSyncedAt ? " · " + sync.lastSyncedAt.slice(11, 19) + "Z" : "") + "): "
     : "Failed to load " + resourceLabel + ": ";
-  return el("div", { id, className: "alert " + (isStale ? "alert-warn" : "alert-danger") + " row-between", role: "alert" }, [
+  return el("div", { id, className: "alert " + (isSnapshot ? "alert-warn" : "alert-danger") + " row-between", role: "alert" }, [
     el("span", { text: prefix + (sync.error || "Request failed.") }),
     el(
       "button",
@@ -3801,7 +3877,7 @@ function ensureKanbanShell(panel) {
       restoreDraft(state.selectedProjectId);
       state.kanbanColRenderLimits = createKanbanColLimits();
       renderKanban();
-      if (state.kanbanSync.status !== "stale") {
+      if (state.kanbanSync.status !== "stale" && state.kanbanSync.status !== "invalid") {
         void loadKanban({ preserveLoaded: false });
       }
     },
@@ -4223,7 +4299,7 @@ function renderKanban() {
     }
   }
 
-  const scopedStats = state.issueStats && state.kanbanSync.status !== "stale"
+  const scopedStats = state.issueStats && kanbanSnapshotTrusted()
     ? state.issueStats
     : deriveIssueStatsFromList(visibleIssues);
   const loadedCount = visibleIssues.length;
@@ -4269,7 +4345,7 @@ function renderKanban() {
     const colUi = ui.cols[colDef.id];
     const colIssues = buckets[colDef.id];
     const serverColTotal =
-      state.issueStats && state.kanbanSync.status !== "stale"
+      state.issueStats && kanbanSnapshotTrusted()
         ? Number(scopedStats.byStatus[colDef.id] ?? colIssues.length)
         : colIssues.length;
     const badgeText =
@@ -4587,7 +4663,7 @@ async function selectAgent(agentId) {
   try {
     const res = await api("GET", "/api/agents/" + encodeURIComponent(agentId) + "/threads");
     if (generation !== state.agentLoad || state.selectedAgentId !== agentId) return;
-    state.threads = res.threads || [];
+    state.threads = requireArrayField(res, "threads", "threads");
     resetMemoryCorrection();
     state.selectedThreadId = state.threads[0]?.id || null;
     if (state.selectedThreadId) {
@@ -4607,7 +4683,7 @@ async function loadThreadMessages(threadId, incremental = false) {
   try {
     const res = await api("GET", "/api/threads/" + encodeURIComponent(threadId) + "/messages");
     if (generation !== state.threadLoad || threadId !== state.selectedThreadId) return;
-    state.messages = res.messages || [];
+    state.messages = requireArrayField(res, "messages", "messages");
     if (incremental && $("chat-messages-box")) {
       renderChatMessagesOnly();
     } else {
@@ -4646,7 +4722,7 @@ async function loadChannelMessages(channelId, incremental = false) {
   try {
     const res = await api("GET", "/api/channels/" + encodeURIComponent(channelId) + "/messages");
     if (generation !== state.channelLoad || channelId !== state.selectedChannelId) return;
-    state.channelMessages = res.messages || [];
+    state.channelMessages = requireArrayField(res, "messages", "channel messages");
     state.channelHasEarlier = state.channelMessages.length >= 200;
     state.loadedChannelId = channelId;
     state.channelJump++;
@@ -4660,23 +4736,64 @@ async function loadChannelMessages(channelId, incremental = false) {
 }
 
 async function loadOverviewAndBriefs() {
-  const [ovRes, briefRes, estopRes, rdRes] = await Promise.all([
-    api("GET", "/api/command-center/overview").catch(() => null),
-    api("GET", "/api/briefs?limit=20").catch(() => ({ briefs: [], config: null })),
-    api("GET", "/api/estop").catch(() => ({ engaged: false })),
-    api("GET", "/api/readiness").catch(() => null),
+  const seq = ++state.overviewLoadSeq;
+  const [ovRes, briefRes, estopRes, rdRes] = await Promise.allSettled([
+    api("GET", "/api/command-center/overview"),
+    api("GET", "/api/briefs?limit=20"),
+    api("GET", "/api/estop"),
+    api("GET", "/api/readiness"),
   ]);
-  const overview = ovRes && ovRes.overview ? ovRes.overview : ovRes;
-  state.overview = overview;
-  if (overview && overview.issues && typeof overview.issues === "object") {
-    state.globalIssueStats = normalizeIssueStats(overview.issues, state.issues);
+  if (seq !== state.overviewLoadSeq) return { ok: true };
+  let firstError = null;
+  let invalid = false;
+  if (ovRes.status === "fulfilled") {
+    try {
+      const overview = unwrapOverviewPayload(ovRes.value);
+      state.overview = overview;
+      if (overview.issues && typeof overview.issues === "object") {
+        state.globalIssueStats = normalizeIssueStats(overview.issues, state.issues);
+      }
+    } catch (err) {
+      firstError = err.message || "Invalid overview response.";
+      invalid = true;
+    }
+  } else {
+    firstError = ovRes.reason?.message || "Failed to load overview.";
+    invalid = isInvalidPayloadError(ovRes.reason);
   }
-  state.readiness = rdRes && rdRes.readiness ? rdRes.readiness : rdRes;
-  state.briefs = briefRes.briefs || [];
-  if (briefRes.config) state.briefConfig = briefRes.config;
-  state.estopEngaged = Boolean(estopRes.engaged ?? overview?.estop?.engaged);
+  if (briefRes.status === "fulfilled") {
+    try {
+      state.briefs = requireArrayField(briefRes.value, "briefs", "briefs");
+      if (briefRes.value.config) state.briefConfig = briefRes.value.config;
+    } catch (err) {
+      if (!firstError) firstError = err.message || "Invalid briefs response.";
+      invalid = true;
+    }
+  } else if (!firstError) {
+    firstError = briefRes.reason?.message || "Failed to load briefs.";
+    invalid = isInvalidPayloadError(briefRes.reason);
+  }
+  if (rdRes.status === "fulfilled" && isJsonRecord(rdRes.value)) {
+    state.readiness = rdRes.value.readiness ? rdRes.value.readiness : rdRes.value.summary ? rdRes.value.summary : rdRes.value;
+  }
+  if (estopRes.status === "fulfilled" && isJsonRecord(estopRes.value) && typeof estopRes.value.engaged === "boolean") {
+    state.estopEngaged = estopRes.value.engaged;
+  } else if (state.overview && state.overview.estop && typeof state.overview.estop.engaged === "boolean") {
+    state.estopEngaged = Boolean(state.overview.estop.engaged);
+  }
+  if (firstError) {
+    state.overviewSync = markSyncFailure(state.overviewSync, firstError, invalid);
+  } else {
+    state.overviewSync = {
+      status: "complete",
+      error: null,
+      lastSyncedAt: new Date().toISOString(),
+      hasLoadedOnce: true,
+    };
+  }
   updateEstopBanner();
   renderOverview();
+  return { ok: !firstError, error: firstError };
 }
 
 async function loadAgentsAndChannels() {
@@ -4687,23 +4804,31 @@ async function loadAgentsAndChannels() {
   ]);
   if (seq !== state.agentsLoadSeq) return { ok: true };
   let firstError = null;
+  let invalid = false;
   if (agRes.status === "fulfilled") {
-    state.agents = Array.isArray(agRes.value?.agents) ? agRes.value.agents : [];
+    try {
+      state.agents = requireArrayField(agRes.value, "agents", "agents");
+    } catch (err) {
+      firstError = err.message || "Invalid agents response.";
+      invalid = true;
+    }
   } else {
     firstError = agRes.reason?.message || "Failed to load agents.";
+    invalid = isInvalidPayloadError(agRes.reason);
   }
   if (chRes.status === "fulfilled") {
-    state.channels = Array.isArray(chRes.value?.channels) ? chRes.value.channels : [];
+    try {
+      state.channels = requireArrayField(chRes.value, "channels", "channels");
+    } catch (err) {
+      if (!firstError) firstError = err.message || "Invalid channels response.";
+      invalid = true;
+    }
   } else if (!firstError) {
     firstError = chRes.reason?.message || "Failed to load channels.";
+    invalid = isInvalidPayloadError(chRes.reason);
   }
   if (firstError) {
-    state.agentsSync = {
-      status: state.agentsSync.hasLoadedOnce ? "stale" : "failed",
-      error: firstError,
-      lastSyncedAt: state.agentsSync.lastSyncedAt,
-      hasLoadedOnce: state.agentsSync.hasLoadedOnce,
-    };
+    state.agentsSync = markSyncFailure(state.agentsSync, firstError, invalid);
   } else {
     state.agentsSync = {
       status: state.agents.length === 0 && state.channels.length === 0 ? "empty" : "complete",
@@ -4776,40 +4901,50 @@ async function loadKanban(opts = {}) {
   ]);
   if (seq !== state.kanbanLoadSeq) return { ok: true };
   let firstError = null;
+  let invalid = false;
   if (projRes.status === "fulfilled") {
-    state.projects = Array.isArray(projRes.value?.projects) ? projRes.value.projects : [];
+    try {
+      state.projects = requireArrayField(projRes.value, "projects", "projects");
+    } catch (err) {
+      firstError = err.message || "Invalid projects response.";
+      invalid = true;
+    }
   } else {
     firstError = projRes.reason?.message || "Failed to load projects.";
+    invalid = isInvalidPayloadError(projRes.reason);
   }
   if (issRes.status === "fulfilled") {
-    const rawList = Array.isArray(issRes.value?.issues) ? issRes.value.issues : [];
-    state.issues = dedupeIssuesById(rawList);
-    const stats = normalizeIssueStats(issRes.value?.stats, state.issues);
-    state.issueStats = stats;
-    if (isUnfilteredScope) {
-      state.globalIssueStats = stats;
-    }
-    state.kanbanHasMore = Boolean(issRes.value?.hasMore);
-    state.kanbanNextCursor =
-      typeof issRes.value?.nextCursor === "string" && issRes.value.nextCursor
-        ? issRes.value.nextCursor
-        : null;
-    state.kanbanNextOffset =
-      typeof issRes.value?.nextOffset === "number" && Number.isFinite(issRes.value.nextOffset)
-        ? issRes.value.nextOffset
-        : state.kanbanHasMore
-          ? state.issues.length
+    try {
+      const rawList = requireArrayField(issRes.value, "issues", "issues");
+      state.issues = dedupeIssuesById(rawList);
+      const stats = normalizeIssueStats(issRes.value?.stats, state.issues);
+      state.issueStats = stats;
+      if (isUnfilteredScope) {
+        state.globalIssueStats = stats;
+      }
+      state.kanbanHasMore = Boolean(issRes.value?.hasMore);
+      state.kanbanNextCursor =
+        typeof issRes.value?.nextCursor === "string" && issRes.value.nextCursor
+          ? issRes.value.nextCursor
           : null;
-  } else {
+      state.kanbanNextOffset =
+        typeof issRes.value?.nextOffset === "number" && Number.isFinite(issRes.value.nextOffset)
+          ? issRes.value.nextOffset
+          : state.kanbanHasMore
+            ? state.issues.length
+            : null;
+    } catch (err) {
+      if (!firstError) firstError = err.message || "Invalid issues response.";
+      invalid = true;
+    }
+  } else if (!firstError) {
     firstError = issRes.reason?.message || "Failed to load issues.";
+    invalid = isInvalidPayloadError(issRes.reason);
+  } else if (issRes.status !== "fulfilled") {
+    invalid = invalid || isInvalidPayloadError(issRes.reason);
   }
   if (firstError) {
-    state.kanbanSync = {
-      status: state.kanbanSync.hasLoadedOnce ? "stale" : "failed",
-      error: firstError,
-      lastSyncedAt: state.kanbanSync.lastSyncedAt,
-      hasLoadedOnce: state.kanbanSync.hasLoadedOnce,
-    };
+    state.kanbanSync = markSyncFailure(state.kanbanSync, firstError, invalid);
   } else {
     const totalCount = state.issueStats ? state.issueStats.total : state.issues.length;
     state.kanbanSync = {
@@ -4845,7 +4980,7 @@ async function loadMoreKanbanIssues() {
     ) {
       return { ok: true };
     }
-    const nextPage = Array.isArray(res?.issues) ? res.issues : [];
+    const nextPage = requireArrayField(res, "issues", "issues");
     state.issues = dedupeIssuesById([...state.issues, ...nextPage]);
     const stats = normalizeIssueStats(res?.stats, state.issues);
     state.issueStats = stats;
@@ -4871,7 +5006,9 @@ async function loadMoreKanbanIssues() {
     return { ok: true };
   } catch (err) {
     if (seq === state.kanbanLoadSeq) {
-      showToast(err.message || "Failed to load more issues.");
+      const message = err.message || "Failed to load more issues.";
+      state.kanbanSync = markSyncFailure(state.kanbanSync, message, isInvalidPayloadError(err));
+      showToast(message);
     }
     return { ok: false, error: err.message || "Failed to load more issues." };
   } finally {
@@ -4891,31 +5028,39 @@ async function loadSwarmsAndArtifacts() {
   ]);
   if (seq !== state.swarmsLoadSeq) return { ok: true };
   let firstError = null;
+  let invalid = false;
   if (swRes.status === "fulfilled") {
-    state.swarms = Array.isArray(swRes.value?.swarms) ? swRes.value.swarms : [];
-    state.swarmsTotal =
-      typeof swRes.value?.total === "number" && Number.isFinite(swRes.value.total)
-        ? swRes.value.total
-        : state.swarms.length;
+    try {
+      state.swarms = requireArrayField(swRes.value, "swarms", "swarms");
+      state.swarmsTotal =
+        typeof swRes.value?.total === "number" && Number.isFinite(swRes.value.total)
+          ? swRes.value.total
+          : state.swarms.length;
+    } catch (err) {
+      firstError = err.message || "Invalid swarms response.";
+      invalid = true;
+    }
   } else {
     firstError = swRes.reason?.message || "Failed to load swarms.";
+    invalid = isInvalidPayloadError(swRes.reason);
   }
   if (artRes.status === "fulfilled") {
-    state.artifacts = Array.isArray(artRes.value?.artifacts) ? artRes.value.artifacts : [];
-    state.artifactsTotal =
-      typeof artRes.value?.total === "number" && Number.isFinite(artRes.value.total)
-        ? artRes.value.total
-        : state.artifacts.length;
+    try {
+      state.artifacts = requireArrayField(artRes.value, "artifacts", "artifacts");
+      state.artifactsTotal =
+        typeof artRes.value?.total === "number" && Number.isFinite(artRes.value.total)
+          ? artRes.value.total
+          : state.artifacts.length;
+    } catch (err) {
+      if (!firstError) firstError = err.message || "Invalid artifacts response.";
+      invalid = true;
+    }
   } else if (!firstError) {
     firstError = artRes.reason?.message || "Failed to load artifacts.";
+    invalid = isInvalidPayloadError(artRes.reason);
   }
   if (firstError) {
-    state.swarmsSync = {
-      status: state.swarmsSync.hasLoadedOnce ? "stale" : "failed",
-      error: firstError,
-      lastSyncedAt: state.swarmsSync.lastSyncedAt,
-      hasLoadedOnce: state.swarmsSync.hasLoadedOnce,
-    };
+    state.swarmsSync = markSyncFailure(state.swarmsSync, firstError, invalid);
   } else {
     state.swarmsSync = {
       status: state.swarms.length === 0 && state.artifacts.length === 0 ? "empty" : "complete",
@@ -4933,8 +5078,11 @@ async function loadInbox() {
   try {
     const res = await api("GET", "/api/notifications?limit=40");
     if (seq !== state.inboxLoadSeq) return { ok: true };
-    state.notifications = Array.isArray(res?.items) ? res.items : [];
-    state.unreadCount = Number(res?.unreadCount || 0);
+    state.notifications = requireArrayField(res, "items", "notifications");
+    state.unreadCount =
+      typeof res?.unreadCount === "number" && Number.isFinite(res.unreadCount)
+        ? res.unreadCount
+        : state.notifications.filter((item) => item && !item.readAt).length;
     state.inboxSync = {
       status: state.notifications.length === 0 ? "empty" : "complete",
       error: null,
@@ -4946,22 +5094,24 @@ async function loadInbox() {
   } catch (err) {
     if (seq !== state.inboxLoadSeq) return { ok: true };
     const msg = err?.message || "Failed to load notifications.";
-    state.inboxSync = {
-      status: state.inboxSync.hasLoadedOnce ? "stale" : "failed",
-      error: msg,
-      lastSyncedAt: state.inboxSync.lastSyncedAt,
-      hasLoadedOnce: state.inboxSync.hasLoadedOnce,
-    };
+    state.inboxSync = markSyncFailure(state.inboxSync, msg, isInvalidPayloadError(err));
     renderInbox();
     return { ok: false, error: msg };
   }
 }
 
 async function loadInteractions() {
-  const res = await api("GET", "/api/interactions").catch(() => ({ interactions: [] }));
-  state.interactions = res.interactions || [];
-  renderApprovalsStrip();
-  if (state.activeNav === "overview") renderOverview();
+  try {
+    const res = await api("GET", "/api/interactions");
+    state.interactions = requireArrayField(res, "interactions", "interactions");
+    renderApprovalsStrip();
+    if (state.activeNav === "overview") renderOverview();
+    return { ok: true, error: null };
+  } catch (err) {
+    renderApprovalsStrip();
+    if (state.activeNav === "overview") renderOverview();
+    return { ok: false, error: err?.message || "Failed to load interactions." };
+  }
 }
 
 function updatePinSetupBanner() {
@@ -5034,11 +5184,11 @@ async function loadSecurityPanel() {
     state.adminPinConfigured = infoRes.adminPinConfigured !== false;
     state.adminUnlockStatus = unlockRes;
     state.hasPasskeys = Boolean(infoRes.hasPasskeys || (passkeyRes?.passkeys?.length || 0) > 0);
-    state.passkeys = Array.isArray(passkeyRes?.passkeys) ? passkeyRes.passkeys : [];
+    state.passkeys = Array.isArray(passkeyRes?.passkeys) ? passkeyRes.passkeys : state.passkeys;
     state.passkeyRpId = passkeyRes?.rpId || "";
     state.bridgePaused = Boolean(infoRes.paused);
-    state.devices = Array.isArray(devRes.devices) ? devRes.devices : [];
-    state.providers = Array.isArray(provRes.providers) ? provRes.providers : [];
+    state.devices = Array.isArray(devRes.devices) ? devRes.devices : state.devices;
+    state.providers = Array.isArray(provRes.providers) ? provRes.providers : state.providers;
     updatePinSetupBanner();
   } catch {
     // Ignore partial security fetch failures
