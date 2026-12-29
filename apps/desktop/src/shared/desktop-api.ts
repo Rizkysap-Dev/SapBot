@@ -46,6 +46,7 @@ import type {
   ComputerUseActionInput,
   ComputerUseResult,
   ConfigImportBatchSummary,
+  ConfirmSkillMergeInput,
   ConnectorOAuthFlowStatus,
   ConnectorVaultEntry,
   CreateAgentInput,
@@ -197,6 +198,8 @@ import type {
   ShareMemoryInput,
   SignInProviderOptions,
   SignInProviderResult,
+  SkillMergePreview,
+  SkillOverlapPair,
   SkillSourcePreviewItem,
   SkillStudioDetail,
   SkillSummary,
@@ -488,6 +491,9 @@ export interface SapBotDesktopApi {
   transferFile(fromAgentId: string, toAgentId: string, relativePath: string): Promise<string>;
   listSkills(agentId: string): Promise<SkillSummary[]>;
   listAllSkills(options?: { includeArchived?: boolean }): Promise<SkillSummary[]>;
+  listSkillOverlapPairs(): Promise<SkillOverlapPair[]>;
+  previewSkillMerge(leftPath: string, rightPath: string): Promise<SkillMergePreview>;
+  confirmSkillMerge(input: ConfirmSkillMergeInput): Promise<SkillMergePreview>;
 
   listMemories(agentId: string): Promise<MemoryItem[]>;
   searchMemoriesFts(

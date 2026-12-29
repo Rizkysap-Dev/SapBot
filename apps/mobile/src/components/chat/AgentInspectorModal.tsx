@@ -3,6 +3,8 @@ import type {
   MemoryCorrectionApplyMode,
   MemoryCorrectionImpactPreview,
   MemoryItem,
+  SkillMergePreview,
+  SkillOverlapPair,
   SkillStudioDetail,
   SkillSummary,
 } from "@sapbot/contracts";
@@ -35,6 +37,9 @@ export function AgentInspectorModal({ visible, agent, client, onClose }: AgentIn
   const [loadingSkillDetail, setLoadingSkillDetail] = useState(false);
   const [skillUrlInput, setSkillUrlInput] = useState("");
   const [installingSkill, setInstallingSkill] = useState(false);
+  const [overlapPairs, setOverlapPairs] = useState<SkillOverlapPair[]>([]);
+  const [mergePreview, setMergePreview] = useState<SkillMergePreview | null>(null);
+  const [reviewBusy, setReviewBusy] = useState(false);
   const [loading, setLoading] = useState(false);
   const [newMemory, setNewMemory] = useState("");
   const [savingMem, setSavingMem] = useState(false);
@@ -109,13 +114,15 @@ export function AgentInspectorModal({ visible, agent, client, onClose }: AgentIn
     setLoading(true);
     setError(null);
     try {
-      const [mems, sks] = await Promise.all([
+      const [mems, sks, pairs] = await Promise.all([
         client.listMemories(agent.id).catch(() => []),
         client.listSkills(agent.id).catch(() => []),
+        client.listSkillOverlapPairs().catch(() => []),
       ]);
       if (!isCurrent()) return;
       setMemories(mems);
       setSkills(sks);
+      setOverlapPairs(pairs);
     } catch (err) {
       if (!isCurrent()) return;
       setError(err instanceof Error ? err.message : String(err));
@@ -585,6 +592,76 @@ export function AgentInspectorModal({ visible, agent, client, onClose }: AgentIn
               </Text>
             </Pressable>
           </View>
+          {overlapPairs.length > 0 ? (
+            <View style={{ gap: 6 }}>
+              <Text style={{ color: palette.text, fontSize: 12, fontWeight: "700" }}>
+                {tr("Skill Review", "Tinjauan Skill")}
+              </Text>
+              {overlapPairs.slice(0, 4).map((pair) => (
+                <Pressable
+                  key={`${pair.leftPath}:${pair.rightPath}`}
+                  disabled={reviewBusy}
+                  onPress={() => {
+                    if (!client) return;
+                    setReviewBusy(true);
+                    void client
+                      .previewSkillMerge(pair.leftPath, pair.rightPath)
+                      .then(setMergePreview)
+                      .catch((err) => setError(err instanceof Error ? err.message : String(err)))
+                      .finally(() => setReviewBusy(false));
+                  }}
+                  style={[styles.tabPill, { borderColor: palette.border, backgroundColor: palette.surface }]}
+                >
+                  <Text style={{ color: palette.text, fontSize: 11 }}>
+                    {pair.leftName} ↔ {pair.rightName} · {pair.overlapPercent}% overlap
+                  </Text>
+                </Pressable>
+              ))}
+              {mergePreview ? (
+                <View style={{ gap: 4 }}>
+                  <Text style={{ color: palette.textSecondary, fontSize: 11 }}>
+                    {tr("Keep", "Pertahankan")}: {mergePreview.keepName}
+                  </Text>
+                  <Text style={{ color: palette.textSecondary, fontSize: 11 }}>
+                    {tr("Archive", "Arsipkan")}: {mergePreview.archiveName}
+                  </Text>
+                  {mergePreview.diffLines.slice(0, 4).map((line) => (
+                    <Text key={line} style={{ color: palette.textMuted, fontSize: 10 }}>
+                      {line}
+                    </Text>
+                  ))}
+                  {mergePreview.blockReason ? (
+                    <Text style={{ color: palette.amber, fontSize: 11 }}>{mergePreview.blockReason}</Text>
+                  ) : (
+                    <Pressable
+                      disabled={reviewBusy || !mergePreview.canArchive}
+                      onPress={() => {
+                        if (!client) return;
+                        setReviewBusy(true);
+                        void client
+                          .confirmSkillMerge({
+                            keepPath: mergePreview.keepPath,
+                            archivePath: mergePreview.archivePath,
+                            confirm: true,
+                          })
+                          .then(async () => {
+                            setMergePreview(null);
+                            await loadData();
+                          })
+                          .catch((err) => setError(err instanceof Error ? err.message : String(err)))
+                          .finally(() => setReviewBusy(false));
+                      }}
+                      style={[styles.addBtn, { backgroundColor: palette.accent }]}
+                    >
+                      <Text style={{ color: palette.onAccent, fontSize: 12, fontWeight: "700" }}>
+                        {tr("Confirm archive", "Konfirmasi arsip")}
+                      </Text>
+                    </Pressable>
+                  )}
+                </View>
+              ) : null}
+            </View>
+          ) : null}
           {skills.length === 0 ? (
             <Text style={[styles.emptyText, { color: palette.textMuted }]}>
               {tr("No local skills installed for this agent.", "Belum ada skill lokal untuk agen ini.")}

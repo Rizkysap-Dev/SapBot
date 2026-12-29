@@ -160,6 +160,10 @@ const localApi: SapBotDesktopApi = {
     ipcRenderer.invoke(IPC_CHANNELS.workspaceTransferFile, fromAgentId, toAgentId, relativePath),
   listSkills: (agentId) => ipcRenderer.invoke(IPC_CHANNELS.skillsList, agentId),
   listAllSkills: (options) => ipcRenderer.invoke(IPC_CHANNELS.skillsListAll, options),
+  listSkillOverlapPairs: () => ipcRenderer.invoke(IPC_CHANNELS.skillsReviewList),
+  previewSkillMerge: (leftPath, rightPath) =>
+    ipcRenderer.invoke(IPC_CHANNELS.skillsReviewPreview, { leftPath, rightPath }),
+  confirmSkillMerge: (input) => ipcRenderer.invoke(IPC_CHANNELS.skillsReviewMerge, input),
 
   listMemories: (agentId) => ipcRenderer.invoke(IPC_CHANNELS.memoriesList, agentId),
   searchMemoriesFts: (agentId, query, options) =>

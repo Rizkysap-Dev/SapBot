@@ -25,6 +25,7 @@ import {
   type CompleteConnectorOAuthInput,
   type CompleteMcpOAuthInput,
   type ComposioConnectorStatus,
+  type ConfirmSkillMergeInput,
   type ConnectorOAuthFlowStatus,
   type CreateAgentInput,
   type CreateArtifactInput,
@@ -132,6 +133,8 @@ import {
   type SaveRecordedBrowserSkillResult,
   type SecurityComfortLevel,
   type ServerSettings,
+  type SkillMergePreview,
+  type SkillOverlapPair,
   type SkillStudioDetail,
   type SkillSummary,
   type StartConnectorOAuthInput,
@@ -3490,6 +3493,31 @@ export class SapBotMobileClient {
     const qs = options?.includeArchived ? "?includeArchived=true" : "";
     const res = await this.request<{ skills: SkillSummary[] }>(`/api/skills${qs}`);
     return res.skills ?? [];
+  }
+
+  async listSkillOverlapPairs(): Promise<SkillOverlapPair[]> {
+    const res = await this.request<{ pairs: SkillOverlapPair[] }>("/api/skills/review");
+    return res.pairs ?? [];
+  }
+
+  async previewSkillMerge(leftPath: string, rightPath: string): Promise<SkillMergePreview> {
+    const res = await this.request<{ preview: SkillMergePreview }>("/api/skills/review/preview", {
+      method: "POST",
+      body: JSON.stringify({ leftPath, rightPath }),
+    });
+    return res.preview;
+  }
+
+  async confirmSkillMerge(
+    input: ConfirmSkillMergeInput,
+    adminPin?: string | null,
+  ): Promise<SkillMergePreview> {
+    const res = await this.request<{ preview: SkillMergePreview }>("/api/skills/review/merge", {
+      method: "POST",
+      headers: this.adminHeaders(adminPin),
+      body: JSON.stringify(input),
+    });
+    return res.preview;
   }
 
   async getSkillStudioDetail(skillPath: string): Promise<SkillStudioDetail> {

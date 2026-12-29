@@ -220,6 +220,33 @@ function makeClient(host: string) {
       }
       return [...(memStore[agentId] ?? [])];
     },
+    listSkillOverlapPairs: async () => [],
+    previewSkillMerge: async () => ({
+      keepPath: "",
+      archivePath: "",
+      keepName: "",
+      archiveName: "",
+      overlapPercent: 0,
+      keepPinned: false,
+      archivePinned: false,
+      archiveUsedByRoutine: false,
+      canArchive: false,
+      blockReason: null,
+      diffLines: [],
+    }),
+    confirmSkillMerge: async () => ({
+      keepPath: "",
+      archivePath: "",
+      keepName: "",
+      archiveName: "",
+      overlapPercent: 0,
+      keepPinned: false,
+      archivePinned: false,
+      archiveUsedByRoutine: false,
+      canArchive: false,
+      blockReason: null,
+      diffLines: [],
+    }),
     listSkills: async (agentId: string) => {
       if (
         (scenario === "load-agent-switch" && agentId === "A") ||

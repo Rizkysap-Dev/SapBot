@@ -1,6 +1,6 @@
-import type { Agent, SkillSummary } from "@sapbot/contracts";
+import type { Agent, SkillMergePreview, SkillOverlapPair, SkillSummary } from "@sapbot/contracts";
 import { BookOpen, Pencil, Plus, Search, Trash2 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useI18n } from "../../i18n";
 import { SkillStudioModal } from "../SkillStudioModal.js";
 
@@ -18,6 +18,25 @@ export function SkillsSubPage({ skills, agentId, allAgents = [], onReloadSkills 
   const [query, setQuery] = useState("");
   const [confirmDeletePath, setConfirmDeletePath] = useState<string | null>(null);
   const [deletingPath, setDeletingPath] = useState<string | null>(null);
+  const [overlapPairs, setOverlapPairs] = useState<SkillOverlapPair[]>([]);
+  const [mergePreview, setMergePreview] = useState<SkillMergePreview | null>(null);
+  const [reviewBusy, setReviewBusy] = useState(false);
+  const [reviewError, setReviewError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    void window.sapbot
+      .listSkillOverlapPairs()
+      .then((pairs) => {
+        if (!cancelled) setOverlapPairs(pairs);
+      })
+      .catch(() => {
+        if (!cancelled) setOverlapPairs([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [skills]);
 
   const filteredSkills = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -73,6 +92,87 @@ export function SkillsSubPage({ skills, agentId, allAgents = [], onReloadSkills 
             placeholder={t("Filter skills...", "Filter skill...")}
             className="k3-input w-full rounded-lg py-1.5 pr-2.5 pl-8 text-xs"
           />
+        </div>
+      ) : null}
+
+      {overlapPairs.length > 0 ? (
+        <div className="k3-surface space-y-2 rounded-xl p-3">
+          <div className="text-[11px] font-semibold text-[var(--k3-text-primary)]">
+            {t("Skill Review", "Tinjauan Skill")}
+          </div>
+          {overlapPairs.slice(0, 5).map((pair) => (
+            <div key={`${pair.leftPath}:${pair.rightPath}`} className="space-y-1">
+              <div className="text-[11px] text-[var(--k3-text-secondary)]">
+                {pair.leftName} ↔ {pair.rightName} · {pair.overlapPercent}% overlap
+              </div>
+              <button
+                type="button"
+                disabled={reviewBusy}
+                onClick={() => {
+                  setReviewBusy(true);
+                  setReviewError(null);
+                  void window.sapbot
+                    .previewSkillMerge(pair.leftPath, pair.rightPath)
+                    .then(setMergePreview)
+                    .catch((err) =>
+                      setReviewError(err instanceof Error ? err.message : "Failed to preview skill merge"),
+                    )
+                    .finally(() => setReviewBusy(false));
+                }}
+                className="k3-cta-secondary rounded px-2 py-0.5 text-[10.5px]"
+              >
+                {t("Preview merge", "Pratinjau gabung")}
+              </button>
+            </div>
+          ))}
+          {mergePreview ? (
+            <div className="space-y-1 rounded-lg border border-[var(--k3-border-subtle)] p-2 text-[11px]">
+              <div>
+                {t("Keep", "Pertahankan")}: {mergePreview.keepName}
+              </div>
+              <div>
+                {t("Archive", "Arsipkan")}: {mergePreview.archiveName}
+              </div>
+              {mergePreview.diffLines.map((line) => (
+                <div key={line} className="font-mono text-[10px] text-[var(--k3-text-tertiary)]">
+                  {line}
+                </div>
+              ))}
+              {mergePreview.blockReason ? (
+                <div className="text-amber-300">{mergePreview.blockReason}</div>
+              ) : (
+                <button
+                  type="button"
+                  disabled={reviewBusy || !mergePreview.canArchive}
+                  onClick={() => {
+                    setReviewBusy(true);
+                    setReviewError(null);
+                    void window.sapbot
+                      .confirmSkillMerge({
+                        keepPath: mergePreview.keepPath,
+                        archivePath: mergePreview.archivePath,
+                        confirm: true,
+                      })
+                      .then(async () => {
+                        setMergePreview(null);
+                        await onReloadSkills?.();
+                        setOverlapPairs(await window.sapbot.listSkillOverlapPairs());
+                      })
+                      .catch((err) =>
+                        setReviewError(
+                          err instanceof Error ? err.message : "Failed to archive overlapping skill",
+                        ),
+                      )
+                      .finally(() => setReviewBusy(false));
+                  }}
+                  className="k3-cta-primary rounded px-2 py-0.5 text-[10.5px] font-semibold"
+                >
+                  {t("Confirm archive", "Konfirmasi arsip")}
+                </button>
+              )}
+            </div>
+          ) : null}
+          {reviewError ? <div className="text-[11px] text-rose-300">{reviewError}</div> : null}
         </div>
       ) : null}
 

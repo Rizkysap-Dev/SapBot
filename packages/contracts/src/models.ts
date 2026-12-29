@@ -900,6 +900,40 @@ export const SkillSummarySchema = z.object({
 });
 export type SkillSummary = z.infer<typeof SkillSummarySchema>;
 
+export const SkillOverlapPairSchema = z.object({
+  leftPath: z.string().min(1),
+  rightPath: z.string().min(1),
+  leftName: z.string(),
+  rightName: z.string(),
+  leftSlug: z.string(),
+  rightSlug: z.string(),
+  overlapPercent: z.number().min(0).max(100),
+  reason: z.string(),
+});
+export type SkillOverlapPair = z.infer<typeof SkillOverlapPairSchema>;
+
+export const SkillMergePreviewSchema = z.object({
+  keepPath: z.string().min(1),
+  archivePath: z.string().min(1),
+  keepName: z.string(),
+  archiveName: z.string(),
+  overlapPercent: z.number().min(0).max(100),
+  keepPinned: z.boolean(),
+  archivePinned: z.boolean(),
+  archiveUsedByRoutine: z.boolean(),
+  canArchive: z.boolean(),
+  blockReason: z.string().nullable(),
+  diffLines: z.array(z.string()),
+});
+export type SkillMergePreview = z.infer<typeof SkillMergePreviewSchema>;
+
+export const ConfirmSkillMergeInputSchema = z.object({
+  keepPath: z.string().min(1),
+  archivePath: z.string().min(1),
+  confirm: z.literal(true),
+});
+export type ConfirmSkillMergeInput = z.infer<typeof ConfirmSkillMergeInputSchema>;
+
 export const RoutineItemSchema = z.object({
   id: z.string().min(1),
   agentId: z.string().min(1),

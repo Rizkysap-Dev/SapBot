@@ -30,6 +30,7 @@ import {
   type ComposioConnectorStatus,
   type ComputerUseResult,
   type ConfigImportBatchSummary,
+  type ConfirmSkillMergeInput,
   type ConnectorOAuthFlowStatus,
   type ConnectorVaultEntry,
   type DailyBriefConfig,
@@ -119,6 +120,8 @@ import {
   type ServerSettings,
   type SharedKvItem,
   type SignInProviderResult,
+  type SkillMergePreview,
+  type SkillOverlapPair,
   type SkillSourcePreviewItem,
   type SkillStudioDetail,
   type SkillSummary,
@@ -1082,6 +1085,17 @@ export function createRemoteBridgeDesktopApi(transport: RemoteBridgeTransport): 
       const qs = options?.includeArchived ? "?includeArchived=true" : "";
       return (await req<{ skills: SkillSummary[] }>("GET", `/api/skills${qs}`)).skills;
     },
+    listSkillOverlapPairs: async () =>
+      (await req<{ pairs: SkillOverlapPair[] }>("GET", "/api/skills/review")).pairs,
+    previewSkillMerge: async (leftPath, rightPath) =>
+      (
+        await req<{ preview: SkillMergePreview }>("POST", "/api/skills/review/preview", {
+          leftPath,
+          rightPath,
+        })
+      ).preview,
+    confirmSkillMerge: async (input: ConfirmSkillMergeInput) =>
+      (await req<{ preview: SkillMergePreview }>("POST", "/api/skills/review/merge", input)).preview,
 
     listMemories: async (agentId) =>
       (await req<{ memories: MemoryItem[] }>("GET", `/api/agents/${enc(agentId)}/memories`)).memories,
