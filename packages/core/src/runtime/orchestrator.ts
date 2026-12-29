@@ -1887,18 +1887,40 @@ export class SapBotOrchestrator {
 
     if (accountId && !targetAccount)
       return { ok: false, message: "Provider account was not found. No sign-out was attempted." };
-    const fallbackProfileDir =
-      targetAccount?.profileDir ??
-      existingAccounts.find((acc) => acc.authType === "subscription" && acc.profileDir)?.profileDir ??
-      null;
     const auditTarget = targetAccount ? `account=${targetAccount.id}` : "scope=provider";
     const localOnly = targetAccount && targetAccount.authType !== "subscription";
-    const res = localOnly
-      ? { ok: true, message: "Removed the saved SapBot account. Provider-side credentials were not revoked." }
-      : await signOutProviderCli(
-          providerId,
-          fallbackProfileDir ? { profileDir: fallbackProfileDir } : undefined,
-        );
+    const profileDirs = Array.from(
+      new Set(
+        (targetAccount ? [targetAccount] : existingAccounts)
+          .filter((acc) => acc.authType === "subscription" && acc.profileDir)
+          .map((acc) => acc.profileDir as string),
+      ),
+    );
+    let res: { ok: boolean; message: string };
+    if (localOnly) {
+      res = {
+        ok: true,
+        message: "Removed the saved SapBot account. Provider-side credentials were not revoked.",
+      };
+    } else if (profileDirs.length === 0) {
+      res = await signOutProviderCli(providerId);
+    } else {
+      const results = [];
+      for (const profileDir of profileDirs) {
+        results.push(await signOutProviderCli(providerId, { profileDir }));
+      }
+      const failed = results.find((item) => !item.ok);
+      if (failed && targetAccount) {
+        res = failed;
+      } else if (failed) {
+        res = {
+          ok: true,
+          message: `${failed.message} Local SapBot credentials were still cleared.`,
+        };
+      } else {
+        res = results[0] ?? { ok: true, message: `Signed out of ${providerId}.` };
+      }
+    }
     if (!res.ok) {
       clearModelSyncCache(providerId);
       this.db.appendAuditLog({

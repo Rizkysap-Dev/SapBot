@@ -6,6 +6,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Fixed
+- GitHub browser login through `gh` now keeps the CLI session instead of freezing an 8-hour token as a static PAT. Disconnect marks SapBot as opted out without logging out a developer's personal `gh` CLI session.
+- GitHub device-flow tokens store refresh metadata, honor `slow_down` polling, and CLI list failures now surface classified errors instead of empty results.
+- Google Workspace, LinkedIn, and MCP OAuth refresh now survive disconnect races, persist terminal auth failures, and clear stale account identity on reconnect. Local Desktop OAuth keeps the registered loopback redirect ports, and MCP OAuth no longer requests unadvertised or oversized scope lists.
+- Provider API keys are stored on a separate account row from subscription logins, and auth failures rotate the account pool.
+- 1Password, Bitwarden, and Proton Pass list failures now surface CLI lock errors instead of empty results. Composio parameter errors are no longer reported as provider outages.
+
 ### Security
 - Passkey registration without an Admin PIN now requires a master host session or a rate-limited owner password. Critical Passkey unlock requires user verification, a matching device challenge, and configured Admin PIN.
 - Desktop and Hosted Web Console no longer keep sending a cached Admin PIN on every request after unlock. Locking the admin session clears the in-memory PIN.

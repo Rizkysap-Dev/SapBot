@@ -30,6 +30,7 @@ export interface StoredExternalOAuthRecord extends Record<string, unknown> {
   accountId?: string;
   accountEmail?: string;
   accountName?: string;
+  lastAuthError?: string;
   updatedAt: string;
 }
 
@@ -51,6 +52,15 @@ interface PendingOAuthFlow {
 const FLOW_TTL_MS = 10 * 60_000;
 const REFRESH_SAFETY_MS = 60_000;
 export const DEFAULT_LINKEDIN_LOOPBACK_PORT = 43821;
+
+function parseOAuthExpiresInSeconds(value: unknown): number | undefined {
+  if (typeof value === "number" && Number.isFinite(value) && value > 0) return value;
+  if (typeof value === "string" && value.trim()) {
+    const parsed = Number(value);
+    if (Number.isFinite(parsed) && parsed > 0) return parsed;
+  }
+  return undefined;
+}
 
 function parseCallbackInput(callbackUrlOrCode: string): { code: string; state?: string; error?: string } {
   const trimmed = callbackUrlOrCode.trim();
@@ -86,6 +96,7 @@ export class ExternalOAuthConnectorManager {
   readonly #flowsById = new Map<string, PendingOAuthFlow>();
   readonly #flowIdByState = new Map<string, string>();
   readonly #refreshInFlight = new Map<ExternalOAuthConnectorId, Promise<string>>();
+  readonly #generation = new Map<ExternalOAuthConnectorId, number>();
 
   constructor(private readonly db: SapBotDatabase) {}
 
@@ -129,6 +140,8 @@ export class ExternalOAuthConnectorManager {
   }
 
   disconnect(spec: OAuthConnectorProviderSpec, clearClientConfig = false): void {
+    this.#generation.set(spec.connectorId, (this.#generation.get(spec.connectorId) ?? 0) + 1);
+    this.#refreshInFlight.delete(spec.connectorId);
     const existing = this.getStoredRecord(spec);
     if (!existing) return;
     if (clearClientConfig) {
@@ -320,10 +333,7 @@ export class ExternalOAuthConnectorManager {
         throw new Error(`Token exchange failed: ${msg}`);
       }
 
-      const expiresInSec =
-        typeof rawJson.expires_in === "number" && Number.isFinite(rawJson.expires_in)
-          ? rawJson.expires_in
-          : 3600;
+      const expiresInSec = parseOAuthExpiresInSeconds(rawJson.expires_in) ?? 3600;
       const scopeList =
         typeof rawJson.scope === "string" && rawJson.scope.trim()
           ? rawJson.scope
@@ -342,6 +352,10 @@ export class ExternalOAuthConnectorManager {
             : stored.refreshToken,
         tokenType: typeof rawJson.token_type === "string" ? rawJson.token_type : "Bearer",
         expiresAtMs: Date.now() + expiresInSec * 1000,
+        accountId: undefined,
+        accountEmail: undefined,
+        accountName: undefined,
+        lastAuthError: undefined,
         updatedAt: new Date().toISOString(),
       };
       registerRuntimeSecretValues([updated.clientSecret, updated.accessToken, updated.refreshToken]);
@@ -383,15 +397,17 @@ export class ExternalOAuthConnectorManager {
     const pending = this.#refreshInFlight.get(spec.connectorId);
     if (pending) return pending;
 
+    const generation = this.#generation.get(spec.connectorId) ?? 0;
     const refreshPromise = (async () => {
       try {
+        const latest = this.getStoredRecord(spec) ?? stored;
         const body = new URLSearchParams({
           grant_type: "refresh_token",
-          refresh_token: stored.refreshToken ?? "",
-          client_id: stored.clientId,
+          refresh_token: latest.refreshToken ?? "",
+          client_id: latest.clientId,
         });
-        if (stored.clientSecret) {
-          body.set("client_secret", stored.clientSecret);
+        if (latest.clientSecret) {
+          body.set("client_secret", latest.clientSecret);
         }
         const res = await fetch(spec.tokenEndpoint, {
           method: "POST",
@@ -408,20 +424,35 @@ export class ExternalOAuthConnectorManager {
             (typeof payload.error_description === "string" && payload.error_description) ||
             (typeof payload.error === "string" && payload.error) ||
             `HTTP ${res.status}`;
+          const terminal =
+            payload.error === "invalid_grant" ||
+            payload.error === "invalid_client" ||
+            payload.error === "unauthorized_client" ||
+            res.status === 400 ||
+            res.status === 401;
+          if (terminal && (this.#generation.get(spec.connectorId) ?? 0) === generation) {
+            this.db.saveConnectorConfig(spec.storageKey, {
+              ...latest,
+              lastAuthError: msg,
+              updatedAt: new Date().toISOString(),
+            });
+          }
           throw new Error(`${spec.connectorId} token refresh failed: ${msg}`);
         }
-        const expiresInSec =
-          typeof payload.expires_in === "number" && Number.isFinite(payload.expires_in)
-            ? payload.expires_in
-            : 3600;
+        if ((this.#generation.get(spec.connectorId) ?? 0) !== generation) {
+          throw new Error(`${spec.connectorId} was disconnected during token refresh.`);
+        }
+        const expiresInSec = parseOAuthExpiresInSeconds(payload.expires_in) ?? 3600;
+        const current = this.getStoredRecord(spec) ?? latest;
         const next: StoredExternalOAuthRecord = {
-          ...stored,
+          ...current,
           accessToken: payload.access_token,
           refreshToken:
             typeof payload.refresh_token === "string" && payload.refresh_token.trim()
               ? payload.refresh_token.trim()
-              : stored.refreshToken,
+              : current.refreshToken,
           expiresAtMs: Date.now() + expiresInSec * 1000,
+          lastAuthError: undefined,
           updatedAt: new Date().toISOString(),
         };
         registerRuntimeSecretValues([next.clientSecret, next.accessToken, next.refreshToken]);

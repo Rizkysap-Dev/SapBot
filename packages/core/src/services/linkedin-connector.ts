@@ -20,7 +20,7 @@ export const LINKEDIN_OAUTH_SPEC: OAuthConnectorProviderSpec = {
   supportsPkce: false,
 };
 
-const LINKEDIN_REST_VERSION = "202601";
+const LINKEDIN_REST_VERSION = process.env.SAPBOT_LINKEDIN_VERSION?.trim() || "202601";
 
 /**
  * Native LinkedIn OAuth 2.0 & social publishing connector supporting member
@@ -76,10 +76,11 @@ export class LinkedInConnectorService {
         current.expiresAtMs <= Date.now() &&
         !current.refreshToken,
     );
+    const terminalAuthError = Boolean(current.lastAuthError);
 
     return {
       configured: Boolean(current.clientId),
-      connected: Boolean(current.accessToken) && !isExpiredWithoutRefresh,
+      connected: Boolean(current.accessToken) && !isExpiredWithoutRefresh && !terminalAuthError,
       hasClientSecret: Boolean(current.clientSecret),
       clientIdPreview: maskClientId(current.clientId),
       memberUrn,
@@ -90,17 +91,19 @@ export class LinkedInConnectorService {
       defaultRedirectUri,
       error:
         error ??
+        current.lastAuthError ??
         (isExpiredWithoutRefresh
           ? "LinkedIn OAuth token expired (60-day lifetime). Please reconnect."
           : null),
-      authState: isExpiredWithoutRefresh
-        ? "expired"
-        : current.accessToken
-          ? "connected"
-          : current.clientId
-            ? "ready"
-            : "disconnected",
-      reconnectRequired: isExpiredWithoutRefresh,
+      authState:
+        isExpiredWithoutRefresh || terminalAuthError
+          ? "expired"
+          : current.accessToken
+            ? "connected"
+            : current.clientId
+              ? "ready"
+              : "disconnected",
+      reconnectRequired: isExpiredWithoutRefresh || terminalAuthError,
     };
   }
 

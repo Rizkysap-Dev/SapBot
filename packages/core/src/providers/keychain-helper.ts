@@ -5,6 +5,30 @@ import path from "node:path";
 
 export type KeychainSecretReader = (service: string, account?: string) => string | null;
 
+function readCredentialExpiryMs(oauth: Record<string, unknown>, accessToken: string | null): number | null {
+  const rawExpiry = oauth.expiresAt ?? oauth.expires_at ?? oauth.expiry;
+  if (typeof rawExpiry === "number" && Number.isFinite(rawExpiry)) {
+    return rawExpiry < 1_000_000_000_000 ? rawExpiry * 1000 : rawExpiry;
+  }
+  if (typeof rawExpiry === "string" && rawExpiry.trim()) {
+    const parsed = Date.parse(rawExpiry);
+    if (Number.isFinite(parsed)) return parsed;
+  }
+  if (accessToken?.split(".").length === 3) {
+    try {
+      const payload = JSON.parse(
+        Buffer.from(accessToken.split(".")[1] ?? "", "base64url").toString("utf8"),
+      ) as {
+        exp?: unknown;
+      };
+      if (typeof payload.exp === "number" && Number.isFinite(payload.exp)) return payload.exp * 1000;
+    } catch {
+      // Ignore malformed JWT payloads
+    }
+  }
+  return null;
+}
+
 /**
  * Safely query a generic password entry from the macOS Keychain without blocking or mutating state.
  * Skips live OS lookups during automated tests unless an explicit reader override is supplied.
@@ -100,7 +124,13 @@ export function readClaudeKeychainIdentity(
           : typeof obj.emailAddress === "string" && obj.emailAddress.trim()
             ? obj.emailAddress.trim()
             : null;
-      return { signedIn: Boolean(accessToken || email), email, plan };
+      const expiresAtMs = readCredentialExpiryMs(oauth, accessToken);
+      const refreshToken =
+        typeof oauth.refreshToken === "string" && oauth.refreshToken.trim()
+          ? oauth.refreshToken.trim()
+          : null;
+      const expired = expiresAtMs !== null && expiresAtMs <= Date.now() && !refreshToken;
+      return { signedIn: Boolean((accessToken || email) && !expired), email, plan };
     }
   } catch {
     // Non-JSON opaque secret still proves a stored credential exists
@@ -141,7 +171,8 @@ export function readCursorKeychainIdentity(
     // Plain JWT or opaque token string
   }
 
-  return { signedIn: true, email, plan: "cursor" };
+  const expiresAtMs = readCredentialExpiryMs({}, raw.includes(".") ? raw : null);
+  return { signedIn: !(expiresAtMs !== null && expiresAtMs <= Date.now()), email, plan: "cursor" };
 }
 
 /** Check whether GitHub Copilot CLI holds an OS Keychain token for the given account handle. */

@@ -16,6 +16,7 @@ export const GOOGLE_WORKSPACE_OAUTH_SPEC: OAuthConnectorProviderSpec = {
   authorizeEndpoint: "https://accounts.google.com/o/oauth2/v2/auth",
   tokenEndpoint: "https://oauth2.googleapis.com/token",
   defaultScopes: GOOGLE_WORKSPACE_DEFAULT_SCOPES,
+  preferredLoopbackPort: 43820,
   supportsPkce: true,
   extraAuthorizeParams: {
     access_type: "offline",
@@ -164,9 +165,10 @@ export class GoogleWorkspaceConnectorService {
         current.expiresAtMs <= Date.now() &&
         !current.refreshToken,
     );
+    const terminalAuthError = Boolean(current.lastAuthError);
     return {
       configured: Boolean(current.clientId),
-      connected: Boolean(current.accessToken) && !isExpiredWithoutRefresh,
+      connected: Boolean(current.accessToken) && !isExpiredWithoutRefresh && !terminalAuthError,
       hasClientSecret: Boolean(current.clientSecret),
       clientIdPreview: maskClientId(current.clientId),
       accountEmail,
@@ -176,17 +178,19 @@ export class GoogleWorkspaceConnectorService {
       defaultRedirectUri,
       error:
         error ??
+        current.lastAuthError ??
         (isExpiredWithoutRefresh
           ? "Google Workspace OAuth token expired without a refresh token. Please reconnect."
           : null),
-      authState: isExpiredWithoutRefresh
-        ? "expired"
-        : current.accessToken
-          ? "connected"
-          : current.clientId
-            ? "ready"
-            : "disconnected",
-      reconnectRequired: isExpiredWithoutRefresh,
+      authState:
+        isExpiredWithoutRefresh || terminalAuthError
+          ? "expired"
+          : current.accessToken
+            ? "connected"
+            : current.clientId
+              ? "ready"
+              : "disconnected",
+      reconnectRequired: isExpiredWithoutRefresh || terminalAuthError,
     };
   }
 

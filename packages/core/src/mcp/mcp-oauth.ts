@@ -10,6 +10,29 @@ const REFRESH_SAFETY_MARGIN_MS = 60 * 1000;
 const OAUTH_HTTP_TIMEOUT_MS = 12_000;
 const OAUTH_VAULT_PREFIX = "mcp_oauth:";
 
+/** Choose MCP OAuth scopes without requesting unadvertised values or dumping oversized scope lists. */
+export function selectMcpOAuthScopes(
+  scopesSupported: readonly string[],
+  configuredScope?: string | null,
+): string | undefined {
+  const advertised = scopesSupported.map((scope) => scope.trim()).filter(Boolean);
+  if (advertised.length > 0 && advertised.length <= 8) {
+    return advertised.join(" ");
+  }
+  if (advertised.length > 8) {
+    const selected: string[] = [];
+    if (advertised.includes("offline_access")) selected.push("offline_access");
+    for (const scope of (configuredScope ?? "").split(/\s+/)) {
+      const trimmed = scope.trim();
+      if (trimmed && advertised.includes(trimmed) && !selected.includes(trimmed)) {
+        selected.push(trimmed);
+      }
+    }
+    return selected.length > 0 ? selected.join(" ") : undefined;
+  }
+  return undefined;
+}
+
 export interface StoredMcpOAuthRecord {
   serverId: string;
   resourceUrl: string;
@@ -26,6 +49,7 @@ export interface StoredMcpOAuthRecord {
   scope?: string;
   expiresAt: string | null;
   accountLabel: string | null;
+  lastAuthError?: string;
   updatedAt: string;
 }
 
@@ -193,6 +217,7 @@ function readJwtDisplayLabel(accessToken: string): string | null {
 export class McpOAuthManager {
   private readonly flows = new Map<string, PendingMcpOAuthFlow>();
   private readonly refreshInFlight = new Map<string, Promise<string | null>>();
+  private readonly generation = new Map<string, number>();
   private readonly httpFetch: McpOAuthHttpFetch;
   private readonly onTokenChanged?: (serverId: string) => void;
 
@@ -474,10 +499,7 @@ export class McpOAuthManager {
     const createdAtMs = Date.now();
     const createdAt = new Date(createdAtMs).toISOString();
     const expiresAt = new Date(createdAtMs + FLOW_TTL_MS).toISOString();
-    const scope =
-      metadata.scopesSupported.length > 0 && metadata.scopesSupported.length <= 8
-        ? metadata.scopesSupported.join(" ")
-        : undefined;
+    const scope = selectMcpOAuthScopes(metadata.scopesSupported, existing?.scope);
 
     const authUrlObj = new URL(metadata.authorizationEndpoint);
     authUrlObj.searchParams.set("response_type", "code");
@@ -697,46 +719,73 @@ export class McpOAuthManager {
       return existingPromise;
     }
 
+    const generation = this.generation.get(serverId) ?? 0;
     const refreshPromise = (async (): Promise<string | null> => {
       try {
+        const latest = this.getStoredRecord(serverId) ?? record;
         const form = new URLSearchParams({
           grant_type: "refresh_token",
-          refresh_token: refreshToken,
-          client_id: record.clientId,
-          resource: record.resourceUrl,
+          refresh_token: latest.refreshToken ?? refreshToken,
+          client_id: latest.clientId,
+          resource: latest.resourceUrl,
         });
-        if (record.clientSecret) {
-          form.set("client_secret", record.clientSecret);
+        if (latest.clientSecret) {
+          form.set("client_secret", latest.clientSecret);
         }
         const res = await this.fetchJson<{
           access_token?: unknown;
           refresh_token?: unknown;
           expires_in?: unknown;
           scope?: unknown;
-        }>(record.tokenEndpoint, {
+        }>(latest.tokenEndpoint, {
           method: "POST",
           headers: { "Content-Type": "application/x-www-form-urlencoded" },
           body: form.toString(),
         });
         if (!res.ok || typeof res.json?.access_token !== "string" || !res.json.access_token) {
-          return isNearExpiry || options?.forceRefresh ? null : record.accessToken;
+          const errorCode =
+            res.json && typeof res.json === "object" && "error" in res.json
+              ? String((res.json as { error?: unknown }).error ?? "")
+              : "";
+          const terminal =
+            errorCode === "invalid_grant" ||
+            errorCode === "invalid_client" ||
+            errorCode === "unauthorized_client" ||
+            res.status === 400 ||
+            res.status === 401;
+          if (terminal && (this.generation.get(serverId) ?? 0) === generation) {
+            this.db.saveConnectorConfig(oauthVaultKey(serverId), {
+              ...latest,
+              lastAuthError: errorCode || `HTTP ${res.status}`,
+              updatedAt: new Date().toISOString(),
+            } as unknown as Record<string, unknown>);
+          }
+          return null;
         }
+        if ((this.generation.get(serverId) ?? 0) !== generation) {
+          return null;
+        }
+        const expiresInRaw = res.json.expires_in;
         const expiresInSec =
-          typeof res.json.expires_in === "number" && Number.isFinite(res.json.expires_in)
-            ? res.json.expires_in
-            : undefined;
+          typeof expiresInRaw === "number" && Number.isFinite(expiresInRaw)
+            ? expiresInRaw
+            : typeof expiresInRaw === "string" && Number.isFinite(Number(expiresInRaw))
+              ? Number(expiresInRaw)
+              : undefined;
         const freshToken = res.json.access_token;
+        const current = this.getStoredRecord(serverId) ?? latest;
         const updated: StoredMcpOAuthRecord = {
-          ...record,
+          ...current,
           accessToken: freshToken,
           refreshToken:
             typeof res.json.refresh_token === "string" && res.json.refresh_token.trim()
               ? res.json.refresh_token.trim()
-              : record.refreshToken,
+              : current.refreshToken,
           scope:
             typeof res.json.scope === "string" && res.json.scope.trim()
               ? res.json.scope.trim()
-              : record.scope,
+              : current.scope,
+          lastAuthError: undefined,
           expiresAt: expiresInSec ? new Date(Date.now() + expiresInSec * 1000).toISOString() : null,
           accountLabel: readJwtDisplayLabel(freshToken) ?? record.accountLabel,
           updatedAt: new Date().toISOString(),
@@ -757,6 +806,8 @@ export class McpOAuthManager {
   }
 
   disconnectServer(serverId: string): boolean {
+    this.generation.set(serverId, (this.generation.get(serverId) ?? 0) + 1);
+    this.refreshInFlight.delete(serverId);
     const deleted = this.db.deleteConnectorConfig(oauthVaultKey(serverId));
     this.onTokenChanged?.(serverId);
     return deleted;
@@ -765,10 +816,15 @@ export class McpOAuthManager {
   annotateServer(server: McpServer): McpServer {
     const oauthRecord = this.getStoredRecord(server.id);
     if (oauthRecord) {
+      const expired =
+        Boolean(oauthRecord.lastAuthError) ||
+        (oauthRecord.expiresAt
+          ? Date.parse(oauthRecord.expiresAt) <= Date.now() && !oauthRecord.refreshToken
+          : false);
       return {
         ...server,
         authMode: "oauth",
-        oauthConnected: true,
+        oauthConnected: !expired,
         oauthExpiresAt: oauthRecord.expiresAt,
         oauthScope: oauthRecord.scope ?? null,
         oauthAccountLabel: oauthRecord.accountLabel,

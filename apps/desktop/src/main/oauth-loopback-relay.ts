@@ -58,6 +58,7 @@ export function awaitLoopbackOAuthCallback(port: number, timeoutMs = 180_000): P
   return new Promise<LoopbackRelayResult>((resolve) => {
     let settled = false;
     let server: http.Server;
+    let ipv6Server: http.Server | null = null;
 
     const cleanupAndResolve = (result: LoopbackRelayResult) => {
       if (settled) return;
@@ -73,10 +74,16 @@ export function awaitLoopbackOAuthCallback(port: number, timeoutMs = 180_000): P
       } catch {
         // Ignore server close errors
       }
+      try {
+        ipv6Server?.closeAllConnections?.();
+        ipv6Server?.close();
+      } catch {
+        // Ignore IPv6 close errors
+      }
       resolve(result);
     };
 
-    server = http.createServer((req, res) => {
+    const handleRequest = (req: http.IncomingMessage, res: http.ServerResponse) => {
       const reqUrl = req.url ?? "/";
       if (reqUrl === "/favicon.ico") {
         res.writeHead(204);
@@ -96,12 +103,15 @@ export function awaitLoopbackOAuthCallback(port: number, timeoutMs = 180_000): P
       }
 
       res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
-      res.end(SUCCESS_HTML);
-      cleanupAndResolve({
-        ok: true,
-        callbackUrl: `http://127.0.0.1:${port}${reqUrl}`,
+      res.end(SUCCESS_HTML, () => {
+        cleanupAndResolve({
+          ok: true,
+          callbackUrl: `http://127.0.0.1:${port}${reqUrl}`,
+        });
       });
-    });
+    };
+
+    server = http.createServer(handleRequest);
 
     server.once("error", (err: NodeJS.ErrnoException) => {
       cleanupAndResolve({
@@ -117,5 +127,10 @@ export function awaitLoopbackOAuthCallback(port: number, timeoutMs = 180_000): P
 
     activeRelays.set(port, { port, server, timer, finish: cleanupAndResolve });
     server.listen(port, "127.0.0.1");
+    ipv6Server = http.createServer(handleRequest);
+    ipv6Server.listen(port, "::1");
+    ipv6Server.on("error", () => {
+      // IPv6 loopback is optional when the host stack does not expose ::1.
+    });
   });
 }

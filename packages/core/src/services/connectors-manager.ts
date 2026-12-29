@@ -1,5 +1,6 @@
 import { type ChildProcess, execFile, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import path from "node:path";
 import { promisify } from "node:util";
 import type {
   AppleAppQueryResult,
@@ -41,8 +42,38 @@ const execFileAsync = promisify(execFile);
 
 interface GitHubStoredConfig extends Record<string, unknown> {
   token?: string;
+  refreshToken?: string;
+  expiresAtMs?: number;
   login?: string;
   name?: string;
+  authMethod?: "pat" | "oauth_device" | "gh_cli";
+  optedOut?: boolean;
+}
+
+function isAutomatedTestRun(): boolean {
+  if (process.env.NODE_ENV === "test" || process.env.SAPBOT_DISABLE_HOST_GH_LOGOUT === "1") return true;
+  return process.argv.some(
+    (arg) =>
+      arg === "test" || arg.endsWith(".test.ts") || arg.endsWith(".test.js") || arg.endsWith(".test.tsx"),
+  );
+}
+
+function isManagedGhConfigDir(): boolean {
+  const ghConfigDir = process.env.GH_CONFIG_DIR?.trim();
+  const dataDir = process.env.SAPBOT_DATA_DIR?.trim();
+  if (!ghConfigDir || !dataDir) return false;
+  const resolvedGh = path.resolve(ghConfigDir);
+  const resolvedData = path.resolve(dataDir);
+  return resolvedGh === resolvedData || resolvedGh.startsWith(`${resolvedData}${path.sep}`);
+}
+
+function parseExpiresInSeconds(value: unknown): number | undefined {
+  if (typeof value === "number" && Number.isFinite(value) && value > 0) return value;
+  if (typeof value === "string" && value.trim()) {
+    const parsed = Number(value);
+    if (Number.isFinite(parsed) && parsed > 0) return parsed;
+  }
+  return undefined;
 }
 
 interface OnePasswordStoredConfig extends Record<string, unknown> {
@@ -178,7 +209,23 @@ export class ConnectorsManager {
     const cliVersion = cliAvailable ? (ver.stdout.split("\n")[0]?.trim() ?? null) : null;
 
     const stored = this.db.getConnectorConfig<GitHubStoredConfig>("github");
-    const pat = stored?.token?.trim() || null;
+    if (stored?.optedOut) {
+      return {
+        cliAvailable,
+        cliVersion,
+        ghAuthenticated: false,
+        patConfigured: false,
+        login: null,
+        name: null,
+        reposCount: 0,
+        error: null,
+        authState: cliAvailable ? "ready" : "disconnected",
+        reconnectRequired: false,
+      };
+    }
+    await this.refreshGitHubOAuthTokenIfNeeded();
+    const current = this.db.getConnectorConfig<GitHubStoredConfig>("github");
+    const pat = current?.token?.trim() || null;
 
     if (pat) {
       try {
@@ -197,9 +244,9 @@ export class ConnectorsManager {
             cliAvailable,
             cliVersion,
             ghAuthenticated: true,
-            patConfigured: true,
-            login: user.login ?? stored?.login ?? null,
-            name: user.name ?? stored?.name ?? null,
+            patConfigured: current?.authMethod !== "oauth_device",
+            login: user.login ?? current?.login ?? null,
+            name: user.name ?? current?.name ?? null,
             reposCount: repos.length,
             error: null,
             authState: "connected",
@@ -212,9 +259,9 @@ export class ConnectorsManager {
           cliAvailable,
           cliVersion,
           ghAuthenticated: false,
-          patConfigured: true,
-          login: stored?.login ?? null,
-          name: stored?.name ?? null,
+          patConfigured: current?.authMethod !== "oauth_device",
+          login: current?.login ?? null,
+          name: current?.name ?? null,
           reposCount: 0,
           error: formatConnectorAuthError("GitHub", "status check", res.status, authState, true),
           authState,
@@ -225,8 +272,8 @@ export class ConnectorsManager {
           cliAvailable,
           cliVersion,
           ghAuthenticated: false,
-          patConfigured: true,
-          login: stored?.login ?? null,
+          patConfigured: current?.authMethod !== "oauth_device",
+          login: current?.login ?? null,
           name: null,
           reposCount: 0,
           error: err instanceof Error ? err.message : "Failed to reach GitHub API",
@@ -296,6 +343,8 @@ export class ConnectorsManager {
       token: clean,
       login: user.login ?? "",
       name: user.name ?? "",
+      authMethod: "pat",
+      optedOut: false,
     });
     this.invalidateProbes();
     return this.getGitHubStatus();
@@ -303,20 +352,69 @@ export class ConnectorsManager {
 
   async disconnectGitHub(): Promise<GitHubConnectorStatus> {
     this.db.deleteConnectorConfig("github");
+    this.db.saveConnectorConfig("github", { optedOut: true });
+    if (!isAutomatedTestRun() && isManagedGhConfigDir()) {
+      await runCliCommand("gh", ["auth", "logout", "--hostname", "github.com"]);
+    }
     this.invalidateProbes();
     return this.getGitHubStatus();
   }
 
   getActiveGitHubToken(): string | null {
-    return this.db.getConnectorConfig<GitHubStoredConfig>("github")?.token?.trim() || null;
+    const stored = this.db.getConnectorConfig<GitHubStoredConfig>("github");
+    if (stored?.optedOut) return null;
+    return stored?.token?.trim() || null;
+  }
+
+  private async refreshGitHubOAuthTokenIfNeeded(): Promise<void> {
+    const stored = this.db.getConnectorConfig<GitHubStoredConfig>("github");
+    if (!stored || stored.optedOut || stored.authMethod !== "oauth_device") return;
+    if (!stored.refreshToken?.trim() || !this.githubOAuthClientId) return;
+    if (typeof stored.expiresAtMs === "number" && stored.expiresAtMs - Date.now() > 60_000) return;
+    try {
+      const res = await fetch("https://github.com/login/oauth/access_token", {
+        method: "POST",
+        headers: {
+          Accept: "application/json",
+          "Content-Type": "application/x-www-form-urlencoded",
+        },
+        body: new URLSearchParams({
+          client_id: this.githubOAuthClientId,
+          grant_type: "refresh_token",
+          refresh_token: stored.refreshToken,
+        }).toString(),
+        signal: AbortSignal.timeout(10_000),
+      });
+      const payload = (await res.json().catch(() => ({}))) as {
+        access_token?: string;
+        refresh_token?: string;
+        expires_in?: unknown;
+      };
+      if (!res.ok || !payload.access_token?.trim()) return;
+      const expiresIn = parseExpiresInSeconds(payload.expires_in);
+      this.db.saveConnectorConfig("github", {
+        ...stored,
+        token: payload.access_token.trim(),
+        refreshToken: payload.refresh_token?.trim() || stored.refreshToken,
+        expiresAtMs: expiresIn ? Date.now() + expiresIn * 1000 : stored.expiresAtMs,
+        optedOut: false,
+      });
+      registerRuntimeSecretValues([payload.access_token, payload.refresh_token, stored.refreshToken]);
+    } catch {
+      // Keep the stored token; probeGitHub will classify the next API failure.
+    }
   }
 
   async getEffectiveGitHubToken(): Promise<string | null> {
+    const stored = this.db.getConnectorConfig<GitHubStoredConfig>("github");
+    if (stored?.optedOut) return null;
+    await this.refreshGitHubOAuthTokenIfNeeded();
     const storedToken = this.getActiveGitHubToken();
     if (storedToken) {
       registerRuntimeSecretValues([storedToken]);
       return storedToken;
     }
+    if (stored?.authMethod === "pat") return null;
     const cliToken = await runCliCommand("gh", ["auth", "token"]);
     if (cliToken.ok && cliToken.stdout.trim()) {
       const token = cliToken.stdout.trim();
@@ -420,7 +518,7 @@ export class ConnectorsManager {
       };
       this.githubDeviceFlows.set(flowId, flowEntry);
 
-      const pollIntervalMs = Math.max(5, payload.interval ?? 5) * 1000;
+      let pollIntervalMs = Math.max(5, payload.interval ?? 5) * 1000;
       const deadlineMs = Date.now() + (payload.expires_in ?? 900) * 1000;
       const deviceCode = payload.device_code;
 
@@ -450,12 +548,25 @@ export class ConnectorsManager {
           });
           const tokenJson = (await tokenRes.json().catch(() => ({}))) as {
             access_token?: string;
+            refresh_token?: string;
+            expires_in?: unknown;
             error?: string;
             error_description?: string;
           };
           if (flowEntry.cancelled) return;
           if (tokenJson.access_token) {
             await this.connectGitHub(tokenJson.access_token);
+            const expiresIn = parseExpiresInSeconds(tokenJson.expires_in);
+            const current = this.db.getConnectorConfig<GitHubStoredConfig>("github") ?? {};
+            this.db.saveConnectorConfig("github", {
+              ...current,
+              token: tokenJson.access_token,
+              refreshToken: tokenJson.refresh_token?.trim() || current.refreshToken,
+              expiresAtMs: expiresIn ? Date.now() + expiresIn * 1000 : current.expiresAtMs,
+              authMethod: "oauth_device",
+              optedOut: false,
+            });
+            registerRuntimeSecretValues([tokenJson.access_token, tokenJson.refresh_token]);
             flowEntry.state = {
               ...flowEntry.state,
               status: "completed",
@@ -464,10 +575,10 @@ export class ConnectorsManager {
             return;
           }
           if (tokenJson.error === "authorization_pending" || tokenJson.error === "slow_down") {
-            const nextDelay = tokenJson.error === "slow_down" ? pollIntervalMs + 5000 : pollIntervalMs;
+            if (tokenJson.error === "slow_down") pollIntervalMs += 5000;
             flowEntry.timer = setTimeout(() => {
               void pollOnce();
-            }, nextDelay);
+            }, pollIntervalMs);
             flowEntry.timer.unref?.();
             return;
           }
@@ -502,9 +613,10 @@ export class ConnectorsManager {
       );
     }
 
+    const ghBinary = (await resolveExecutable("gh")) ?? "gh";
     return await new Promise<GitHubDeviceFlowState>((resolve, reject) => {
       const child = spawn(
-        "gh",
+        ghBinary,
         ["auth", "login", "--hostname", "github.com", "--git-protocol", "https", "--web", "--skip-ssh-key"],
         {
           env: buildAugmentedEnv({
@@ -613,25 +725,16 @@ export class ConnectorsManager {
           return;
         }
         if (code === 0) {
-          void (async () => {
-            try {
-              const tokenRes = await runCliCommand("gh", ["auth", "token"]);
-              if (tokenRes.ok && tokenRes.stdout.trim()) {
-                await this.connectGitHub(tokenRes.stdout.trim());
-              }
-              flowEntry.state = {
-                ...flowEntry.state,
-                status: "completed",
-                error: null,
-              };
-            } catch (err) {
-              flowEntry.state = {
-                ...flowEntry.state,
-                status: "failed",
-                error: err instanceof Error ? err.message : "Failed to save GitHub login.",
-              };
-            }
-          })();
+          this.db.saveConnectorConfig("github", {
+            authMethod: "gh_cli",
+            optedOut: false,
+          });
+          this.invalidateProbes();
+          flowEntry.state = {
+            ...flowEntry.state,
+            status: "completed",
+            error: null,
+          };
         } else {
           flowEntry.state = {
             ...flowEntry.state,
@@ -683,7 +786,9 @@ export class ConnectorsManager {
       "--json",
       "nameWithOwner,isPrivate,description,defaultBranchRef,updatedAt,url",
     ]);
-    if (!cliRes.ok || !cliRes.stdout) return [];
+    if (!cliRes.ok || !cliRes.stdout) {
+      throw new Error(cliRes.stderr || "GitHub CLI repository list failed. This is not an empty result.");
+    }
     const parsed = JSON.parse(cliRes.stdout) as Array<{
       nameWithOwner?: string;
       isPrivate?: boolean;
@@ -759,7 +864,9 @@ export class ConnectorsManager {
       "--json",
       "number,title,state,author,url,updatedAt",
     ]);
-    if (!cliRes.ok || !cliRes.stdout) return [];
+    if (!cliRes.ok || !cliRes.stdout) {
+      throw new Error(cliRes.stderr || "GitHub CLI issue list failed. This is not an empty result.");
+    }
     const list = JSON.parse(cliRes.stdout) as Array<{
       number?: number;
       title?: string;
@@ -1433,6 +1540,21 @@ export class ConnectorsManager {
       }
     }
 
+    if (!serviceAccountConfigured) {
+      return {
+        cliAvailable: true,
+        cliVersion,
+        serviceAccountConfigured,
+        accounts,
+        vaultNames: [],
+        itemCount: 0,
+        error:
+          accounts.length > 0
+            ? "1Password is installed. Unlock or configure a service account token to list vaults."
+            : null,
+      };
+    }
+
     const vaultsRes = await runCliCommand("op", ["vault", "list", "--format=json"], extraEnv);
     if (!vaultsRes.ok) {
       return {
@@ -1442,9 +1564,7 @@ export class ConnectorsManager {
         accounts,
         vaultNames: [],
         itemCount: 0,
-        error: serviceAccountConfigured
-          ? vaultsRes.stderr || "Unable to unlock 1Password service account"
-          : null,
+        error: vaultsRes.stderr || "Unable to unlock 1Password service account",
       };
     }
 
@@ -1506,7 +1626,11 @@ export class ConnectorsManager {
       ["item", "list", "--categories", "Login", "--format=json"],
       extraEnv,
     );
-    if (!res.ok || !res.stdout) return [];
+    if (!res.ok || !res.stdout) {
+      throw new Error(
+        res.stderr || "1Password CLI is locked, expired, or unavailable. This is not an empty result.",
+      );
+    }
     try {
       const items = JSON.parse(res.stdout) as Array<{
         id?: string;
@@ -1743,7 +1867,11 @@ export class ConnectorsManager {
     const stored = this.db.getConnectorConfig<BitwardenStoredConfig>("bitwarden");
     const extraEnv = stored?.sessionKey ? { BW_SESSION: stored.sessionKey } : undefined;
     const res = await runCliCommand("bw", ["list", "items"], extraEnv);
-    if (!res.ok || !res.stdout) return [];
+    if (!res.ok || !res.stdout) {
+      throw new Error(
+        res.stderr || "Bitwarden CLI is locked, expired, or unavailable. This is not an empty result.",
+      );
+    }
     try {
       const items = JSON.parse(res.stdout) as Array<{
         id?: string;
@@ -1761,8 +1889,10 @@ export class ConnectorsManager {
           domain: item.login?.uris?.[0]?.uri ?? "",
           hasSecret: true,
         }));
-    } catch {
-      return [];
+    } catch (err) {
+      throw new Error(
+        err instanceof Error ? err.message : "Bitwarden CLI returned an unreadable login list.",
+      );
     }
   }
 
@@ -1916,7 +2046,11 @@ export class ConnectorsManager {
 
   async listProtonPassLogins(): Promise<ConnectorVaultEntry[]> {
     const res = await runCliCommand("pass-cli", ["item", "list", "--output", "json"]);
-    if (!res.ok || !res.stdout) return [];
+    if (!res.ok || !res.stdout) {
+      throw new Error(
+        res.stderr || "Proton Pass CLI is locked, expired, or unavailable. This is not an empty result.",
+      );
+    }
     try {
       const items = JSON.parse(res.stdout) as Array<{
         shareId?: string;
@@ -1925,7 +2059,9 @@ export class ConnectorsManager {
         content?: { title?: string; itemEmail?: string; itemUsername?: string; urls?: string[] };
         title?: string;
       }>;
-      if (!Array.isArray(items)) return [];
+      if (!Array.isArray(items)) {
+        throw new Error("Proton Pass CLI returned an unreadable login list.");
+      }
       return items.map((item) => {
         const sharePart = item.shareId ? `${item.shareId}:` : "";
         const itemId = item.itemId ?? item.id ?? "";
@@ -1938,8 +2074,10 @@ export class ConnectorsManager {
           hasSecret: true,
         };
       });
-    } catch {
-      return [];
+    } catch (err) {
+      throw new Error(
+        err instanceof Error ? err.message : "Proton Pass CLI returned an unreadable login list.",
+      );
     }
   }
 
@@ -2138,15 +2276,20 @@ export class ConnectorsManager {
   // ---- Composio Toolsets ----
 
   getComposioStatus(): ComposioConnectorStatus {
-    const stored = this.db.getConnectorConfig<{ apiKey?: string; accountLabel?: string }>("composio");
+    const stored = this.db.getConnectorConfig<{
+      apiKey?: string;
+      accountLabel?: string;
+      lastAuthError?: string;
+    }>("composio");
     const envKey = process.env.COMPOSIO_API_KEY?.trim();
     const apiKey = stored?.apiKey?.trim() || envKey || "";
+    const lastAuthError = stored?.lastAuthError?.trim() || null;
     return {
       configured: Boolean(apiKey),
       accountLabel: apiKey ? (stored?.accountLabel ?? "Composio API Key") : null,
-      error: null,
-      authState: apiKey ? "connected" : "disconnected",
-      reconnectRequired: false,
+      error: lastAuthError,
+      authState: lastAuthError ? "expired" : apiKey ? "connected" : "disconnected",
+      reconnectRequired: Boolean(lastAuthError),
     };
   }
 
@@ -2181,7 +2324,7 @@ export class ConnectorsManager {
     }
     const info = (await res.json().catch(() => ({}))) as { email?: string; org_name?: string };
     const label = info.email ?? info.org_name ?? "Composio Connected";
-    this.db.saveConnectorConfig("composio", { apiKey: clean, accountLabel: label });
+    this.db.saveConnectorConfig("composio", { apiKey: clean, accountLabel: label, lastAuthError: undefined });
     return this.getComposioStatus();
   }
 
@@ -2223,7 +2366,23 @@ export class ConnectorsManager {
         });
       }
       if (!res.ok) {
+        if (res.status === 400 || res.status === 404 || res.status === 422) {
+          return {
+            ok: false,
+            actions: [],
+            error: `Composio action list failed: request parameters were rejected (HTTP ${res.status}). This is not an empty result.`,
+          };
+        }
         const authState = classifyConnectorHttpStatus(res.status, res.headers);
+        const storedComposio = this.db.getConnectorConfig<{ apiKey?: string; lastAuthError?: string }>(
+          "composio",
+        );
+        if (authState === "expired" || res.status === 401) {
+          this.db.saveConnectorConfig("composio", {
+            ...(storedComposio ?? {}),
+            lastAuthError: `HTTP ${res.status}`,
+          });
+        }
         return {
           ok: false,
           actions: [],
@@ -2316,6 +2475,27 @@ export class ConnectorsManager {
     const payloadObj =
       payload && typeof payload === "object" ? (payload as { message?: string; error?: string }) : null;
     const detail = payloadObj?.message || payloadObj?.error;
+    if (!res.ok && (res.status === 400 || res.status === 404 || res.status === 422)) {
+      return {
+        ok: false,
+        data: payload,
+        error:
+          `Composio action failed: request parameters were rejected (HTTP ${res.status}). This is not an empty result.` +
+          (detail ? ` ${detail}` : ""),
+      };
+    }
+    if (
+      !res.ok &&
+      (res.status === 401 || classifyConnectorHttpStatus(res.status, res.headers) === "expired")
+    ) {
+      const storedComposio = this.db.getConnectorConfig<{ apiKey?: string; lastAuthError?: string }>(
+        "composio",
+      );
+      this.db.saveConnectorConfig("composio", {
+        ...(storedComposio ?? {}),
+        lastAuthError: `HTTP ${res.status}`,
+      });
+    }
     return {
       ok: res.ok,
       data: payload,

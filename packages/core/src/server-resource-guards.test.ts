@@ -201,6 +201,7 @@ describe("Server resource guards", () => {
         return null;
       },
       deleteConnectorConfig: () => {},
+      saveConnectorConfig: () => {},
       listVaultItems: () => [{ id: "one", allowedAgentIds: ["a"], label: "A" }],
     } as unknown as SapBotDatabase;
     const manager = new ConnectorsManager(db);
