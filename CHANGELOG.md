@@ -6,10 +6,41 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added & Improved
+- **Workflow Recovery Timeline & Selective Retry (`#292`)**:
+  - Desktop and Mobile now show each workflow run as a step timeline with completed, failed, interrupted, and waiting-approval states.
+  - Steps with side effects are tagged as pending, uncertain, or confirmed.
+  - Owners can retry a selected failed step without re-running successful steps. Uncertain side effects still require explicit confirmation.
+- **Tool Readiness Status (`#293`)**:
+  - Readiness diagnostics now list each host capability, builtin tool, MCP server, and skill with `ready`, `needs_config`, `unverified`, or `blocked`, including MCP `lastUsedAt` tracking and cached skill usage manifest reads.
+  - Each row shows last used time when known, impact, and cost (`free`, `paid`, or `unknown`) without calling paid APIs.
+  - Desktop and Mobile add a **Ready to use now** filter.
+- **Skill Review Overlap Preview (`#294`)**:
+  - SapBot compares installed skills by name, description, tags, and `SKILL.md` instructions without a paid model.
+  - Overlapping pairs show a keep/archive preview and a short diff.
+  - Archive happens only after owner confirmation. Pinned skills and skills used by enabled routines are not archived.
+- **Global Timezone, Search & Readiness Enhancements (`#272`–`#279`)**:
+  - Added global IANA timezone pickers with host-detected defaults, safe read-only Obsidian vault file previews, `history_read` continuation and `tool_search` pagination, strict web search fallback defaults for explicit providers, owner-gated routine mutation tools, and enriched capability readiness diagnostics.
+
 ### Fixed
-- Hosted Web Console now stages attachments from the host `path`/`name` fields, reconnects WebSocket after heartbeat or sequence gaps, and keeps ESTOP visible on mobile viewports.
-- Desktop Local/Remote switches ignore stale reloads, Remote bundle export/import prompts for the Admin PIN, and Light Mode contrast is restored on ESTOP, error, and attachment surfaces.
+- **Agent Core, Tool Loops, Swarm & Sandbox Resilience**:
+  - Mid-turn budget circuit breakers now preserve and surface their explicit budget error message instead of finalizing as an empty `"interrupted"` turn.
+  - `delegateToAgent` now fails closed when isolated Git worktree creation fails (never falling back to the main workspace) and cleans up unref'd timers and abort listeners inside `try`/`finally`.
+  - Parallel tool waves in OpenAI and Anthropic drivers isolate per-tool failures (`try`/`catch` + `Promise.allSettled`), and SSE `reader.read()` loops catch and surface mid-stream read or idle errors cleanly.
+  - `SwarmService.retryFailedWorkers` now enforces the ESTOP guard, and Coordinator synthesis runs with an explicit timeout before falling back to the worker digest.
+  - Propagated `AbortSignal` into QuickJS sandboxes (`execute_code` and `browser_action: run_script`).
+  - Empty provider responses (no text, tool calls, blocks, or attachments) are now treated as retryable errors so automatic backup-model failover can run.
+- **Knowledge RAG, Hybrid Memory & Search Scaling**:
+  - Empty or unreadable PDF/text files now clear stale indexed chunks and record their hash so incremental reindex runs do not loop endlessly.
+  - Internal `Data`/`Agents`/`Skills` directory skips apply only to `shared` roots so user Obsidian vault folders with those names are indexed normally.
+  - Reused `freshnessCache` in `searchKnowledgeBaseWithDiagnostics`, batched Hybrid Memory embedding backfills inside a single SQLite transaction, added `knowledge_chunks_fts` to `VaultStore.writePortableSnapshot` FTS rebuilds, queued concurrent `force: true` knowledge reindex requests, enforced `redirect: "manual"` on local SearXNG fetches, and validated `openaiBaseUrl`/`ollamaBaseUrl` with `assertSafeProviderEndpointUrl`.
+- **Global Open-Source Defaults & Hygiene**:
+  - Defaulted `PersonalSettingsSchema.language` to `"en"`, ordered `"hey sap"` first in default `voiceWakePhrases`, made Voice Assistant and Gemini `"auto"` STT prompts globally language-neutral, localized mobile bot shape labels, neutralized personal test fixtures, and cleaned internal tracking comments across production modules.
+- Hosted Web Console now stages attachments from the host `path`/`name` fields, reconnects WebSocket after heartbeat or sequence gaps (without duplicating initial load via `wsHasConnectedOnce`), clears active streaming bubbles on `turn.error`, and keeps ESTOP visible on mobile viewports.
+- Desktop Local/Remote switches ignore stale reloads, Remote bundle export/import unlocks the Admin PIN session before retrying, and Light Mode contrast is restored on ESTOP, error, and attachment surfaces.
 - Mobile OAuth polling survives transient failures, Private LAN HTTP 403 no longer revokes the session, and Skill Review archive requires the session Admin PIN.
+- **Knowledge Freshness, Connector Auth, Schema Validation & Kanban Sync (`#280`–`#291`)**:
+  - Added read-only local scan fallback and moved-file detection for stale knowledge indexes, honest web search provider health and anti-bot challenge diagnostics, explicit connector auth failure classification with inline reconnect (without silent `gh` CLI fallback), strict HTTP 200 payload validation across Web Console/Desktop/Mobile, stable Kanban pagination with accurate stats, document extraction integrity for XLSX/PPTX/PDF/UTF-16, high-precision memory superseding, workflow condition and Daily Brief timezone hardening, React StrictMode settings save stability, and `sapbot-media` CORS headers.
 - WhatsApp sessions now serialize credential writes, time out version lookup, and handle logout, conflict, and restart disconnects without corrupting pairing state.
 - Telegram polling no longer rewinds completed offsets, reports handler failures through outbound retry, and stops retrying rejected bot tokens.
 - Discord resume state is cleared on invalid sessions, and Discord plus Slack reconnect automatically after token rotation.
@@ -34,18 +65,6 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [0.12.0] - 2026-12-29
 
 ### Added & Improved
-- **Workflow Recovery Timeline & Selective Retry**:
-  - Desktop and Mobile now show each workflow run as a step timeline with completed, failed, interrupted, and waiting-approval states.
-  - Steps with side effects are tagged as pending, uncertain, or confirmed.
-  - Owners can retry a selected failed step without re-running successful steps. Uncertain side effects still require explicit confirmation.
-- **Tool Readiness Status**:
-  - Readiness diagnostics now list each host capability, builtin tool, MCP server, and skill with `ready`, `needs_config`, `unverified`, or `blocked`.
-  - Each row shows last used time when known, impact, and cost (`free`, `paid`, or `unknown`) without calling paid APIs.
-  - Desktop and Mobile add a **Ready to use now** filter.
-- **Skill Review Overlap Preview**:
-  - SapBot compares installed skills by name, description, tags, and `SKILL.md` instructions without a paid model.
-  - Overlapping pairs show a keep/archive preview and a short diff.
-  - Archive happens only after owner confirmation. Pinned skills and skills used by enabled routines are not archived.
 - **Unified 2-Secret Security Model & Compact Security UI (`#265`)**:
   - Simplified SapBot authentication and protection across **Core, Desktop, Mobile, and Hosted Web Console** into two clearly bounded secrets: (1) **Owner Account Password** (device sign-in, `POST /api/auth/change-password`, and forgotten PIN reset via `POST /api/admin/pin` with strict rate-limit lockouts and audit logs) and (2) a single **6-Digit Numeric Security PIN (`/^\d{6}$/`) + single Biometric / Passkey toggle** (100% backward-compatible with legacy 4–32 character PINs during verification and rotation, with automatic Mobile App Screen Lock sync via `syncAppLockPinIfEnabled`).
   - Redesigned Security Settings on Mobile, Desktop, and the Hosted Web Console into **1 Compact Security Status Card** paired with a collapsible **Advanced Security** accordion while keeping strict CSP and Mode Turbo intact.
@@ -58,16 +77,6 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   - Added semantic contrast tokens across Mobile (`themePalette.ts`: `onAccent`, `accentSurface`, `emeraldSolid`/`onEmerald`, `dangerSolid`/`onDanger`, `amberSolid`/`onAmber`, `skySolid`/`onSky`), Desktop (`--sapbot-on-accent`, Light Mode remappings), and Hosted Web Console (`--k3-on-warn`, `--k3-on-accent`, `--k3-accent-soft`), backed by automated WCAG 2.1 (`>= 4.5:1`) contrast & static regression tests.
 
 ### Fixed & Hardened
-- **Knowledge Freshness Fallback & Web Search Diagnostics**:
-  - When the knowledge index is stale and auto-index is off, SapBot runs a read-only local scan of allowed files so agents can tell "not in the documents" apart from "index not updated".
-  - Missing indexed files whose content hash matches a newly discovered path are reported as possible moves. Paid embeddings are never enabled automatically.
-  - Web search and Deep Research now report provider health, keep anti-bot challenges honest, and set `conclusionAllowed=false` when no valid sources were retrieved.
-- **Connector Auth Status & Inline Reconnect**:
-  - GitHub and related connectors now distinguish expired credentials, missing permissions, rate limits, provider outages, and genuine empty results.
-  - A stored GitHub token that returns HTTP 401 is reported as expired with a reconnect prompt; SapBot does not silently fall back to the local `gh` CLI account.
-- **API Response Schema Validation & Sync Integrity**:
-  - Hosted Web Console loaders now reject HTTP 200 payloads with the wrong shape, keep the last valid snapshot for the same view, show Retry, and never toast success for an invalid refresh.
-  - Desktop remote bridge and Mobile clients reject malformed `/api/issues` and `/api/projects` list payloads instead of treating them as an empty board.
 - **Voice HUD Remote Sync Loop & CLI Version Probe Cache (`#264`)**:
   - Eliminated a P0 infinite HTTP feedback loop when Desktop Voice Standby synced remote `GET /api/settings/personal` payloads, deduplicated `DesktopHudManager.syncWithSettings` IPC broadcasts, and added 60s/10s TTL caching + in-flight coalescing to `readCommandVersion()` and `ProviderRegistry.listAvailability()`.
 - **Desktop Steps Drawer Manual Collapse Override (`#266`)**:

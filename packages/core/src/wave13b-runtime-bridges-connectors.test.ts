@@ -382,7 +382,7 @@ describe("Wave 13B — Runtime, Quota, Queue, Backup, Bridges, Workflows & Conne
         inboundMode: "webhook",
         qrDataUrl: null,
         connectedIdentity: null,
-        allowedSenders: ["@rizky_handle"],
+        allowedSenders: ["@demo_user"],
         mediaEnabled: true,
         allowWorkflowTriggers: false,
         allowedWorkflowIds: [],
@@ -416,7 +416,7 @@ describe("Wave 13B — Runtime, Quota, Queue, Backup, Bridges, Workflows & Conne
         rawBody: JSON.stringify({
           message: {
             chat: { id: 777 },
-            from: { id: 42, first_name: "Rizky Display", username: "rizky_handle" },
+            from: { id: 42, first_name: "Owner Display", username: "demo_user" },
             text: "hello from telegram webhook",
           },
         }),

@@ -626,6 +626,7 @@ export class AnthropicApiDriver implements ProviderDriver {
         }
       };
 
+      let streamReadError: string | null = null;
       try {
         while (!input.signal.aborted && !repetitionHalted && !sawCompletion && !sawStreamError) {
           const { value, done } = await reader.read();
@@ -642,6 +643,16 @@ export class AnthropicApiDriver implements ProviderDriver {
         if (!input.signal.aborted && !repetitionHalted && buffer.trim()) {
           yield* processLine(buffer);
         }
+      } catch (err) {
+        if (!input.signal.aborted) {
+          const idleReason = idleController.signal.aborted ? idleController.signal.reason : null;
+          streamReadError =
+            idleReason instanceof Error
+              ? idleReason.message
+              : err instanceof Error
+                ? err.message
+                : String(err);
+        }
       } finally {
         clearIdleTimer();
         try {
@@ -653,6 +664,13 @@ export class AnthropicApiDriver implements ProviderDriver {
       }
 
       if (input.signal.aborted || sawStreamError || repetitionHalted) {
+        return;
+      }
+      if (streamReadError) {
+        yield {
+          type: "error",
+          message: `${descriptor.displayName} stream read error: ${streamReadError}`,
+        };
         return;
       }
       if (!sawCompletion) {
@@ -775,24 +793,37 @@ export class AnthropicApiDriver implements ProviderDriver {
 
         const executeToolFn = input.executeTool;
         const runOne = async (item: (typeof preparedWave)[number]) => {
-          if (item.parseErr) {
-            return { content: item.parseErr, isError: true };
+          try {
+            if (item.parseErr) {
+              return { content: item.parseErr, isError: true };
+            }
+            if (item.loopCheck.isLooping) {
+              return {
+                content:
+                  item.loopCheck.reason ??
+                  `[Loop Guard] Halted repeated identical call to "${item.tc.name}".`,
+                isError: true,
+              };
+            }
+            if (!executeToolFn) {
+              return { content: `Tool executor unavailable for "${item.tc.name}".`, isError: true };
+            }
+            return await executeToolFn(item.tc.name, item.parsedInput);
+          } catch (err) {
+            const msg = err instanceof Error ? err.message : String(err);
+            return { content: `Tool "${item.tc.name}" failed: ${msg}`, isError: true };
           }
-          if (item.loopCheck.isLooping) {
-            return {
-              content:
-                item.loopCheck.reason ?? `[Loop Guard] Halted repeated identical call to "${item.tc.name}".`,
-              isError: true,
-            };
-          }
-          if (!executeToolFn) {
-            return { content: `Tool executor unavailable for "${item.tc.name}".`, isError: true };
-          }
-          return await executeToolFn(item.tc.name, item.parsedInput);
         };
 
         const results = wave.parallel
-          ? await Promise.all(preparedWave.map((item) => runOne(item)))
+          ? (await Promise.allSettled(preparedWave.map((item) => runOne(item)))).map((settled, idx) =>
+              settled.status === "fulfilled"
+                ? settled.value
+                : {
+                    content: `Tool "${preparedWave[idx]?.tc.name ?? "unknown"}" failed: ${settled.reason instanceof Error ? settled.reason.message : String(settled.reason)}`,
+                    isError: true,
+                  },
+            )
           : preparedWave[0]
             ? [await runOne(preparedWave[0])]
             : [];

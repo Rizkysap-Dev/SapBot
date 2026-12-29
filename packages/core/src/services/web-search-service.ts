@@ -743,6 +743,7 @@ async function searchWithSearxng(
   if (isTrustedLocalLoopbackUrl(parsed)) {
     res = await localFetchFn(endpoint, {
       headers: { Accept: "application/json", "User-Agent": "SapBot/1.0" },
+      redirect: "manual",
       signal,
     });
   } else {

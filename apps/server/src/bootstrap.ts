@@ -686,7 +686,9 @@ export async function startSapBotServer(
     lookupVaultSecret: (vaultId, agentId) => orchestrator.resolveAnyVaultCredentialWithMeta(vaultId, agentId),
   });
 
-  orchestrator.setBrowserActionHandler((input, agentId) => browserManager.executeAction(input, agentId));
+  orchestrator.setBrowserActionHandler((input, agentId, signal) =>
+    browserManager.executeAction(input, agentId, signal),
+  );
   orchestrator.setBrowserStateHandler(() => browserManager.getState());
   orchestrator.setBrowserControlHandlers({
     setTakeover: (enabled, tabId) => browserManager.setTakeover(enabled, tabId),

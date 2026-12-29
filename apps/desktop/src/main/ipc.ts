@@ -354,10 +354,12 @@ export function registerIpcHandlers(options: RegisterIpcOptions): RegisteredIpcC
     });
   };
 
-  orchestrator.setBrowserActionHandler((input, agentId) => {
+  orchestrator.setBrowserActionHandler((input, agentId, signal) => {
     const bm = requireBrowserManager();
-    return bm.executeAction(input, (vaultId) =>
-      orchestrator.resolveAnyVaultCredentialWithMeta(vaultId, agentId),
+    return bm.executeAction(
+      input,
+      (vaultId) => orchestrator.resolveAnyVaultCredentialWithMeta(vaultId, agentId),
+      signal,
     );
   });
 
@@ -2273,7 +2275,7 @@ export function registerIpcHandlers(options: RegisterIpcOptions): RegisteredIpcC
     return orchestrator.addIssueComment(parsed);
   });
 
-  // Wave 17A: Persistent Canvas Artifacts, Versioning & Inline Comments
+  // Persistent Canvas Artifacts, Versioning & Inline Comments
   handleTrusted(IPC_CHANNELS.artifactsList, (_ev, rawFilter?: unknown) => {
     const filter = z
       .object({
@@ -2429,7 +2431,7 @@ export function registerIpcHandlers(options: RegisterIpcOptions): RegisteredIpcC
     return { ok: true };
   });
 
-  // Remote VPS Switcher, Authenticated Proxy & 1-Click Backup Pull (Phase 3)
+  // Remote VPS Switcher, Authenticated Proxy & 1-Click Backup Pull
   const requireRemoteManager = (): DesktopRemoteManager => {
     if (!remoteManager) {
       throw new Error("Remote manager is not available.");

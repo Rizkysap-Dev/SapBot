@@ -19,12 +19,16 @@ import { MotionEntrance, MotionPressable, triggerHaptic } from "../MobileMotion"
 import { SpectralHorizonMobile } from "../SpectralHorizonMobile";
 import { HorizonSwitch } from "./HorizonSwitch";
 
-const SETTINGS_BOT_SHAPES: Array<{ id: BotShape; label: string }> = [
-  { id: "bulat", label: "Bulat*" },
-  { id: "squircle", label: "Squircle" },
-  { id: "heksagon", label: "Heksa" },
-  { id: "awan", label: "Awan" },
-  { id: "antena", label: "Antena" },
+const SETTINGS_BOT_SHAPES: Array<{
+  id: BotShape;
+  labelKey: keyof SapBotMobileStrings;
+  fallbackLabel: string;
+}> = [
+  { id: "bulat", labelKey: "settingsBotShapeRound", fallbackLabel: "Round*" },
+  { id: "squircle", labelKey: "settingsBotShapeSquircle", fallbackLabel: "Squircle" },
+  { id: "heksagon", labelKey: "settingsBotShapeHexagon", fallbackLabel: "Hex" },
+  { id: "awan", labelKey: "settingsBotShapeCloud", fallbackLabel: "Cloud" },
+  { id: "antena", labelKey: "settingsBotShapeAntenna", fallbackLabel: "Antenna" },
 ];
 
 const SETTINGS_COLOR_SWATCHES = [
@@ -360,17 +364,18 @@ export function BotStyleConfigSection({
       <View style={styles.shapeRow}>
         {SETTINGS_BOT_SHAPES.map((s) => {
           const selected = activeShape === s.id;
+          const shapeLabel = strings[s.labelKey] || s.fallbackLabel;
           return (
             <MotionPressable
               key={s.id}
               haptic="selection"
-              accessibilityLabel={t("settingsBotShapeA11y", { label: s.label })}
+              accessibilityLabel={t("settingsBotShapeA11y", { label: shapeLabel })}
               onPress={() => void handleSelectBotShape(s.id)}
               style={[styles.shapeTile, selected && styles.shapeTileActive]}
             >
               <MobileBotAvatar shape={s.id} color={activeBotColor} size={22} />
               <Text style={[styles.shapeLabel, selected && { color: palette.text }]} numberOfLines={1}>
-                {s.label}
+                {shapeLabel}
               </Text>
             </MotionPressable>
           );

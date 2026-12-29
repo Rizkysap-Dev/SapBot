@@ -1179,7 +1179,7 @@ function AgentChatWorkspace({ requestedThread }: { requestedThread: string | nul
       <Stack.Screen options={{ headerShown: false }} />
       <View style={styles.flex}>
         <View style={styles.mobChatCard}>
-          {/* MCH Header matching K2 · 05C */}
+          {/* Mobile Chat Header */}
           <View style={styles.mchHeader}>
             <View style={styles.mchLeft}>
               <Pressable
@@ -1298,7 +1298,7 @@ function AgentChatWorkspace({ requestedThread }: { requestedThread: string | nul
             onNewThread={() => void handleNewThread()}
           />
 
-          {/* Inline Host Approval Card (K2 · 05C / 05H) */}
+          {/* Inline Host Approval Card */}
           {agentInteractions.length > 0 ? (
             <View style={styles.inlineApprovalWrap}>
               <ScrollView

@@ -473,7 +473,12 @@ export class VaultStore {
       snapshotDb
         .prepare("INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES (?, ?, ?)")
         .run(BACKUP_KEY_CHECK, credentials.check, nowIso());
-      for (const ftsTable of ["messages_fts", "memories_fts", "channel_messages_fts"]) {
+      for (const ftsTable of [
+        "messages_fts",
+        "memories_fts",
+        "channel_messages_fts",
+        "knowledge_chunks_fts",
+      ]) {
         const exists = snapshotDb
           .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ? LIMIT 1")
           .get(ftsTable);

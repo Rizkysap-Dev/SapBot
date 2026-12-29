@@ -16,7 +16,7 @@ import { SapBotDatabase } from "./storage/database.js";
 import { createLibraryAndSiteTools } from "./tools/builtin-library-tools.js";
 import { WorkspaceManager } from "./workspace/workspace-manager.js";
 
-describe("Notion Audit Core Fixes — U29 (DND Timezone), U30 (reasoningEffort), U31 (workspacePath), U25 (Skill Bundle), U24 (Office RAG)", () => {
+describe("DND Timezone, Agent Reasoning/Workspace Guards, Skill Bundles, and Office RAG Warnings", () => {
   const cleanups: Array<() => Promise<void> | void> = [];
 
   afterEach(async () => {
@@ -26,7 +26,7 @@ describe("Notion Audit Core Fixes — U29 (DND Timezone), U30 (reasoningEffort),
     }
   });
 
-  it("U29: evaluates DND quiet hours in any user's IANA timezone (Asia/Jakarta, America/New_York, Europe/London) independent of UTC server clock", () => {
+  it("evaluates DND quiet hours in any user's IANA timezone (Asia/Jakarta, America/New_York, Europe/London) independent of UTC server clock", () => {
     const prefs = NotificationPreferencesSchema.parse({
       dndEnabled: true,
       dndStartHour: 23,
@@ -68,8 +68,8 @@ describe("Notion Audit Core Fixes — U29 (DND Timezone), U30 (reasoningEffort),
     );
   });
 
-  it("U30 & U31: preserves reasoningEffort on createAgent, expands ~/ workspace paths, and rejects ambiguous relative paths", async () => {
-    const dir = await mkdtemp(path.join(os.tmpdir(), "sapbot-u30-u31-"));
+  it("preserves reasoningEffort on createAgent, expands ~/ workspace paths, and rejects ambiguous relative paths", async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "sapbot-agent-ws-"));
     cleanups.push(() => rm(dir, { recursive: true, force: true }));
 
     const db = new SapBotDatabase(path.join(dir, "sapbot.db"));
@@ -80,7 +80,7 @@ describe("Notion Audit Core Fixes — U29 (DND Timezone), U30 (reasoningEffort),
       db.close();
     });
 
-    // U30: reasoningEffort "high" persists through createAgent and reload
+    // reasoningEffort "high" persists through createAgent and reload
     const highAgent = orchestrator.createAgent({
       name: "DeepReasoner",
       role: "Architect",
@@ -106,14 +106,14 @@ describe("Notion Audit Core Fixes — U29 (DND Timezone), U30 (reasoningEffort),
     });
     assert.equal(defaultAgent.reasoningEffort, "medium");
 
-    // U31: relative manual workspacePath is rejected cleanly instead of silently redirected
+    // relative manual workspacePath is rejected cleanly instead of silently redirected
     assert.throws(
       () => workspaceManager.ensureAgentWorkspace("RelAgent", "agent-rel-1", "relative/folder"),
       /absolute path or start with ~\//i,
     );
 
-    // U31: tilde path ~/... expands to homedir() instead of silently creating ~/SapBot/Agents/...
-    const tildeTestFolder = `.sapbot-u31-test-${Date.now()}`;
+    // tilde path ~/... expands to homedir() instead of silently creating ~/SapBot/Agents/...
+    const tildeTestFolder = `.sapbot-tilde-ws-test-${Date.now()}`;
     const expectedAbs = path.join(os.homedir(), tildeTestFolder);
     cleanups.push(() => rm(expectedAbs, { recursive: true, force: true }));
     const resolvedTilde = workspaceManager.ensureAgentWorkspace(
@@ -124,15 +124,15 @@ describe("Notion Audit Core Fixes — U29 (DND Timezone), U30 (reasoningEffort),
     assert.equal(resolvedTilde, expectedAbs);
     assert.equal(existsSync(expectedAbs), true);
 
-    // U31: bare "~" (homedir root itself) is still blocked by unsafe root guard
+    // bare "~" (homedir root itself) is still blocked by unsafe root guard
     assert.throws(
       () => workspaceManager.ensureAgentWorkspace("RootAgent", "agent-root-1", "~"),
       /unsafe system\/home root/i,
     );
   });
 
-  it("U25: install_local_skill copies full skill package (SKILL.md + scripts/ + references/) and skips symlinks", async () => {
-    const dir = await mkdtemp(path.join(os.tmpdir(), "sapbot-u25-"));
+  it("install_local_skill copies full skill package (SKILL.md + scripts/ + references/) and skips symlinks", async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "sapbot-skill-bundle-"));
     cleanups.push(() => rm(dir, { recursive: true, force: true }));
 
     const db = new SapBotDatabase(path.join(dir, "sapbot.db"));
@@ -207,8 +207,8 @@ describe("Notion Audit Core Fixes — U29 (DND Timezone), U30 (reasoningEffort),
     assert.equal(existsSync(path.join(destSkillDir, "escape.txt")), false);
   });
 
-  it("U24: reindexKnowledgeBase reports skipped Office documents (.docx/.xlsx/.pptx) by extension", async () => {
-    const dir = await mkdtemp(path.join(os.tmpdir(), "sapbot-u24-"));
+  it("reindexKnowledgeBase reports skipped Office documents (.docx/.xlsx/.pptx) by extension", async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "sapbot-office-rag-"));
     cleanups.push(() => rm(dir, { recursive: true, force: true }));
 
     const db = new SapBotDatabase(path.join(dir, "sapbot.db"));

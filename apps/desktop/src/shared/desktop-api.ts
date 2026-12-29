@@ -919,7 +919,7 @@ export interface SapBotDesktopApi {
   listIssueComments(issueId: string): Promise<ProjectIssueComment[]>;
   addIssueComment(input: AddIssueCommentInput): Promise<ProjectIssueComment>;
 
-  // Wave 17A: Persistent Canvas Artifacts, Versioning & Inline Comments
+  // Persistent Canvas Artifacts, Versioning & Inline Comments
   listArtifacts(filter?: {
     agentId?: string;
     threadId?: string;

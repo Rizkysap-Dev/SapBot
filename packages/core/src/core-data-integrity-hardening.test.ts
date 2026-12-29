@@ -97,7 +97,7 @@ describe("Core Data Integrity, Vault Scope & ESTOP Safety Hardening (U04, U06, U
 
     // Write valid server settings with custom hostPersonality, then corrupt one unrelated field
     db.updateServerSettings({
-      hostPersonality: "Custom Rizky Host Personality — keep intact",
+      hostPersonality: "Custom Owner Host Personality — keep intact",
       memoryLimitPerAgent: 500,
     });
     const raw = db.getSetting("server_settings");
@@ -108,13 +108,13 @@ describe("Core Data Integrity, Vault Scope & ESTOP Safety Hardening (U04, U06, U
 
     // Reading must salvage hostPersonality instead of resetting everything to defaults
     const recovered = db.getServerSettings();
-    assert.equal(recovered.hostPersonality, "Custom Rizky Host Personality — keep intact");
+    assert.equal(recovered.hostPersonality, "Custom Owner Host Personality — keep intact");
     assert.equal(recovered.memoryLimitPerAgent, 200);
     assert.ok(db.getSetting("server_settings_corrupt_backup")?.includes("not-a-valid-number"));
 
     // Subsequent unrelated patch must keep salvaged hostPersonality intact
     const updated = db.updateServerSettings({ browsingMemoryEnabled: false });
-    assert.equal(updated.hostPersonality, "Custom Rizky Host Personality — keep intact");
+    assert.equal(updated.hostPersonality, "Custom Owner Host Personality — keep intact");
     assert.equal(updated.browsingMemoryEnabled, false);
 
     db.close();

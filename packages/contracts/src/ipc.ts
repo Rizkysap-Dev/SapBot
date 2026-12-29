@@ -195,7 +195,7 @@ export const IPC_CHANNELS = {
   waitsCreate: "sapbot:waits:create",
   waitsClose: "sapbot:waits:close",
 
-  // Embedded Browser & Agent Browser Automation (Phase 3: multi-tab, PiP, takeover, recorder, proxies)
+  // Embedded Browser & Agent Browser Automation (multi-tab, PiP, takeover, recorder, proxies)
   browserOpen: "sapbot:browser:open",
   browserNavigate: "sapbot:browser:navigate",
   browserClose: "sapbot:browser:close",
@@ -392,7 +392,7 @@ export const IPC_CHANNELS = {
   remoteDesktopStateEvent: "sapbot:remote-desktop:state-event",
   notificationsTest: "sapbot:notifications:test",
 
-  // Remote VPS Switcher, Authenticated Proxy & 1-Click Backup Pull (Phase 3)
+  // Remote VPS Switcher, Authenticated Proxy & 1-Click Backup Pull
   remoteProfilesList: "sapbot:remote:profiles-list",
   remoteConnectionGetState: "sapbot:remote:get-state",
   remoteProfileConnectCredentials: "sapbot:remote:profile-connect-credentials",
@@ -411,7 +411,7 @@ export const IPC_CHANNELS = {
   remoteStreamEvent: "sapbot:remote:stream-event",
   remoteConnectionStateEvent: "sapbot:remote:connection-state",
 
-  // Phase 5 — Hybrid Mac Node (Off / Scoped / Full Access) & Monitor Relay
+  // Hybrid Mac Node (Off / Scoped / Full Access) & Monitor Relay
   macNodeGetConfig: "sapbot:mac-node:get-config",
   macNodeUpdateConfig: "sapbot:mac-node:update-config",
   macNodeGetStatus: "sapbot:mac-node:get-status",
@@ -423,17 +423,17 @@ export const IPC_CHANNELS = {
   governanceDraftsList: "sapbot:governance-drafts:list",
   governanceDraftResolve: "sapbot:governance-drafts:resolve",
 
-  // Wave 5B: Unified Command Center & Memory Graph
+  // Unified Command Center & Memory Graph
   commandCenterOverview: "sapbot:command-center:overview",
   memoriesGraph: "sapbot:memories:graph",
 
-  // Wave 7B: OS-Gated Biometric / Mac Password Admin PIN Unlock
+  // OS-Gated Biometric / Mac Password Admin PIN Unlock
   adminPinBiometricStatus: "sapbot:admin-pin:biometric-status",
   adminPinBiometricSave: "sapbot:admin-pin:biometric-save",
   adminPinBiometricClear: "sapbot:admin-pin:biometric-clear",
   adminPinBiometricUnlock: "sapbot:admin-pin:biometric-unlock",
 
-  // Wave 16A: Projects & Issue Kanban Board
+  // Projects & Issue Kanban Board
   projectsList: "sapbot:projects:list",
   projectsCreate: "sapbot:projects:create",
   projectsUpdate: "sapbot:projects:update",
@@ -446,7 +446,7 @@ export const IPC_CHANNELS = {
   issuesListComments: "sapbot:issues:list-comments",
   issuesAddComment: "sapbot:issues:add-comment",
 
-  // Wave 16B: Event-Driven Heartbeats & Anti-Stall Watchdog
+  // Event-Driven Heartbeats & Anti-Stall Watchdog
   heartbeatsListTriggers: "sapbot:heartbeats:list-triggers",
   heartbeatsCreateTrigger: "sapbot:heartbeats:create-trigger",
   heartbeatsUpdateTrigger: "sapbot:heartbeats:update-trigger",
@@ -455,7 +455,7 @@ export const IPC_CHANNELS = {
   watchdogListAlerts: "sapbot:watchdog:list-alerts",
   watchdogSweep: "sapbot:watchdog:sweep",
 
-  // Wave 17A: Persistent Artifacts / Canvas Panel, Versioning & Inline Comments
+  // Persistent Artifacts / Canvas Panel, Versioning & Inline Comments
   artifactsList: "sapbot:artifacts:list",
   artifactsGet: "sapbot:artifacts:get",
   artifactsCreate: "sapbot:artifacts:create",
@@ -467,14 +467,14 @@ export const IPC_CHANNELS = {
   artifactsAddComment: "sapbot:artifacts:add-comment",
   artifactsResolveComment: "sapbot:artifacts:resolve-comment",
 
-  // Wave 17B: Visual Diff Viewer (Checkpoints) & Subagent Git Worktrees
+  // Visual Diff Viewer (Checkpoints) & Subagent Git Worktrees
   checkpointsDiff: "sapbot:checkpoints:diff",
   worktreesList: "sapbot:worktrees:list",
   worktreesDiff: "sapbot:worktrees:diff",
   worktreesMerge: "sapbot:worktrees:merge",
   worktreesDiscard: "sapbot:worktrees:discard",
 
-  // Wave 19B: Multi-Host Unified Cockpit & Eval Suite
+  // Multi-Host Unified Cockpit & Eval Suite
   remoteProbeAllHosts: "sapbot:remote:probe-all-hosts",
   evalsRunOffline: "sapbot:evals:run-offline",
   evalsComparePrompts: "sapbot:evals:compare-prompts",

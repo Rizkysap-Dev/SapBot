@@ -437,7 +437,7 @@ export function ResizableInspectorFrame({
   );
 }
 
-/** Shared empty-tab quick launcher card stack (K2 · 01I State A & K2 · 01J State A). */
+/** Shared empty-tab quick launcher card stack for inspector panels. */
 export function InspectorLauncher({ actions }: { actions: InspectorLauncherAction[] }): React.JSX.Element {
   return (
     <div className="flex flex-1 flex-col items-center justify-center px-3.5 py-8">

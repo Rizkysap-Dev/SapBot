@@ -4088,7 +4088,7 @@ export function ChannelWorkspaceView({
         </div>
       </section>
 
-      {/* Right Channel Inspector Panel (K2 · 01I + 01K · resizable, min 262px) */}
+      {/* Right Channel Inspector Panel (resizable, min 262px) */}
       {panelOpen && (
         <ResizableInspectorFrame
           storageKey="sapbot.inspector.width.channel"

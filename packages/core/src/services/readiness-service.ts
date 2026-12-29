@@ -551,9 +551,35 @@ function hostStatusToToolStatus(status: AgentReadinessStatus): ToolReadinessStat
   return status;
 }
 
+function mcpServerSlug(name: string): string {
+  return name
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "_")
+    .replace(/^_+|_+$/g, "");
+}
+
+function recordLatestTimestamp(map: Map<string, string>, key: string, timestamp: string): void {
+  const previous = map.get(key);
+  if (!previous || Date.parse(timestamp) > Date.parse(previous)) {
+    map.set(key, timestamp);
+  }
+}
+
 function collectLastUsedByKey(db: SapBotDatabase): Map<string, string> {
   const lastUsed = new Map<string, string>();
   const logs = db.listAuditLogs({ category: "tool", limit: 500 }).logs;
+  const mcpMatchers = db.listMcpServers().map((srv) => {
+    const slug = mcpServerSlug(srv.name);
+    return {
+      id: srv.id,
+      name: srv.name,
+      idLower: srv.id.toLowerCase(),
+      nameLower: srv.name.trim().toLowerCase(),
+      mcpPrefix: slug ? `mcp__${slug}__` : "",
+      mcpScope: slug ? `mcp_server:${slug}` : "",
+    };
+  });
+
   for (const log of logs) {
     const haystack = `${log.action} ${log.detail}`.toLowerCase();
     for (const group of BUILTIN_TOOL_GROUPS) {
@@ -561,23 +587,24 @@ function collectLastUsedByKey(db: SapBotDatabase): Map<string, string> {
         if (!haystack.includes(tool.name.toLowerCase()) && !haystack.includes(tool.label.toLowerCase())) {
           continue;
         }
-        const previous = lastUsed.get(tool.name);
-        if (!previous || Date.parse(log.timestamp) > Date.parse(previous)) {
-          lastUsed.set(tool.name, log.timestamp);
-        }
+        recordLatestTimestamp(lastUsed, tool.name, log.timestamp);
       }
     }
     if (haystack.includes("web search") || haystack.includes("web_search")) {
-      const previous = lastUsed.get("web_search");
-      if (!previous || Date.parse(log.timestamp) > Date.parse(previous)) {
-        lastUsed.set("web_search", log.timestamp);
-      }
+      recordLatestTimestamp(lastUsed, "web_search", log.timestamp);
     }
     if (haystack.includes("computer use") || haystack.includes("computer_use")) {
-      const previous = lastUsed.get("computer_use");
-      if (!previous || Date.parse(log.timestamp) > Date.parse(previous)) {
-        lastUsed.set("computer_use", log.timestamp);
-      }
+      recordLatestTimestamp(lastUsed, "computer_use", log.timestamp);
+    }
+    for (const mcp of mcpMatchers) {
+      const matched =
+        (mcp.idLower.length > 0 && haystack.includes(mcp.idLower)) ||
+        (mcp.mcpPrefix.length > 0 && haystack.includes(mcp.mcpPrefix)) ||
+        (mcp.mcpScope.length > 0 && haystack.includes(mcp.mcpScope)) ||
+        (mcp.nameLower.length >= 2 && haystack.includes(mcp.nameLower));
+      if (!matched) continue;
+      recordLatestTimestamp(lastUsed, mcp.id, log.timestamp);
+      recordLatestTimestamp(lastUsed, mcp.name, log.timestamp);
     }
   }
   return lastUsed;
@@ -677,6 +704,16 @@ export function buildToolReadinessItems(params: {
     }
   }
 
+  const skillUsageCache = new Map<string, ReturnType<typeof readSkillUsageManifest>>();
+  const getSkillUsageManifest = (skillsDir: string) => {
+    let manifest = skillUsageCache.get(skillsDir);
+    if (!manifest) {
+      manifest = readSkillUsageManifest(skillsDir);
+      skillUsageCache.set(skillsDir, manifest);
+    }
+    return manifest;
+  };
+
   for (const catalog of catalogItems) {
     let status: ToolReadinessStatus = "ready";
     let detail = catalog.description || catalog.name;
@@ -705,7 +742,7 @@ export function buildToolReadinessItems(params: {
     let lastUsedAt: string | null = null;
     if (catalog.kind === "skill" && catalog.location) {
       const skillsDir = path.dirname(path.dirname(catalog.location));
-      const usage = readSkillUsageManifest(skillsDir).skills[catalog.key];
+      const usage = getSkillUsageManifest(skillsDir).skills[catalog.key];
       lastUsedAt = usage?.lastUsedAt ?? null;
     } else if (catalog.kind === "mcp") {
       lastUsedAt = lastUsed.get(catalog.key) ?? lastUsed.get(catalog.name) ?? null;

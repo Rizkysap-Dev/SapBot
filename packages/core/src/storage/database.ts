@@ -2160,7 +2160,7 @@ export class SapBotDatabase {
     return this.#taskLeaseStore.expireOverdueLeases(referenceIso);
   }
 
-  // ---- Projects & Issue Kanban Board (Wave 16A) ----
+  // ---- Projects & Issue Kanban Board ----
 
   listProjects(status?: ProjectStatus): Project[] {
     return this.#projectIssueStore.listProjects(status);
@@ -2222,7 +2222,7 @@ export class SapBotDatabase {
     return this.#projectIssueStore.addComment(input);
   }
 
-  // ---- Event-Driven Heartbeats & Watchdog Alerts (Wave 16B) ----
+  // ---- Event-Driven Heartbeats & Watchdog Alerts ----
 
   listEventTriggers(eventType?: HeartbeatEventType): EventTrigger[] {
     return this.#heartbeatStore.listEventTriggers(eventType);
@@ -2290,7 +2290,7 @@ export class SapBotDatabase {
     return this.#heartbeatStore.listWatchdogAlerts(options);
   }
 
-  // ---- Persistent Canvas Artifacts, Versioning & Inline Comments (Wave 17A) ----
+  // ---- Persistent Canvas Artifacts, Versioning & Inline Comments ----
 
   listArtifacts(filter?: ListArtifactsFilter): Artifact[] {
     return this.#artifactStore.listArtifacts(filter);
@@ -2469,9 +2469,23 @@ export class SapBotDatabase {
     vector: number[];
     contentSha256: string;
   }): void {
+    this.upsertMemoryEmbeddingsBatch([record]);
+  }
+
+  upsertMemoryEmbeddingsBatch(
+    records: ReadonlyArray<{
+      memoryId: string;
+      provider: string;
+      model: string;
+      dimensions: number;
+      vector: number[];
+      contentSha256: string;
+    }>,
+  ): void {
+    if (records.length === 0) return;
     const now = nowIso();
-    this.#db
-      .prepare(
+    this.#withTransaction(() => {
+      const stmt = this.#db.prepare(
         `INSERT INTO memory_embeddings (
            memory_id, provider, model, dimensions, vector_json, content_sha256, updated_at
          ) VALUES (?, ?, ?, ?, ?, ?, ?)
@@ -2482,16 +2496,19 @@ export class SapBotDatabase {
            vector_json = excluded.vector_json,
            content_sha256 = excluded.content_sha256,
            updated_at = excluded.updated_at`,
-      )
-      .run(
-        record.memoryId,
-        record.provider,
-        record.model,
-        record.dimensions,
-        JSON.stringify(record.vector),
-        record.contentSha256,
-        now,
       );
+      for (const record of records) {
+        stmt.run(
+          record.memoryId,
+          record.provider,
+          record.model,
+          record.dimensions,
+          JSON.stringify(record.vector),
+          record.contentSha256,
+          now,
+        );
+      }
+    });
   }
 
   searchMemoriesHybrid(

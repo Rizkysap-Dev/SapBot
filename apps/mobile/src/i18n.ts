@@ -354,6 +354,11 @@ export interface SapBotMobileStrings {
   settingsDefaultShapePrefix: string;
   settingsNoAgents: string;
   settingsBotShapeA11y: string;
+  settingsBotShapeRound: string;
+  settingsBotShapeSquircle: string;
+  settingsBotShapeHexagon: string;
+  settingsBotShapeCloud: string;
+  settingsBotShapeAntenna: string;
   settingsBotColorA11y: string;
   settingsProviderModelLabel: string;
   settingsRefreshLive: string;
@@ -907,7 +912,7 @@ export interface SapBotMobileStrings {
   hubAutomationPinUnset: string;
   hubSaveWithPinBtn: string;
 
-  // Wave 11A: DM Quote-Reply, Checkpoints & Undo Turn, Audit Log Viewer
+  // DM Quote-Reply, Checkpoints & Undo Turn, Audit Log Viewer
   chatQuoteBtn: string;
   chatQuoteReplyAction: string;
   chatReplyingToLabel: string;
@@ -1373,6 +1378,11 @@ const ID: SapBotMobileStrings = {
   settingsDefaultShapePrefix: "Default: {shape}",
   settingsNoAgents: "Belum ada agen terhubung di host ini.",
   settingsBotShapeA11y: "Bentuk bot {label}",
+  settingsBotShapeRound: "Bulat*",
+  settingsBotShapeSquircle: "Squircle",
+  settingsBotShapeHexagon: "Heksa",
+  settingsBotShapeCloud: "Awan",
+  settingsBotShapeAntenna: "Antena",
   settingsBotColorA11y: "Pilih warna bot {hex}",
   settingsProviderModelLabel: "Provider & Model AI ({provider} · {shown}/{total}{live})",
   settingsRefreshLive: "Segarkan Live",
@@ -2401,6 +2411,11 @@ const EN: SapBotMobileStrings = {
   settingsDefaultShapePrefix: "Default: {shape}",
   settingsNoAgents: "No agents connected on this host yet.",
   settingsBotShapeA11y: "Bot shape {label}",
+  settingsBotShapeRound: "Round*",
+  settingsBotShapeSquircle: "Squircle",
+  settingsBotShapeHexagon: "Hex",
+  settingsBotShapeCloud: "Cloud",
+  settingsBotShapeAntenna: "Antenna",
   settingsBotColorA11y: "Select bot color {hex}",
   settingsProviderModelLabel: "AI Provider & Model ({provider} · {shown}/{total}{live})",
   settingsRefreshLive: "Refresh Live",

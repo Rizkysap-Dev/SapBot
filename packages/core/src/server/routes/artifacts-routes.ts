@@ -9,7 +9,7 @@ import {
 import { decodeRouteParam, JsonRecordSchema, readJsonBody, writeJson } from "../http-helpers.js";
 import type { RouteContext } from "./route-context.js";
 
-/** Handle Wave 17A `/api/artifacts*` routes (Canvas Artifacts, Versioning & Inline Comments). */
+/** Handle `/api/artifacts*` routes (Canvas Artifacts, Versioning & Inline Comments). */
 export async function handleArtifactRoutes(ctx: RouteContext): Promise<boolean> {
   const { req, res, url, pathname, method, orchestrator } = ctx;
 

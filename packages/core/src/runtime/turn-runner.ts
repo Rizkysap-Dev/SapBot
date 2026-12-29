@@ -1572,11 +1572,11 @@ export class TurnRunner {
           .filter((a) => a.id !== agent.id)
           .map((a) => `- ${a.name} (id: ${a.id}, role: ${a.role || "Specialist"})`)
           .join("\n");
-        const preferredUiLang = personal.language === "en" ? "English" : "Bahasa Indonesia";
+        const preferredUiLang = personal.language === "id" ? "Indonesian" : "English";
         const voiceSection = [
-          '## Voice Assistant Mode ("Hai Sap")',
-          '- This turn was triggered by the user via the "Hai Sap" Voice Assistant HUD.',
-          `- Language Priority: Default to **${preferredUiLang}** (and always reply in Bahasa Indonesia whenever the user speaks Indonesian or mixed Indonesian-English, even if earlier messages in the conversation were in English). Only reply in pure English if the user's current message is clearly a full English sentence.`,
+          "## Voice Assistant Mode",
+          "- This turn was triggered by the user via the SapBot Voice Assistant HUD.",
+          `- Language Priority: Always reply in the same language as the user's current spoken message (even if earlier messages in the conversation used a different language). If the spoken language is ambiguous, default to **${preferredUiLang}**.`,
           "- Focus on the Current Message & Answer All Questions: Address ONLY the user's latest prompt directly—NEVER repeat or echo your answers from previous turns. If the user asks multiple questions or points in their message, answer **EVERY SINGLE question/point** completely in order (do not answer only the first question and skip the rest).",
           "- Multi-Agent Coordinator: You can inspect what another agent recently found using `read_agent_recent_activity` (read-only recall) or assign/ask another agent synchronously using `delegate_to_agent` (`waitForCompletion: true` by default) and then combine their findings or send them to MCP tools (e.g., Notion).",
           otherAgents ? `Available specialist teammates:\n${otherAgents}` : "",
@@ -1637,6 +1637,8 @@ export class TurnRunner {
     const blocks: MessageBlock[] = [];
     const generatedAttachments: AttachmentRef[] = [];
     let turnError: string | null = null;
+    let budgetBlockReason: string | null = null;
+    let attemptToolCallCount = 0;
     let lastFlushAt = 0;
     let dirtySinceFlush = false;
     let totalInputTokens = 0;
@@ -1684,6 +1686,7 @@ export class TurnRunner {
     const upsertToolCall = (nextRecord: ToolCallRecord) => {
       // Include MCP bridge callbacks, even if a driver omits its own tool events.
       // Errors may occur after a partial external effect, so they also block replay.
+      attemptToolCallCount += 1;
       recordPotentialSideEffect(nextRecord.name, nextRecord.input);
       if (nextRecord.status === "running") {
         turnToolTimer.startTool(nextRecord.id);
@@ -1739,6 +1742,7 @@ export class TurnRunner {
         for (let acctAttempt = 0; acctAttempt < maxAccountAttempts; acctAttempt += 1) {
           if (controller.signal.aborted) break;
           turnError = null;
+          attemptToolCallCount = 0;
           if (textContent || blocks.length || generatedAttachments.length) {
             // The next attempt owns the visible answer. Retain tool history for review.
             textContent = "";
@@ -1933,6 +1937,7 @@ export class TurnRunner {
                 getOpenAiTools,
                 executeTool: async (name, rawArgs) => {
                   hadToolCallSinceText = true;
+                  attemptToolCallCount += 1;
                   recordPotentialSideEffect(name, rawArgs);
                   const liveContext = {
                     ...candContext,
@@ -2040,6 +2045,7 @@ export class TurnRunner {
                     });
                     this.#emitBudgetAlerts(agent, liveBudget.alerts);
                     if (liveBudget.blocked && liveBudget.blockReason) {
+                      budgetBlockReason = liveBudget.blockReason;
                       turnError = liveBudget.blockReason;
                       controller.abort(new Error(liveBudget.blockReason));
                       break;
@@ -2108,6 +2114,25 @@ export class TurnRunner {
                 }
               }
             }
+          }
+
+          if (budgetBlockReason) {
+            totalInputTokens = attemptInputTokens;
+            totalOutputTokens = attemptOutputTokens;
+            totalCacheReadTokens = attemptCacheReadTokens;
+            totalCacheCreationTokens = attemptCacheCreationTokens;
+            break;
+          }
+
+          if (
+            !turnError &&
+            !controller.signal.aborted &&
+            textContent.trim().length === 0 &&
+            attemptToolCallCount === 0 &&
+            blocks.length === 0 &&
+            generatedAttachments.length === 0
+          ) {
+            turnError = `Provider "${candidate.providerId}" (${usedModel}) returned an empty response.`;
           }
 
           if (!turnError) {
@@ -2354,11 +2379,10 @@ export class TurnRunner {
         ? totalOutputTokens
         : Math.ceil((textContent.length + reasoningContent.length) / 4);
 
-    if (
-      (!controller.signal.aborted && textContent.length > 0) ||
-      totalInputTokens > 0 ||
-      totalOutputTokens > 0
-    ) {
+    const budgetHalted = Boolean(budgetBlockReason);
+    const aborted = controller.signal.aborted && !budgetHalted;
+
+    if ((!aborted && textContent.length > 0) || totalInputTokens > 0 || totalOutputTokens > 0) {
       const durationMs = Date.now() - turnStartedAt;
       const { toolMs, llmMs } = turnToolTimer.finalize(durationMs);
       this.#recordUsageEvent({
@@ -2368,8 +2392,8 @@ export class TurnRunner {
         providerId: usedProviderId,
         accountId: usedAccountId,
         model: usedModel,
-        inputTokens: controller.signal.aborted ? totalInputTokens : recordedInput,
-        outputTokens: controller.signal.aborted ? totalOutputTokens : recordedOutput,
+        inputTokens: aborted ? totalInputTokens : recordedInput,
+        outputTokens: aborted ? totalOutputTokens : recordedOutput,
         cacheReadTokens: totalCacheReadTokens,
         cacheCreationTokens: totalCacheCreationTokens,
         durationMs,
@@ -2396,8 +2420,8 @@ export class TurnRunner {
       tokensUsed: recordedInput + recordedOutput,
     });
 
-    const aborted = controller.signal.aborted;
-    const formattedTurnError = !aborted && turnError ? formatUserErrorWithReference(turnError) : null;
+    const effectiveTurnError = budgetBlockReason ?? (!aborted ? turnError : null);
+    const formattedTurnError = effectiveTurnError ? formatUserErrorWithReference(effectiveTurnError) : null;
     const finalStatus = aborted ? "interrupted" : formattedTurnError ? "error" : "completed";
     const finalized = this.deps.db.updateMessage(assistantMessage.id, {
       content: textContent,
@@ -2628,6 +2652,7 @@ export class TurnRunner {
     const quickToolTimer = createToolDurationTracker();
     let output = "";
     let errText = "";
+    let quickBudgetBlockReason: string | null = null;
     let inputTokens = 0;
     let outputTokens = 0;
     let cacheReadTokens = 0;
@@ -2706,6 +2731,8 @@ export class TurnRunner {
           usedModel = candidate.model || pickedAccount.defaultModel || agent.model;
 
           let quickHasSideEffects = false;
+          let quickAttemptToolCalls = 0;
+          let quickAttemptAttachments = 0;
           const quickRunKey = overrides?.checkpointRunKey?.trim() || `quick-${randomUUID()}`;
           const quickCtx = {
             agent,
@@ -2721,6 +2748,7 @@ export class TurnRunner {
             delegationRootId: overrides?.delegationRootId ?? quickRunKey,
             emitBlock: () => {},
             addAttachment: (att: AttachmentRef) => {
+              quickAttemptAttachments += 1;
               overrides?.onAttachment?.(att);
             },
           };
@@ -2730,6 +2758,7 @@ export class TurnRunner {
                 .registerRun(
                   quickCtx,
                   () => {
+                    quickAttemptToolCalls += 1;
                     overrides?.onActivity?.();
                   },
                   {
@@ -2793,6 +2822,7 @@ export class TurnRunner {
                 ? undefined
                 : async (name, rawArgs) => {
                     quickHadToolCallSinceText = true;
+                    quickAttemptToolCalls += 1;
                     if (allowedToolSet && !allowedToolSet.has(name)) {
                       return {
                         content: JSON.stringify({
@@ -2851,6 +2881,7 @@ export class TurnRunner {
                 overrides?.onTextDelta?.(separatedDelta);
               } else if (event.type === "tool-call") {
                 quickHadToolCallSinceText = true;
+                quickAttemptToolCalls += 1;
                 if (classifyPotentialSideEffect(event.name, event.input)) {
                   quickHasSideEffects = true;
                 }
@@ -2890,6 +2921,7 @@ export class TurnRunner {
                   });
                   this.#emitBudgetAlerts(baseAgent, liveEval.alerts);
                   if (liveEval.blocked && liveEval.blockReason) {
+                    quickBudgetBlockReason = liveEval.blockReason;
                     errText = liveEval.blockReason;
                     controller.abort(new Error(liveEval.blockReason));
                     break;
@@ -2946,6 +2978,15 @@ export class TurnRunner {
             break outer;
           }
 
+          if (
+            !errText &&
+            output.trim().length === 0 &&
+            quickAttemptToolCalls === 0 &&
+            quickAttemptAttachments === 0
+          ) {
+            errText = `Provider "${candidate.providerId}" (${usedModel}) returned an empty response.`;
+          }
+
           if (!errText) {
             if (pickedAccount.accountId) {
               this.deps.db.markProviderAccountUsed(pickedAccount.accountId);
@@ -2989,6 +3030,10 @@ export class TurnRunner {
     } finally {
       overrides?.signal?.removeEventListener("abort", onParentAbort);
       this.ephemeralRuns.delete(controller);
+    }
+
+    if (quickBudgetBlockReason) {
+      throw new Error(quickBudgetBlockReason);
     }
 
     if (controller.signal.aborted || this.deps.isDisposed()) {
@@ -3132,11 +3177,7 @@ export class TurnRunner {
     const hardCapMs = Math.min(900_000, Math.max(5_000, input.timeoutMs ?? 600_000));
     const idleTimeoutMs = Math.min(180_000, hardCapMs);
     const timeoutController = new AbortController();
-    const hardTimer = setTimeout(() => {
-      timeoutController.abort(
-        new Error(`Delegation to ${target.name} reached maximum duration (${hardCapMs}ms).`),
-      );
-    }, hardCapMs);
+    let hardTimer: ReturnType<typeof setTimeout> | null = null;
     let idleTimer: ReturnType<typeof setTimeout> | null = null;
     const resetIdleTimer = () => {
       if (idleTimer) clearTimeout(idleTimer);
@@ -3145,24 +3186,42 @@ export class TurnRunner {
           new Error(`Delegation to ${target.name} timed out after ${idleTimeoutMs}ms without activity.`),
         );
       }, idleTimeoutMs);
+      idleTimer.unref();
     };
-    resetIdleTimer();
     const onCallerAbort = () => timeoutController.abort(input.signal?.reason);
-    if (input.signal?.aborted) {
-      timeoutController.abort(input.signal.reason);
-    } else if (input.signal) {
-      input.signal.addEventListener("abort", onCallerAbort, { once: true });
-    }
+    let attachedAbortListener = false;
 
     const collectedAttachments: AttachmentRef[] = [];
     let worktreeHandle: SubagentWorktreeHandle | null = null;
     let worktreeOutcome: SubagentWorktreeFinalizeResult | null = null;
-    if (input.worktreeIsolation) {
-      worktreeHandle = await prepareSubagentWorktree(target.workspacePath, target.name);
-    }
-
     const syncCheckpointRunKey = `delegate-${randomUUID()}`;
+
     try {
+      hardTimer = setTimeout(() => {
+        timeoutController.abort(
+          new Error(`Delegation to ${target.name} reached maximum duration (${hardCapMs}ms).`),
+        );
+      }, hardCapMs);
+      hardTimer.unref();
+      resetIdleTimer();
+      if (input.signal?.aborted) {
+        timeoutController.abort(input.signal.reason);
+      } else if (input.signal) {
+        input.signal.addEventListener("abort", onCallerAbort, { once: true });
+        attachedAbortListener = true;
+      }
+
+      if (input.worktreeIsolation) {
+        worktreeHandle = target.workspacePath
+          ? await prepareSubagentWorktree(target.workspacePath, target.name)
+          : null;
+        if (!worktreeHandle) {
+          throw new Error(
+            `Could not create an isolated Git worktree for delegated task to "${target.name}". Refusing to fall back to the main workspace.`,
+          );
+        }
+      }
+
       const effectivePrompt = worktreeHandle
         ? `${delegatedPrompt}\n\n[Isolated Git Worktree]: Branch \`${worktreeHandle.branchName}\` at \`${worktreeHandle.worktreePath}\`. Any edits remain isolated until reviewed/merged.`
         : delegatedPrompt;
@@ -3263,9 +3322,11 @@ export class TurnRunner {
         error: errorMsg,
       };
     } finally {
-      clearTimeout(hardTimer);
+      if (hardTimer) clearTimeout(hardTimer);
       if (idleTimer) clearTimeout(idleTimer);
-      input.signal?.removeEventListener("abort", onCallerAbort);
+      if (attachedAbortListener) {
+        input.signal?.removeEventListener("abort", onCallerAbort);
+      }
     }
   }
 

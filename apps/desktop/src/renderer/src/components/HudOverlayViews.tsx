@@ -1638,7 +1638,7 @@ function VoiceSpotlightHud() {
         animate={{ opacity: 1, y: 0, scale: 1, transition: SAPBOT_FAST_SPRING }}
         className="sapbot-root sapbot-always-dark flex h-full w-full flex-col overflow-hidden rounded-[24px] border border-white/15 bg-[#030408] text-[#F5F7FA]"
       >
-        {/* Zone 1: Minimal Draggable Header (Zero Divider Clutter, Matching K2 · 07A) */}
+        {/* Zone 1: Minimal Draggable Header (Zero Divider Clutter) */}
         <div
           style={{ WebkitAppRegion: "drag" } as React.CSSProperties}
           className="flex shrink-0 items-center justify-between gap-2 px-6 pt-4 pb-2"
@@ -1910,7 +1910,7 @@ function VoiceSpotlightHud() {
           />
         </div>
 
-        {/* Zone 4: Clean Footer Action Bar (Strictly Below Reflection, Matching K2 · 07A) */}
+        {/* Zone 4: Clean Footer Action Bar (Strictly Below Reflection) */}
         <div className="shrink-0 bg-[#030408] px-6 pt-2 pb-4 space-y-2.5">
           {textInputOpen ? (
             <form

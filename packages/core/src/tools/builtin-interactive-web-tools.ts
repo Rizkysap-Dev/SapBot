@@ -848,7 +848,9 @@ export function createInteractiveAndWebTools(deps: BuiltinToolDeps): BuiltinTool
           ...(args as unknown as BrowserActionInput),
           profileId: payloadProfileId,
         };
-        const res = await withBrowserProfileLock(payloadProfileId, () => handler(payload, ctx.agent.id));
+        const res = await withBrowserProfileLock(payloadProfileId, () =>
+          handler(payload, ctx.agent.id, ctx.signal),
+        );
         return JSON.stringify(res, null, 2);
       },
     },

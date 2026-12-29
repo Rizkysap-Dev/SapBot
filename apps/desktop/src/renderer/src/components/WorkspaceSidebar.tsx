@@ -1568,7 +1568,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
         </div>
       </div>
 
-      {/* Compact Horizon Matte "Hai Sap" Mini-Pill Dock Bar (K2 · 07B) */}
+      {/* Compact Horizon Matte Voice Assistant Mini-Pill Dock Bar */}
       <div className="flex shrink-0 items-center justify-between gap-2 border-t border-[color:var(--k3-border-subtle)] bg-[var(--k3-bg-surface)] px-3 py-2">
         <button
           type="button"

@@ -200,10 +200,10 @@ describe("Wave 2: external content screening, 3-tier risk classification, and Go
         );
       }
       if (url === "https://api.linkedin.com/v2/userinfo") {
-        return new Response(
-          JSON.stringify({ sub: "member42", name: "Rizky Builder", email: "rizky@acme.dev" }),
-          { status: 200, headers: { "Content-Type": "application/json" } },
-        );
+        return new Response(JSON.stringify({ sub: "member42", name: "Owner", email: "user@example.com" }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
       }
       if (url === "https://api.linkedin.com/rest/posts" && method === "POST") {
         return new Response("", {

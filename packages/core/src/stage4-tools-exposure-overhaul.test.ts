@@ -178,13 +178,13 @@ describe("Stage 4: Built-in Tools & Exposure Overhaul", () => {
           <title>New Protocol Spec</title>
           <link rel="alternate" href="https://example.org/spec" />
           <updated>2026-12-26T12:00:00Z</updated>
-          <author><name>Rizky</name></author>
+          <author><name>Owner</name></author>
           <summary>Structured summary text.</summary>
         </entry>
       </feed>`;
     const atom = parseRssOrAtomFeed(atomXml, 5);
     assert.equal(atom.format, "atom");
-    assert.equal(atom.items[0]?.author, "Rizky");
+    assert.equal(atom.items[0]?.author, "Owner");
     assert.equal(atom.items[0]?.link, "https://example.org/spec");
   });
 

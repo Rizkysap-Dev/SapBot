@@ -3020,7 +3020,7 @@ export class SapBotMobileClient {
     return res.comment;
   }
 
-  // ---- Wave 17A: Canvas Artifacts, Versioning & Inline Comments ----
+  // ---- Canvas Artifacts, Versioning & Inline Comments ----
 
   async listArtifacts(filter?: {
     agentId?: string;

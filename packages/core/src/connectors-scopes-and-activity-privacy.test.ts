@@ -14,7 +14,7 @@ import { createCollabTools } from "./tools/builtin-collab-tools.js";
 import { createConnectorTools } from "./tools/builtin-connector-tools.js";
 import { WorkspaceManager } from "./workspace/workspace-manager.js";
 
-describe("Notion Audit PR B — U22 (Google Scope Presets), U26 (Turbo Copy), U28 (Cross-Agent Activity Privacy)", () => {
+describe("Connector OAuth Scope Presets, Turbo Copy, and Cross-Agent Activity Privacy", () => {
   const cleanups: Array<() => Promise<void> | void> = [];
 
   afterEach(async () => {
@@ -24,8 +24,8 @@ describe("Notion Audit PR B — U22 (Google Scope Presets), U26 (Turbo Copy), U2
     }
   });
 
-  it("U22: Google Workspace OAuth supports read-only & calendar+drive presets and disables include_granted_scopes when narrowing scopes", async () => {
-    const dir = await mkdtemp(path.join(os.tmpdir(), "sapbot-u22-"));
+  it("Google Workspace OAuth supports read-only & calendar+drive presets and disables include_granted_scopes when narrowing scopes", async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "sapbot-gws-scopes-"));
     cleanups.push(() => rm(dir, { recursive: true, force: true }));
 
     const db = new SapBotDatabase(path.join(dir, "sapbot.db"));
@@ -78,8 +78,8 @@ describe("Notion Audit PR B — U22 (Google Scope Presets), U26 (Turbo Copy), U2
     assert.equal(fullUrl.searchParams.get("include_granted_scopes"), "true");
   });
 
-  it("U26: outbound connector tool descriptions accurately document standard confirmation vs Turbo Mode auto-execution", async () => {
-    const dir = await mkdtemp(path.join(os.tmpdir(), "sapbot-u26-"));
+  it("outbound connector tool descriptions accurately document standard confirmation vs Turbo Mode auto-execution", async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "sapbot-turbo-copy-"));
     cleanups.push(() => rm(dir, { recursive: true, force: true }));
 
     const db = new SapBotDatabase(path.join(dir, "sapbot.db"));
@@ -103,8 +103,8 @@ describe("Notion Audit PR B — U22 (Google Scope Presets), U26 (Turbo Copy), U2
     }
   });
 
-  it("U28: read_agent_recent_activity separates progress-only monitoring from private transcripts and enforces crossAgentActivityAccess policy", async () => {
-    const dir = await mkdtemp(path.join(os.tmpdir(), "sapbot-u28-"));
+  it("read_agent_recent_activity separates progress-only monitoring from private transcripts and enforces crossAgentActivityAccess policy", async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "sapbot-activity-privacy-"));
     cleanups.push(() => rm(dir, { recursive: true, force: true }));
 
     const db = new SapBotDatabase(path.join(dir, "sapbot.db"));

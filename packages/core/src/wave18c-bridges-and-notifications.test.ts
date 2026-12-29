@@ -127,7 +127,7 @@ describe("Wave 18C — Interactive 2-Way Bridges, Slash Commands, Media/Voice & 
       // 1. Inline button callback resolves pending approval
       const cbReply = await ingress.handleIncomingBridgeMessage({
         bridge,
-        senderName: "Rizky",
+        senderName: "Owner",
         chatId: "999001",
         text: "sapbot:approve:int-abc12345",
         callbackData: "sapbot:approve:int-abc12345",
@@ -139,7 +139,7 @@ describe("Wave 18C — Interactive 2-Way Bridges, Slash Commands, Media/Voice & 
       // 2. Slash commands: /status, /agent, /model, /new, /stop
       const statusReply = await ingress.handleIncomingBridgeMessage({
         bridge,
-        senderName: "Rizky",
+        senderName: "Owner",
         chatId: "999001",
         text: "/status",
       });
@@ -147,7 +147,7 @@ describe("Wave 18C — Interactive 2-Way Bridges, Slash Commands, Media/Voice & 
 
       const switchReply = await ingress.handleIncomingBridgeMessage({
         bridge,
-        senderName: "Rizky",
+        senderName: "Owner",
         chatId: "999001",
         text: "/agent Beta Creator",
       });
@@ -155,7 +155,7 @@ describe("Wave 18C — Interactive 2-Way Bridges, Slash Commands, Media/Voice & 
 
       const modelReply = await ingress.handleIncomingBridgeMessage({
         bridge,
-        senderName: "Rizky",
+        senderName: "Owner",
         chatId: "999001",
         text: "/model claude-sonnet-4-6",
       });
@@ -163,7 +163,7 @@ describe("Wave 18C — Interactive 2-Way Bridges, Slash Commands, Media/Voice & 
 
       const newReply = await ingress.handleIncomingBridgeMessage({
         bridge,
-        senderName: "Rizky",
+        senderName: "Owner",
         chatId: "999001",
         text: "/new",
       });
@@ -171,7 +171,7 @@ describe("Wave 18C — Interactive 2-Way Bridges, Slash Commands, Media/Voice & 
 
       const stopReply = await ingress.handleIncomingBridgeMessage({
         bridge,
-        senderName: "Rizky",
+        senderName: "Owner",
         chatId: "999001",
         text: "/stop",
       });
@@ -186,7 +186,7 @@ describe("Wave 18C — Interactive 2-Way Bridges, Slash Commands, Media/Voice & 
 
       const reply = await ingress.handleIncomingBridgeMessage({
         bridge,
-        senderName: "Rizky",
+        senderName: "Owner",
         chatId: "999001",
         text: "[Telegram Voice Note]",
         attachments: [
