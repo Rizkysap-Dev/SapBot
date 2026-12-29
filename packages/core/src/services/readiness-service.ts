@@ -6,6 +6,7 @@ import type {
   AgentReadinessStatus,
   CapabilityCatalogItem,
   CapabilityGovernanceRecord,
+  HostCapabilityReadinessItem,
   ProviderAccount,
   ProviderAvailability,
   ProviderCredentialSummary,
@@ -14,6 +15,7 @@ import type {
 } from "@sapbot/contracts";
 import type { SapBotDatabase } from "../storage/database.js";
 import type { WorkspaceManager } from "../workspace/workspace-manager.js";
+import type { ComputerUseStatusData } from "./computer-use.js";
 
 function skillSlugFromPath(skillPath: string): string {
   return path.basename(path.dirname(skillPath)).toLowerCase();
@@ -284,6 +286,261 @@ function summarizeAccountQuota(
   };
 }
 
+function buildHostCapabilityReadiness(params: {
+  db: SapBotDatabase;
+  computerUseStatus?: ComputerUseStatusData | null;
+  env?: Record<string, string | undefined>;
+  checkedAt: string;
+}): HostCapabilityReadinessItem[] {
+  const { db, computerUseStatus, checkedAt } = params;
+  const env = params.env ?? process.env;
+  const items: HostCapabilityReadinessItem[] = [];
+
+  // 1. Computer Use readiness (separates enabled config from driver/display availability)
+  if (computerUseStatus) {
+    if (!computerUseStatus.enabled) {
+      items.push({
+        id: "computer_use",
+        label: "Computer Use",
+        category: "computer_use",
+        status: "unverified",
+        configured: false,
+        checkedAt,
+        reason: computerUseStatus.reason,
+        detail: "Disabled in host settings (enable when desktop GUI automation is needed).",
+      });
+    } else if (computerUseStatus.ready) {
+      items.push({
+        id: "computer_use",
+        label: "Computer Use",
+        category: "computer_use",
+        status: "ready",
+        configured: true,
+        checkedAt,
+        reason: "ready",
+        detail: `Enabled and ready on ${computerUseStatus.platform}${computerUseStatus.display ? ` (${computerUseStatus.display})` : ""}.`,
+      });
+    } else {
+      items.push({
+        id: "computer_use",
+        label: "Computer Use",
+        category: "computer_use",
+        status: "needs_config",
+        configured: true,
+        checkedAt,
+        reason: computerUseStatus.reason,
+        detail:
+          computerUseStatus.actionableMessage ??
+          `Enabled on ${computerUseStatus.platform}, but not ready (${computerUseStatus.reason}).`,
+      });
+    }
+  }
+
+  // 2. Web Search readiness (read-only config/credential inspection; zero external API calls)
+  const settings = db.getServerSettings();
+  const provider = settings.webSearchProvider ?? "auto";
+  const fallbackPolicy = settings.webSearchFallbackPolicy ?? "allow_fallback";
+  const vaultItems = db.listVaultItems();
+  const configuredVaultId = settings.webSearchVaultItemId?.trim() || "";
+  const hasVaultKeyFor = (target: string, allowExplicitSlot: boolean): boolean => {
+    if (configuredVaultId) {
+      const slot = vaultItems.find((v) => v.id === configuredVaultId);
+      if (slot) {
+        const hay = `${slot.label} ${slot.domain}`.toLowerCase();
+        if (allowExplicitSlot || hay.includes(target)) return true;
+      }
+    }
+    return vaultItems.some((v) => {
+      if (v.itemType !== "api-key") return false;
+      const hay = `${v.label} ${v.domain} ${v.notes}`.toLowerCase();
+      return hay.includes(target);
+    });
+  };
+  const providerReadyMap: Record<string, boolean> = {
+    tavily: Boolean(env.TAVILY_API_KEY?.trim() || hasVaultKeyFor("tavily", provider === "tavily")),
+    brave: Boolean(
+      env.BRAVE_SEARCH_API_KEY?.trim() ||
+        env.BRAVE_API_KEY?.trim() ||
+        hasVaultKeyFor("brave", provider === "brave"),
+    ),
+    exa: Boolean(env.EXA_API_KEY?.trim() || hasVaultKeyFor("exa", provider === "exa")),
+    perplexity: Boolean(
+      env.PERPLEXITY_API_KEY?.trim() ||
+        db.getProviderCredential("perplexity")?.apiKey?.trim() ||
+        hasVaultKeyFor("perplexity", provider === "perplexity"),
+    ),
+    searxng: Boolean(settings.webSearchSearxngUrl?.trim() || env.SEARXNG_BASE_URL?.trim()),
+    duckduckgo: true,
+  };
+
+  if (provider === "auto") {
+    const activeConfigured = ["tavily", "brave", "exa", "perplexity", "searxng"].filter(
+      (p) => providerReadyMap[p],
+    );
+    items.push({
+      id: "web_search",
+      label: "Web Search",
+      category: "web_search",
+      status: activeConfigured.length > 0 ? "ready" : "unverified",
+      configured: activeConfigured.length > 0,
+      checkedAt,
+      detail:
+        activeConfigured.length > 0
+          ? `Auto mode configured (${activeConfigured.join(", ")}) with DuckDuckGo fallback.`
+          : "Auto mode using keyless DuckDuckGo HTML only (configure Tavily, Brave, Exa, Perplexity, or SearXNG for higher reliability).",
+    });
+  } else if (providerReadyMap[provider]) {
+    items.push({
+      id: "web_search",
+      label: "Web Search",
+      category: "web_search",
+      status: "ready",
+      configured: true,
+      checkedAt,
+      detail: `Explicit provider "${provider}" configured (fallback policy: ${fallbackPolicy}).`,
+    });
+  } else {
+    items.push({
+      id: "web_search",
+      label: "Web Search",
+      category: "web_search",
+      status: "needs_config",
+      configured: false,
+      checkedAt,
+      reason: "misconfigured",
+      detail: `Explicit provider "${provider}" is selected without a configured credential/URL (fallback policy: ${fallbackPolicy}).`,
+    });
+  }
+
+  // 3. Cached Enterprise Connectors (read-only DB config check; never triggers paid/live API calls or reveals secrets)
+  const connectorDefs: Array<{
+    key: string;
+    label: string;
+    inspect: (cfg: Record<string, unknown>) => {
+      status: AgentReadinessStatus;
+      checkedAt: string | null;
+      detail: string;
+    };
+  }> = [
+    {
+      key: "github",
+      label: "GitHub",
+      inspect: (cfg) => {
+        const hasToken = typeof cfg.token === "string" && cfg.token.trim().length > 0;
+        const login = typeof cfg.login === "string" && cfg.login.trim() ? cfg.login.trim() : null;
+        return {
+          status: hasToken ? "ready" : "needs_config",
+          checkedAt: typeof cfg.updatedAt === "string" ? cfg.updatedAt : null,
+          detail: hasToken
+            ? `Connected${login ? ` as @${login}` : " with stored token"}.`
+            : "Saved GitHub config is missing an access token.",
+        };
+      },
+    },
+    {
+      key: "google_workspace",
+      label: "Google Workspace",
+      inspect: (cfg) => {
+        const hasAccess = typeof cfg.accessToken === "string" && cfg.accessToken.trim().length > 0;
+        const hasRefresh = typeof cfg.refreshToken === "string" && cfg.refreshToken.trim().length > 0;
+        const expiresAt = typeof cfg.expiresAt === "string" ? Date.parse(cfg.expiresAt) : Number.NaN;
+        const expiredWithoutRefresh = Number.isFinite(expiresAt) && expiresAt <= Date.now() && !hasRefresh;
+        const email =
+          typeof cfg.accountEmail === "string" && cfg.accountEmail.trim() ? cfg.accountEmail.trim() : null;
+        return {
+          status: hasAccess && !expiredWithoutRefresh ? "ready" : hasRefresh ? "unverified" : "needs_config",
+          checkedAt: typeof cfg.connectedAt === "string" ? cfg.connectedAt : null,
+          detail:
+            hasAccess && !expiredWithoutRefresh
+              ? `Connected${email ? ` (${email})` : ""}.`
+              : expiredWithoutRefresh
+                ? "OAuth token expired; reconnect Google Workspace."
+                : "OAuth credentials incomplete.",
+        };
+      },
+    },
+    {
+      key: "linkedin",
+      label: "LinkedIn",
+      inspect: (cfg) => {
+        const hasAccess = typeof cfg.accessToken === "string" && cfg.accessToken.trim().length > 0;
+        const expiresAt = typeof cfg.expiresAt === "string" ? Date.parse(cfg.expiresAt) : Number.NaN;
+        const expired = Number.isFinite(expiresAt) && expiresAt <= Date.now();
+        return {
+          status: hasAccess && !expired ? "ready" : "needs_config",
+          checkedAt: typeof cfg.connectedAt === "string" ? cfg.connectedAt : null,
+          detail:
+            hasAccess && !expired
+              ? "Connected with active OAuth session."
+              : "LinkedIn token missing or expired.",
+        };
+      },
+    },
+    {
+      key: "composio",
+      label: "Composio",
+      inspect: (cfg) => {
+        const hasKey = typeof cfg.apiKey === "string" && cfg.apiKey.trim().length > 0;
+        return {
+          status: hasKey ? "ready" : "needs_config",
+          checkedAt: typeof cfg.updatedAt === "string" ? cfg.updatedAt : null,
+          detail: hasKey ? "API key configured." : "Missing Composio API key.",
+        };
+      },
+    },
+    {
+      key: "1password",
+      label: "1Password",
+      inspect: (cfg) => ({
+        status: cfg.enabled !== false ? "unverified" : "needs_config",
+        checkedAt: typeof cfg.updatedAt === "string" ? cfg.updatedAt : null,
+        detail: "1Password CLI connector configured (verify with connector probe when needed).",
+      }),
+    },
+    {
+      key: "bitwarden",
+      label: "Bitwarden",
+      inspect: (cfg) => ({
+        status: cfg.enabled !== false ? "unverified" : "needs_config",
+        checkedAt: typeof cfg.updatedAt === "string" ? cfg.updatedAt : null,
+        detail: "Bitwarden CLI connector configured (verify with connector probe when needed).",
+      }),
+    },
+  ];
+
+  let configuredConnectors = 0;
+  for (const def of connectorDefs) {
+    const stored = db.getConnectorConfig<Record<string, unknown>>(def.key);
+    if (!stored) continue;
+    configuredConnectors += 1;
+    const inspected = def.inspect(stored);
+    items.push({
+      id: `connector:${def.key}`,
+      label: def.label,
+      category: "connector",
+      status: inspected.status,
+      configured: true,
+      checkedAt: inspected.checkedAt,
+      detail: inspected.detail,
+    });
+  }
+
+  if (configuredConnectors === 0) {
+    items.push({
+      id: "connector:none",
+      label: "Enterprise Connectors",
+      category: "connector",
+      status: "unverified",
+      configured: false,
+      checkedAt: null,
+      detail:
+        "No enterprise connectors configured (GitHub, Google Workspace, LinkedIn, Composio, Password Managers).",
+    });
+  }
+
+  return items;
+}
+
 export function buildReadinessDiagnostics(params: {
   db: SapBotDatabase;
   workspaceManager: WorkspaceManager;
@@ -291,8 +548,18 @@ export function buildReadinessDiagnostics(params: {
   hostMode: "local" | "vps";
   macNodeConnected: boolean;
   macNodeMode: "off" | "scoped" | "full-access" | null;
+  computerUseStatus?: ComputerUseStatusData | null;
+  env?: Record<string, string | undefined>;
 }): ReadinessDiagnosticsSummary {
-  const { db, workspaceManager, providers, hostMode, macNodeConnected, macNodeMode } = params;
+  const { db, workspaceManager, providers, hostMode, macNodeConnected, macNodeMode, computerUseStatus } =
+    params;
+  const generatedAt = new Date().toISOString();
+  const hostCapabilities = buildHostCapabilityReadiness({
+    db,
+    computerUseStatus,
+    env: params.env,
+    checkedAt: generatedAt,
+  });
   const agents = db.listAgents();
   const accounts = db.listProviderAccounts();
   const credentials = db.listProviderCredentialSummaries();
@@ -430,6 +697,34 @@ export function buildReadinessDiagnostics(params: {
       });
     }
 
+    // 6. Computer Use readiness check (when enabled on agent)
+    if (agent.computerUse && computerUseStatus) {
+      if (computerUseStatus.enabled && computerUseStatus.ready) {
+        checks.push({
+          area: "computer_use",
+          label: "Computer Use",
+          status: "ready",
+          detail: `Host Computer Use ready on ${computerUseStatus.platform}${computerUseStatus.display ? ` (${computerUseStatus.display})` : ""}.`,
+        });
+      } else if (macNodeConnected && macNodeMode !== "off") {
+        checks.push({
+          area: "computer_use",
+          label: "Computer Use",
+          status: "ready",
+          detail: `Available remotely via connected Mac Node (${macNodeMode}).`,
+        });
+      } else {
+        checks.push({
+          area: "computer_use",
+          label: "Computer Use",
+          status: "needs_config",
+          detail:
+            computerUseStatus.actionableMessage ??
+            `Agent enables Computer Use, but host Computer Use is not ready (${computerUseStatus.reason}).`,
+        });
+      }
+    }
+
     const blockers = checks.filter((c) => c.status === "needs_config").map((c) => c.detail);
     const warnings = checks.filter((c) => c.status === "unverified").map((c) => c.detail);
     const overallStatus: AgentReadinessStatus =
@@ -450,7 +745,7 @@ export function buildReadinessDiagnostics(params: {
   }
 
   return {
-    generatedAt: new Date().toISOString(),
+    generatedAt,
     hostMode,
     macNodeConnected,
     macNodeMode,
@@ -460,6 +755,7 @@ export function buildReadinessDiagnostics(params: {
       unverified: reports.filter((r) => r.status === "unverified").length,
       total: reports.length,
     },
+    hostCapabilities,
     agents: reports,
   };
 }

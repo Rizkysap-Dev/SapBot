@@ -76,6 +76,7 @@ mock.module("react-native", () => ({
     return children ?? null;
   },
   ActivityIndicator: empty,
+  StyleSheet: { create: (s: unknown) => s, hairlineWidth: 1 },
   BackHandler: {
     addEventListener: (_event: string, fn: () => boolean) => {
       backListener = fn;
@@ -214,6 +215,9 @@ local("components/settings/EstopAndMeetingsSection.tsx", {
 });
 local("components/settings/AuditLogSection.tsx", {
   AuditLogSection: sectionStub("AuditLogSection"),
+});
+local("components/settings/ReadinessDiagnosticsCard.tsx", {
+  ReadinessDiagnosticsCard: sectionStub("ReadinessDiagnosticsCard"),
 });
 
 const hostA = {

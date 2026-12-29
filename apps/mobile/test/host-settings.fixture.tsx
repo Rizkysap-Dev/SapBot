@@ -23,6 +23,7 @@ mock.module("react-native", () => ({
   TextInput: empty,
   ScrollView: passthrough,
   ActivityIndicator: empty,
+  StyleSheet: { create: (s: unknown) => s, hairlineWidth: 1 },
   BackHandler: { addEventListener: () => ({ remove: noop }) },
   Platform: { OS: "ios" },
   AppState: { addEventListener: () => ({ remove: noop }) },
@@ -65,6 +66,7 @@ for (const name of [
   "EstopAndMeetingsSection",
   "McpConnectorsSection",
   "ProvidersVaultSection",
+  "ReadinessDiagnosticsCard",
 ]) {
   local(`components/settings/${name}.tsx`, { [name]: empty });
 }

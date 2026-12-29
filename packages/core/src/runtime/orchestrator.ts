@@ -279,7 +279,7 @@ import {
   installOrUpdateCliProvider,
   removeCliProvider,
 } from "../services/cli-importer.js";
-import { ComputerUseController } from "../services/computer-use.js";
+import { ComputerUseController, type ComputerUseStatusData } from "../services/computer-use.js";
 import { ConnectorsManager } from "../services/connectors-manager.js";
 import { DailyBriefService } from "../services/daily-brief-service.js";
 import { runOfflineEvalSuite as executeOfflineEvalSuite } from "../services/eval-suite.js";
@@ -1733,6 +1733,15 @@ export class SapBotOrchestrator {
   async getReadinessDiagnostics(options?: { forceRefresh?: boolean }): Promise<ReadinessDiagnosticsSummary> {
     const providers = await this.listProviders({ forceRefresh: Boolean(options?.forceRefresh) });
     const macStatus = this.macNodeHub.getStatus();
+    let computerUseStatus: ComputerUseStatusData | null = null;
+    try {
+      const statusRes = await this.computerUse.execute({ action: "status" });
+      if (statusRes.data) {
+        computerUseStatus = JSON.parse(statusRes.data) as ComputerUseStatusData;
+      }
+    } catch {
+      computerUseStatus = null;
+    }
     return buildReadinessDiagnostics({
       db: this.db,
       workspaceManager: this.workspaceManager,
@@ -1740,6 +1749,7 @@ export class SapBotOrchestrator {
       hostMode: this.mode,
       macNodeConnected: macStatus.connected,
       macNodeMode: macStatus.mode,
+      computerUseStatus,
     });
   }
 

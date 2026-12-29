@@ -248,6 +248,36 @@ export function ProviderAdvancedTab({
             </button>
           </div>
 
+          {readiness?.hostCapabilities && readiness.hostCapabilities.length > 0 && (
+            <div className="flex flex-wrap gap-1.5">
+              {readiness.hostCapabilities.map((cap) => (
+                <span
+                  key={cap.id}
+                  title={cap.checkedAt ? `${cap.detail} (${cap.checkedAt})` : cap.detail}
+                  className="inline-flex items-center gap-1.5 rounded-[6px] border border-[var(--k3-border-subtle)] bg-[var(--k3-surface)] px-2 py-0.5 text-[10px] text-[var(--k3-text-primary)]"
+                >
+                  <K3StatusDot
+                    tone={
+                      cap.status === "ready"
+                        ? "healthy"
+                        : cap.status === "needs_config"
+                          ? "danger"
+                          : "warning"
+                    }
+                  />
+                  <span>
+                    {cap.label}:{" "}
+                    {cap.status === "ready"
+                      ? t("Ready", "Siap")
+                      : cap.status === "needs_config"
+                        ? (cap.reason ?? t("Needs Setup", "Perlu Atur"))
+                        : t("Unverified", "Belum Dicek")}
+                  </span>
+                </span>
+              ))}
+            </div>
+          )}
+
           {readiness && readiness.agents.length > 0 && (
             <div className="k3-surface divide-y divide-[var(--k3-border-subtle)] overflow-hidden">
               {readiness.agents.map((rep) => (
