@@ -18,8 +18,8 @@ function createDeferred<T = void>() {
   return { promise, resolve, reject };
 }
 
-describe("SB-011 & SB-012: ConnectorsAndBrowserSection async save safety and bilingual help sync", () => {
-  it("SB-011: awaits server confirmation before notifying success, preserves drafts on rejection, blocks double clicks, and isolates host switches", async () => {
+describe("ConnectorsAndBrowserSection async save safety and bilingual help sync", () => {
+  it("awaits server confirmation before notifying success, preserves drafts on rejection, blocks double clicks, and isolates host switches", async () => {
     const notifications: string[] = [];
     const pendingSnapshots: string[][] = [];
     const ctrl = createScopedServerSaveController("host-local", (keys) => {
@@ -133,7 +133,7 @@ describe("SB-011 & SB-012: ConnectorsAndBrowserSection async save safety and bil
     assert.ok(pendingSnapshots.length > 0);
   });
 
-  it("SB-011 & SB-012: eliminates unawaited void onUpdateServer calls, passes hostKey, and syncs EN/ID web search provider help and fallback policy", () => {
+  it("eliminates unawaited void onUpdateServer calls, passes hostKey, and syncs EN/ID web search provider help and fallback policy", () => {
     const section = readRendererFile("components/settings/server/ConnectorsAndBrowserSection.tsx");
     const settingsPage = readRendererFile("components/SettingsPage.tsx");
 
@@ -152,7 +152,7 @@ describe("SB-011 & SB-012: ConnectorsAndBrowserSection async save safety and bil
     );
     assert.match(addProfileSection, /setProfileNameDraft\(""\)/);
 
-    // SB-012: Extract the EN and ID help paragraphs in Web Search & Deep Research Engine and verify full parity
+    // Extract the EN and ID help paragraphs in Web Search & Deep Research Engine and verify full parity
     const helpStart = section.indexOf("Powers both web_search and parallel deep_research tools.");
     assert.ok(helpStart >= 0, "Expected EN web search help paragraph");
     const helpBlock = section.slice(helpStart, helpStart + 1800);

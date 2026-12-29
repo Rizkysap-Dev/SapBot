@@ -115,7 +115,7 @@ afterEach(() => {
 });
 
 describe("Web Search & Deep Research reliability, privacy, and extraction quality", () => {
-  it("SB-007: strict fallback policy blocks cross-provider requests on misconfiguration, timeout, 429, and auth failures", async () => {
+  it("strict fallback policy blocks cross-provider requests on misconfiguration, timeout, 429, and auth failures", async () => {
     const contactedHosts: string[] = [];
     const trackingFetch: PublicFetchFn = async (rawUrl) => {
       contactedHosts.push(new URL(rawUrl).hostname);
@@ -221,7 +221,7 @@ describe("Web Search & Deep Research reliability, privacy, and extraction qualit
     assert.deepEqual(timeoutHosts, ["api.search.brave.com"]);
   });
 
-  it("SB-007: auto mode stops on HTTP 200 empty results, falls back on 429/503 with attempt telemetry, and stops on caller abort", async () => {
+  it("auto mode stops on HTTP 200 empty results, falls back on 429/503 with attempt telemetry, and stops on caller abort", async () => {
     // 1. Valid 200 empty from Tavily does NOT call Brave or DuckDuckGo (cost & privacy boundary)
     const emptyHosts: string[] = [];
     const emptyRes = await executeWebSearch(
@@ -322,8 +322,8 @@ describe("Web Search & Deep Research reliability, privacy, and extraction qualit
     assert.deepEqual(abortHosts, ["api.tavily.com"]);
   });
 
-  it("SB-001 & SB-017: parses DuckDuckGo per block without snippet shifting, supports reordered attributes, and separates challenge, DOM change, errors, and valid empty", async () => {
-    // 1. Missing snippet on first result (exact SB-017 reproduction)
+  it("parses DuckDuckGo per block without snippet shifting, supports reordered attributes, and separates challenge, DOM change, errors, and valid empty", async () => {
+    // 1. Missing snippet on first result must not shift subsequent snippets
     const flatMissingFirst =
       '<a class="result__a" href="https://example.com/a">A</a><a class="result__a" href="https://example.com/b">B</a><a class="result__snippet">for B</a>';
     const flatParsed = parseDuckDuckGoHtmlResults(flatMissingFirst, 6);
@@ -460,8 +460,8 @@ describe("Web Search & Deep Research reliability, privacy, and extraction qualit
     }
   });
 
-  it("SB-001, SB-008, SB-009, SB-013: Deep Research distinguishes failed/partial/empty/complete, separates HTTP vs extraction quality & PDF handling, preserves meaningful URL params, and deduplicates before 5-query cap", async () => {
-    // SB-009: exact tracking param stripping + param order normalization
+  it("Deep Research distinguishes failed/partial/empty/complete, separates HTTP vs extraction quality & PDF handling, preserves meaningful URL params, and deduplicates before 5-query cap", async () => {
+    // Exact tracking param stripping + param order normalization
     assert.notEqual(
       normalizeUrlForDedup("https://example.com/doc?refId=a"),
       normalizeUrlForDedup("https://example.com/doc?refId=b"),
@@ -479,7 +479,7 @@ describe("Web Search & Deep Research reliability, privacy, and extraction qualit
       normalizeUrlForDedup("https://example.com/doc?a=1&b=2&gclid=9&mc_cid=7"),
     );
 
-    // SB-013: deduplicate before enforcing 5 unique query cap
+    // Deduplicate before enforcing 5 unique query cap
     assert.deepEqual(buildDeepResearchQueries("audit", ["a", "a", "b", "c", "d", "e"]), [
       "a",
       "b",
@@ -559,7 +559,7 @@ describe("Web Search & Deep Research reliability, privacy, and extraction qualit
     assert.equal(emptyDossier.failedQueries.length, 0);
     assert.equal(emptyDossier.sources.length, 0);
 
-    // SB-008: Empty HTML 200, bare %PDF-1.4 stub, real FlateDecode PDF, and binary payload
+    // Empty HTML 200, bare %PDF-1.4 stub, real FlateDecode PDF, and binary payload
     const compressedPdfStream = deflateSync(Buffer.from("BT (SapBot PDF Extracted Content) Tj ET", "latin1"));
     const realPdfBytes = Buffer.concat([
       Buffer.from("%PDF-1.4\n1 0 obj\n<< /Filter /FlateDecode >>\nstream\n", "latin1"),

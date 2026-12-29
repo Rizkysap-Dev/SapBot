@@ -16,7 +16,7 @@ function makeDisplayError(display: string): Error & { stderr: string } {
   return err;
 }
 
-describe("SB-014 & SB-018: Linux ComputerUseController readiness separation and display isolation", () => {
+describe("Linux ComputerUseController readiness separation and display isolation", () => {
   it("separates disabled config from driver_missing and display_unavailable readiness states", async () => {
     const disabled = new ComputerUseController(false, "linux", async () => {
       throw new Error("Should not execute driver when disabled");
