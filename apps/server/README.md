@@ -74,6 +74,7 @@ To validate your `.env`, Caddy bind host, Docker container health, `/dev/shm`, d
 | `SAPBOT_BRIDGE_PORT`                     | `4820`                                        | HTTP/WebSocket bind port.                                                                         |
 | `SAPBOT_PUBLIC_URL`                      | _(empty)_                                     | Public HTTPS domain (e.g. `https://bot.yourdomain.com`) for QR pairing & CORS.                    |
 | `SAPBOT_TRUST_PROXY`                     | `true` when `SAPBOT_PUBLIC_URL` is set        | Trust `X-Forwarded-For` / `X-Real-IP` only from private/loopback peers (Caddy).                   |
+| `SAPBOT_TRUST_CLOUDFLARE_PROXY`          | `0`                                           | Honor `CF-Connecting-IP` only when set to `1`, or when `SAPBOT_CLOUDFLARED=1`.                    |
 | `SAPBOT_COMPUTER_NAME`                   | _(optional)_                                  | Override computer host name shown in the server descriptor.                                       |
 | `SAPBOT_DOCKER_TARGET`                   | `runner-desktop`                              | Docker target: `runner-desktop` (Xvfb + Openbox virtual X11 desktop) or `runner` (headless).      |
 | `SAPBOT_XVFB_RESOLUTION`                 | `1280x800x24`                                 | Xvfb virtual display resolution when `SAPBOT_DOCKER_TARGET=runner-desktop`.                       |

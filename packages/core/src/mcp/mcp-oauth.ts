@@ -783,8 +783,14 @@ export class McpOAuthManager {
         v.trim().length > 0,
     );
     const hasExplicitTokenEnv = Object.entries(server.env ?? {}).some(([, v]) => v.trim().length > 0);
+    let githubHost = "";
+    try {
+      githubHost = server.url ? new URL(server.url).hostname.toLowerCase() : "";
+    } catch {
+      githubHost = "";
+    }
     const isGitHubConnectorOnly =
-      (server.url?.toLowerCase().includes("api.githubcopilot.com") ?? false) ||
+      githubHost === "api.githubcopilot.com" ||
       server.args.some(
         (arg) => arg.includes("@modelcontextprotocol/server-github") || arg.includes("github-mcp-server"),
       ) ||

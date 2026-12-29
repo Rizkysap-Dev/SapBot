@@ -140,15 +140,82 @@ describe("Auth trust boundaries, MCP secret hygiene, and file guards", () => {
   });
 
   it("preserves public client IPs behind Cloudflare and private proxy hops", () => {
-    assert.equal(
-      getClientIp(fakeReq({ "cf-connecting-ip": "203.0.113.44", "x-real-ip": "127.0.0.1" }), true),
-      "203.0.113.44",
-    );
-    assert.equal(
-      getClientIp(fakeReq({ "x-forwarded-for": "203.0.113.10, 10.0.0.8, 127.0.0.1" }), true),
-      "203.0.113.10",
-    );
-    assert.equal(getClientIp(fakeReq({ "cf-connecting-ip": "not-an-ip" }), true), "127.0.0.1");
+    const previousCloudflared = process.env.SAPBOT_CLOUDFLARED;
+    const previousTrustCloudflare = process.env.SAPBOT_TRUST_CLOUDFLARE_PROXY;
+    process.env.SAPBOT_CLOUDFLARED = "1";
+    delete process.env.SAPBOT_TRUST_CLOUDFLARE_PROXY;
+    try {
+      assert.equal(
+        getClientIp(fakeReq({ "cf-connecting-ip": "203.0.113.44", "x-real-ip": "127.0.0.1" }), true),
+        "203.0.113.44",
+      );
+      assert.equal(
+        getClientIp(fakeReq({ "x-forwarded-for": "203.0.113.10, 10.0.0.8, 127.0.0.1" }), true),
+        "203.0.113.10",
+      );
+      assert.equal(getClientIp(fakeReq({ "cf-connecting-ip": "not-an-ip" }), true), "127.0.0.1");
+    } finally {
+      if (previousCloudflared === undefined) delete process.env.SAPBOT_CLOUDFLARED;
+      else process.env.SAPBOT_CLOUDFLARED = previousCloudflared;
+      if (previousTrustCloudflare === undefined) delete process.env.SAPBOT_TRUST_CLOUDFLARE_PROXY;
+      else process.env.SAPBOT_TRUST_CLOUDFLARE_PROXY = previousTrustCloudflare;
+    }
+  });
+
+  it("ignores spoofed CF-Connecting-IP unless Cloudflare proxy trust is explicitly enabled", () => {
+    const previousCloudflared = process.env.SAPBOT_CLOUDFLARED;
+    const previousTrustCloudflare = process.env.SAPBOT_TRUST_CLOUDFLARE_PROXY;
+    delete process.env.SAPBOT_CLOUDFLARED;
+    delete process.env.SAPBOT_TRUST_CLOUDFLARE_PROXY;
+    try {
+      assert.equal(
+        getClientIp(
+          fakeReq({
+            "cf-connecting-ip": "127.0.0.1",
+            "x-forwarded-for": "203.0.113.77",
+          }),
+          true,
+        ),
+        "203.0.113.77",
+      );
+      assert.equal(
+        getClientIp(
+          fakeReq({
+            "cf-connecting-ip": "198.51.100.9",
+            "x-forwarded-for": "203.0.113.77",
+          }),
+          true,
+        ),
+        "203.0.113.77",
+      );
+
+      process.env.SAPBOT_TRUST_CLOUDFLARE_PROXY = "1";
+      assert.equal(
+        getClientIp(
+          fakeReq({
+            "cf-connecting-ip": "198.51.100.9",
+            "x-forwarded-for": "203.0.113.77",
+          }),
+          true,
+        ),
+        "198.51.100.9",
+      );
+      assert.equal(
+        getClientIp(
+          fakeReq({
+            "cf-connecting-ip": "127.0.0.1",
+            "x-forwarded-for": "203.0.113.77",
+          }),
+          true,
+        ),
+        "203.0.113.77",
+      );
+    } finally {
+      if (previousCloudflared === undefined) delete process.env.SAPBOT_CLOUDFLARED;
+      else process.env.SAPBOT_CLOUDFLARED = previousCloudflared;
+      if (previousTrustCloudflare === undefined) delete process.env.SAPBOT_TRUST_CLOUDFLARE_PROXY;
+      else process.env.SAPBOT_TRUST_CLOUDFLARE_PROXY = previousTrustCloudflare;
+    }
   });
 
   it("resolves MCP vault references before auth checks and refuses unresolved placeholders", async () => {

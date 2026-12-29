@@ -625,6 +625,10 @@ function normalizeIpLiteral(raw: string): string | null {
   return null;
 }
 
+function isCloudflareProxyTrusted(): boolean {
+  return process.env.SAPBOT_CLOUDFLARED === "1" || process.env.SAPBOT_TRUST_CLOUDFLARE_PROXY === "1";
+}
+
 function resolveForwardedClientIp(rawXff: string): string | null {
   const parts = rawXff
     .split(",")
@@ -644,15 +648,23 @@ function resolveForwardedClientIp(rawXff: string): string | null {
 export function getClientIp(req: IncomingMessage, trustProxy: boolean): string {
   const remote = req.socket.remoteAddress || "unknown";
   if (trustProxy && isPrivateOrLoopbackIp(remote)) {
-    const cfConnectingIp =
-      typeof req.headers["cf-connecting-ip"] === "string"
-        ? normalizeIpLiteral(req.headers["cf-connecting-ip"])
-        : null;
-    if (cfConnectingIp) return cfConnectingIp;
-
     const xff = req.headers["x-forwarded-for"];
     const rawXff = typeof xff === "string" ? xff : Array.isArray(xff) ? xff.join(",") : "";
     const forwarded = resolveForwardedClientIp(rawXff);
+
+    if (isCloudflareProxyTrusted()) {
+      const cfConnectingIp =
+        typeof req.headers["cf-connecting-ip"] === "string"
+          ? normalizeIpLiteral(req.headers["cf-connecting-ip"])
+          : null;
+      if (cfConnectingIp) {
+        if (isPrivateOrLoopbackIp(cfConnectingIp) && forwarded && !isPrivateOrLoopbackIp(forwarded)) {
+          return forwarded;
+        }
+        return cfConnectingIp;
+      }
+    }
+
     if (forwarded) return forwarded;
 
     const xRealIp =
