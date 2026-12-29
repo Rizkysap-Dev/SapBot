@@ -84,5 +84,7 @@ describe("Mobile capability readiness diagnostics client and settings card", () 
     expect(cardSource).toMatch(/useLayoutEffect\(/);
     expect(cardSource).toMatch(/hostSessionRef\.current/);
     expect(cardSource).toMatch(/client\.getReadinessDiagnostics/);
+    expect(cardSource).toContain("Ready to use now");
+    expect(cardSource).toContain("Tool readiness");
   });
 });

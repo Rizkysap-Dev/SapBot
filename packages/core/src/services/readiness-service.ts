@@ -12,10 +12,16 @@ import type {
   ProviderCredentialSummary,
   ReadinessDiagnosticsSummary,
   SkillSummary,
+  ToolReadinessCost,
+  ToolReadinessImpact,
+  ToolReadinessItem,
+  ToolReadinessStatus,
 } from "@sapbot/contracts";
+import { BUILTIN_TOOL_GROUPS } from "@sapbot/contracts";
 import type { SapBotDatabase } from "../storage/database.js";
 import type { WorkspaceManager } from "../workspace/workspace-manager.js";
 import type { ComputerUseStatusData } from "./computer-use.js";
+import { readSkillUsageManifest } from "./skill-curator.js";
 
 function skillSlugFromPath(skillPath: string): string {
   return path.basename(path.dirname(skillPath)).toLowerCase();
@@ -541,6 +547,187 @@ function buildHostCapabilityReadiness(params: {
   return items;
 }
 
+function hostStatusToToolStatus(status: AgentReadinessStatus): ToolReadinessStatus {
+  return status;
+}
+
+function collectLastUsedByKey(db: SapBotDatabase): Map<string, string> {
+  const lastUsed = new Map<string, string>();
+  const logs = db.listAuditLogs({ category: "tool", limit: 500 }).logs;
+  for (const log of logs) {
+    const haystack = `${log.action} ${log.detail}`.toLowerCase();
+    for (const group of BUILTIN_TOOL_GROUPS) {
+      for (const tool of group.tools) {
+        if (!haystack.includes(tool.name.toLowerCase()) && !haystack.includes(tool.label.toLowerCase())) {
+          continue;
+        }
+        const previous = lastUsed.get(tool.name);
+        if (!previous || Date.parse(log.timestamp) > Date.parse(previous)) {
+          lastUsed.set(tool.name, log.timestamp);
+        }
+      }
+    }
+    if (haystack.includes("web search") || haystack.includes("web_search")) {
+      const previous = lastUsed.get("web_search");
+      if (!previous || Date.parse(log.timestamp) > Date.parse(previous)) {
+        lastUsed.set("web_search", log.timestamp);
+      }
+    }
+    if (haystack.includes("computer use") || haystack.includes("computer_use")) {
+      const previous = lastUsed.get("computer_use");
+      if (!previous || Date.parse(log.timestamp) > Date.parse(previous)) {
+        lastUsed.set("computer_use", log.timestamp);
+      }
+    }
+  }
+  return lastUsed;
+}
+
+function webSearchCost(db: SapBotDatabase): ToolReadinessCost {
+  const provider = db.getServerSettings().webSearchProvider ?? "auto";
+  if (provider === "duckduckgo" || provider === "searxng") return "free";
+  if (provider === "tavily" || provider === "brave" || provider === "exa" || provider === "perplexity") {
+    return "paid";
+  }
+  return "unknown";
+}
+
+function builtinDependency(toolName: string, groupId: string): { hostId?: string; connectorKey?: string } {
+  if (toolName === "web_search" || toolName === "deep_research") return { hostId: "web_search" };
+  if (toolName.startsWith("computer_") || toolName.startsWith("mac_")) return { hostId: "computer_use" };
+  if (groupId === "connectors-google") return { connectorKey: "google_workspace" };
+  if (toolName.startsWith("github_")) return { connectorKey: "github" };
+  if (toolName.startsWith("linkedin_")) return { connectorKey: "linkedin" };
+  if (toolName.startsWith("composio_")) return { connectorKey: "composio" };
+  return {};
+}
+
+export function buildToolReadinessItems(params: {
+  db: SapBotDatabase;
+  hostCapabilities: HostCapabilityReadinessItem[];
+  catalogItems: CapabilityCatalogItem[];
+}): ToolReadinessItem[] {
+  const { db, hostCapabilities, catalogItems } = params;
+  const lastUsed = collectLastUsedByKey(db);
+  const hostById = new Map(hostCapabilities.map((item) => [item.id, item]));
+  const items: ToolReadinessItem[] = [];
+
+  for (const cap of hostCapabilities) {
+    const impact: ToolReadinessImpact =
+      cap.category === "web_search" || cap.category === "connector" ? "external" : "interactive";
+    const cost: ToolReadinessCost =
+      cap.id === "web_search" ? webSearchCost(db) : cap.category === "connector" ? "unknown" : "free";
+    items.push({
+      id: `host:${cap.id}`,
+      name: cap.label,
+      kind: "host",
+      status: hostStatusToToolStatus(cap.status),
+      lastUsedAt: lastUsed.get(cap.id) ?? null,
+      impact,
+      cost,
+      readyNow: cap.status === "ready",
+      detail: cap.detail,
+      reason: cap.reason,
+    });
+  }
+
+  for (const group of BUILTIN_TOOL_GROUPS) {
+    for (const tool of group.tools) {
+      const dep = builtinDependency(tool.name, group.id);
+      let status: ToolReadinessStatus = "ready";
+      let detail = tool.description;
+      let reason: string | undefined;
+      if (dep.hostId) {
+        const host = hostById.get(dep.hostId);
+        if (host) {
+          status = host.status;
+          detail = host.detail;
+          reason = host.reason;
+        }
+      } else if (dep.connectorKey) {
+        const host = hostById.get(`connector:${dep.connectorKey}`);
+        if (!host) {
+          status = "needs_config";
+          detail = `${tool.label} needs the ${dep.connectorKey} connector.`;
+          reason = "connector_missing";
+        } else {
+          status = host.status;
+          detail = host.detail;
+          reason = host.reason;
+        }
+      }
+      const cost: ToolReadinessCost =
+        tool.name === "web_search" || tool.name === "deep_research"
+          ? webSearchCost(db)
+          : tool.risk === "external"
+            ? "unknown"
+            : "free";
+      items.push({
+        id: `builtin:${tool.name}`,
+        name: tool.label,
+        kind: "builtin",
+        status,
+        lastUsedAt: lastUsed.get(tool.name) ?? null,
+        impact: tool.risk,
+        cost,
+        readyNow: status === "ready",
+        detail,
+        reason,
+      });
+    }
+  }
+
+  for (const catalog of catalogItems) {
+    let status: ToolReadinessStatus = "ready";
+    let detail = catalog.description || catalog.name;
+    let reason: string | undefined;
+    if (!catalog.enabled || catalog.verificationStatus === "blocked") {
+      status = "blocked";
+      detail = catalog.enabled ? "Blocked by capability governance." : "Disabled in the capability catalog.";
+      reason = catalog.enabled ? "blocked" : "disabled";
+    } else if (catalog.unmetDependencies.length > 0) {
+      status = "needs_config";
+      detail = `Missing dependencies: ${catalog.unmetDependencies.join(", ")}`;
+      reason = "unmet_dependencies";
+    } else if (catalog.kind === "mcp" && catalog.runtimeStatus && catalog.runtimeStatus !== "connected") {
+      status = catalog.runtimeStatus === "error" ? "needs_config" : "unverified";
+      detail = catalog.verificationNotes || `MCP runtime status: ${catalog.runtimeStatus}`;
+      reason = catalog.runtimeStatus;
+    } else if (catalog.verificationStatus === "unverified") {
+      status = "unverified";
+      detail = catalog.verificationNotes || "Capability has not been verified yet.";
+    } else if (catalog.verificationStatus === "deprecated") {
+      status = "blocked";
+      detail = "Capability is marked deprecated.";
+      reason = "deprecated";
+    }
+
+    let lastUsedAt: string | null = null;
+    if (catalog.kind === "skill" && catalog.location) {
+      const skillsDir = path.dirname(path.dirname(catalog.location));
+      const usage = readSkillUsageManifest(skillsDir).skills[catalog.key];
+      lastUsedAt = usage?.lastUsedAt ?? null;
+    } else if (catalog.kind === "mcp") {
+      lastUsedAt = lastUsed.get(catalog.key) ?? lastUsed.get(catalog.name) ?? null;
+    }
+
+    items.push({
+      id: `${catalog.kind}:${catalog.key}`,
+      name: catalog.name,
+      kind: catalog.kind,
+      status,
+      lastUsedAt,
+      impact: catalog.permissionLevel,
+      cost: catalog.kind === "mcp" ? "unknown" : "free",
+      readyNow: status === "ready",
+      detail,
+      reason,
+    });
+  }
+
+  return items;
+}
+
 export function buildReadinessDiagnostics(params: {
   db: SapBotDatabase;
   workspaceManager: WorkspaceManager;
@@ -756,6 +943,11 @@ export function buildReadinessDiagnostics(params: {
       total: reports.length,
     },
     hostCapabilities,
+    tools: buildToolReadinessItems({
+      db,
+      hostCapabilities,
+      catalogItems,
+    }),
     agents: reports,
   };
 }
