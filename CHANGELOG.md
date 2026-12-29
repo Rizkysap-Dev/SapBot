@@ -19,6 +19,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   - Added semantic contrast tokens across Mobile (`themePalette.ts`: `onAccent`, `accentSurface`, `emeraldSolid`/`onEmerald`, `dangerSolid`/`onDanger`, `amberSolid`/`onAmber`, `skySolid`/`onSky`), Desktop (`--sapbot-on-accent`, Light Mode remappings), and Hosted Web Console (`--k3-on-warn`, `--k3-on-accent`, `--k3-accent-soft`), backed by automated WCAG 2.1 (`>= 4.5:1`) contrast & static regression tests.
 
 ### Fixed & Hardened
+- **Connector Auth Status & Inline Reconnect**:
+  - GitHub and related connectors now distinguish expired credentials, missing permissions, rate limits, provider outages, and genuine empty results.
+  - A stored GitHub token that returns HTTP 401 is reported as expired with a reconnect prompt; SapBot does not silently fall back to the local `gh` CLI account.
 - **API Response Schema Validation & Sync Integrity**:
   - Hosted Web Console loaders now reject HTTP 200 payloads with the wrong shape, keep the last valid snapshot for the same view, show Retry, and never toast success for an invalid refresh.
   - Desktop remote bridge and Mobile clients reject malformed `/api/issues` and `/api/projects` list payloads instead of treating them as an empty board.

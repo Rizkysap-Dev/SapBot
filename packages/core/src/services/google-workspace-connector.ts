@@ -121,6 +121,8 @@ export class GoogleWorkspaceConnectorService {
         expiresAt: null,
         defaultRedirectUri,
         error: null,
+        authState: "disconnected",
+        reconnectRequired: false,
       };
     }
 
@@ -177,6 +179,14 @@ export class GoogleWorkspaceConnectorService {
         (isExpiredWithoutRefresh
           ? "Google Workspace OAuth token expired without a refresh token. Please reconnect."
           : null),
+      authState: isExpiredWithoutRefresh
+        ? "expired"
+        : current.accessToken
+          ? "connected"
+          : current.clientId
+            ? "ready"
+            : "disconnected",
+      reconnectRequired: isExpiredWithoutRefresh,
     };
   }
 

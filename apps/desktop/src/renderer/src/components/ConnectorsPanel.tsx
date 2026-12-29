@@ -11,6 +11,7 @@ import {
   GOOGLE_WORKSPACE_FULL_SCOPES,
   GOOGLE_WORKSPACE_READ_ONLY_SCOPES,
   type GoogleWorkspaceConnectorStatus,
+  isGitHubConnectorConnected,
   type LinkedInConnectorStatus,
   type OnePasswordConnectorStatus,
   type ProtonPassConnectorStatus,
@@ -109,7 +110,7 @@ export function ConnectorsPanel({
       setComposioStatus(comp);
       setGoogleStatus(gw);
       setLinkedInStatus(li);
-      if (gh.ghAuthenticated || gh.patConfigured) {
+      if (isGitHubConnectorConnected(gh)) {
         const repos = await window.sapbot.listGitHubRepos().catch(() => []);
         setGhRepos(repos);
       } else {
@@ -221,11 +222,18 @@ export function ConnectorsPanel({
             <span className="text-xs font-semibold text-[var(--k3-text-primary)]">
               GitHub (gh CLI + PAT API)
             </span>
-            {ghStatus?.ghAuthenticated || ghStatus?.patConfigured ? (
+            {isGitHubConnectorConnected(ghStatus) ? (
               <span className="inline-flex items-center gap-1 font-mono text-[10.5px] font-medium text-[#2CE58B]">
                 <CheckCircle2 className="h-3 w-3" />
-                {ghStatus.login ? `@${ghStatus.login}` : t("Connected", "Terhubung")} · {ghStatus.reposCount}{" "}
-                repo
+                {ghStatus?.login ? `@${ghStatus.login}` : t("Connected", "Terhubung")} ·{" "}
+                {ghStatus?.reposCount ?? 0} repo
+              </span>
+            ) : ghStatus?.reconnectRequired || ghStatus?.patConfigured ? (
+              <span className="font-mono text-[10.5px] text-amber-300">
+                ·{" "}
+                {ghStatus.authState === "expired"
+                  ? t("Token expired", "Token kedaluwarsa")
+                  : t("Reconnect required", "Perlu hubungkan ulang")}
               </span>
             ) : (
               <span className="font-mono text-[10.5px] text-[var(--k3-text-tertiary)]">
@@ -260,6 +268,14 @@ export function ConnectorsPanel({
         </div>
 
         <div className="space-y-2.5">
+          {ghStatus?.error ? (
+            <div
+              role="alert"
+              className="rounded-lg border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-100"
+            >
+              {ghStatus.error}
+            </div>
+          ) : null}
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
@@ -291,7 +307,7 @@ export function ConnectorsPanel({
                 <ExternalLink className="h-3.5 w-3.5" />
               )}
               <span>
-                {ghStatus?.ghAuthenticated || ghStatus?.patConfigured
+                {isGitHubConnectorConnected(ghStatus) || ghStatus?.patConfigured
                   ? t("Reconnect GitHub with Browser", "Hubungkan Ulang GitHub via Browser")
                   : t("Login GitHub with Browser", "Login GitHub via Browser")}
               </span>

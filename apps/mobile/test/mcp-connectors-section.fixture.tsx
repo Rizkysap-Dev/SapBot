@@ -175,6 +175,13 @@ mock.module("react-native", () => ({
 }));
 
 mock.module("@sapbot/contracts", () => ({
+  isGitHubConnectorConnected: (
+    status: { ghAuthenticated?: boolean; authState?: string } | null | undefined,
+  ) => {
+    if (!status) return false;
+    if (status.authState) return status.authState === "connected";
+    return Boolean(status.ghAuthenticated);
+  },
   REMOTE_OAUTH_MCP_PRESETS: [
     {
       id: "notion",

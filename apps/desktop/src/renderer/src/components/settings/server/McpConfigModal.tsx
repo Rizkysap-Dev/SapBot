@@ -1,4 +1,9 @@
-import { type GitHubConnectorStatus, MCP_SECRET_MASK, type McpServer } from "@sapbot/contracts";
+import {
+  type GitHubConnectorStatus,
+  isGitHubConnectorConnected,
+  MCP_SECRET_MASK,
+  type McpServer,
+} from "@sapbot/contracts";
 import {
   AlertTriangle,
   CheckCircle2,
@@ -601,10 +606,10 @@ export function McpConfigModal({
                 <span className="font-semibold">
                   {t("Unified GitHub Connector Auth", "Autentikasi GitHub Terpadu")}
                 </span>
-                {ghStatus?.ghAuthenticated || ghStatus?.patConfigured ? (
+                {isGitHubConnectorConnected(ghStatus) ? (
                   <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/20 px-2 py-0.5 text-[10px] font-semibold text-emerald-300">
                     <CheckCircle2 className="h-3 w-3" />
-                    {ghStatus.login ? `@${ghStatus.login}` : t("Active", "Aktif")}
+                    {ghStatus?.login ? `@${ghStatus.login}` : t("Active", "Aktif")}
                   </span>
                 ) : (
                   <span className="rounded-full bg-amber-500/20 px-2 py-0.5 text-[10px] font-semibold text-amber-200">
@@ -613,7 +618,7 @@ export function McpConfigModal({
                 )}
               </div>
               <p className="mt-1 text-sky-100/80">
-                {ghStatus?.ghAuthenticated || ghStatus?.patConfigured
+                {isGitHubConnectorConnected(ghStatus)
                   ? t(
                       "Click 'Connect & Test' below to use your active GitHub Connector session automatically.",
                       "Klik 'Hubungkan & Uji' di bawah — MCP otomatis memakai akun GitHub yang sudah login.",
