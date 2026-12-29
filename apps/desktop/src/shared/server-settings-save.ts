@@ -18,6 +18,7 @@ export interface ScopedServerSaveController {
   setHostKey(nextHostKey: string): void;
   isPending(key: string): boolean;
   getPendingKeys(): string[];
+  activate(): void;
   dispose(): void;
   runSave(req: ScopedServerSaveRequest): Promise<ScopedServerSaveOutcome>;
 }
@@ -63,6 +64,16 @@ export function createScopedServerSaveController(
 
     getPendingKeys(): string[] {
       return Array.from(pending);
+    },
+
+    activate(): void {
+      if (!disposed) return;
+      disposed = false;
+      epoch += 1;
+      if (pending.size > 0) {
+        pending.clear();
+        notifyPending();
+      }
     },
 
     dispose(): void {

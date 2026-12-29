@@ -136,6 +136,7 @@ export function BrowserProfilesSection({
   const previousHostKeyRef = useRef(hostKey);
 
   useEffect(() => {
+    saveControllerRef.current?.activate();
     return () => {
       saveControllerRef.current?.dispose();
     };
