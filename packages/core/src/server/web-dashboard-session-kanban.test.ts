@@ -294,8 +294,8 @@ function okJson(data: unknown, status = 200): Response {
   });
 }
 
-describe("SB-029 to SB-032: Hosted Web Console session storage & Kanban resilience", () => {
-  it("SB-029: preserves sessionStorage-only mode across repeated reloads, clears on session close/logout, and respects all login forms", async () => {
+describe("Hosted Web Console session storage persistence and Kanban sync resilience", () => {
+  it("preserves sessionStorage-only mode across repeated reloads, clears on session close/logout, and respects all login forms", async () => {
     const localStore = createFakeStorage();
     const sessionStore = createFakeStorage();
 
@@ -391,7 +391,7 @@ describe("SB-029 to SB-032: Hosted Web Console session storage & Kanban resilien
     assert.equal(setupSession.getItem("sapbot.web.token"), null);
   });
 
-  it("SB-030: distinguishes complete -> 503 stale (with retry & no false success toast) -> 200 confirmed empty -> 200 recovered, without cross-project leaks", async () => {
+  it("distinguishes complete -> 503 stale (with retry & no false success toast) -> 200 confirmed empty -> 200 recovered, without cross-project leaks", async () => {
     let issuesMode: "ok" | "fail" | "empty" = "ok";
     let inboxFail = false;
 
@@ -482,7 +482,7 @@ describe("SB-029 to SB-032: Hosted Web Console session storage & Kanban resilien
     assert.equal((app.state.notifications as unknown[]).length, 1);
   });
 
-  it("SB-031 & SB-032: reverts failed PATCH, guards double-clicks/races, and preserves per-project drafts across refresh and project switches", async () => {
+  it("reverts failed PATCH, guards double-clicks/races, and preserves per-project drafts across refresh and project switches", async () => {
     let patchShouldFail = true;
     let patchCalls = 0;
     let postCalls = 0;
@@ -547,7 +547,7 @@ describe("SB-029 to SB-032: Hosted Web Console session storage & Kanban resilien
 
     const panel = app.getNode("panel-kanban");
 
-    // SB-031: failed PATCH reverts select back to backlog and reports error
+    // Failed PATCH reverts select back to backlog and reports error
     const statusSel = panel.findAll((n) => n.className === "kanban-status-select")[0];
     assert.ok(statusSel);
     statusSel.value = "done";
@@ -566,7 +566,7 @@ describe("SB-029 to SB-032: Hosted Web Console session storage & Kanban resilien
     assert.ok(movedSel);
     assert.equal(movedSel.value, "done");
 
-    // SB-032: per-project draft persists across refresh and restores when returning to original project
+    // Per-project draft persists across refresh and restores when returning to original project
     const projSel = panel.findAll((n) => n.tag === "select")[0];
     const titleInput = panel.findAll((n) => n.className.includes("kanban-title-input"))[0];
     const form = panel.findAll((n) => n.tag === "form")[0];
