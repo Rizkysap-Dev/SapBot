@@ -146,7 +146,7 @@ function splitValueAndPurpose(rawValue: string): { value: string; purpose: strin
  * `relation`, and `additive` flag) from declarative fact sentences
  * (e.g. `"Default port is 8080"` → `{ subject: "default port", value: "8080", relation: "attribute" }`)
  * to enable high-precision contradiction detection without falsely superseding
- * coexisting multi-tool or distinct-purpose preferences (SB-033).
+ * coexisting multi-tool or distinct-purpose preferences.
  */
 export function extractDeclarativeFact(content: string): ExtractedDeclarativeFact | null {
   const firstLine = content.trim().split(/\r?\n/)[0]?.trim() ?? "";
@@ -187,12 +187,12 @@ export function extractDeclarativeFact(content: string): ExtractedDeclarativeFac
  * Determines whether a newly recorded declarative fact genuinely contradicts an
  * existing active fact (and should supersede it) rather than coexisting alongside it.
  *
- * Rules (SB-033):
- * - Additive phrasing ("juga", "also", "too", "as well") never auto-supersedes.
+ * Rules:
+ * - Additive phrasing ("also", "too", "as well", "juga") never auto-supersedes.
  * - Different subjects or identical normalized values never supersede.
- * - Distinct purpose qualifiers (e.g. "untuk catatan" vs "untuk rencana") coexist.
+ * - Distinct purpose qualifiers (e.g. "for notes" vs "for planning") coexist.
  * - Ambiguous multi-tool usage statements without a matching explicit purpose
- *   (e.g. "Saya menggunakan GitHub" vs "Saya menggunakan Notion") coexist instead
+ *   (e.g. "User uses GitHub" vs "User uses Notion") coexist instead
  *   of silently overwriting each other.
  */
 export function doDeclarativeFactsConflict(
@@ -209,7 +209,7 @@ export function doDeclarativeFactsConflict(
   }
 
   // Tool-usage statements ("uses", "pakai", "menggunakan") are inherently multi-valued unless
-  // both statements target the exact same explicit single purpose (e.g. both "untuk catatan").
+  // both statements target the exact same explicit single purpose (e.g. both "for notes").
   if (existingFact.relation === "tool_usage" || newFact.relation === "tool_usage") {
     if (!existingFact.purpose || !newFact.purpose) {
       return false;

@@ -29,8 +29,8 @@ afterEach(() => {
   }
 });
 
-describe("SB-033 & SB-005: Memory superseding precision, retrieval fidelity, and scope isolation", () => {
-  it("matches audit logic.ts matrix: coexisting tool preferences and additive statements never auto-supersede while single-valued attributes do", () => {
+describe("Memory superseding precision, retrieval fidelity, and scope isolation", () => {
+  it("never auto-supersedes coexisting tool preferences or additive statements while superseding single-valued attributes", () => {
     const check = (existing: string, incoming: string) =>
       Boolean(
         findSupersededMemoryCandidate(incoming, [{ content: existing } as never], {
@@ -40,32 +40,36 @@ describe("SB-033 & SB-005: Memory superseding precision, retrieval fidelity, and
         }),
       );
 
-    // Coexisting multi-tool & distinct-purpose preferences MUST NOT supersede (both directions)
+    // Coexisting multi-tool & distinct-purpose preferences MUST NOT supersede (both directions, EN + ID)
+    assert.equal(check("User uses GitHub", "User uses Notion"), false);
+    assert.equal(check("User uses Notion", "User uses GitHub"), false);
+    assert.equal(check("Alex uses Obsidian for notes", "Alex uses Notion for planning"), false);
+    assert.equal(check("Alex uses Notion for planning", "Alex uses Obsidian for notes"), false);
+    assert.equal(check("User uses Obsidian for notes", "User uses Notion"), false);
     assert.equal(check("Saya menggunakan GitHub", "Saya menggunakan Notion"), false);
     assert.equal(check("Saya menggunakan Notion", "Saya menggunakan GitHub"), false);
-    assert.equal(check("Rizky pakai Obsidian untuk catatan", "Rizky pakai Notion untuk rencana"), false);
-    assert.equal(check("Rizky pakai Notion untuk rencana", "Rizky pakai Obsidian untuk catatan"), false);
-    assert.equal(
-      check("Pengguna pakai Obsidian untuk catatan", "Pengguna pakai Notion untuk rencana"),
-      false,
-    );
+    assert.equal(check("Alex pakai Obsidian untuk catatan", "Alex pakai Notion untuk rencana"), false);
+    assert.equal(check("Alex pakai Notion untuk rencana", "Alex pakai Obsidian untuk catatan"), false);
     assert.equal(check("Pengguna pakai Obsidian untuk catatan", "Pengguna pakai Notion"), false);
 
     // Additive and punctuation-only statements MUST NOT supersede
+    assert.equal(check("User uses GitHub", "User uses GitHub."), false);
+    assert.equal(check("User uses Obsidian for notes", "User also uses Notion for notes"), false);
     assert.equal(check("Saya menggunakan GitHub", "Saya menggunakan GitHub."), false);
     assert.equal(check("Saya menggunakan GitHub", "Saya menggunakan GitHub juga"), false);
-    assert.equal(check("User uses Obsidian for notes", "User also uses Notion for notes"), false);
 
     // Genuine single-valued attribute corrections & exact same-purpose replacements DO supersede
-    assert.equal(check("Zona waktu adalah UTC", "Zona waktu adalah WIB"), true);
-    assert.equal(check("Editor adalah Vim", "Browser adalah Chrome"), false);
+    assert.equal(check("Timezone is UTC", "Timezone is America/New_York"), true);
+    assert.equal(check("Zona waktu adalah UTC", "Zona waktu adalah Europe/London"), true);
+    assert.equal(check("Editor is Vim", "Browser is Chrome"), false);
+    assert.equal(check("User uses Obsidian for notes", "User uses Logseq for notes"), true);
     assert.equal(check("Pengguna pakai Obsidian untuk catatan", "Pengguna pakai Logseq untuk catatan"), true);
   });
 
-  it("reproduces memory.ts in SQLite in both orders and verifies active retrieval (hybrid + FTS + visible list) and original history preservation", async () => {
+  it("preserves coexisting preferences in SQLite in both insertion orders and verifies active retrieval and original history", async () => {
     for (const order of ["forward", "reverse"] as const) {
-      const dir = makeTempDir(`sapbot-sb033-${order}-`);
-      const db = new SapBotDatabase(path.join(dir, "synthetic.db"));
+      const dir = makeTempDir(`sapbot-memory-precision-${order}-`);
+      const db = new SapBotDatabase(path.join(dir, "memory-test.db"));
       const orch = new SapBotOrchestrator({
         db,
         workspaceManager: new WorkspaceManager(path.join(dir, "work")),
@@ -84,15 +88,15 @@ describe("SB-033 & SB-005: Memory superseding precision, retrieval fidelity, and
 
         const toolPrefs =
           order === "forward"
-            ? ["Pengguna pakai Obsidian untuk catatan", "Pengguna pakai Notion untuk rencana"]
-            : ["Pengguna pakai Notion untuk rencana", "Pengguna pakai Obsidian untuk catatan"];
+            ? ["User uses Obsidian for notes", "User uses Notion for planning"]
+            : ["User uses Notion for planning", "User uses Obsidian for notes"];
 
         for (const content of [
           ...toolPrefs,
-          "Zona waktu adalah UTC",
-          "Zona waktu adalah WIB",
-          "Editor adalah Vim",
-          "Browser adalah Chrome",
+          "Timezone is UTC",
+          "Timezone is America/New_York",
+          "Editor is Vim",
+          "Browser is Chrome",
         ]) {
           db.createMemory({ agentId: agent.id, content, tags: [], scope: "private" });
         }
@@ -101,41 +105,41 @@ describe("SB-033 & SB-005: Memory superseding precision, retrieval fidelity, and
         const byContent = new Map(allRows.map((m) => [m.content, m]));
 
         // Distinct-purpose preferences stay active in BOTH orders
-        assert.equal(Boolean(byContent.get("Pengguna pakai Obsidian untuk catatan")?.supersededById), false);
-        assert.equal(Boolean(byContent.get("Pengguna pakai Notion untuk rencana")?.supersededById), false);
-        assert.equal(Boolean(byContent.get("Editor adalah Vim")?.supersededById), false);
-        assert.equal(Boolean(byContent.get("Browser adalah Chrome")?.supersededById), false);
+        assert.equal(Boolean(byContent.get("User uses Obsidian for notes")?.supersededById), false);
+        assert.equal(Boolean(byContent.get("User uses Notion for planning")?.supersededById), false);
+        assert.equal(Boolean(byContent.get("Editor is Vim")?.supersededById), false);
+        assert.equal(Boolean(byContent.get("Browser is Chrome")?.supersededById), false);
 
-        // Single-valued timezone correction UTC -> WIB supersedes UTC without rewriting original history
-        const utcRow = byContent.get("Zona waktu adalah UTC");
-        const wibRow = byContent.get("Zona waktu adalah WIB");
-        assert.ok(utcRow && wibRow);
-        assert.equal(utcRow.supersededById, wibRow.id);
-        assert.equal(utcRow.content, "Zona waktu adalah UTC");
-        assert.equal(wibRow.supersededById, null);
+        // Single-valued timezone correction UTC -> America/New_York supersedes UTC without rewriting original history
+        const utcRow = byContent.get("Timezone is UTC");
+        const nyRow = byContent.get("Timezone is America/New_York");
+        assert.ok(utcRow && nyRow);
+        assert.equal(utcRow.supersededById, nyRow.id);
+        assert.equal(utcRow.content, "Timezone is UTC");
+        assert.equal(nyRow.supersededById, null);
 
         // Verify actual retrieval surfaces (visible list, FTS, and hybrid search)
         const visible = db.listVisibleMemories(agent.id);
-        assert.ok(visible.some((m) => m.content === "Pengguna pakai Obsidian untuk catatan"));
-        assert.ok(visible.some((m) => m.content === "Pengguna pakai Notion untuk rencana"));
-        assert.ok(visible.some((m) => m.content === "Zona waktu adalah WIB"));
+        assert.ok(visible.some((m) => m.content === "User uses Obsidian for notes"));
+        assert.ok(visible.some((m) => m.content === "User uses Notion for planning"));
+        assert.ok(visible.some((m) => m.content === "Timezone is America/New_York"));
         assert.equal(
-          visible.some((m) => m.content === "Zona waktu adalah UTC"),
+          visible.some((m) => m.content === "Timezone is UTC"),
           false,
         );
 
-        const obsidianHits = await db.searchMemoriesHybrid(agent.id, "Obsidian catatan", {
+        const obsidianHits = await db.searchMemoriesHybrid(agent.id, "Obsidian notes", {
           embeddingConfig: { preferredProvider: "local" },
         });
         assert.ok(obsidianHits.some((h) => h.content.includes("Obsidian")));
 
-        const notionHits = await db.searchMemoriesHybrid(agent.id, "Notion rencana", {
+        const notionHits = await db.searchMemoriesHybrid(agent.id, "Notion planning", {
           embeddingConfig: { preferredProvider: "local" },
         });
         assert.ok(notionHits.some((h) => h.content.includes("Notion")));
 
-        const tzHits = db.searchMemoriesFts(agent.id, "Zona waktu");
-        assert.ok(tzHits.some((h) => h.content.includes("WIB")));
+        const tzHits = db.searchMemoriesFts(agent.id, "Timezone");
+        assert.ok(tzHits.some((h) => h.content.includes("America/New_York")));
         assert.equal(
           tzHits.some((h) => h.content.includes("UTC")),
           false,
@@ -148,7 +152,7 @@ describe("SB-033 & SB-005: Memory superseding precision, retrieval fidelity, and
   });
 
   it("enforces agent, channel, and thread scope boundaries and allows explicit correction preview/apply without false conflicts", () => {
-    const dir = makeTempDir("sapbot-sb033-scope-");
+    const dir = makeTempDir("sapbot-memory-scope-");
     const db = new SapBotDatabase(path.join(dir, "scope.db"));
     const ws = new WorkspaceManager(path.join(dir, "work"));
     try {
@@ -178,21 +182,21 @@ describe("SB-033 & SB-005: Memory superseding precision, retrieval fidelity, and
 
       const a1t1Utc = db.createMemory({
         agentId: a1.id,
-        content: "Zona waktu adalah UTC",
+        content: "Timezone is UTC",
         tags: [],
         scope: "private",
         threadId: t1.id,
       });
       const a1t2Utc = db.createMemory({
         agentId: a1.id,
-        content: "Zona waktu adalah UTC",
+        content: "Timezone is UTC",
         tags: [],
         scope: "private",
         threadId: t2.id,
       });
       const a2Utc = db.createMemory({
         agentId: a2.id,
-        content: "Zona waktu adalah UTC",
+        content: "Timezone is UTC",
         tags: [],
         scope: "private",
       });
@@ -200,7 +204,7 @@ describe("SB-033 & SB-005: Memory superseding precision, retrieval fidelity, and
       // Updating thread 1 only supersedes thread 1, NOT thread 2 or AgentB
       db.createMemory({
         agentId: a1.id,
-        content: "Zona waktu adalah WIB",
+        content: "Timezone is Europe/London",
         tags: [],
         scope: "private",
         threadId: t1.id,
@@ -212,23 +216,23 @@ describe("SB-033 & SB-005: Memory superseding precision, retrieval fidelity, and
       // previewMemoryCorrectionImpact must NOT falsely flag distinct-purpose preference
       db.createMemory({
         agentId: a1.id,
-        content: "Pengguna pakai Obsidian untuk catatan",
+        content: "User uses Obsidian for notes",
         tags: [],
         scope: "private",
         threadId: t1.id,
       });
       const preview = previewMemoryCorrectionImpact(db, {
         agentId: a1.id,
-        newContent: "Pengguna pakai Notion untuk rencana",
+        newContent: "User uses Notion for planning",
         scope: "private",
         threadId: t1.id,
       });
       assert.equal(preview.affectedMemories.length, 0);
 
-      // Explicit correction on same purpose ("untuk catatan") still works and preserves original row
+      // Explicit correction on same purpose ("for notes") still works and preserves original row
       const applied = applyMemoryCorrectionWithScope(db, {
         agentId: a1.id,
-        newContent: "Pengguna pakai Logseq untuk catatan",
+        newContent: "User uses Logseq for notes",
         mode: "project-only",
         scope: "private",
         threadId: t1.id,
@@ -236,7 +240,7 @@ describe("SB-033 & SB-005: Memory superseding precision, retrieval fidelity, and
       assert.equal(applied.applied, true);
       assert.equal(applied.supersededMemoryIds.length, 1);
       const original = db.getMemory(applied.supersededMemoryIds[0] ?? "");
-      assert.equal(original?.content, "Pengguna pakai Obsidian untuk catatan");
+      assert.equal(original?.content, "User uses Obsidian for notes");
     } finally {
       db.close();
     }
