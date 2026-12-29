@@ -21,6 +21,7 @@ import type {
   UpdateAgentInput,
   UpdateChannelInput,
   UpdateMcpServerInput,
+  UpdateRoutineInput,
   WorkflowRun,
   WsServerEvent,
 } from "@sapbot/contracts";
@@ -138,6 +139,9 @@ export interface BuiltinToolDeps {
   delegateToAgent?: (input: DelegateToAgentInput) => Promise<DelegateToAgentResult>;
   runWorkflow: (workflowId: string, input: string) => Promise<WorkflowRun>;
   runRoutineNow: (routineId: string) => Promise<RoutineItem | null>;
+  updateRoutine?: (input: UpdateRoutineInput) => RoutineItem;
+  toggleRoutine?: (id: string, enabled: boolean) => RoutineItem | null;
+  deleteRoutine?: (id: string) => boolean;
   getServerSettings: () => ServerSettings;
   emitEvent?: (event: WsServerEvent) => void;
   createChannel?: (input: CreateChannelInput) => Channel;

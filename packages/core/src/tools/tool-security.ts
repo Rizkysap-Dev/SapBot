@@ -671,9 +671,21 @@ export function classifyToolActionCategories(params: {
       categories.add("external");
     }
   }
-  if (lowerTool === "create_routine" || lowerTool === "run_workflow" || lowerTool === "create_webhook") {
+  if (
+    lowerTool === "create_routine" ||
+    lowerTool === "update_routine" ||
+    lowerTool === "pause_routine" ||
+    lowerTool === "delete_routine" ||
+    lowerTool === "run_workflow" ||
+    lowerTool === "create_webhook"
+  ) {
     categories.add("automation");
-    if (lowerTool === "create_webhook") {
+    if (
+      lowerTool === "create_webhook" ||
+      lowerTool === "update_routine" ||
+      lowerTool === "pause_routine" ||
+      lowerTool === "delete_routine"
+    ) {
       categories.add("authority");
     }
   }
@@ -728,6 +740,7 @@ export function classifyToolActionCategories(params: {
   if (
     lowerTool === "delete_site" ||
     lowerTool === "delete_hosted_site" ||
+    lowerTool === "delete_routine" ||
     lowerTool === "linkedin_delete_post" ||
     (lowerTool.startsWith("mcp__") && isDestructiveMcpToolName(toolName))
   ) {

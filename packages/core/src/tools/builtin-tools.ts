@@ -798,7 +798,14 @@ export class SapBotToolEngine {
   #isToolAvailableForAgent(tool: BuiltinTool, agent: Agent): boolean {
     if (tool.name === "computer_use" && !agent.computerUse) return false;
     if (tool.name === "apple_app" && process.platform !== "darwin") return false;
-    if ((tool.name === "create_routine" || tool.name === "run_workflow") && !agent.allowAutomation) {
+    if (
+      (tool.name === "create_routine" ||
+        tool.name === "update_routine" ||
+        tool.name === "pause_routine" ||
+        tool.name === "delete_routine" ||
+        tool.name === "run_workflow") &&
+      !agent.allowAutomation
+    ) {
       return false;
     }
     const evalRes = evaluateAgentRuntimePolicy({
@@ -870,7 +877,14 @@ export class SapBotToolEngine {
         });
         continue;
       }
-      if ((tool.name === "create_routine" || tool.name === "run_workflow") && !agent.allowAutomation) {
+      if (
+        (tool.name === "create_routine" ||
+          tool.name === "update_routine" ||
+          tool.name === "pause_routine" ||
+          tool.name === "delete_routine" ||
+          tool.name === "run_workflow") &&
+        !agent.allowAutomation
+      ) {
         entries.push({
           name: tool.name,
           source: "builtin",
@@ -1059,8 +1073,17 @@ export class SapBotToolEngine {
     }
 
     if (tool.risk === "interactive" || tool.risk === "read") return;
-    // Mac Node tools and mcp_manage_connections enforce their own authoritative single-prompt gates.
-    if (tool.name.startsWith("mac_node_") || tool.name === "mcp_manage_connections") return;
+    // Mac Node tools, mcp_manage_connections, and Owner-gated routine mutation tools
+    // enforce their own authoritative single-prompt interactive gates (never bypassed by Turbo).
+    if (
+      tool.name.startsWith("mac_node_") ||
+      tool.name === "mcp_manage_connections" ||
+      tool.name === "update_routine" ||
+      tool.name === "pause_routine" ||
+      tool.name === "delete_routine"
+    ) {
+      return;
+    }
 
     let dangerousReason: string | null = null;
     let inspectCwd: string | undefined;
