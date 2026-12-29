@@ -3,6 +3,45 @@ import path from "node:path";
 import { Readable } from "node:stream";
 import { guessBridgeMediaMime, parseHttpByteRange } from "@sapbot/core";
 
+const HOP_BY_HOP_HEADERS = [
+  "connection",
+  "keep-alive",
+  "proxy-authenticate",
+  "proxy-authorization",
+  "te",
+  "trailer",
+  "transfer-encoding",
+  "upgrade",
+] as const;
+
+export const MEDIA_PROTOCOL_CORS_HEADERS: Readonly<Record<string, string>> = {
+  "Access-Control-Allow-Origin": "*",
+};
+
+/**
+ * Normalizes upstream remote `/api/media` response headers for Electron's `sapbot-media://`
+ * custom protocol. Node's `fetch()` transparently decompresses `upstream.body` (e.g. Cloudflare
+ * `br`/`gzip`) while keeping `content-encoding` and compressed `content-length` on `upstream.headers`;
+ * forwarding those headers verbatim causes Chromium to fail decoding with `Failed to fetch`.
+ */
+export function buildRemoteMediaResponseHeaders(upstreamHeaders: Headers, remotePath: string): Headers {
+  const headers = new Headers(upstreamHeaders);
+  const hadContentEncoding = headers.has("content-encoding");
+  headers.delete("content-encoding");
+  if (hadContentEncoding) {
+    headers.delete("content-length");
+  }
+  for (const name of HOP_BY_HOP_HEADERS) {
+    headers.delete(name);
+  }
+  headers.set("Access-Control-Allow-Origin", "*");
+  headers.set("X-Content-Type-Options", "nosniff");
+  if (path.extname(remotePath).toLowerCase() === ".svg") {
+    headers.set("Content-Security-Policy", "sandbox");
+  }
+  return headers;
+}
+
 /**
  * Serve a validated local media file for the custom `sapbot-media://` protocol with full
  * HTTP `Range` (`206 Partial Content`), `416`, and `HEAD` support so Chromium `<video>` seek/buffering never stalls.
@@ -16,7 +55,7 @@ export function serveLocalMediaRequest(
   if (method !== "GET" && method !== "HEAD") {
     return new Response("Method Not Allowed", {
       status: 405,
-      headers: { Allow: "GET, HEAD" },
+      headers: { ...MEDIA_PROTOCOL_CORS_HEADERS, Allow: "GET, HEAD" },
     });
   }
 
@@ -24,10 +63,16 @@ export function serveLocalMediaRequest(
   try {
     stat = statSync(safePath);
   } catch {
-    return new Response("Media file not found", { status: 404 });
+    return new Response("Media file not found", {
+      status: 404,
+      headers: MEDIA_PROTOCOL_CORS_HEADERS,
+    });
   }
   if (!stat.isFile()) {
-    return new Response("Media file not found", { status: 404 });
+    return new Response("Media file not found", {
+      status: 404,
+      headers: MEDIA_PROTOCOL_CORS_HEADERS,
+    });
   }
 
   const isDownload = options?.isDownload === true;
@@ -37,6 +82,7 @@ export function serveLocalMediaRequest(
     return new Response(null, {
       status: 416,
       headers: {
+        ...MEDIA_PROTOCOL_CORS_HEADERS,
         "Content-Range": `bytes */${stat.size}`,
         "Accept-Ranges": "bytes",
       },
@@ -49,6 +95,7 @@ export function serveLocalMediaRequest(
   const safeBaseName = path.basename(safePath).replace(/["\r\n]/g, "_");
 
   const headers = new Headers({
+    ...MEDIA_PROTOCOL_CORS_HEADERS,
     "Content-Type": isDownload ? "application/octet-stream" : guessBridgeMediaMime(safePath),
     "Content-Length": String(contentLength),
     "Accept-Ranges": "bytes",
